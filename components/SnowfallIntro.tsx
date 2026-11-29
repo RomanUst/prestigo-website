@@ -1,16 +1,16 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { usePathname } from 'next/navigation'
 
 /**
- * Seasonal intro: light snowfall over the page for ~13 s after the site loads.
- * Shown once per tab session (UI flag only, no tracking), skipped entirely for
- * visitors with prefers-reduced-motion. Canvas is pointer-events:none, so the
- * page stays fully clickable underneath, and it starts after mount so it never
- * competes with the LCP render.
+ * Seasonal intro: light snowfall over the page for ~13 s on every page —
+ * on the first load and again after each client-side navigation (keyed by
+ * pathname). Skipped entirely for visitors with prefers-reduced-motion.
+ * Canvas is pointer-events:none, so the page stays fully clickable underneath,
+ * and it starts after mount so it never competes with the LCP render.
  */
 
-const SEEN_KEY = 'prestigo_snow_seen'
 const SNOW_MS = 10_000 // new flakes spawn during this window
 const FADE_MS = 3_000 // then the whole layer fades out
 const TOTAL_MS = SNOW_MS + FADE_MS
@@ -26,17 +26,17 @@ interface Flake {
 }
 
 export default function SnowfallIntro() {
+  const pathname = usePathname()
+  // Remount per page so the snowfall restarts on every navigation.
+  return <Snowfall key={pathname} />
+}
+
+function Snowfall() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [active, setActive] = useState(false)
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    try {
-      if (sessionStorage.getItem(SEEN_KEY)) return
-      sessionStorage.setItem(SEEN_KEY, '1')
-    } catch {
-      // storage blocked — still show it once for this page load
-    }
     setActive(true)
   }, [])
 
