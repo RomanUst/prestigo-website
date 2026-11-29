@@ -1,5 +1,6 @@
 'use client'
 
+import SnowyTree from '@/components/SnowyTree'
 import { useState, useEffect, useRef } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Link, usePathname } from '@/i18n/routing'
@@ -135,6 +136,7 @@ export default function Nav() {
         <Link href="/" className="wordmark tracking-[0.6em] inline-flex items-center h-16" aria-label={t('homeAriaLabel')}>
           <span className="wordmark-presti">PRESTI</span>
           <span className="wordmark-go">GO</span>
+          <SnowyTree className="ms-[0.1em] -mt-1.5 shrink-0" />
         </Link>
 
         {/* Desktop links */}
