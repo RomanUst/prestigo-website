@@ -1798,6 +1798,7 @@
   },
   "HolidayGift": {
     "openAria": "Abrir tu regalo navideño",
+    "tapLabel": "Abre el regalo",
     "title": "Un regalo de Prestigo",
     "bodyUntil": "Te regalamos un {pct}% de descuento en todos nuestros servicios hasta el {date}.",
     "bodyNoDate": "Te regalamos un {pct}% de descuento en todos nuestros servicios.",
