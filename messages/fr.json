@@ -1795,5 +1795,17 @@
       "people": "Personnes",
       "wishes": "Souhaits"
     }
+  },
+  "HolidayGift": {
+    "openAria": "Ouvrir votre cadeau des fêtes",
+    "title": "Un cadeau de Prestigo",
+    "bodyUntil": "Profitez de {pct} % de réduction sur tous nos services jusqu’au {date}.",
+    "bodyNoDate": "Profitez de {pct} % de réduction sur tous nos services.",
+    "codeLabel": "Votre code",
+    "copy": "Copier le code",
+    "copied": "Copié !",
+    "hint": "Saisissez le code lors du paiement de votre réservation.",
+    "book": "Réserver un trajet",
+    "close": "Fermer"
   }
 }

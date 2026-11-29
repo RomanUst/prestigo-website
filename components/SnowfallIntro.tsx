@@ -1,19 +1,16 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { usePathname } from 'next/navigation'
 
 /**
- * Seasonal intro: light snowfall over the page for ~13 s on every page —
- * on the first load and again after each client-side navigation (keyed by
- * pathname). Skipped entirely for visitors with prefers-reduced-motion.
- * Canvas is pointer-events:none, so the page stays fully clickable underneath,
- * and it starts after mount so it never competes with the LCP render.
+ * Seasonal snowfall over the whole site — continuous for as long as the page is
+ * open (it keeps falling across client-side navigations). Skipped entirely for
+ * visitors with prefers-reduced-motion. Canvas is pointer-events:none, so the
+ * page stays fully clickable underneath; it starts after mount so it never
+ * competes with the LCP render, and requestAnimationFrame pauses it in
+ * background tabs. Remove <SnowfallIntro /> from app/[locale]/layout.tsx after
+ * the holidays.
  */
-
-const SNOW_MS = 10_000 // new flakes spawn during this window
-const FADE_MS = 3_000 // then the whole layer fades out
-const TOTAL_MS = SNOW_MS + FADE_MS
 
 interface Flake {
   x: number
@@ -26,12 +23,6 @@ interface Flake {
 }
 
 export default function SnowfallIntro() {
-  const pathname = usePathname()
-  // Remount per page so the snowfall restarts on every navigation.
-  return <Snowfall key={pathname} />
-}
-
-function Snowfall() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [active, setActive] = useState(false)
 
@@ -84,7 +75,7 @@ function Snowfall() {
       const dt = Math.min(48, now - last) / 16.67 // frames at 60 fps, clamped after tab switches
       last = now
 
-      const layerAlpha = elapsed < SNOW_MS ? Math.min(1, elapsed / 800) : Math.max(0, 1 - (elapsed - SNOW_MS) / FADE_MS)
+      const layerAlpha = Math.min(1, elapsed / 800) // soft fade-in, then it just keeps snowing
 
       ctx.clearRect(0, 0, w, h)
       ctx.fillStyle = '#ffffff'
@@ -94,8 +85,7 @@ function Snowfall() {
         f.phase += 0.012 * dt
         f.x += Math.sin(f.phase) * f.drift * dt * 0.6
         if (f.y - f.r > h) {
-          if (elapsed < SNOW_MS) flakes[i] = makeFlake(false)
-          else flakes.splice(i, 1)
+          flakes[i] = makeFlake(false)
           continue
         }
         ctx.globalAlpha = f.alpha * layerAlpha
@@ -104,11 +94,7 @@ function Snowfall() {
         ctx.fill()
       }
 
-      if (elapsed < TOTAL_MS && flakes.length > 0) {
-        raf = requestAnimationFrame(tick)
-      } else {
-        setActive(false)
-      }
+      raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
 

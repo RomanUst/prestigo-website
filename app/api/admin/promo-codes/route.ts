@@ -19,10 +19,16 @@ const promoCreateSchema = z.object({
   max_uses: z.coerce.number().int().positive().nullable().optional(),
 })
 
-const promoPatchSchema = z.object({
-  id: z.string().uuid(),
-  is_active: z.boolean(),
-})
+const promoPatchSchema = z
+  .object({
+    id: z.string().uuid(),
+    is_active: z.boolean().optional(),
+    // Migration 102: reveal this code in the website holiday gift (max one code).
+    show_in_gift: z.boolean().optional(),
+  })
+  .refine(v => v.is_active !== undefined || v.show_in_gift !== undefined, {
+    message: 'Nothing to update',
+  })
 
 export async function GET(_request: Request) {
   const { error } = await getAdminUser()
@@ -96,11 +102,26 @@ export async function PATCH(request: Request) {
     )
   }
 
-  const { id, is_active } = parsed.data
+  const { id, is_active, show_in_gift } = parsed.data
   const supabase = createSupabaseServiceClient()
+
+  // Only one gift code at a time (unique partial index): clear the current one first.
+  if (show_in_gift === true) {
+    const { error: clearError } = await supabase
+      .from('promo_codes')
+      .update({ show_in_gift: false })
+      .eq('show_in_gift', true)
+      .neq('id', id)
+    if (clearError) return NextResponse.json({ error: 'DB update failed' }, { status: 500 })
+  }
+
+  const update: { is_active?: boolean; show_in_gift?: boolean } = {}
+  if (is_active !== undefined) update.is_active = is_active
+  if (show_in_gift !== undefined) update.show_in_gift = show_in_gift
+
   const { error: dbError } = await supabase
     .from('promo_codes')
-    .update({ is_active })
+    .update(update)
     .eq('id', id)
 
   if (dbError) return NextResponse.json({ error: 'DB update failed' }, { status: 500 })

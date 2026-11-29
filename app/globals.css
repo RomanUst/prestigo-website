@@ -799,3 +799,33 @@ input[type='date']::-webkit-date-and-time-value {
     #BFA06A calc(100% - 1px)
   );
 }
+
+/* Silk bow on the hanging gift (components/HolidayGift.tsx). */
+.holiday-bow-loop-l,
+.holiday-bow-loop-r,
+.holiday-bow-tails {
+  transform-box: view-box;
+  transform-origin: 60px 88px;
+}
+.holiday-bow-loop-l { animation: holiday-bow-breathe 2.8s ease-in-out infinite; }
+.holiday-bow-loop-r { animation: holiday-bow-breathe 2.8s ease-in-out -1.4s infinite; }
+.holiday-bow-tails { animation: holiday-bow-flutter 3.6s ease-in-out infinite; }
+.holiday-bow-sheen { animation: holiday-bow-sheen 4s ease-in-out infinite; }
+@keyframes holiday-bow-breathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.06, 0.94); }
+}
+@keyframes holiday-bow-flutter {
+  0%, 100% { transform: rotate(-2.5deg); }
+  50% { transform: rotate(2.5deg); }
+}
+@keyframes holiday-bow-sheen {
+  0% { transform: skewX(-20deg) translateX(0); }
+  55%, 100% { transform: skewX(-20deg) translateX(190px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .holiday-bow-loop-l,
+  .holiday-bow-loop-r,
+  .holiday-bow-tails,
+  .holiday-bow-sheen { animation: none; }
+}

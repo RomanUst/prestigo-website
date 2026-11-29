@@ -1795,5 +1795,17 @@
       "people": "Personas",
       "wishes": "Deseos"
     }
+  },
+  "HolidayGift": {
+    "openAria": "Abrir tu regalo navideño",
+    "title": "Un regalo de Prestigo",
+    "bodyUntil": "Te regalamos un {pct}% de descuento en todos nuestros servicios hasta el {date}.",
+    "bodyNoDate": "Te regalamos un {pct}% de descuento en todos nuestros servicios.",
+    "codeLabel": "Tu código",
+    "copy": "Copiar código",
+    "copied": "¡Copiado!",
+    "hint": "Introduce el código al pagar tu reserva.",
+    "book": "Reservar un viaje",
+    "close": "Cerrar"
   }
 }

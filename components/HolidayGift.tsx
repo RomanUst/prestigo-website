@@ -1,34 +1,118 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useLocale, useTranslations } from 'next-intl'
+import { Link, usePathname } from '@/i18n/routing'
 
 /**
- * Seasonal decoration: a champagne-gold gift box with a red satin bow, hanging
- * on a ribbon from the header's gift ribbon (.holiday-ribbon in Nav.tsx). It
- * swings like a pendulum when the page scrolls and settles back (damped
- * spring); no motion at all for prefers-reduced-motion.
- * Decorative only: aria-hidden, pointer-events:none. Remove the <HolidayGift />
- * wrapper + .holiday-ribbon in Nav.tsx after the holidays.
+ * Seasonal gift: a champagne-gold box with a red satin bow, hanging on a ribbon
+ * from the header's gift ribbon (.holiday-ribbon in Nav.tsx). It swings like a
+ * pendulum when the page scrolls (damped spring; static for
+ * prefers-reduced-motion). Clicking the box opens a dialog with the promo code
+ * the admin flagged "Site gift" (promo_codes.show_in_gift, /api/holiday-gift).
+ *
+ * Hidden when: no gift code is set / it expired (API returns null), on the
+ * booking flow (/book), and for good once the visitor has copied that code
+ * (localStorage, per code — a new code shows the gift again).
  *
  * The svg's top-centre is the hanging point; the parent places it on the
  * header's bottom edge.
  */
 
-const BOW = { cx: 60, cy: 86 }
-
-/** One folded ribbon loop pointing "up" from the centre, before rotation. */
-function loopPath(length: number, width: number) {
-  const w = width / 2
-  return `M0 0 C ${-w} ${-length * 0.28} ${-w * 1.05} ${-length} 0 ${-length} C ${w * 1.05} ${-length} ${w} ${-length * 0.28} 0 0 Z`
+interface GiftCode {
+  code: string
+  discountPct: number
+  expiryDate: string | null
 }
 
-const RINGS = [
-  { angles: [-140, -100, -60, -20, 20, 60, 100, 140], length: 30, width: 21, fill: 'url(#hg-satin-dark)' },
-  { angles: [-120, -80, -40, 0, 40, 80, 120], length: 24, width: 18, fill: 'url(#hg-satin)' },
-  { angles: [-60, -20, 20, 60], length: 15, width: 14, fill: 'url(#hg-satin-light)' },
-]
+const CLAIMED_PREFIX = 'prestigo_gift_claimed:'
+
+function isClaimed(code: string) {
+  try {
+    return localStorage.getItem(CLAIMED_PREFIX + code) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markClaimed(code: string) {
+  try {
+    localStorage.setItem(CLAIMED_PREFIX + code, '1')
+  } catch {
+    // storage blocked: the gift just hides for this page view
+  }
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // Fallback for browsers without async clipboard permission.
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    let ok = false
+    try {
+      ok = document.execCommand('copy')
+    } catch {
+      ok = false
+    }
+    document.body.removeChild(ta)
+    return ok
+  }
+}
+
+const BOW = { cx: 60, cy: 88 }
 
 export default function HolidayGift({ className = '' }: { className?: string }) {
+  const pathname = usePathname()
+  const path = pathname ?? ''
+  const onBookingPage = path === '/book' || path.startsWith('/book/')
+  const [gift, setGift] = useState<GiftCode | null>(null)
+  const [hidden, setHidden] = useState(false)
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/holiday-gift')
+      .then(r => (r.ok ? r.json() : null))
+      .then((json: { gift: GiftCode | null } | null) => {
+        if (cancelled || !json?.gift) return
+        if (isClaimed(json.gift.code)) setHidden(true)
+        setGift(json.gift)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const close = useCallback(
+    (claimed: boolean) => {
+      setOpen(false)
+      if (claimed) setHidden(true)
+    },
+    [],
+  )
+
+  if (!gift || hidden || onBookingPage) return null
+
+  return (
+    <>
+      <HangingGift className={className} onOpen={() => setOpen(true)} />
+      {open && <GiftDialog gift={gift} onClose={close} />}
+    </>
+  )
+}
+
+function HangingGift({ className, onOpen }: { className: string; onOpen: () => void }) {
+  const t = useTranslations('HolidayGift')
   const swingRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -76,10 +160,16 @@ export default function HolidayGift({ className = '' }: { className?: string }) 
   return (
     <div
       ref={swingRef}
-      aria-hidden="true"
       className={`pointer-events-none select-none origin-top will-change-transform ${className}`}
     >
-      <svg viewBox="0 0 120 190" focusable="false" className="block w-full h-auto">
+      {/* Click target covers the box + bow only (the hanging ribbon stays click-through). */}
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={t('openAria')}
+        className="pointer-events-auto absolute start-0 end-0 bottom-0 top-[36%] cursor-pointer rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--copper)]"
+      />
+      <svg viewBox="0 0 120 190" aria-hidden="true" focusable="false" className="block w-full h-auto">
         <defs>
           <linearGradient id="hg-satin-dark" x1="0" y1="0" x2="1" y2="0">
             <stop offset="0" stopColor="#5E0815" />
@@ -113,6 +203,24 @@ export default function HolidayGift({ className = '' }: { className?: string }) 
             <stop offset="0" stopColor="#F4E9CE" />
             <stop offset="1" stopColor="#C9AD76" />
           </linearGradient>
+          {/* silk: deep red with a lit upper edge, loops lie horizontally */}
+          <linearGradient id="hg-silk" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#E85A6E" />
+            <stop offset="0.3" stopColor="#C42940" />
+            <stop offset="0.7" stopColor="#8E1226" />
+            <stop offset="1" stopColor="#5E0815" />
+          </linearGradient>
+          {/* moving sheen band (animated by .holiday-bow-sheen) */}
+          <linearGradient id="hg-sheen" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
+            <stop offset="0.5" stopColor="#FFE9EC" stopOpacity="0.75" />
+            <stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
+          </linearGradient>
+          <clipPath id="hg-bow-clip">
+            <path d="M60 88 C44 70 8 60 4 78 C1 95 30 103 60 88 Z" />
+            <path d="M60 88 C76 70 112 60 116 78 C119 95 90 103 60 88 Z" />
+            <rect x="53" y="80" width="14" height="16" rx="5" />
+          </clipPath>
           <radialGradient id="hg-knot" cx="0.4" cy="0.35" r="0.7">
             <stop offset="0" stopColor="#F27D8E" />
             <stop offset="0.5" stopColor="#C42940" />
@@ -139,27 +247,123 @@ export default function HolidayGift({ className = '' }: { className?: string }) 
           <rect x="18" y="136" width="84" height="12" fill="url(#hg-ribbon)" />
           <path d="M53 92 V184 M67 92 V184 M18 136 H102 M18 148 H102" stroke="#BFA06A" strokeWidth="0.7" />
 
-          {/* bow tails draping over the lid */}
-          <path d="M56 92 C46 100 36 104 28 118 L36 116 L38 124 C44 110 52 104 62 96 Z" fill="url(#hg-satin)" stroke="#BFA06A" strokeWidth="0.6" />
-          <path d="M64 92 C74 100 84 104 92 118 L84 116 L82 124 C76 110 68 104 58 96 Z" fill="url(#hg-satin)" stroke="#BFA06A" strokeWidth="0.6" />
-
-          {/* bow loops on top of the lid */}
-          {RINGS.map((ring, ri) =>
-            ring.angles.map((a) => (
-              <g key={`${ri}-${a}`} transform={`translate(${BOW.cx} ${BOW.cy}) rotate(${a})`}>
-                <path d={loopPath(ring.length, ring.width)} fill={ring.fill} stroke="#BFA06A" strokeOpacity="0.5" strokeWidth="0.6" />
-                <path
-                  d={loopPath(ring.length * 0.62, ring.width * 0.5)}
-                  transform={`translate(0 ${-ring.length * 0.34})`}
-                  fill="#4A0610"
-                  fillOpacity="0.4"
-                />
-              </g>
-            )),
-          )}
-          <circle cx={BOW.cx} cy={BOW.cy} r="7" fill="url(#hg-knot)" stroke="#BFA06A" strokeOpacity="0.7" strokeWidth="0.7" />
+          {/* wide silk bow across the lid: two long loops, notched tails, knot */}
+          <g className="holiday-bow-tails" stroke="#BFA06A" strokeWidth="0.6" strokeLinejoin="round">
+            <path d="M57 93 C48 106 42 120 30 138 L39 135 L42 145 C50 126 58 110 63 95 Z" fill="url(#hg-satin)" />
+            <path d="M63 93 C72 106 78 120 90 138 L81 135 L78 145 C70 126 62 110 57 95 Z" fill="url(#hg-satin)" />
+          </g>
+          <g className="holiday-bow-loop-l">
+            <path d="M60 88 C44 70 8 60 4 78 C1 95 30 103 60 88 Z" fill="url(#hg-silk)" stroke="#BFA06A" strokeWidth="0.6" />
+            <path d="M58 87 C46 78 22 72 15 80 C12 88 34 94 58 87 Z" fill="#4A0610" fillOpacity="0.45" />
+            <path d="M10 73 C24 65 42 71 54 82" fill="none" stroke="#FFC9D1" strokeOpacity="0.55" strokeWidth="1.3" strokeLinecap="round" />
+          </g>
+          <g className="holiday-bow-loop-r">
+            <path d="M60 88 C76 70 112 60 116 78 C119 95 90 103 60 88 Z" fill="url(#hg-silk)" stroke="#BFA06A" strokeWidth="0.6" />
+            <path d="M62 87 C74 78 98 72 105 80 C108 88 86 94 62 87 Z" fill="#4A0610" fillOpacity="0.45" />
+            <path d="M110 73 C96 65 78 71 66 82" fill="none" stroke="#FFC9D1" strokeOpacity="0.45" strokeWidth="1.3" strokeLinecap="round" />
+          </g>
+          <rect x="53" y="80" width="14" height="16" rx="5" fill="url(#hg-knot)" stroke="#BFA06A" strokeOpacity="0.8" strokeWidth="0.7" />
+          <path d="M56 84 C59 86 61 86 64 84 M56 92 C59 90 61 90 64 92" fill="none" stroke="#5E0815" strokeOpacity="0.5" strokeWidth="0.8" />
+          {/* silk sheen sweeping across loops + knot */}
+          <g clipPath="url(#hg-bow-clip)">
+            <rect className="holiday-bow-sheen" x="-30" y="56" width="26" height="50" fill="url(#hg-sheen)" transform="skewX(-20)" />
+          </g>
         </g>
       </svg>
     </div>
+  )
+}
+
+function GiftDialog({ gift, onClose }: { gift: GiftCode; onClose: (claimed: boolean) => void }) {
+  const t = useTranslations('HolidayGift')
+  const locale = useLocale()
+  const [copied, setCopied] = useState(false)
+  const copiedRef = useRef(false)
+  const copyRef = useRef<HTMLButtonElement>(null)
+
+  const date = gift.expiryDate
+    ? new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(
+        new Date(`${gift.expiryDate}T00:00:00Z`),
+      )
+    : null
+  const pct = Number.isInteger(gift.discountPct) ? String(gift.discountPct) : gift.discountPct.toFixed(1)
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null
+    copyRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose(copiedRef.current)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      previouslyFocused?.focus?.()
+    }
+  }, [onClose])
+
+  const onCopy = async () => {
+    // Even if the clipboard is blocked the code is on screen, so count it as taken.
+    await copyText(gift.code)
+    markClaimed(gift.code)
+    copiedRef.current = true
+    setCopied(true)
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      onClick={e => {
+        if (e.target === e.currentTarget) onClose(copied)
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="holiday-gift-title"
+        className="relative w-full max-w-sm bg-anthracite border border-copper/60 px-7 pt-9 pb-7 text-center shadow-2xl"
+      >
+        <button
+          type="button"
+          onClick={() => onClose(copied)}
+          aria-label={t('close')}
+          className="absolute top-2 end-2 w-10 h-10 flex items-center justify-center text-warmgrey hover:text-offwhite text-xl leading-none"
+        >
+          ×
+        </button>
+        <p className="font-body text-[10px] tracking-[0.35em] uppercase text-copper mb-3" aria-hidden="true">
+          ✦ ✦ ✦
+        </p>
+        <h2 id="holiday-gift-title" className="font-display text-3xl text-offwhite mb-4">
+          {t('title')}
+        </h2>
+        <p className="font-body font-light text-sm leading-relaxed text-offwhite/90 mb-6">
+          {date ? t('bodyUntil', { pct, date }) : t('bodyNoDate', { pct })}
+        </p>
+        <p className="font-body text-[10px] tracking-[0.3em] uppercase text-warmgrey mb-2">{t('codeLabel')}</p>
+        <div className="border border-dashed border-copper/70 py-3 mb-4 font-body text-xl tracking-[0.3em] text-copper select-all">
+          {gift.code}
+        </div>
+        <button
+          ref={copyRef}
+          type="button"
+          onClick={onCopy}
+          className="w-full min-h-[44px] bg-copper text-anthracite font-body text-[11px] tracking-[0.25em] uppercase hover:opacity-90 transition-opacity"
+          aria-live="polite"
+        >
+          {copied ? `✓ ${t('copied')}` : t('copy')}
+        </button>
+        <p className="font-body font-light text-xs text-warmgrey mt-4">{t('hint')}</p>
+        {copied && (
+          <Link
+            href="/book"
+            onClick={() => onClose(true)}
+            className="inline-block mt-4 font-body text-[11px] tracking-[0.25em] uppercase text-offwhite underline underline-offset-4 decoration-copper hover:text-copper"
+          >
+            {t('book')}
+          </Link>
+        )}
+      </div>
+    </div>,
+    document.body,
   )
 }

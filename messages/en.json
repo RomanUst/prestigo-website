@@ -1745,5 +1745,17 @@
       "people": "People",
       "wishes": "Wishes"
     }
+  },
+  "HolidayGift": {
+    "openAria": "Open your holiday gift",
+    "title": "A gift from Prestigo",
+    "bodyUntil": "Enjoy {pct}% off all our services until {date}.",
+    "bodyNoDate": "Enjoy {pct}% off all our services.",
+    "codeLabel": "Your code",
+    "copy": "Copy code",
+    "copied": "Copied!",
+    "hint": "Enter the code at checkout when you book.",
+    "book": "Book a ride",
+    "close": "Close"
   }
 }
