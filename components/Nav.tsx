@@ -1,5 +1,6 @@
 'use client'
 
+import HolidayGift from '@/components/HolidayGift'
 import { useState, useEffect, useRef } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Link, usePathname } from '@/i18n/routing'
@@ -129,13 +130,24 @@ export default function Nav() {
         scrolled ? 'border-b border-anthracite-light' : ''
       }`}
     >
+      {/* Seasonal gift ribbon along the header's bottom edge (holds the bow). */}
+      <div aria-hidden="true" className="holiday-ribbon pointer-events-none absolute inset-x-0 bottom-0 h-[6px]" />
       <div className="max-w-7xl mx-auto px-6 md:px-12 h-16 flex items-center justify-between">
 
-        {/* Wordmark */}
-        <Link href="/" className="wordmark tracking-[0.6em] inline-flex items-center h-16" aria-label={t('homeAriaLabel')}>
-          <span className="wordmark-presti">PRESTI</span>
-          <span className="wordmark-go">GO</span>
-        </Link>
+        {/* Wordmark + seasonal gift (the gift sits outside the home link so
+            clicking it opens the gift dialog instead of navigating). */}
+        <div className="flex items-center h-16">
+          {/* Wordmark */}
+          <Link href="/" className="wordmark tracking-[0.6em] inline-flex items-center h-16" aria-label={t('homeAriaLabel')}>
+            <span className="wordmark-presti">PRESTI</span>
+            <span className="wordmark-go">GO</span>
+          </Link>
+          {/* Seasonal gift hanging from the header ribbon (.holiday-ribbon);
+              swings on scroll. Its top-centre is the hanging point. */}
+          <div className="relative self-stretch w-20 md:w-28 ms-8 md:ms-20 shrink-0">
+            <HolidayGift className="absolute start-0 top-[calc(100%-4px)] w-20 md:w-28" />
+          </div>
+        </div>
 
         {/* Desktop links */}
         {/* Full header only from xl (1280px): the link row + locale switcher +

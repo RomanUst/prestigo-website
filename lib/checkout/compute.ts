@@ -245,9 +245,6 @@ export function validateCheckoutBooking(
     if (bookingData.returnDate || bookingData.returnTime) {
       return fail(400, 'INVALID_REQUEST', 'A tour has no return date')
     }
-    if (typeof bookingData.promoCode === 'string' && bookingData.promoCode.trim() !== '') {
-      return fail(400, 'PROMO_NOT_ALLOWED', 'Promo codes do not apply to a tour')
-    }
     tourOrigin = parsePoint(bookingData.originLat, bookingData.originLng)
     if (!tourOrigin) {
       return fail(400, 'INVALID_REQUEST', 'Invalid coordinates')
@@ -365,6 +362,35 @@ export function validateCheckoutBooking(
   }
 }
 
+/**
+ * Promo code lookup shared by transfers and tours (tours accept codes since the 2026 holiday gift; was D-13).
+ * SEC-01: validates without incrementing current_uses — the counter is claimed in the webhook after the payment
+ * is confirmed, so an attacker cannot exhaust a limited-use code by creating intents without paying.
+ */
+async function lookupPromo(
+  raw: string | undefined | null,
+): Promise<{ ok: true; code: string | null; pct: number } | CheckoutError> {
+  const code = raw?.trim().toUpperCase() || null
+  if (!code) return { ok: true, code: null, pct: 0 }
+  const today = new Date().toISOString().split('T')[0]
+  const { data: promoRow, error: promoError } = await createSupabaseServiceClient()
+    .from('promo_codes')
+    .select('discount_value, max_uses, current_uses, is_active, expiry_date')
+    .eq('code', code)
+    .eq('is_active', true)
+    .maybeSingle()
+  if (promoError || !promoRow) {
+    return fail(400, 'PROMO_INVALID', 'Promo code is invalid, expired, or has reached its usage limit.')
+  }
+  if (promoRow.expiry_date && promoRow.expiry_date < today) {
+    return fail(400, 'PROMO_INVALID', 'Promo code is invalid, expired, or has reached its usage limit.')
+  }
+  if (promoRow.max_uses !== null && promoRow.current_uses >= promoRow.max_uses) {
+    return fail(400, 'PROMO_INVALID', 'Promo code is invalid, expired, or has reached its usage limit.')
+  }
+  return { ok: true, code, pct: Number(promoRow.discount_value) }
+}
+
 /** The tour branch of priceCheckout: published tour + settings -> pickup area -> tourFare -> combined total. */
 async function priceTour(input: {
   validated: ValidatedCheckout
@@ -397,11 +423,14 @@ async function priceTour(input: {
     throw err
   }
 
+  const promo = await lookupPromo(bookingData.promoCode)
+  if (!promo.ok) return promo
+
   const combined = computeCombinedTotalMinor({
     outboundLegEur: fare,
     extrasEur: 0,
     returnLegEur: 0,
-    promoPct: 0,
+    promoPct: promo.pct,
     currency,
   })
 
@@ -411,8 +440,8 @@ async function priceTour(input: {
     outboundLegEur: fare,
     returnLegEur: 0,
     extrasTotalEur: 0,
-    appliedPromoPct: 0,
-    promoCode: '',
+    appliedPromoPct: promo.pct,
+    promoCode: promo.code || '',
     returnDiscountPercent: 0,
     distanceKm: null,
     durationMin: null,
@@ -443,7 +472,8 @@ export async function priceCheckout(input: {
   const { tripType, vehicleClass, hours, days, origin, destination, stops } = validated
 
   // Phase 93 (TRIP-04, D-01, D-02): a tour is priced from the tours and tour_settings rows only. It never reads the
-  // transfer pricing config, the routing API, extras or a promo (D-13), and no client amount is an input.
+  // transfer pricing config, the routing API or extras, and no client amount is an input. A promo code applies
+  // (lookupPromo, same rules as a transfer).
   if (tripType === 'tour') {
     return priceTour({ validated, bookingData, currency })
   }
@@ -539,30 +569,10 @@ export async function priceCheckout(input: {
   }
 
   // Promo code validation (PROMO-04 / T-26-09: after input validation and combined-total computation)
-  const promoCode = bookingData.promoCode?.trim().toUpperCase() || null
-  let appliedPromoPct = 0
-
-  if (promoCode) {
-    // SEC-01: validate without incrementing current_uses — counter is claimed in
-    // the webhook after payment_intent.succeeded confirms the charge. This prevents
-    // an attacker from exhausting a limited-use code by creating PaymentIntents
-    // without completing payment.
-    const supabaseService = createSupabaseServiceClient()
-    const { data: promoRow, error: promoError } = await supabaseService
-      .from('promo_codes')
-      .select('discount_value, max_uses, current_uses, is_active')
-      .eq('code', promoCode)
-      .eq('is_active', true)
-      .maybeSingle()
-
-    if (promoError || !promoRow) {
-      return fail(400, 'PROMO_INVALID', 'Promo code is invalid, expired, or has reached its usage limit.')
-    }
-    if (promoRow.max_uses !== null && promoRow.current_uses >= promoRow.max_uses) {
-      return fail(400, 'PROMO_INVALID', 'Promo code is invalid, expired, or has reached its usage limit.')
-    }
-    appliedPromoPct = Number(promoRow.discount_value)
-  }
+  const promo = await lookupPromo(bookingData.promoCode)
+  if (!promo.ok) return promo
+  const promoCode = promo.code
+  const appliedPromoPct = promo.pct
 
   // Single call site for combined-total computation + promo rounding + Stripe amount minor unit (T-26-03)
   const combined = computeCombinedTotalMinor({

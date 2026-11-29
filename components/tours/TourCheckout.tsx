@@ -15,6 +15,7 @@ import { LoaderCircle } from 'lucide-react'
 import AddressInputNew from '@/components/booking/AddressInputNew'
 import { CardPaymentStage, type PaymentChoice } from '@/components/booking/CardPaymentStage'
 import { parseInitPolicy, type InitEligible } from '@/components/booking/steps/cardCheckoutApi'
+import PromoCodeField from '@/components/booking/steps/PromoCodeField'
 import PickupRefusalPanel, { GuidancePanel, type PickupRefusal } from '@/components/tours/PickupRefusalPanel'
 import TourTripSummary from '@/components/tours/TourTripSummary'
 import { Link } from '@/i18n/routing'
@@ -135,6 +136,9 @@ export default function TourCheckout({ tour, query, fareEur, pickupRadiusKm }: T
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
   const [wishes, setWishes] = useState('')
+  /** Promo code (validated by /api/validate-promo; the server re-checks it and prices the discount at init). */
+  const [promoCode, setPromoCode] = useState<string | null>(null)
+  const [promoPct, setPromoPct] = useState(0)
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   const [phase, setPhase] = useState<Phase>('details')
   const [init, setInit] = useState<InitEligible | null>(null)
@@ -184,9 +188,10 @@ export default function TourCheckout({ tour, query, fareEur, pickupRadiusKm }: T
       email: email.trim(),
       phone: normalizePhone(phone) ?? phone.trim(),
       specialRequests: wishes,
+      promoCode: promoCode ?? '',
       locale,
     }),
-    [query, pickup, firstName, lastName, email, phone, wishes, locale],
+    [query, pickup, firstName, lastName, email, phone, wishes, promoCode, locale],
   )
 
   const buildIntentBody = useCallback(
@@ -489,6 +494,21 @@ export default function TourCheckout({ tour, query, fareEur, pickupRadiusKm }: T
                 </p>
               ) : null}
             </div>
+
+            {/* 4. Promo code (same field as the /book card step) */}
+            <PromoCodeField
+              promoCode={promoCode}
+              discountPct={promoPct}
+              disabled={busy}
+              onApplied={(code, pct) => {
+                setPromoCode(code)
+                setPromoPct(pct)
+              }}
+              onRemoved={() => {
+                setPromoCode(null)
+                setPromoPct(0)
+              }}
+            />
 
             {panel ? (
               <GuidancePanel

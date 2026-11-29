@@ -25,6 +25,7 @@ import {
   type ValidatedCheckout,
 } from '@/lib/checkout/compute'
 import { tourFare } from '@/lib/tours/pricing'
+import { computeCombinedTotalMinor } from '@/lib/server-pricing'
 import { CARD_FLOW_TRIP_TYPES, isCardFlowEligible, type PaymentSettings } from '@/lib/payments/config'
 import type { TourRow, TourSettingsRow } from '@/lib/tours/types'
 
@@ -171,7 +172,6 @@ describe('tour checkout: refusals before any database read', () => {
     ['a landing on a tour', { landingDate: futureDate(10), landingTime: '07:00', pickupOffsetMin: '30' }, 400, 'LANDING_NOT_ALLOWED'],
     ['a return date', { returnDate: futureDate(11) }, 400, 'INVALID_REQUEST'],
     ['a return time', { returnTime: '18:00' }, 400, 'INVALID_REQUEST'],
-    ['a promo code', { promoCode: 'X' }, 400, 'PROMO_NOT_ALLOWED'],
     ['passengers above the class maximum', { vehicleClass: 'business', passengers: '4' }, 400, 'TOO_MANY_PASSENGERS'],
     ['missing origin coordinates', { originLat: '', originLng: '' }, 400, 'INVALID_REQUEST'],
     ['missing pickupDate', { pickupDate: '' }, 400, 'INVALID_REQUEST'],
@@ -256,6 +256,52 @@ describe('tour checkout: refusals from the tour rows', () => {
     })
     const priced = await price(tourBody({ originLat: '50.27', originLng: '14.4213', originAddress: 'Somewhere north' }))
     expect(priced.ok).toBe(true)
+  })
+})
+
+describe('tour checkout: promo codes (holiday gift, PR #150)', () => {
+  /** supabase .from('promo_codes').select().eq().eq().maybeSingle() answering `row`. */
+  function stubPromo(row: Record<string, unknown> | null) {
+    const chain = {
+      select: vi.fn(() => chain),
+      eq: vi.fn(() => chain),
+      maybeSingle: vi.fn(async () => ({ data: row, error: null })),
+    }
+    supabaseServiceStub.from.mockImplementation(() => chain)
+    return chain
+  }
+
+  it('applies an active promo code to the tour fare and returns it for the webhook claim', async () => {
+    stubPromo({ discount_value: '10.00', max_uses: null, current_uses: 0, is_active: true, expiry_date: '2999-12-31' })
+    const priced = (await price(tourBody({ promoCode: 'xmas10' }))) as PricedCheckout
+    expect(priced.ok).toBe(true)
+    const fare = tourFare(TOUR, SETTINGS, 'business', 2)
+    expect(priced.appliedPromoPct).toBe(10)
+    expect(priced.promoCode).toBe('XMAS10')
+    expect(priced.combined.stripeAmountMinor).toBe(
+      computeCombinedTotalMinor({ outboundLegEur: fare, extrasEur: 0, returnLegEur: 0, promoPct: 10, currency: 'eur' }).stripeAmountMinor,
+    )
+    expect(priced.combined.stripeAmountMinor).toBeLessThan(Math.round(fare * 100))
+  })
+
+  it('refuses an unknown, expired or used-up code with 400 PROMO_INVALID', async () => {
+    for (const row of [
+      null,
+      { discount_value: '10', max_uses: null, current_uses: 0, is_active: true, expiry_date: '2000-01-01' },
+      { discount_value: '10', max_uses: 1, current_uses: 1, is_active: true, expiry_date: null },
+    ]) {
+      stubPromo(row)
+      const err = expectError(await price(tourBody({ promoCode: 'NOPE' })))
+      expect(err.status).toBe(400)
+      expect(err.code).toBe('PROMO_INVALID')
+    }
+  })
+
+  it('reads no promo table when no code is sent', async () => {
+    const priced = (await price(tourBody())) as PricedCheckout
+    expect(priced.appliedPromoPct).toBe(0)
+    expect(priced.promoCode).toBe('')
+    expect(supabaseServiceStub.from).not.toHaveBeenCalled()
   })
 })
 

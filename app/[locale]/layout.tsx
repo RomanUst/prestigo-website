@@ -5,6 +5,7 @@ import { routing, rtlLocales, type AppLocale } from '@/i18n/routing'
 import type { Metadata } from 'next'
 import SiteChrome from '@/components/SiteChrome'
 import ChatLauncher from '@/components/ChatLauncher'
+import SnowfallIntro from '@/components/SnowfallIntro'
 import { getLocaleSiteMetadata } from '@/lib/site-metadata'
 
 // 75-31 (WR-02 / GAP-4): locale-aware site default. Localized default
@@ -44,6 +45,7 @@ export default async function LocaleLayout({
             until the visitor clicks "Chat on site". Public layout only — the
             internal layout (/admin, /driver) never mounts it. */}
         <ChatLauncher />
+        <SnowfallIntro />
       </SiteChrome>
     </html>
   )

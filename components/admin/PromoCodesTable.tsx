@@ -1,6 +1,6 @@
 'use client'
 import { useState, useEffect } from 'react'
-import { ToggleLeft, ToggleRight, Trash2 } from 'lucide-react'
+import { Gift, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react'
 
 export interface PromoCode {
   id: string
@@ -11,6 +11,8 @@ export interface PromoCode {
   max_uses: number | null
   current_uses: number
   is_active: boolean
+  /** Migration 102: revealed in the website holiday gift (max one code). */
+  show_in_gift?: boolean
   created_at: string
 }
 
@@ -79,6 +81,26 @@ export function PromoCodesTable({ promoCodes, onUpdate }: PromoCodesTableProps) 
       setLocalCodes(prev =>
         prev.map(c => c.id === code.id ? { ...c, is_active: code.is_active } : c)
       )
+      alert('Failed to update promo code')
+    }
+  }
+
+  async function handleToggleGift(code: PromoCode) {
+    const next = !code.show_in_gift
+    const previous = localCodes
+    // Optimistic: only one gift code at a time.
+    setLocalCodes(prev =>
+      prev.map(c => (c.id === code.id ? { ...c, show_in_gift: next } : next ? { ...c, show_in_gift: false } : c))
+    )
+    try {
+      const res = await fetch('/api/admin/promo-codes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: code.id, show_in_gift: next }),
+      })
+      if (!res.ok) throw new Error('Failed')
+    } catch {
+      setLocalCodes(previous)
       alert('Failed to update promo code')
     }
   }
@@ -177,6 +199,7 @@ export function PromoCodesTable({ promoCodes, onUpdate }: PromoCodesTableProps) 
             <th style={thStyle}>Expiry</th>
             <th style={thStyle}>Uses</th>
             <th style={thStyle}>Status</th>
+            <th style={thStyle} title="Shown in the gift hanging on the website header">Site gift</th>
             <th style={thStyle}>Actions</th>
           </tr>
         </thead>
@@ -216,6 +239,32 @@ export function PromoCodesTable({ promoCodes, onUpdate }: PromoCodesTableProps) 
                   >
                     {code.is_active ? 'Active' : 'Inactive'}
                   </span>
+                </td>
+                <td style={{ ...cellStyle, padding: '0 4px' }}>
+                  <button
+                    onClick={() => handleToggleGift(code)}
+                    aria-pressed={!!code.show_in_gift}
+                    aria-label={code.show_in_gift ? 'Hide from website gift' : 'Show in website gift'}
+                    title={code.show_in_gift ? 'Shown in the website gift — click to hide' : 'Show this code in the website gift'}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      minHeight: '44px',
+                      padding: '0 8px',
+                      fontFamily: 'var(--font-montserrat)',
+                      fontSize: '11px',
+                      letterSpacing: '0.08em',
+                      textTransform: 'uppercase',
+                      color: code.show_in_gift ? 'var(--status-ok-fg)' : 'var(--admin-text-muted)',
+                    }}
+                  >
+                    <Gift size={18} />
+                    {code.show_in_gift ? 'On' : 'Off'}
+                  </button>
                 </td>
                 <td style={{ ...cellStyle, padding: '0 4px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>

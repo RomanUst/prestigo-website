@@ -1795,5 +1795,17 @@
       "people": "人数",
       "wishes": "特别要求"
     }
+  },
+  "HolidayGift": {
+    "openAria": "打开您的节日礼物",
+    "title": "Prestigo 送您一份礼物",
+    "bodyUntil": "即日起至{date}，我们所有服务立减 {pct}%。",
+    "bodyNoDate": "我们所有服务立减 {pct}%。",
+    "codeLabel": "您的优惠码",
+    "copy": "复制优惠码",
+    "copied": "已复制！",
+    "hint": "预订付款时输入此优惠码。",
+    "book": "预订行程",
+    "close": "关闭"
   }
 }
