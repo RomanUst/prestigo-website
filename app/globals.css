@@ -788,16 +788,14 @@ input[type='date']::-webkit-date-and-time-value {
   }
 }
 
-/* Seasonal header bow (components/HolidayBow.tsx): ribbon tails sway gently. */
-.holiday-bow-tails {
-  transform-box: view-box;
-  transform-origin: 80px 48px;
-  animation: holiday-bow-sway 6s ease-in-out infinite;
-}
-@keyframes holiday-bow-sway {
-  0%, 100% { transform: rotate(-2.5deg); }
-  50% { transform: rotate(2.5deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .holiday-bow-tails { animation: none; }
+/* Seasonal header gift ribbon in Nav.tsx (holds components/HolidayGift.tsx). */
+.holiday-ribbon {
+  background: linear-gradient(
+    to bottom,
+    #BFA06A 0 1px,
+    #D23A50 1px,
+    #A3162B 55%,
+    #7A0D1F calc(100% - 1px),
+    #BFA06A calc(100% - 1px)
+  );
 }

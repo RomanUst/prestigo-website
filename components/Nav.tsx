@@ -1,6 +1,6 @@
 'use client'
 
-import HolidayBow from '@/components/HolidayBow'
+import HolidayGift from '@/components/HolidayGift'
 import { useState, useEffect, useRef } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Link, usePathname } from '@/i18n/routing'
@@ -130,16 +130,18 @@ export default function Nav() {
         scrolled ? 'border-b border-anthracite-light' : ''
       }`}
     >
+      {/* Seasonal gift ribbon along the header's bottom edge (holds the bow). */}
+      <div aria-hidden="true" className="holiday-ribbon pointer-events-none absolute inset-x-0 bottom-0 h-[6px]" />
       <div className="max-w-7xl mx-auto px-6 md:px-12 h-16 flex items-center justify-between">
 
         {/* Wordmark */}
         <Link href="/" className="wordmark tracking-[0.6em] inline-flex items-center h-16" aria-label={t('homeAriaLabel')}>
           <span className="wordmark-presti">PRESTI</span>
           <span className="wordmark-go">GO</span>
-          {/* Seasonal bow: knot sits on the header's bottom edge, tails hang
-              over the next block. Knot is at 20% of the svg height. */}
-          <span aria-hidden="true" className="relative self-stretch w-20 md:w-32 ms-1 md:ms-2 shrink-0">
-            <HolidayBow className="absolute start-0 w-20 md:w-32 h-auto top-[calc(100%-0.2*1.4375*5rem)] md:top-[calc(100%-0.2*1.4375*8rem)]" />
+          {/* Seasonal gift hanging from the header ribbon (.holiday-ribbon);
+              swings on scroll. Its top-centre is the hanging point. */}
+          <span aria-hidden="true" className="relative self-stretch w-16 md:w-24 ms-1 md:ms-3 shrink-0">
+            <HolidayGift className="absolute start-0 top-[calc(100%-4px)] w-16 md:w-24" />
           </span>
         </Link>
 
