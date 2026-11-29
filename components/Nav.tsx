@@ -1,6 +1,6 @@
 'use client'
 
-import SnowyTree from '@/components/SnowyTree'
+import HolidayBow from '@/components/HolidayBow'
 import { useState, useEffect, useRef } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Link, usePathname } from '@/i18n/routing'
@@ -136,7 +136,11 @@ export default function Nav() {
         <Link href="/" className="wordmark tracking-[0.6em] inline-flex items-center h-16" aria-label={t('homeAriaLabel')}>
           <span className="wordmark-presti">PRESTI</span>
           <span className="wordmark-go">GO</span>
-          <SnowyTree className="ms-[0.1em] -mt-1.5 shrink-0" />
+          {/* Seasonal bow: knot sits on the header's bottom edge, tails hang
+              over the next block. Knot is at 20% of the svg height. */}
+          <span aria-hidden="true" className="relative self-stretch w-20 md:w-32 ms-1 md:ms-2 shrink-0">
+            <HolidayBow className="absolute start-0 w-20 md:w-32 h-auto top-[calc(100%-0.2*1.4375*5rem)] md:top-[calc(100%-0.2*1.4375*8rem)]" />
+          </span>
         </Link>
 
         {/* Desktop links */}
