@@ -1803,6 +1803,7 @@
   },
   "HolidayGift": {
     "openAria": "打開您的節日禮物",
+    "tapLabel": "打開禮物",
     "title": "Prestigo 送您一份禮物",
     "bodyUntil": "即日起至{date}，我們所有服務立減 {pct}%。",
     "bodyNoDate": "我們所有服務立減 {pct}%。",

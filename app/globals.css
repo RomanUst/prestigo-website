@@ -829,3 +829,16 @@ input[type='date']::-webkit-date-and-time-value {
   .holiday-bow-tails,
   .holiday-bow-sheen { animation: none; }
 }
+
+/* "Open the gift" label under the hanging gift: gentle nudge up toward the box. */
+.holiday-gift-label {
+  transform: translateX(-50%);
+  animation: holiday-gift-nudge 1.6s ease-in-out infinite;
+}
+@keyframes holiday-gift-nudge {
+  0%, 100% { transform: translate(-50%, 0); }
+  50% { transform: translate(-50%, -4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .holiday-gift-label { animation: none; }
+}

@@ -1748,6 +1748,7 @@
   },
   "HolidayGift": {
     "openAria": "Open your holiday gift",
+    "tapLabel": "Open the gift",
     "title": "A gift from Prestigo",
     "bodyUntil": "Enjoy {pct}% off all our services until {date}.",
     "bodyNoDate": "Enjoy {pct}% off all our services.",

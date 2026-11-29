@@ -168,7 +168,16 @@ function HangingGift({ className, onOpen }: { className: string; onOpen: () => v
         onClick={onOpen}
         aria-label={t('openAria')}
         className="pointer-events-auto absolute start-0 end-0 bottom-0 top-[36%] cursor-pointer rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--copper)]"
-      />
+      >
+        {/* Visible call to action next to the box; part of the same button (clicking it opens the gift too). */}
+        <span
+          aria-hidden="true"
+          className="holiday-gift-label absolute left-1/2 top-full mt-1.5 inline-flex items-center gap-1 whitespace-nowrap border border-copper/70 bg-anthracite/90 px-2 py-1 font-body text-[9px] md:text-[10px] uppercase tracking-[0.18em] text-copper-light shadow-lg"
+        >
+          <span>↑</span>
+          {t('tapLabel')}
+        </span>
+      </button>
       <svg viewBox="0 0 120 190" aria-hidden="true" focusable="false" className="block w-full h-auto">
         <defs>
           <linearGradient id="hg-satin-dark" x1="0" y1="0" x2="1" y2="0">
