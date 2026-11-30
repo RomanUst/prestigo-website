@@ -9,21 +9,21 @@ Requirements for this milestone. Each maps to a roadmap phase.
 
 ### Payment foundation (PAYF)
 
-- [ ] **PAYF-01**: Every booking carries a payment mode (card / cash / quote / partner) and a payment state that is separate from the trip status; every money event is recorded in an append-only payment ledger visible in admin
+- [x] **PAYF-01**: Every booking carries a payment mode (card / cash / quote / partner) and a payment state that is separate from the trip status; every money event is recorded in an append-only payment ledger visible in admin
 - [x] **PAYF-02**: All status changes (admin, kanban, driver, cancel, payment engine) go through one status service with compare-and-set, so a stale or double action is rejected instead of applied twice
-- [ ] **PAYF-03**: The Stripe webhook routes each event by its purpose (booking setup, hold, capture, no-show, extra charge, quote deposit, quote remainder) without creating duplicate bookings or false alerts; a partial refund never cancels a completed trip
-- [ ] **PAYF-04**: Owner can run a script that subscribes the live Stripe webhook to every new event type, and a working test-mode path (owner-run script or valid test key) exists before payments go live
-- [ ] **PAYF-05**: The new payment flow is behind an admin feature flag so the owner can run a canary booking before enabling it for all clients
+- [x] **PAYF-03**: The Stripe webhook routes each event by its purpose (booking setup, hold, capture, no-show, extra charge, quote deposit, quote remainder) without creating duplicate bookings or false alerts; a partial refund never cancels a completed trip
+- [x] **PAYF-04**: Owner can run a script that subscribes the live Stripe webhook to every new event type, and a working test-mode path (owner-run script or valid test key) exists before payments go live
+- [x] **PAYF-05**: The new payment flow is behind an admin feature flag so the owner can run a canary booking before enabling it for all clients
 
 ### Card on file and holds (HOLD)
 
-- [ ] **HOLD-01**: Client books by saving a card (3DS completed at checkout) with no money taken, after ticking an unticked consent checkbox; consent text version, locale, time and IP are stored per booking
-- [ ] **HOLD-02**: System automatically places a hold for the full amount a configurable time before pickup (default 72 h, set in admin)
-- [ ] **HOLD-03**: If the booking is made inside the hold window, the hold is placed at checkout while the client is present
-- [ ] **HOLD-04**: When the trip is completed, the held amount is captured; if the hold has expired, the system charges the saved card instead
-- [ ] **HOLD-05**: If a hold or charge fails, the client automatically receives a payment link and the operator gets an alert that does not depend on the VPS
+- [x] **HOLD-01**: Client books by saving a card (3DS completed at checkout) with no money taken, after ticking an unticked consent checkbox; consent text version, locale, time and IP are stored per booking
+- [x] **HOLD-02**: System automatically places a hold for the full amount a configurable time before pickup (default 72 h, set in admin)
+- [x] **HOLD-03**: If the booking is made inside the hold window, the hold is placed at checkout while the client is present
+- [x] **HOLD-04**: When the trip is completed, the held amount is captured; if the hold has expired, the system charges the saved card instead
+- [x] **HOLD-05**: If a hold or charge fails, the client automatically receives a payment link and the operator gets an alert that does not depend on the VPS
 - [x] **HOLD-06**: Cancelling a booking releases an uncaptured hold (no Stripe fee) or refunds a captured payment according to the cancellation policy
-- [ ] **HOLD-07**: Admin shows each booking's payment state, hold expiry and the actions capture / release / retry / send payment link
+- [x] **HOLD-07**: Admin shows each booking's payment state, hold expiry and the actions capture / release / retry / send payment link
 
 ### Cash and no-show (CASH)
 
@@ -43,7 +43,7 @@ Requirements for this milestone. Each maps to a roadmap phase.
 
 ### Payment emails (MAIL)
 
-- [ ] **MAIL-01**: Payment emails (card saved / hold placed / charged / payment failed with link / no-show charged / quote sent / deposit received) are sent in the client's booking language (7 locales)
+- [x] **MAIL-01**: Payment emails (card saved / hold placed / charged / payment failed with link / no-show charged / quote sent / deposit received) are sent in the client's booking language (7 locales)
 
 ### Driver flow (DRV)
 
@@ -139,18 +139,18 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PAYF-01 | Phase 88 | Pending |
+| PAYF-01 | Phase 88 | Complete |
 | PAYF-02 | Phase 87 | Complete |
-| PAYF-03 | Phase 88 | Pending |
-| PAYF-04 | Phase 88 | Pending |
-| PAYF-05 | Phase 88 | Pending |
-| HOLD-01 | Phase 88 | Pending |
-| HOLD-02 | Phase 88 | Pending |
-| HOLD-03 | Phase 88 | Pending |
-| HOLD-04 | Phase 88 | Pending |
-| HOLD-05 | Phase 88 | Pending |
+| PAYF-03 | Phase 88 | Complete |
+| PAYF-04 | Phase 88 | Complete |
+| PAYF-05 | Phase 88 | Complete |
+| HOLD-01 | Phase 88 | Complete |
+| HOLD-02 | Phase 88 | Complete |
+| HOLD-03 | Phase 88 | Complete |
+| HOLD-04 | Phase 88 | Complete |
+| HOLD-05 | Phase 88 | Complete |
 | HOLD-06 | Phase 89 | Complete |
-| HOLD-07 | Phase 88 | Pending |
+| HOLD-07 | Phase 88 | Complete |
 | CASH-01 | Phase 89 | Complete |
 | CASH-02 | Phase 89 | Complete |
 | CASH-03 | Phase 89 | Complete |
@@ -158,7 +158,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CANC-01 | Phase 89 | Complete |
 | CANC-02 | Phase 89 | Complete |
 | EXTRA-01 | Phase 91 | Complete |
-| MAIL-01 | Phase 88 | Pending |
+| MAIL-01 | Phase 88 | Complete |
 | DRV-01 | Phase 87 | Complete |
 | DRV-02 | Phase 87 | Complete |
 | DRV-03 | Phase 87 | Complete |
