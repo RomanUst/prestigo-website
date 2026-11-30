@@ -25,7 +25,7 @@
 - [x] **Phase 90: Dispatch Views** - Kanban by status and day/week/month calendar in Prague time with auto-refresh (completed 2026-11-11)
 - [x] **Phase 91: Multi-Stop Transfers, Airport Pickup & Waiting Fees** - Stops priced server-side, per-stop waiting, airport pickup after landing, extra charge to the saved card (completed 2026-11-14)
 - [x] **Phase 92: Quotes** - Multi-trip quotes with secret link, deposit, remainder method, versions and PDF (completed 2026-11-18)
-- [ ] **Phase 93: Day Trips & Custom Tours** - Bookable day-trip catalogue in 7 locales and custom-tour request answered with a quote
+- [x] **Phase 93: Day Trips & Custom Tours** - Bookable day-trip catalogue in 7 locales and custom-tour request answered with a quote (completed 2026-11-30)
 - [x] **Phase 94: Driver Cabinet** - Driver login, ride list (upcoming/past), offers instead of email links, profile; ride detail = Phase 87 trip screen (completed 2026-11-26)
 
 **Milestone-wide guardrails (apply to every phase):**
@@ -535,7 +535,7 @@ Plans:
   4. A client can book a tour online with date, time, vehicle and passengers, using the same payment modes as transfers (card on file with hold, cash with card guarantee).
   5. A visitor who finds nothing suitable can send a custom-tour request (destinations, date, people, wishes) that becomes a lead in Supabase, EspoCRM and Chatwoot without depending on the VPS, and the operator can answer it with a quote from admin.
 
-**Plans**: 34/35 plans executed (PR 1 = 93-01..93-28, TRIP-01..05; PR 2 = 93-29..93-35, TRIP-06/07 — D-26)
+**Plans**: 35/35 plans complete (PR 1 = 93-01..93-28, TRIP-01..05; PR 2 = 93-29..93-35, TRIP-06/07 — D-26)
 
 Plans:
 **Wave 1**
@@ -593,7 +593,7 @@ Plans:
 - [x] 93-33-PLAN.md — Admin custom tours inbox, Create quote, builder request card
 
 **Wave 11**
-- [ ] 93-35-PLAN.md — PR 2 e2e, EspoCRM sync, merge, live custom-tour proof
+- [x] 93-35-PLAN.md — PR 2 e2e, EspoCRM sync, merge, live custom-tour proof
 
 **UI hint**: yes
 **Research before planning**: JSON-LD type (TouristTrip vs Product/Offer), package-travel classification of day trips (counsel), GSC keyword map so tour pages do not cannibalise `/routes/*`.
