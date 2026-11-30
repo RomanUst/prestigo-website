@@ -144,7 +144,7 @@ export default function Nav() {
           </Link>
           {/* Seasonal gift hanging from the header ribbon (.holiday-ribbon);
               swings on scroll. Its top-centre is the hanging point. */}
-          <div className="relative self-stretch w-20 md:w-28 ms-8 md:ms-20 shrink-0">
+          <div className="relative self-stretch w-20 md:w-28 ms-8 md:ms-20 shrink-0 xl:hidden">
             <HolidayGift className="absolute start-0 top-[calc(100%-4px)] w-20 md:w-28" />
           </div>
         </div>
@@ -153,7 +153,7 @@ export default function Nav() {
         {/* Full header only from xl (1280px): the link row + locale switcher +
             auth + Book CTA needs ~1100px in EN and ~1270px in RU, so below xl
             the burger menu is used (it overflowed on tablets/small laptops). */}
-        <div className="hidden xl:flex items-center gap-8">
+        <div className="hidden xl:flex items-center gap-8 self-stretch">
           {NAV_LINKS.map((link, i) => (
             <Link
               key={link.href}
@@ -170,7 +170,7 @@ export default function Nav() {
           ))}
 
           {/* Auth affordance + Book now wrapper */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 self-stretch">
             {/* UX-01: locale switcher — leftmost item, near the Book button (D-01) */}
             <LocaleSwitcher />
 
@@ -357,9 +357,15 @@ export default function Nav() {
               </div>
             )}
 
-            <Link href="/book" className="btn-primary" style={{ padding: '10px 24px', fontSize: '10px' }}>
-              {t('bookNow')}
-            </Link>
+            {/* Desktop: the seasonal gift hangs from the ribbon under the Book CTA. */}
+            <div className="relative self-stretch flex items-center">
+              <Link href="/book" className="btn-primary" style={{ padding: '10px 24px', fontSize: '10px' }}>
+                {t('bookNow')}
+              </Link>
+              <div className="absolute top-[calc(100%-4px)] left-1/2 -ms-14 w-28">
+                <HolidayGift className="relative w-28" />
+              </div>
+            </div>
           </div>
         </div>
 
