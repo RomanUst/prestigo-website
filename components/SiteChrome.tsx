@@ -1,4 +1,4 @@
-import { Fraunces, Inter, Noto_Sans_Arabic, Noto_Sans_Devanagari, Noto_Sans_SC } from 'next/font/google'
+import { Fraunces, Inter } from 'next/font/google'
 import { NextIntlClientProvider } from 'next-intl'
 import { getLocale, getMessages, getTranslations } from 'next-intl/server'
 import '../app/globals.css'
@@ -31,34 +31,10 @@ const inter = Inter({
   display: 'swap',
 })
 
-// Non-Latin script fonts (Phase 73, FONT-01/D-04) — loaded per-locale, not
-// globally. Loaders MUST stay at module scope (next/font requires static,
-// module-level calls); only the resulting variable's *application* on
-// <body> is locale-conditional (see localeFontClassName below), so /en,
-// /ru, /es, /fr ship zero Noto bytes.
-const notoArabic = Noto_Sans_Arabic({
-  variable: '--font-noto-arabic',
-  subsets: ['arabic'],
-  weight: ['400', '500', '600'],
-  display: 'swap',
-})
-const notoDevanagari = Noto_Sans_Devanagari({
-  variable: '--font-noto-devanagari',
-  subsets: ['devanagari'],
-  weight: ['400', '500', '600'],
-  display: 'swap',
-})
-// CORRECTED vs UI-SPEC (73-RESEARCH.md Pitfall 2): 'chinese-simplified' is
-// NOT a valid Noto Sans SC subset per Next.js's bundled font metadata
-// (only cyrillic/latin/latin-ext/vietnamese are) — using it throws a
-// build-time nextFontError. 'latin' is valid and harmless; the full CJK
-// glyph set ships regardless of the subsets value chosen.
-const notoSC = Noto_Sans_SC({
-  variable: '--font-noto-sc',
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  display: 'swap',
-})
+// Non-Latin scripts (ar, hi, zh, zh-hant) render through the browser's system fonts as fallbacks of Inter and
+// Fraunces. The Phase 73 Noto loaders were removed on 2026-11-30: their CSS variables were never referenced by any
+// font-family, so no Noto face ever loaded on any locale (checked on /zh and /ar in production), while their
+// @font-face rules (309 KB, 303 of them for Noto Sans SC) shipped in the CSS of every page.
 
 // The site-wide English default metadata lives in lib/site-metadata.ts
 // (Phase 75, Plan 31) so generateMetadata functions and unit tests can import
@@ -84,19 +60,6 @@ export default async function SiteChrome({
   const messages = await getMessages()
   const t = await getTranslations('Common')
 
-  // D-04: per-locale Noto className application. Internal routes
-  // (app/(internal)/layout.tsx, which shares this same SiteChrome) always
-  // resolve getLocale() to 'en' (no [locale] segment in the URL), so this
-  // stays '' for /admin and /driver with no extra branch needed.
-  const localeFontClassName =
-    locale === 'ar'
-      ? notoArabic.variable
-      : locale === 'hi'
-        ? notoDevanagari.variable
-        : locale === 'zh' || locale === 'zh-hant'
-          ? notoSC.variable
-          : ''
-
   return (
     <>
       <head>
@@ -114,7 +77,7 @@ export default async function SiteChrome({
         <link rel="dns-prefetch" href="https://www.facebook.com" />
         <link rel="dns-prefetch" href="https://www.clarity.ms" />
       </head>
-      <body className={`${fraunces.variable} ${inter.variable} ${localeFontClassName}`}>
+      <body className={`${fraunces.variable} ${inter.variable}`}>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <a href="#main-content" className="skip-link btn-primary">
             {t('skipToContent')}
