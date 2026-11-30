@@ -28,6 +28,10 @@ function tourPhotoRemotePatterns(): NonNullable<NonNullable<NextConfig['images']
 
 const nextConfig: NextConfig = {
   pageExtensions: ['js', 'jsx', 'ts', 'tsx', 'md', 'mdx'],
+  // PageSpeed 2026-11-30: three render-blocking CSS chunks (~53 KiB, est. 800 ms on mobile) and the fonts they chain.
+  // Inlining puts the CSS in the HTML, so first paint and font discovery no longer wait for extra requests.
+  // CSP already allows inline styles (style-src 'unsafe-inline', middleware.ts).
+  experimental: { inlineCss: true },
   // Phase 92 (QUOTE-07, D-14): the PDF engine packages stay outside the server bundle (they start a browser and unpack
   // a Chromium pack at runtime), and the embedded OFL fonts (31 MB, read from disk by lib/quotes/pdf-fonts.ts through
   // process.cwd()) are traced into only the routes that render a PDF.
