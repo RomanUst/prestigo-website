@@ -18,14 +18,14 @@ const CANONICAL_PATH = '/blog/prague-airport-to-city-center'
 const CANONICAL_ABS = `https://rideprestigo.com${CANONICAL_PATH}`
 
 const ARTICLE_PUBLISHED = '2026-04-09'
-const ARTICLE_MODIFIED = '2026-10-20'
+const ARTICLE_MODIFIED = '2026-11-30'
 
 // Exhaustive Prague Airport → city guide, verified against PID Lítačka 2026
 // tariff (effective 1 Jan 2026), DPP network changes (bus 119 → trolleybus 59
 // renaming in March 2024), prg.aero signage, and PRESTIGO's own dispatch data.
 // Structure: not "6 options" but passenger profiles + neighbourhood routing.
 
-const DESCRIPTION = 'Prague Airport to city centre: 25–35 min by taxi or chauffeur, 35–45 min by AE bus, 45–55 min by trolleybus 59 + metro A. Best option by area and arrival time.'
+const DESCRIPTION = 'A taxi from Prague Airport to the city centre takes 25–35 min at a fixed rate from the official rank. Plus AE bus, trolleybus 59, metro A and chauffeur options.'
 
 // CR-01: converted from a static `metadata` export to generateMetadata() so
 // the current locale is available. EN-only legacy JSX article (D-08) — no
@@ -286,6 +286,10 @@ function buildArticle(p: Fares) {
 
   const faqs = [
     {
+      q: 'How much is a taxi from Prague Airport to the city centre?',
+      a: `A taxi from the official rank at Prague Airport to the city centre costs CZK 650–800 (about €26–32) in 2026. The rank is run by Uber Airport at a fixed rate that does not surge at peak hours; you book at the red kiosks or the staffed counter in either arrivals hall and pay by card. The ride takes 25 to 35 minutes off-peak and 35 to 50 minutes in the weekday rush hours. A pre-booked PRESTIGO chauffeur who meets you inside arrivals is a fixed €${p.e} in a Mercedes E-Class or €${p.v} in a V-Class for up to six passengers, with flight tracking and waiting on delays included. Ignore anyone who approaches you in the terminal offering a taxi: unofficial drivers charge CZK 1,200–1,800 for the same trip.`,
+    },
+    {
       q: 'How long does it take to get from Prague Airport to the city centre?',
       a: 'Door-to-door time depends heavily on your transport mode and final destination. A private chauffeur or taxi covers the 20 km from Václav Havel Airport (PRG) to central Prague in 25 to 35 minutes off-peak (10:00–15:30, after 19:00), or 35 to 50 minutes during the two rush-hour windows (07:30–09:30 and 16:00–18:30 on weekdays). The Airport Express (AE) bus runs 35 to 45 minutes direct to Praha hl.n. but you still need to transfer onward. Trolleybus 59 plus metro A takes 45 to 55 minutes to Staroměstská with one change at Nádraží Veleslavín. In rush hour, public transit is often faster than a taxi because the trolleybus has dedicated priority lanes and the metro is immune to surface traffic. At 02:00 AM nothing runs except taxis and pre-booked transfers; expect 25 minutes. The honest rule of thumb: executive travellers should assume 30 minutes, budget travellers 60 minutes, and everyone should add 15 minutes at weekday rush hour.',
     },
@@ -447,6 +451,42 @@ export default async function GuidePragueAirportPage({ params }: { params: Promi
               </li>
             ))}
           </ul>
+        </div>
+      </section>
+
+      {/* Taxi cost — direct answer */}
+      <section className="bg-anthracite py-14 md:py-16 border-b border-anthracite-light">
+        <div className="max-w-4xl mx-auto px-6 md:px-12">
+          <p className="label mb-6">Taxi cost</p>
+          <span className="copper-line mb-6 block" />
+          <h2 className="display text-[28px] md:text-[36px] mb-6">How much is a taxi from Prague Airport <span className="display-italic">to the city centre?</span></h2>
+          <p className="body-text text-[14px] mb-4" style={{ lineHeight: '1.9' }}>
+            A taxi from Prague Airport to the city centre costs CZK 650–800 (about €26–32) from the official
+            rank in 2026. That is the fixed Uber Airport rate, booked at the kiosks in both arrivals halls:
+            it does not surge at peak hours, and the ride takes 25–35 minutes off-peak.
+          </p>
+          <ul className="flex flex-col gap-3 mt-6">
+            {[
+              ['Official airport taxi rank', 'CZK 650–800 (€26–32) fixed, 24/7, card payment at the kiosk or counter'],
+              ['Pre-booked chauffeur, Mercedes E-Class', `€${fares.e} fixed — meet & greet inside arrivals, flight tracking, waiting on delays included`],
+              ['Pre-booked chauffeur, Mercedes V-Class', `€${fares.v} fixed for up to six passengers with luggage`],
+              ['Night arrivals 23:00–06:00', `Rank rate unchanged; chauffeur night tariff +${fares.nightPercent} % (E-Class €${fares.night.e})`],
+            ].map(([label, val]) => (
+              <li key={label} className="flex items-start gap-4">
+                <span className="mt-[8px] w-1 h-1 rounded-full flex-shrink-0" style={{ background: 'var(--copper)' }} />
+                <div>
+                  <p className="font-body font-medium text-[11px] tracking-[0.1em] uppercase text-offwhite mb-1">{label}</p>
+                  <p className="body-text text-[13px]" style={{ lineHeight: '1.85' }}>{val}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="body-text text-[13px] mt-8" style={{ lineHeight: '1.9' }}>
+            Whichever you choose, the price should be fixed before you get in. Nobody from the official rank
+            will approach you inside the terminal: drivers who do charge CZK 1,200–1,800 for the same trip.
+            For the full service, see our{' '}
+            <Link href="/services/airport-transfer" className="underline hover:text-offwhite transition-colors">Prague Airport transfer</Link>.
+          </p>
         </div>
       </section>
 
