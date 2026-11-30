@@ -154,7 +154,7 @@ export const MANAGE_BOOKING_COLUMNS =
   'destination_address, vehicle_class, passengers, amount_eur, payment_mode, payment_state, payment_currency, ' +
   'payment_amount_minor, payment_intent_id, hold_payment_intent_id, hold_amount_minor, hold_at, ' +
   'captured_amount_minor, outbound_amount_czk, return_amount_czk, leg, cancel_policy, cancel_policy_version, ' +
-  'booking_source, stripe_payment_method_id, hours, tour_title, tour_extra_hours'
+  'booking_source, stripe_payment_method_id, hours, tour_title, tour_extra_hours, quote_id'
 
 /** Money the card booking already collected before the trip (a paid recovery link): refunded by an in-time cancel. */
 function collectedMinor(row: Row): number {

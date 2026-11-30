@@ -24,11 +24,17 @@ export function buildOfferPushPayload(input: {
   destinationAddress: string | null
   vehicleClass: string
   todayIso: string
+  /** Set only for a tour: the route reads 'Day trip: <title> from <pickup>' (v5.0 audit W1). */
+  tourTitle?: string | null
 }): DriverPushPayload {
   const when = `${pragueDayLabel(input.pickupDate, input.todayIso)} ${input.pickupTime}`
   const from = placeLabel(input.originAddress, PLACE_MAX)
   const to = placeLabel(input.destinationAddress, PLACE_MAX)
-  const route = to === '' ? `${from}, as directed` : `${from} to ${to}`
+  const tour = typeof input.tourTitle === 'string' ? placeLabel(input.tourTitle, PLACE_MAX) : null
+  const route =
+    tour !== null
+      ? `${tour === '' ? 'Day trip' : `Day trip: ${tour}`} from ${from}`
+      : to === '' ? `${from}, as directed` : `${from} to ${to}`
   const cls = input.vehicleClass ? formatVehicleLabel(input.vehicleClass) : ''
   const body = [`${when}.`, `${route}.`, cls ? `${cls}.` : ''].filter((s) => s !== '').join(' ')
 
@@ -64,6 +70,7 @@ export async function notifyCabinetDriverOfOffer(input: {
         originAddress: input.email.originAddress,
         destinationAddress: input.email.destinationAddress,
         vehicleClass: input.email.vehicleClass,
+        tourTitle: input.email.tourTitle,
         todayIso: getPragueTodayISO(),
       }),
     )

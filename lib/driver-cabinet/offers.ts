@@ -8,7 +8,7 @@ import { getPragueTodayISO, pickupInstantMs } from '@/lib/prague-date'
 import { formatVehicleLabel } from '@/lib/email'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'
-import { driverFeeLabel, dropoffText, firstNameOf, pragueDayLabel } from '@/lib/driver-cabinet/format'
+import { driverFeeLabel, dropoffText, firstNameOf, pragueDayLabel, tourDropoffText } from '@/lib/driver-cabinet/format'
 
 // Minimal structural type of the service client: the tests pass an in-memory stand-in.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -19,7 +19,7 @@ type ServiceClient = { from: (table: string) => any }
  * tests/driver-cabinet-offers.test.ts asserts the recorded select strings against that list.
  */
 export const OFFER_SELECT =
-  'id, status, created_at, booking_id, bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk)'
+  'id, status, created_at, booking_id, bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk, trip_type, tour_title)'
 
 export interface OfferView {
   assignmentId: string
@@ -44,6 +44,8 @@ interface OfferBooking {
   client_first_name: string | null
   vehicle_class: string | null
   driver_price_czk: number | null
+  trip_type?: string | null
+  tour_title?: string | null
 }
 
 export interface OfferRow {
@@ -108,7 +110,7 @@ export async function listLiveOffers(
     dayLabel: pragueDayLabel(booking.pickup_date, todayIso),
     time: typeof booking.pickup_time === 'string' ? booking.pickup_time.slice(0, 5) : '',
     pickup: booking.origin_address ?? '',
-    dropoff: dropoffText(booking.destination_address),
+    dropoff: tourDropoffText(booking.trip_type, booking.tour_title) ?? dropoffText(booking.destination_address),
     firstName: firstNameOf(booking.client_first_name),
     vehicleLabel: formatVehicleLabel(booking.vehicle_class ?? ''),
     feeLabel: driverFeeLabel(booking.driver_price_czk),

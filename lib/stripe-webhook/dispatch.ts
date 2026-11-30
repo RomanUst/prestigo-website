@@ -28,6 +28,7 @@ import { handleCardChargeFailed, handleCardChargeSucceeded, observeQuoteRefund }
 import { handleHoldAuthorized, handleHoldCanceled, handleHoldFailed } from '@/lib/stripe-webhook/hold-events'
 import {
   handleQuoteCardSaved,
+  handleQuoteCardSetupFailed,
   handleQuoteDepositPaid,
   handleQuoteDispute,
   handleQuotePaymentCanceled,
@@ -59,6 +60,7 @@ export type PaymentRoute =
   // Phase 92 (92-31): the deposit of a quote and the failure / cancellation of a quote's payments. Never the legacy chain, never the hold handlers.
   | 'quote_deposit_paid'
   | 'quote_card_saved'
+  | 'quote_card_setup_failed'
   | 'quote_remainder_paid'
   | 'quote_payment_failed'
   | 'quote_payment_canceled'
@@ -118,6 +120,8 @@ export const ROUTES: Partial<Record<PaymentRoute, EventHandler>> = {
   // Migration 098: a quote without a deposit, its card saved; same rule, a throw answers 500 and Stripe redelivers.
   quote_card_saved: (event) =>
     handleQuoteCardSaved(event.data.object as Stripe.SetupIntent, { type: 'webhook', id: event.id ?? null }),
+  // v5.0 audit W3: a quote without a deposit whose card setup failed: one operator alert.
+  quote_card_setup_failed: (event) => handleQuoteCardSetupFailed(event.data.object as Stripe.SetupIntent),
   quote_payment_failed: (event) => handleQuotePaymentFailed(event.data.object as Stripe.PaymentIntent),
   quote_payment_canceled: (event) => handleQuotePaymentCanceled(event.data.object as Stripe.PaymentIntent),
 }
@@ -152,6 +156,7 @@ export function classifyPaymentEvent(event: Stripe.Event): PaymentEventClass | n
       return make(kind === 'card_setup' ? 'setup_succeeded' : 'unrouted')
     case 'setup_intent.setup_failed':
       if (!isCard) return null
+      if (kind === 'card_quote_setup') return make('quote_card_setup_failed')
       return make(kind === 'card_setup' ? 'setup_failed' : 'unrouted')
     case 'payment_intent.amount_capturable_updated':
       if (!isCard) return null

@@ -2338,6 +2338,8 @@ export interface DriverCabinetOfferEmailData {
   passengerFirstName: string
   vehicleClass: string
   driverPriceCzk: number | null
+  /** Set only for a tour (trip_type 'tour'): the To row reads 'Day trip: <title>' (v5.0 audit W1). */
+  tourTitle?: string | null
 }
 
 const OFFER_SUBJECT_DAY = new Intl.DateTimeFormat('en-GB', {
@@ -2371,7 +2373,11 @@ export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): 
     typeof data.driverPriceCzk === 'number' && Number.isInteger(data.driverPriceCzk) && data.driverPriceCzk > 0
       ? formatCZK(data.driverPriceCzk)
       : null
-  const destination = (data.destinationAddress ?? '').trim() === '' ? 'As directed' : (data.destinationAddress as string)
+  const tourTitle = typeof data.tourTitle === 'string' ? data.tourTitle.trim() : null
+  const destination =
+    tourTitle !== null
+      ? tourTitle === '' ? 'Day trip' : `Day trip: ${tourTitle}`
+      : (data.destinationAddress ?? '').trim() === '' ? 'As directed' : (data.destinationAddress as string)
   const rows = [
     driverTripRow('Pickup Date', `${escapeHtml(formatPickupDate(data.pickupDate))} at ${escapeHtml(data.pickupTime)}`),
     driverTripRow('From', escapeHtml(data.originAddress)),

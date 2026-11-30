@@ -39,11 +39,11 @@ type QuoteKey = Pick<QuoteRow, 'id' | 'reference'> & { current_version_id: strin
 const idOf = (v: string | { id?: string } | null | undefined): string | null =>
   typeof v === 'string' ? v : v && typeof v.id === 'string' ? v.id : null
 
-const metaOf = (pi: Stripe.PaymentIntent): Record<string, string | undefined> =>
+const metaOf = (pi: Stripe.PaymentIntent | Stripe.SetupIntent): Record<string, string | undefined> =>
   (pi.metadata ?? {}) as Record<string, string | undefined>
 
 /** The quote a payment's metadata names, or null (a log line, never a throw: no retry can make an unknown quote appear). */
-async function quoteOfMetadata(pi: Stripe.PaymentIntent): Promise<QuoteKey | null> {
+async function quoteOfMetadata(pi: Stripe.PaymentIntent | Stripe.SetupIntent): Promise<QuoteKey | null> {
   const quoteId = metaOf(pi).quoteId
   if (!quoteId || !UUID_RE.test(quoteId)) {
     console.error('[quote-webhook] payment without a valid quote id', { stripeObjectId: pi.id })
@@ -95,6 +95,24 @@ export async function handleQuoteDepositPaid(pi: Stripe.PaymentIntent, actor: Le
 export async function handleQuoteCardSaved(si: Stripe.SetupIntent, actor: LedgerActor = WEBHOOK_ACTOR): Promise<void> {
   const result = await applyQuoteCardSaved(si, actor)
   console.log('[quote-webhook] card setup handled', { stripeObjectId: si.id, outcome: result.outcome })
+}
+
+/**
+ * setup_intent.setup_failed of a quote without a deposit (v5.0 audit W3): the client's card was not saved, so the quote is
+ * not confirmed. One operator alert per SetupIntent (the same 'quote_payment_failed' alert as a failed deposit, with the
+ * setup error code). No quote event: quote_events_kind_check (migration 091) has no setup-failure kind.
+ */
+export async function handleQuoteCardSetupFailed(si: Stripe.SetupIntent): Promise<void> {
+  if (metaOf(si).kind !== 'card_quote_setup') return
+  const quote = await quoteOfMetadata(si)
+  if (!quote) return
+  const err = si.last_setup_error
+  const code = (err?.decline_code || err?.code || 'setup_failed').slice(0, 60)
+  console.warn('[quote-webhook] card setup failed', { stripeObjectId: si.id, quoteId: quote.id, code })
+  await sendQuoteOperatorAlert('quote_payment_failed', quote, {
+    eventKey: `alert:quote_card_setup_failed:${si.id}`,
+    code,
+  })
 }
 
 /**

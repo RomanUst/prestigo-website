@@ -398,6 +398,14 @@ describe('openFeeCase, isFeeEligible, feeBaseFor', () => {
     expect(isFeeEligible({ payment_mode: 'quote' })).toBe(false)
   })
 
+  it('isFeeEligible: a trip that belongs to a quote never carries a fee (v5.0 audit W2)', () => {
+    const q = 'b6b1b3e1-0000-4000-8000-000000000001'
+    expect(isFeeEligible({ payment_mode: 'card_hold', payment_state: 'authorized', hold_payment_intent_id: 'pi_1', quote_id: q })).toBe(false)
+    expect(isFeeEligible({ payment_mode: 'cash_guarantee', payment_state: 'card_saved', stripe_payment_method_id: 'pm_1', quote_id: q })).toBe(false)
+    expect(isFeeEligible({ payment_mode: 'card_hold', payment_state: 'captured', quote_id: q })).toBe(false)
+    expect(isFeeEligible({ payment_mode: 'card_hold', payment_state: 'captured', quote_id: null })).toBe(true)
+  })
+
   it('feeBaseFor: card and cash rows use the row amount, pay-now the leg or the booking in EUR cents', () => {
     expect(feeBaseFor({ payment_mode: 'card_hold', payment_amount_minor: 12000, payment_currency: 'czk' })).toEqual({ baseMinor: 12000, currency: 'czk' })
     expect(feeBaseFor({ payment_mode: 'cash_guarantee', payment_amount_minor: 9000, payment_currency: 'eur' })).toEqual({ baseMinor: 9000, currency: 'eur' })
