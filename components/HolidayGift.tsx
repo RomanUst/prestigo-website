@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
 import { Link, usePathname } from '@/i18n/routing'
@@ -114,6 +114,9 @@ export default function HolidayGift({ className = '' }: { className?: string }) 
 function HangingGift({ className, onOpen }: { className: string; onOpen: () => void }) {
   const t = useTranslations('HolidayGift')
   const swingRef = useRef<HTMLDivElement>(null)
+  // Unique SVG ids: Nav renders two gifts (mobile + desktop) and one is display:none,
+  // so shared ids would point the visible gift at hidden gradients (renders blank).
+  const uid = useId().replace(/:/g, '')
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -180,102 +183,102 @@ function HangingGift({ className, onOpen }: { className: string; onOpen: () => v
       </button>
       <svg viewBox="0 0 120 190" aria-hidden="true" focusable="false" className="block w-full h-auto">
         <defs>
-          <linearGradient id="hg-satin-dark" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={`hg-satin-dark-${uid}`} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0" stopColor="#5E0815" />
             <stop offset="0.42" stopColor="#A3162B" />
             <stop offset="0.55" stopColor="#D23A50" />
             <stop offset="1" stopColor="#6E0A19" />
           </linearGradient>
-          <linearGradient id="hg-satin" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={`hg-satin-${uid}`} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0" stopColor="#7A0D1F" />
             <stop offset="0.45" stopColor="#C02239" />
             <stop offset="0.58" stopColor="#E8596C" />
             <stop offset="1" stopColor="#85111F" />
           </linearGradient>
-          <linearGradient id="hg-satin-light" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={`hg-satin-light-${uid}`} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0" stopColor="#8E1226" />
             <stop offset="0.45" stopColor="#D52E46" />
             <stop offset="0.6" stopColor="#F58A98" />
             <stop offset="1" stopColor="#9A1529" />
           </linearGradient>
-          <linearGradient id="hg-ribbon" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={`hg-ribbon-${uid}`} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0" stopColor="#7A0D1F" />
             <stop offset="0.5" stopColor="#C42940" />
             <stop offset="1" stopColor="#7A0D1F" />
           </linearGradient>
-          <linearGradient id="hg-box" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={`hg-box-${uid}`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor="#F1E4C3" />
             <stop offset="0.45" stopColor="#D6BC86" />
             <stop offset="1" stopColor="#9C7F4C" />
           </linearGradient>
-          <linearGradient id="hg-lid" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={`hg-lid-${uid}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="#F4E9CE" />
             <stop offset="1" stopColor="#C9AD76" />
           </linearGradient>
           {/* silk: deep red with a lit upper edge, loops lie horizontally */}
-          <linearGradient id="hg-silk" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={`hg-silk-${uid}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="#E85A6E" />
             <stop offset="0.3" stopColor="#C42940" />
             <stop offset="0.7" stopColor="#8E1226" />
             <stop offset="1" stopColor="#5E0815" />
           </linearGradient>
           {/* moving sheen band (animated by .holiday-bow-sheen) */}
-          <linearGradient id="hg-sheen" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={`hg-sheen-${uid}`} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
             <stop offset="0.5" stopColor="#FFE9EC" stopOpacity="0.75" />
             <stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
           </linearGradient>
-          <clipPath id="hg-bow-clip">
+          <clipPath id={`hg-bow-clip-${uid}`}>
             <path d="M60 88 C44 70 8 60 4 78 C1 95 30 103 60 88 Z" />
             <path d="M60 88 C76 70 112 60 116 78 C119 95 90 103 60 88 Z" />
             <rect x="53" y="80" width="14" height="16" rx="5" />
           </clipPath>
-          <radialGradient id="hg-knot" cx="0.4" cy="0.35" r="0.7">
+          <radialGradient id={`hg-knot-${uid}`} cx="0.4" cy="0.35" r="0.7">
             <stop offset="0" stopColor="#F27D8E" />
             <stop offset="0.5" stopColor="#C42940" />
             <stop offset="1" stopColor="#7A0D1F" />
           </radialGradient>
-          <filter id="hg-shadow" x="-30%" y="-10%" width="160%" height="130%">
+          <filter id={`hg-shadow-${uid}`} x="-30%" y="-10%" width="160%" height="130%">
             <feDropShadow dx="0" dy="5" stdDeviation="4" floodColor="#000" floodOpacity="0.5" />
           </filter>
         </defs>
 
-        <g filter="url(#hg-shadow)">
+        <g filter={`url(#hg-shadow-${uid})`}>
           {/* hanging ribbon from the header down to the bow */}
-          <rect x="56" y="0" width="8" height={BOW.cy} fill="url(#hg-ribbon)" />
+          <rect x="56" y="0" width="8" height={BOW.cy} fill={`url(#hg-ribbon-${uid})`} />
           <path d="M56 0 V86 M64 0 V86" stroke="#BFA06A" strokeWidth="0.8" />
 
           {/* box body */}
-          <rect x="18" y="104" width="84" height="80" rx="3" fill="url(#hg-box)" stroke="#8A6E3E" strokeWidth="0.8" />
+          <rect x="18" y="104" width="84" height="80" rx="3" fill={`url(#hg-box-${uid})`} stroke="#8A6E3E" strokeWidth="0.8" />
           {/* lid */}
-          <rect x="12" y="92" width="96" height="18" rx="3" fill="url(#hg-lid)" stroke="#8A6E3E" strokeWidth="0.8" />
+          <rect x="12" y="92" width="96" height="18" rx="3" fill={`url(#hg-lid-${uid})`} stroke="#8A6E3E" strokeWidth="0.8" />
           <rect x="12" y="108" width="96" height="3" fill="#000" fillOpacity="0.12" />
 
           {/* red ribbon around the box */}
-          <rect x="53" y="92" width="14" height="92" fill="url(#hg-ribbon)" />
-          <rect x="18" y="136" width="84" height="12" fill="url(#hg-ribbon)" />
+          <rect x="53" y="92" width="14" height="92" fill={`url(#hg-ribbon-${uid})`} />
+          <rect x="18" y="136" width="84" height="12" fill={`url(#hg-ribbon-${uid})`} />
           <path d="M53 92 V184 M67 92 V184 M18 136 H102 M18 148 H102" stroke="#BFA06A" strokeWidth="0.7" />
 
           {/* wide silk bow across the lid: two long loops, notched tails, knot */}
           <g className="holiday-bow-tails" stroke="#BFA06A" strokeWidth="0.6" strokeLinejoin="round">
-            <path d="M57 93 C48 106 42 120 30 138 L39 135 L42 145 C50 126 58 110 63 95 Z" fill="url(#hg-satin)" />
-            <path d="M63 93 C72 106 78 120 90 138 L81 135 L78 145 C70 126 62 110 57 95 Z" fill="url(#hg-satin)" />
+            <path d="M57 93 C48 106 42 120 30 138 L39 135 L42 145 C50 126 58 110 63 95 Z" fill={`url(#hg-satin-${uid})`} />
+            <path d="M63 93 C72 106 78 120 90 138 L81 135 L78 145 C70 126 62 110 57 95 Z" fill={`url(#hg-satin-${uid})`} />
           </g>
           <g className="holiday-bow-loop-l">
-            <path d="M60 88 C44 70 8 60 4 78 C1 95 30 103 60 88 Z" fill="url(#hg-silk)" stroke="#BFA06A" strokeWidth="0.6" />
+            <path d="M60 88 C44 70 8 60 4 78 C1 95 30 103 60 88 Z" fill={`url(#hg-silk-${uid})`} stroke="#BFA06A" strokeWidth="0.6" />
             <path d="M58 87 C46 78 22 72 15 80 C12 88 34 94 58 87 Z" fill="#4A0610" fillOpacity="0.45" />
             <path d="M10 73 C24 65 42 71 54 82" fill="none" stroke="#FFC9D1" strokeOpacity="0.55" strokeWidth="1.3" strokeLinecap="round" />
           </g>
           <g className="holiday-bow-loop-r">
-            <path d="M60 88 C76 70 112 60 116 78 C119 95 90 103 60 88 Z" fill="url(#hg-silk)" stroke="#BFA06A" strokeWidth="0.6" />
+            <path d="M60 88 C76 70 112 60 116 78 C119 95 90 103 60 88 Z" fill={`url(#hg-silk-${uid})`} stroke="#BFA06A" strokeWidth="0.6" />
             <path d="M62 87 C74 78 98 72 105 80 C108 88 86 94 62 87 Z" fill="#4A0610" fillOpacity="0.45" />
             <path d="M110 73 C96 65 78 71 66 82" fill="none" stroke="#FFC9D1" strokeOpacity="0.45" strokeWidth="1.3" strokeLinecap="round" />
           </g>
-          <rect x="53" y="80" width="14" height="16" rx="5" fill="url(#hg-knot)" stroke="#BFA06A" strokeOpacity="0.8" strokeWidth="0.7" />
+          <rect x="53" y="80" width="14" height="16" rx="5" fill={`url(#hg-knot-${uid})`} stroke="#BFA06A" strokeOpacity="0.8" strokeWidth="0.7" />
           <path d="M56 84 C59 86 61 86 64 84 M56 92 C59 90 61 90 64 92" fill="none" stroke="#5E0815" strokeOpacity="0.5" strokeWidth="0.8" />
           {/* silk sheen sweeping across loops + knot */}
-          <g clipPath="url(#hg-bow-clip)">
-            <rect className="holiday-bow-sheen" x="-30" y="56" width="26" height="50" fill="url(#hg-sheen)" transform="skewX(-20)" />
+          <g clipPath={`url(#hg-bow-clip-${uid})`}>
+            <rect className="holiday-bow-sheen" x="-30" y="56" width="26" height="50" fill={`url(#hg-sheen-${uid})`} transform="skewX(-20)" />
           </g>
         </g>
       </svg>
