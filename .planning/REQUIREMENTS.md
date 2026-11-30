@@ -87,13 +87,13 @@ Requirements for this milestone. Each maps to a roadmap phase.
 
 ### Day trips (TRIP)
 
-- [ ] **TRIP-01**: Visitor can browse a day-trip catalogue (5–6 tours at launch: e.g. Karlovy Vary, Český Krumlov, Kutná Hora, Dresden, Karlštejn, Bohemian Switzerland) in all 7 locales
-- [ ] **TRIP-02**: Each tour page shows gallery, duration, itinerary, includes/excludes, pickup, FAQ and cancellation terms, with structured data and live prices only (no typed prices)
-- [ ] **TRIP-03**: Tour price is per car by class (E / S / V), edited in admin
-- [ ] **TRIP-04**: Client can book a tour online with date, time, vehicle and passengers, using the same payment modes as transfers
-- [ ] **TRIP-05**: Operator can add, edit, publish and unpublish tours in admin
-- [ ] **TRIP-06**: Visitor who finds nothing suitable can request a custom tour (destinations, date, people, wishes); the request becomes a lead in Supabase/EspoCRM/Chatwoot
-- [ ] **TRIP-07**: Operator can answer a custom-tour request with a quote from admin
+- [x] **TRIP-01**: Visitor can browse a day-trip catalogue (5–6 tours at launch: e.g. Karlovy Vary, Český Krumlov, Kutná Hora, Dresden, Karlštejn, Bohemian Switzerland) in all 7 locales
+- [x] **TRIP-02**: Each tour page shows gallery, duration, itinerary, includes/excludes, pickup, FAQ and cancellation terms, with structured data and live prices only (no typed prices)
+- [x] **TRIP-03**: Tour price is per car by class (E / S / V), edited in admin
+- [x] **TRIP-04**: Client can book a tour online with date, time, vehicle and passengers, using the same payment modes as transfers
+- [x] **TRIP-05**: Operator can add, edit, publish and unpublish tours in admin
+- [x] **TRIP-06**: Visitor who finds nothing suitable can request a custom tour (destinations, date, people, wishes); the request becomes a lead in Supabase/EspoCRM/Chatwoot
+- [x] **TRIP-07**: Operator can answer a custom-tour request with a quote from admin
 
 ### Driver cabinet (DCAB)
 
@@ -184,13 +184,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | QUOTE-05 | Phase 92 | Complete |
 | QUOTE-06 | Phase 92 | Complete |
 | QUOTE-07 | Phase 92 | Complete |
-| TRIP-01 | Phase 93 | Pending |
-| TRIP-02 | Phase 93 | Pending |
-| TRIP-03 | Phase 93 | Pending |
-| TRIP-04 | Phase 93 | Pending |
-| TRIP-05 | Phase 93 | Pending |
-| TRIP-06 | Phase 93 | Pending |
-| TRIP-07 | Phase 93 | Pending |
+| TRIP-01 | Phase 93 | Complete |
+| TRIP-02 | Phase 93 | Complete |
+| TRIP-03 | Phase 93 | Complete |
+| TRIP-04 | Phase 93 | Complete |
+| TRIP-05 | Phase 93 | Complete |
+| TRIP-06 | Phase 93 | Complete |
+| TRIP-07 | Phase 93 | Complete |
 | DCAB-01 | Phase 94 | Complete |
 | DCAB-02 | Phase 94 | Complete |
 | DCAB-03 | Phase 94 | Complete |
