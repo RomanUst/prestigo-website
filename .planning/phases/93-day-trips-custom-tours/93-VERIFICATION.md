@@ -18,3 +18,15 @@ accepted_limitations:
 | 5 | Custom-tour request → lead in Supabase / EspoCRM / Chatwoot; operator answers with a quote | 93-35 live proof: inquiry e1b6b1b3…, lead.inquiry sent, EspoCRM Lead confirmed, quote Q-20261123-QJH4SE viewed; Chatwoot note skipped (accepted limitation) | ✓ (with limitation) |
 
 Requirements TRIP-01..TRIP-07 complete. Test data erased by the owner.
+
+## Requirements Coverage
+
+| Requirement | Source plans | Status | Evidence |
+|---|---|---|---|
+| TRIP-01 | 93-02, 93-11, 93-21, 93-28 | ✓ SATISFIED | Catalogue live in 8 locales (PR #123), incomplete locales redirect |
+| TRIP-02 | 93-11, 93-12 | ✓ SATISFIED | Tour page sections + TouristTrip JSON-LD, live admin prices |
+| TRIP-03 | 93-06, 93-07, 93-10 | ✓ SATISFIED | Per-car E/S/V price in admin tours, guarded PATCH |
+| TRIP-04 | 93-12, 93-16, PR #125 | ✓ SATISFIED | Online tour checkout, same card/cash modes, any start time |
+| TRIP-05 | 93-07..93-10 | ✓ SATISFIED | Admin add/edit/publish/unpublish with publish checklist |
+| TRIP-06 | 93-29..93-32, 93-35 | ✓ SATISFIED (limitation) | Live inquiry → Supabase + EspoCRM; Chatwoot note pending CHATWOOT_OPS_CONVERSATION_ID |
+| TRIP-07 | 93-33, 93-34, 93-35 | ✓ SATISFIED | Quote Q-20261123-QJH4SE created from the request and viewed |
