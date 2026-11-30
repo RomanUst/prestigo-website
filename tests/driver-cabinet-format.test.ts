@@ -7,6 +7,7 @@ import {
   plateLabel,
   pragueDayLabel,
   placeLabel,
+  tourDropoffText,
 } from '@/lib/driver-cabinet/format'
 
 // Phase 94 plan 94-03 (D-11, D-12): pure label helpers shared by the offers and rides lists.
@@ -97,5 +98,17 @@ describe('plateLabel', () => {
     expect(plateLabel('  ')).toBeNull()
     expect(plateLabel(null)).toBeNull()
     expect(plateLabel(undefined)).toBeNull()
+  })
+})
+
+describe('tourDropoffText (v5.0 audit W1)', () => {
+  it('labels a tour with its title, or Day trip without one', () => {
+    expect(tourDropoffText('tour', '  Dresden  ')).toBe('Day trip: Dresden')
+    expect(tourDropoffText('tour', '')).toBe('Day trip')
+    expect(tourDropoffText('tour', null)).toBe('Day trip')
+  })
+  it('is null for any other trip type', () => {
+    expect(tourDropoffText('one_way', 'Dresden')).toBeNull()
+    expect(tourDropoffText(null, null)).toBeNull()
   })
 })

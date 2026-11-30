@@ -8,7 +8,7 @@
 import { getPragueTodayISO, pickupInstantMs } from '@/lib/prague-date'
 import { formatVehicleLabel } from '@/lib/email'
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'
-import { dropoffText, firstNameOf, plateLabel, pragueDayLabel } from '@/lib/driver-cabinet/format'
+import { dropoffText, firstNameOf, plateLabel, pragueDayLabel, tourDropoffText } from '@/lib/driver-cabinet/format'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 
 // Minimal structural type of the service client: the tests pass an in-memory stand-in.
@@ -20,7 +20,7 @@ type ServiceClient = { from: (table: string) => any }
  * the recorded select strings against the forbidden-column list.
  */
 export const RIDE_SELECT =
-  'id, status, created_at, booking_id, bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk)'
+  'id, status, created_at, booking_id, bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk, trip_type, tour_title)'
 
 export type RideBadge = 'en_route' | 'on_location' | 'on_board' | 'completed' | 'cancelled' | 'no_show'
 
@@ -63,6 +63,8 @@ interface RideBooking {
   client_first_name: string | null
   vehicle_class: string | null
   driver_price_czk: number | null
+  trip_type?: string | null
+  tour_title?: string | null
 }
 
 interface RideRow {
@@ -124,7 +126,7 @@ interface Entry {
 function toEntry(row: RideRow, booking: RideBooking, plate: string | null): Entry {
   const time = typeof booking.pickup_time === 'string' ? booking.pickup_time.slice(0, 5) : ''
   const pickup = booking.origin_address ?? ''
-  const dropoff = dropoffText(booking.destination_address)
+  const dropoff = tourDropoffText(booking.trip_type, booking.tour_title) ?? dropoffText(booking.destination_address)
   const firstName = firstNameOf(booking.client_first_name)
   const vehicleLabel = formatVehicleLabel(booking.vehicle_class ?? '')
 

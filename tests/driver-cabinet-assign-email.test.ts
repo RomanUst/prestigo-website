@@ -127,6 +127,13 @@ describe('buildDriverCabinetOfferHtml (D-18, D-11, D-12)', () => {
     expect(html).not.toMatch(/Passenger Phone|Flight|Notes|BOOKING REFERENCE|Landing|valid for 48 hours/i)
   })
 
+  it('a tour reads Day trip: <title> in the To row (v5.0 audit W1)', () => {
+    const html = buildDriverCabinetOfferHtml(offerData({ destinationAddress: null, tourTitle: 'Dresden & Saxon Switzerland' }))
+    expect(html).toContain('Day trip: Dresden &amp; Saxon Switzerland')
+    expect(html).not.toContain('As directed')
+    expect(buildDriverCabinetOfferHtml(offerData({ tourTitle: '' }))).toContain('>Day trip<')
+  })
+
   it('shows the fee as formatCZK alone for a positive integer', () => {
     const html = buildDriverCabinetOfferHtml(offerData({ driverPriceCzk: 2500 }))
     expect(html).toContain('Your Fee')
@@ -205,6 +212,12 @@ describe('buildOfferPushPayload (D-12)', () => {
     expect(p.body).toBe('Today 14:30. Václav Havel Airport Prague to Hotel Aria. Business.')
     expect(p.tag).toBe(`offer-${ASSIGNMENT_ID}`)
     expect(p.url).toBe('/driver/offers')
+  })
+
+  it('names a tour as a day trip from the pickup (v5.0 audit W1)', () => {
+    expect(buildOfferPushPayload({ ...base, destinationAddress: null, tourTitle: 'Dresden' }).body).toBe(
+      'Today 14:30. Day trip: Dresden from Václav Havel Airport Prague. Business.',
+    )
   })
 
   it('uses a short date for a later day', () => {
@@ -367,6 +380,7 @@ describe('assign route: cabinet branch (D-18, D-15, D-09)', () => {
       passengerFirstName: 'Alice',
       vehicleClass: 'business',
       driverPriceCzk: 2500,
+      tourTitle: null,
     })
     expect(h.assignmentEmail).not.toHaveBeenCalled()
   })

@@ -116,10 +116,14 @@ function tripCompleted(b: BookingRow): boolean {
 
 /**
  * Whether a fee can be taken at all: a saved card or a live hold on a card_hold / cash_guarantee row, or money
- * already collected (pay-now with a payment intent, or a card row that was captured). Never for a partner booking.
+ * already collected (pay-now with a payment intent, or a card row that was captured). Never for a partner booking or a
+ * trip that belongs to a quote.
  */
 export function isFeeEligible(booking: BookingRow): boolean {
   if (isPartner(booking)) return false
+  // A trip that belongs to a quote never carries a fee: cancel is always free (lib/payments/cancel.ts, Phase 92 D-11,
+  // D-12) and, by owner decision 2026-11-30 (v5.0 audit W2), a no-show on it opens no fee case either.
+  if (str(booking.quote_id) !== '') return false
   const mode = booking.payment_mode
   const state = str(booking.payment_state)
   // An unpaid row has a PaymentIntent from the moment its checkout started, and no money behind it.

@@ -312,6 +312,9 @@ describe('classification: a quote deposit is routed, never null and never unrout
     // Migration 098: the card setup of a quote without a deposit has its own route; a booking's card setup keeps its own.
     expect(classifyPaymentEvent(eventOf('setup_intent.succeeded', { metadata: { kind: 'card_quote_setup' } }) as unknown as Stripe.Event)?.route).toBe('quote_card_saved')
     expect(classifyPaymentEvent(eventOf('setup_intent.succeeded', { metadata: { kind: 'card_setup' } }) as unknown as Stripe.Event)?.route).toBe('setup_succeeded')
+    // v5.0 audit W3: a failed quote card setup alerts the operator; a booking's failed setup keeps its own route.
+    expect(classifyPaymentEvent(eventOf('setup_intent.setup_failed', { metadata: { kind: 'card_quote_setup' } }) as unknown as Stripe.Event)?.route).toBe('quote_card_setup_failed')
+    expect(classifyPaymentEvent(eventOf('setup_intent.setup_failed', { metadata: { kind: 'card_setup' } }) as unknown as Stripe.Event)?.route).toBe('setup_failed')
     // A plain checkout PaymentIntent (no card kind) is still not a card event.
     expect(classifyPaymentEvent(eventOf('payment_intent.succeeded', { metadata: { bookingReference: 'PRG-1' } }) as unknown as Stripe.Event)).toBeNull()
   })
@@ -475,6 +478,30 @@ describe('failures, cancellations and disputes of quote payments never reach the
     // Stripe delivers another failed attempt of the same intent under a new event id: no second row, no second mail.
     await deliver(eventOf('payment_intent.payment_failed', failedDeposit(s), 'evt_again'))
     expect(quoteEvents(s.quoteId, 'deposit_failed')).toHaveLength(1)
+    expect(mockResendSend).toHaveBeenCalledTimes(1)
+  })
+
+  it('v5.0 audit W3: a failed card setup of a no-deposit quote alerts the operator once and changes no state', async () => {
+    const s = await seed()
+    const before = JSON.stringify([db.state.bookings, db.state.quotes])
+    const si = {
+      id: 'seti_q1',
+      object: 'setup_intent',
+      status: 'requires_payment_method',
+      last_setup_error: { code: 'card_declined', decline_code: 'do_not_honor' },
+      metadata: { kind: 'card_quote_setup', quoteId: s.quoteId, versionId: s.versionId },
+    }
+    const res = await deliver(eventOf('setup_intent.setup_failed', si))
+    expect(res.status).toBe(200)
+    expect(legacyCalls()).toBe(0)
+    expect(JSON.stringify([db.state.bookings, db.state.quotes])).toBe(before)
+    expect(mockResendSend).toHaveBeenCalledTimes(1)
+    const mail = mockResendSend.mock.calls[0][0] as { subject: string; text: string }
+    expect(mail.subject).toContain(s.reference)
+    expect(mail.text).toContain('do_not_honor')
+    expect(mail.text).not.toMatch(/Eva|Novakova|@example\.com/)
+
+    await deliver(eventOf('setup_intent.setup_failed', si, 'evt_again'))
     expect(mockResendSend).toHaveBeenCalledTimes(1)
   })
 

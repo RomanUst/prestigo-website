@@ -12,7 +12,7 @@ import { formatVehicleLabel } from '@/lib/email'
 import { formatPickupDate, formatPickupTime } from '@/lib/driver-trip-format'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'
-import { driverFeeLabel, dropoffText } from '@/lib/driver-cabinet/format'
+import { driverFeeLabel, dropoffText, tourDropoffText } from '@/lib/driver-cabinet/format'
 import { isValidMonth } from '@/lib/driver-cabinet/rides'
 
 // Minimal structural type of the service client: the tests pass an in-memory stand-in.
@@ -21,7 +21,7 @@ type ServiceClient = { from: (table: string) => any }
 
 /** Column gate: no client name, phone, email, flight, notes, client fare or payment column. */
 export const RIDE_DETAIL_SELECT =
-  'id, driver_id, status, trip_token, booking_id, bookings!inner(id, booking_reference, status, pickup_date, pickup_time, origin_address, destination_address, vehicle_class, driver_price_czk)'
+  'id, driver_id, status, trip_token, booking_id, bookings!inner(id, booking_reference, status, pickup_date, pickup_time, origin_address, destination_address, vehicle_class, driver_price_czk, trip_type, tour_title)'
 
 export interface RideSummary {
   bookingReference: string
@@ -50,6 +50,8 @@ interface DetailBooking {
   destination_address: string | null
   vehicle_class: string | null
   driver_price_czk: number | null
+  trip_type?: string | null
+  tour_title?: string | null
 }
 
 interface DetailRow {
@@ -78,7 +80,7 @@ function summaryOf(booking: DetailBooking, withFee: boolean): RideSummary {
     dateLabel: formatPickupDate(booking.pickup_date),
     pickupTime: formatPickupTime(booking.pickup_time ?? ''),
     pickup: pickup === '' ? '-' : pickup,
-    dropoff: dropoffText(booking.destination_address),
+    dropoff: tourDropoffText(booking.trip_type, booking.tour_title) ?? dropoffText(booking.destination_address),
     vehicleLabel: formatVehicleLabel(booking.vehicle_class ?? ''),
     feeLabel: withFee ? driverFeeLabel(booking.driver_price_czk) : null,
   }

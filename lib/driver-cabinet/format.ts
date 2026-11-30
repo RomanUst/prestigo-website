@@ -58,6 +58,16 @@ export function dropoffText(address: string | null | undefined): string {
   return text === '' ? 'As directed' : text
 }
 
+/**
+ * The drop-off line of a tour (v5.0 audit W1): 'Day trip: Dresden' (title trimmed, at most 60 characters), 'Day trip' when
+ * the title is empty, or null for any other trip type so the caller falls back to dropoffText.
+ */
+export function tourDropoffText(tripType: string | null | undefined, tourTitle: string | null | undefined): string | null {
+  if (tripType !== 'tour') return null
+  const title = typeof tourTitle === 'string' ? tourTitle.trim().slice(0, 60) : ''
+  return title === '' ? 'Day trip' : `Day trip: ${title}`
+}
+
 /** A vehicle plate for display (trimmed, upper case, at most 16 characters), or null when empty. */
 export function plateLabel(plate: string | null | undefined): string | null {
   if (typeof plate !== 'string') return null
