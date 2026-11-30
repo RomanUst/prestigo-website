@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent } from '@testing-library/react'
+import { screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { renderWithIntl as render } from './helpers/renderWithIntl'
 
 // ---------------------------------------------------------------------------
@@ -75,6 +75,20 @@ vi.mock('next/navigation', async (importOriginal) => {
 // ---------------------------------------------------------------------------
 import Nav from '@/components/Nav'
 
+// Nav imports the Supabase browser client on demand after mount (PageSpeed 2026-11-30), so the auth state lands one
+// async tick after render: render, then let the dynamic import and its callbacks settle.
+async function renderNav() {
+  let result: ReturnType<typeof render> | undefined
+  await act(async () => {
+    result = render(<Nav />)
+  })
+  await waitFor(() => expect(mockOnAuthStateChange).toHaveBeenCalled())
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  return result as ReturnType<typeof render>
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -110,26 +124,26 @@ describe('Nav — auth state rendering (NAV-01, NAV-02)', () => {
   // NAV-01 — Guest state: "Sign in" button linking to /login
   // -------------------------------------------------------------------------
   describe('NAV-01: guest state (SIGNED_OUT)', () => {
-    it('renders a "Sign in" element visible in the desktop bar', () => {
+    it('renders a "Sign in" element visible in the desktop bar', async () => {
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: null) => void) => {
         cb('SIGNED_OUT', null)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
 
       // Should render "Sign in" text — exact copy from UI-SPEC Copywriting Contract
       const signInElements = screen.getAllByText('Sign in')
       expect(signInElements.length).toBeGreaterThan(0)
     })
 
-    it('"Sign in" element has href="/login"', () => {
+    it('"Sign in" element has href="/login"', async () => {
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: null) => void) => {
         cb('SIGNED_OUT', null)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
 
       // Find the desktop "Sign in" link — should be an anchor pointing to /login
       const signInLinks = screen.getAllByRole('link', { name: /sign in/i })
@@ -143,15 +157,17 @@ describe('Nav — auth state rendering (NAV-01, NAV-02)', () => {
   // NAV-02 — Signed-in state: account trigger present, "Sign in" absent
   // -------------------------------------------------------------------------
   describe('NAV-02: signed-in state', () => {
-    it('hides "Sign in" and shows an account trigger with aria-label when session is active', () => {
+    it('hides "Sign in" and shows an account trigger with aria-label when session is active', async () => {
       const session = makeSignedInSession()
+      // getUser() now resolves before the assertions run, so it reports the same signed-in user.
+      mockGetUser.mockResolvedValue({ data: { user: session.user } })
 
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: typeof makeSignedInSession extends () => infer R ? R : never) => void) => {
         cb('SIGNED_IN', session)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
 
       // "Sign in" text should be absent when authenticated
       expect(screen.queryByText('Sign in')).not.toBeInTheDocument()
@@ -162,15 +178,17 @@ describe('Nav — auth state rendering (NAV-01, NAV-02)', () => {
       expect(accountTrigger).toHaveAttribute('aria-expanded')
     })
 
-    it('account trigger is a dedicated button for the account dropdown (not the burger)', () => {
+    it('account trigger is a dedicated button for the account dropdown (not the burger)', async () => {
       const session = makeSignedInSession()
+      // getUser() now resolves before the assertions run, so it reports the same signed-in user.
+      mockGetUser.mockResolvedValue({ data: { user: session.user } })
 
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: typeof session) => void) => {
         cb('SIGNED_IN', session)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
 
       // The account dropdown trigger must have role="button" and aria-expanded
       // AND must NOT be the burger menu button (aria-label="Menu")
@@ -184,15 +202,17 @@ describe('Nav — auth state rendering (NAV-01, NAV-02)', () => {
   // NAV-02 — Dropdown: menu items "My trips", "Profile", "Sign out"
   // -------------------------------------------------------------------------
   describe('NAV-02: dropdown menu items', () => {
-    it('shows "My trips", "Profile", and "Sign out" when account trigger is clicked', () => {
+    it('shows "My trips", "Profile", and "Sign out" when account trigger is clicked', async () => {
       const session = makeSignedInSession()
+      // getUser() now resolves before the assertions run, so it reports the same signed-in user.
+      mockGetUser.mockResolvedValue({ data: { user: session.user } })
 
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: typeof session) => void) => {
         cb('SIGNED_IN', session)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
 
       // Click the account trigger to open dropdown
       const trigger = document.querySelector('[aria-expanded]') as HTMLElement
@@ -205,15 +225,17 @@ describe('Nav — auth state rendering (NAV-01, NAV-02)', () => {
       expect(screen.getByText('Sign out')).toBeInTheDocument()
     })
 
-    it('"My trips" menu item links to /account/trips', () => {
+    it('"My trips" menu item links to /account/trips', async () => {
       const session = makeSignedInSession()
+      // getUser() now resolves before the assertions run, so it reports the same signed-in user.
+      mockGetUser.mockResolvedValue({ data: { user: session.user } })
 
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: typeof session) => void) => {
         cb('SIGNED_IN', session)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
 
       const trigger = document.querySelector('[aria-expanded]') as HTMLElement
       fireEvent.click(trigger)
@@ -222,15 +244,17 @@ describe('Nav — auth state rendering (NAV-01, NAV-02)', () => {
       expect(myTripsLink).toHaveAttribute('href', '/account/trips')
     })
 
-    it('"Profile" menu item links to /account/profile', () => {
+    it('"Profile" menu item links to /account/profile', async () => {
       const session = makeSignedInSession()
+      // getUser() now resolves before the assertions run, so it reports the same signed-in user.
+      mockGetUser.mockResolvedValue({ data: { user: session.user } })
 
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: typeof session) => void) => {
         cb('SIGNED_IN', session)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
 
       const trigger = document.querySelector('[aria-expanded]') as HTMLElement
       fireEvent.click(trigger)
@@ -244,15 +268,17 @@ describe('Nav — auth state rendering (NAV-01, NAV-02)', () => {
   // NAV-02 — Sign out: "Sign out" control wired to customerSignOut action
   // -------------------------------------------------------------------------
   describe('NAV-02: sign out action', () => {
-    it('"Sign out" control is inside a form with action wired to customerSignOut', () => {
+    it('"Sign out" control is inside a form with action wired to customerSignOut', async () => {
       const session = makeSignedInSession()
+      // getUser() now resolves before the assertions run, so it reports the same signed-in user.
+      mockGetUser.mockResolvedValue({ data: { user: session.user } })
 
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: typeof session) => void) => {
         cb('SIGNED_IN', session)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
 
       const trigger = document.querySelector('[aria-expanded]') as HTMLElement
       fireEvent.click(trigger)
@@ -266,14 +292,16 @@ describe('Nav — auth state rendering (NAV-01, NAV-02)', () => {
       expect(form).toBeDefined()
     })
 
-    it('T-77-20: submitting sign-out resets a loaded chat widget; does nothing when it was never opened', () => {
+    it('T-77-20: submitting sign-out resets a loaded chat widget; does nothing when it was never opened', async () => {
       const session = makeSignedInSession()
+      // getUser() now resolves before the assertions run, so it reports the same signed-in user.
+      mockGetUser.mockResolvedValue({ data: { user: session.user } })
       mockOnAuthStateChange.mockImplementation((cb: (event: string, session: ReturnType<typeof makeSignedInSession>) => void) => {
         cb('SIGNED_IN', session)
         return { data: { subscription: { unsubscribe: vi.fn() } } }
       })
 
-      render(<Nav />)
+      await renderNav()
       fireEvent.click(document.querySelector('[aria-expanded]') as HTMLElement)
       const form = screen.getByRole('menuitem', { name: /sign out/i }).closest('form') as HTMLFormElement
 

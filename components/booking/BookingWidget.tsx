@@ -3,7 +3,8 @@
 import { useState, useEffect, useId, useRef } from 'react'
 import { useRouter } from '@/i18n/routing'
 import { useTranslations } from 'next-intl'
-import { DayPicker } from 'react-day-picker'
+import dynamic from 'next/dynamic'
+import type { DayPickerProps } from 'react-day-picker'
 import TripTypeTabs from '@/components/booking/TripTypeTabs'
 import AddressInputLegacy from '@/components/booking/AddressInput'
 import AddressInputNew from '@/components/booking/AddressInputNew'
@@ -40,6 +41,10 @@ function formatDateDisplay(iso: string): string {
   if (Number.isNaN(d.getTime())) return ''
   return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
 }
+
+// The calendar only shows in the date popover, so react-day-picker is loaded on demand instead of with the page
+// (PageSpeed 2026-11-30: home page JavaScript, Speed Index 6.2 s on mobile).
+const DayPicker = dynamic(() => import('react-day-picker').then((m) => m.DayPicker), { ssr: false })
 
 // DayPicker styles for the widget (same dark-theme palette as Step 2)
 const widgetCalendarStyles = {
@@ -311,7 +316,7 @@ export default function BookingWidget({ defaultTripType }: { defaultTripType?: T
                   selected={date ? new Date(date + 'T00:00:00') : undefined}
                   onSelect={handleDateSelect}
                   disabled={todayStr ? { before: new Date(todayStr + 'T00:00:00') } : undefined}
-                  styles={widgetCalendarStyles as Parameters<typeof DayPicker>[0]['styles']}
+                  styles={widgetCalendarStyles as DayPickerProps['styles']}
                   modifiersStyles={widgetModifiersStyles}
                 />
               </div>
