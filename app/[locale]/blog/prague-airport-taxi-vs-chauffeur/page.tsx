@@ -18,7 +18,7 @@ const CANONICAL_PATH = '/blog/prague-airport-taxi-vs-chauffeur'
 const CANONICAL_ABS = `https://rideprestigo.com${CANONICAL_PATH}`
 
 const ARTICLE_PUBLISHED = '2026-04-09'
-const ARTICLE_MODIFIED = '2026-04-09'
+const ARTICLE_MODIFIED = '2026-12-01'
 
 // Long-form comparison built from verified April 2026 data: Uber's 2023-2028
 // exclusive PRG rank contract, official Prague Airport signage, PID Lítačka
@@ -200,6 +200,14 @@ function buildArticle(p: Fares) {
 
   const scamFaqs = [
     {
+      q: 'How much is a taxi from Prague Airport?',
+      a: 'The official Prague Airport taxi costs CZK 650–800 to the city centre in the standard class, with the Comfort class about 20 % higher and the Black class about 50 % higher. The price is fixed and shown on the kiosk screen, at the counter, or in the app before you pay, and no surge is applied — the same rate holds at rush hour, on weekend nights, and in bad weather. Rides ordered through other apps are metered or dynamically priced, so the final amount depends on traffic and demand. Never agree to a verbal "flat fare" from someone who approaches you in the arrivals hall: a price that is not locked in before you board is the most common way visitors overpay at PRG.',
+    },
+    {
+      q: 'Is there a taxi at PRG Terminal 2?',
+      a: 'Yes. Terminal 2 (Schengen arrivals) has the same official taxi service as Terminal 1 (non-Schengen arrivals): self-service kiosks and a staffed counter in the arrivals hall, open 24 hours a day. You choose the destination, see the fixed price, pay by card at the kiosk (the counter also takes cash), and follow the signs for a short walk to the designated pickup lot, where a car is assigned to you. There is no line of cars to hail directly at the terminal doors, so anyone offering a ride there is not the official taxi. If you would rather not queue or walk with luggage, a pre-booked chauffeur waits inside the Terminal 2 arrivals hall with your name on a sign.',
+    },
+    {
       q: 'Are taxis available 24/7 at Prague Airport, including late-night arrivals?',
       a: 'Yes. The official taxi rank at Václav Havel Airport operates 24 hours a day, 7 days a week, from the kiosks and counter in both Terminal 1 and Terminal 2 Arrivals, so a walk-up ride is possible even at 02:00 or 03:00. What changes at night is everything around it: public transport stops completely between 03:54 and 04:22, app-based rides surge and can take ten to twenty minutes to accept, and after a delayed long-haul flight the queue at the kiosk is often the longest of the day. If you land late, the calmest option is a pre-booked chauffeur: the driver tracks your flight number, adjusts to delays automatically, and is standing inside Arrivals with your name on a board whatever time you actually clear customs. Book at least a few hours before departure and include the flight number.',
     },
@@ -234,6 +242,27 @@ function buildArticle(p: Fares) {
     {
       q: 'What about AAA Taxi and Fix Taxi — do they still exist?',
       a: 'AAA Taxi still exists and operates across Prague as a standard licensed taxi company — you can book them by phone (+420 222 333 222), through their app, or online, and they\u2019ll pick up anywhere in the city including the airport. But they are no longer stationed at the official airport rank, so walking out of Arrivals and looking for an AAA car in the official taxi bay will not work. If you want AAA specifically, pre-book at least thirty minutes before your flight lands and they will dispatch a driver to meet you at the terminal. Fix Taxi lost its airport rank in the 2023 Uber contract and, confusingly, several older guides and booking sites still describe Fix Taxi as "the official airport taxi" — this is out of date. Treat any current article or website that calls Fix Taxi "official" as unreliable on other points too. For walk-up from the terminal in 2026, your only legitimate taxi option is Uber (via the red kiosks or counter). Everything else requires a pre-booking.',
+    },
+  ]
+
+  // Direct answers for "prague airport taxi" / "prg taxi" / "prg terminal 1 taxi" queries.
+  // Third-party taxi fares are quoted in CZK only; every fact repeats data already in this article.
+  const terminalTaxi = [
+    {
+      label: 'How much it costs',
+      text: 'The official airport taxi costs CZK 650–800 to the city centre in the standard class. The price is fixed and shown before you pay; no surge is added at peak hours or at night.',
+    },
+    {
+      label: 'Terminal 1 (non-Schengen arrivals)',
+      text: 'Self-service kiosks and a staffed counter stand in the arrivals hall. Pay by card at the kiosk, then follow the signs for a short walk of about 120 metres to the designated pickup lot, where your car is assigned.',
+    },
+    {
+      label: 'Terminal 2 (Schengen arrivals)',
+      text: 'The same kiosks and counter operate in the Terminal 2 arrivals hall, with the same fixed price and the same pickup procedure. The two terminals are a 3–5 minute indoor walk apart.',
+    },
+    {
+      label: 'At night',
+      text: 'The official taxi runs 24 hours a day, 7 days a week, in both terminals. Public transport stops between 03:54 and 04:22, so after a late or delayed flight the kiosk queue is often the longest of the day.',
     },
   ]
 
@@ -284,7 +313,7 @@ function buildArticle(p: Fares) {
       },
     ],
   }
-  return { options, tableRows, profiles, scamFaqs, pageSchemaGraph }
+  return { options, tableRows, profiles, scamFaqs, terminalTaxi, pageSchemaGraph }
 }
 
 export default async function CompareAirportTaxiPage({ params }: { params: Promise<{ locale: string }> }) {
@@ -294,7 +323,7 @@ export default async function CompareAirportTaxiPage({ params }: { params: Promi
   const { locale } = await params
   setRequestLocale(locale)
   const fares = await getFares('airport')
-  const { options, tableRows, profiles, scamFaqs, pageSchemaGraph } = buildArticle(fares)
+  const { options, tableRows, profiles, scamFaqs, terminalTaxi, pageSchemaGraph } = buildArticle(fares)
   return (
     <main id="main-content">
       <Nav />
@@ -324,6 +353,30 @@ export default async function CompareAirportTaxiPage({ params }: { params: Promi
               dateModified={ARTICLE_MODIFIED}
             />
           </div>
+        </div>
+      </section>
+
+      {/* Quick answer: the airport taxi by terminal */}
+      <section className="bg-anthracite py-14 md:py-16 border-b border-anthracite-light">
+        <div className="max-w-4xl mx-auto px-6 md:px-12">
+          <p className="label mb-6">Quick answer</p>
+          <span className="copper-line mb-6 block" />
+          <h2 className="display text-[28px] md:text-[36px] mb-8">
+            Prague Airport taxi <span className="display-italic">from Terminal 1 and Terminal 2.</span>
+          </h2>
+          <dl className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-6">
+            {terminalTaxi.map((item) => (
+              <div key={item.label}>
+                <dt className="font-body font-medium text-[10px] tracking-[0.15em] uppercase" style={{ color: 'var(--copper-light)' }}>{item.label}</dt>
+                <dd className="body-text text-[13px] mt-2" style={{ lineHeight: '1.9' }}>{item.text}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="body-text text-[13px] mt-8" style={{ lineHeight: '1.9' }}>
+            Prefer to skip the kiosk and the walk to the lot? A pre-booked{' '}
+            <Link href="/services/airport-transfer" className="underline" style={{ color: 'var(--copper-light)' }}>Prague airport transfer</Link>{' '}
+            means a chauffeur waiting inside Arrivals with your name on a sign, in either terminal.
+          </p>
         </div>
       </section>
 
