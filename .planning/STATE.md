@@ -2,38 +2,36 @@
 gsd_state_version: "1.0"
 milestone: v5.0
 milestone_name: Payments, Quotes & Day Trips
-current_phase: 93
-status: completed
-stopped_at: Phase 93 complete — all phases complete
-last_updated: "2026-11-30T19:45:20.998Z"
-last_activity: 2026-11-30
-last_activity_desc: Phase 93 complete
-state_head: cb905e711a6f3347b0c4e1bfb800ee003951b215
+status: Awaiting next milestone
+stopped_at: Milestone v5.0 closed (Phases 86-94)
+last_updated: "2026-12-03T18:26:13.171Z"
+last_activity: 2026-12-03
+last_activity_desc: Milestone v5.0 completed and archived
+state_head: e538b1898057eec9fc885c14c7a3a8e5748abd09
 progress:
   total_phases: 9
-  completed_phases: 4
+  completed_phases: 9
   total_plans: 185
   completed_plans: 185
-  percent: 44
+  percent: 100
+current_phase: 94
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-02)
+See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 94 — Driver Cabinet
+**Current focus:** Planning next milestone (`/gsd-new-milestone`)
 
 ## Current Position
 
-Phase: 93
-Plan: Not started
-Status: All phases complete
-Last activity: 2026-11-30 — Phase 93 complete
-
-Progress: [████░░░░░░] 44% (4/9 phases)
+Phase: Milestone v5.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-03 — Milestone v5.0 completed and archived
 
 ## Accumulated Context
 
@@ -349,11 +347,18 @@ Items acknowledged and deferred at milestone v3.0 close on 2026-09-27 (4 newly a
 
 Owner decision: all v3.0 tech debt deferred until Anthropic API credits are topped up — see ROADMAP.md `## Backlog` 999.1–999.8.
 
+Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly acknowledged, 12 carried forward):
+
+| Category | Item | Status | Deferred At | Milestone |
+|----------|------|--------|-------------|-----------|
+| verification_gaps | Phase 89: 89-VERIFICATION.md — live items D2–D13 deferred by owner | human_needed | 2026-12-03 | v5.0 |
+| deferred_items | Phase 92: deferred-items.md — 92-28 zh-hant blog sync lags the branch; lib/lastmod.ts broad Turbopack pattern | acknowledged | 2026-12-03 | v5.0 |
+
 ## Session Continuity
 
-Last session: 2026-11-25T10:51:49.776Z
-Stopped at: Phase 93 complete — all phases complete
-Resume file: .planning/phases/94-driver-cabinet/94-UI-SPEC.md
+Last session: 2026-12-03
+Stopped at: Milestone v5.0 closed and archived
+Resume file: None — next is /gsd-new-milestone
 
 ## Performance Metrics
 
@@ -437,6 +442,4 @@ Resume file: .planning/phases/94-driver-cabinet/94-UI-SPEC.md
 
 ## Operator Next Steps
 
-- Plan Phase 86 (Admin Shell): `/gsd-discuss-phase 86` or `/gsd-plan-phase 86`
-- In parallel (owner): start counsel review of the card mandate / cancellation / no-show wording; prepare the Stripe test-mode path (owner-run scripts)
-- Before planning Phase 87: decide `on_board` / `no_show` semantics and the GNet status mapping
+- Start the next milestone with /gsd-new-milestone

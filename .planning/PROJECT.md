@@ -2,37 +2,26 @@
 
 ## What This Is
 
-Prestigo is a premium chauffeur service based in Prague, Czech Republic. The site (rideprestigo.com) is a Next.js 14+ App Router marketing and booking platform that handles airport transfers, intercity routes, corporate accounts, and VIP events for international travellers and corporate clients across Central Europe. The public site is served in seven languages — English at the root plus Russian, Spanish, French, Arabic (RTL), Hindi and Chinese under `/ru/`, `/es/`, `/fr/`, `/ar/`, `/hi/`, `/zh/`. Customers can sign in with email or OAuth to access a personal account with trip history and pre-filled passenger details; guest checkout is always available without registration. Behind the site, a self-hosted Chatwoot inbox (email, website chat, Telegram) and EspoCRM (leads, B2B pipeline, booking history) on a separate VPS stay in sync with Supabase, which remains the source of truth.
+Prestigo is a premium chauffeur service based in Prague, Czech Republic. The site (rideprestigo.com) is a Next.js 14+ App Router marketing and booking platform that handles airport transfers, intercity routes, corporate accounts, and VIP events for international travellers and corporate clients across Central Europe. The public site is served in seven languages — English at the root plus Russian, Spanish, French, Arabic (RTL), Hindi and Chinese under `/ru/`, `/es/`, `/fr/`, `/ar/`, `/hi/`, `/zh/`. Customers can sign in with email or OAuth to access a personal account with trip history and pre-filled passenger details; guest checkout is always available without registration. Behind the site, a self-hosted Chatwoot inbox (email, website chat, Telegram) and EspoCRM (leads, B2B pipeline, booking history) on a separate VPS stay in sync with Supabase, which remains the source of truth. Payments use a saved card with scheduled holds and capture on completion (or cash with a card guarantee), the operator sends multi-trip quotes with deposits, day trips are bookable online, and drivers work from a cabinet app with step-by-step trip status.
 
 ## Core Value
 
 Every page — booking, content, or service — must convert a visitor into a confirmed booking or a qualified lead without friction.
 
-## Current State: v4.0 shipped — Helpdesk + CRM
+## Current State: v5.0 shipped — Payments, Quotes & Day Trips
 
-v4.0 (shipped 2026-11-02) added a self-hosted helpdesk and CRM next to the site without making the site depend on them. A Hostinger VPS runs Chatwoot (`chat.rideprestigo.com`) and EspoCRM (`crm.rideprestigo.com`) in Docker behind Caddy TLS, with nightly encrypted restic backups to Backblaze B2 (restore drill proven on a throwaway host), UptimeRobot + Healthchecks alerts and a real full-outage test showing the site, booking and Stripe keep working with the VPS down. Chatwoot is one inbox for info@/bookings@ email, a consent-gated website widget (HMAC identity for signed-in customers, all 7 locales) and Telegram, with canned responses, labels, teams and automation as code (`infra/chatwoot/sync.mjs`). EspoCRM holds Accounts/Contacts, a B2B Opportunity pipeline, read-only booking history and the sales mailbox. Every lead (contact, corporate, multi-day, abandoned checkout, site booking) is stored in Supabase and reaches EspoCRM through a Supabase outbox + QStash; HMAC-verified webhooks bring chat conversations back as Contacts/Leads and history Notes with echo-loop protection; GDPR erasure covers all three systems; a read-only Chatwoot Dashboard App shows the customer's bookings; `/admin/stats` reports conversion, repeat customers and B2B revenue. Closed with overrides: WhatsApp (Phase 78, 10/17 plans) and Instagram/Facebook (Phase 79, not started) parked in Backlog 999.9 / 999.12 by owner — the site still shows the personal WhatsApp number.
+v5.0 (shipped 2026-12-03, Phases 86–94) changed how money and trips flow. Clients save a card at checkout (3DS SetupIntent); a full-amount hold is placed off-session before the trip (lead time configurable, default 72 h) and captured when the driver completes the trip, so a free cancellation costs no Stripe fee; failures produce a recovery payment link and an operator alert. Cash bookings keep a saved card as a guarantee; the cancellation policy and operator-confirmed no-show fee are live for all clients. One status service (`advance_booking_status` compare-and-set) is the only writer of `bookings.status` — admin, kanban, driver steps, no-show, cancel and the cabinet all go through it. The admin has a collapsible sidebar, light/dark theme, List / Board / Calendar dispatch views and a payment panel. Transfers take multiple stops with per-stop waiting fees and an airport pickup offset; extras can be charged to the saved card. Operators build multi-trip quotes with a secret link, deposit and remainder method that convert into bookings through the hold engine. Day trips are a bookable catalogue in 7 locales with a custom-tour request answered by a quote. Drivers have a PWA cabinet (email-code login, offers, rides, push). After the milestone, functions moved to Vercel dub1 next to Supabase and the home page reached mobile PageSpeed 100. Closed with tech debt: Phase 89 live checks D2–D13 and several human UAT items deferred by owner; GNet push has no tour mapping.
 
 <details>
 <summary>Earlier milestones</summary>
+
+v4.0 (shipped 2026-11-02) added a self-hosted helpdesk and CRM next to the site without making the site depend on them. A Hostinger VPS runs Chatwoot (`chat.rideprestigo.com`) and EspoCRM (`crm.rideprestigo.com`) in Docker behind Caddy TLS, with nightly encrypted restic backups to Backblaze B2 (restore drill proven on a throwaway host), UptimeRobot + Healthchecks alerts and a real full-outage test showing the site, booking and Stripe keep working with the VPS down. Chatwoot is one inbox for info@/bookings@ email, a consent-gated website widget (HMAC identity for signed-in customers, all 7 locales) and Telegram, with canned responses, labels, teams and automation as code (`infra/chatwoot/sync.mjs`). EspoCRM holds Accounts/Contacts, a B2B Opportunity pipeline, read-only booking history and the sales mailbox. Every lead (contact, corporate, multi-day, abandoned checkout, site booking) is stored in Supabase and reaches EspoCRM through a Supabase outbox + QStash; HMAC-verified webhooks bring chat conversations back as Contacts/Leads and history Notes with echo-loop protection; GDPR erasure covers all three systems; a read-only Chatwoot Dashboard App shows the customer's bookings; `/admin/stats` reports conversion, repeat customers and B2B revenue. Closed with overrides: WhatsApp (Phase 78, 10/17 plans) and Instagram/Facebook (Phase 79, not started) parked in Backlog 999.9 / 999.12 by owner — the site still shows the personal WhatsApp number.
 
 v3.0 (shipped 2026-09-27) made the whole public site multilingual without touching English SEO: English stays at the root with every existing URL unchanged, and six locales (RU, ES, FR, AR RTL, HI, ZH) are served under subpaths. next-intl `app/[locale]/` routing is composed into the CSP/Supabase/CSRF middleware; UI chrome, booking wizard, account/auth, 30 route pages, 8 service pages, marketing/legal pages and blog are externalized and translated by a re-runnable AI pipeline (`scripts/i18n-translate.mjs`, glossary + DNT + fail-closed verifier). Arabic renders RTL with bidi-isolated prices; Noto Arabic/Devanagari/SC load per locale. hreflang/sitemap/metadata/JSON-LD are localized from one `getAlternates()`. Production E2E proven across all 7 locales.
 
 v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin list, permanent driver trip link + trip sheet, trip-progress marking). v2.1 delivered admin booking lifecycle control. v2.0 delivered Blacklane-style booking with customer accounts.
 
 </details>
-
-## Current Milestone: v5.0 Payments, Quotes & Day Trips
-
-**Goal:** Stop losing Stripe fees on cancellations, offer flexible payment (card hold, cash with card guarantee, quote deposits), speed up dispatch in the admin, and launch bookable day trips as a new product.
-
-**Target features:**
-- Card-on-file booking: SetupIntent (3DS) at checkout, no charge; automatic full-amount hold ~5 days before the trip; capture after completion; cancellation costs 0 € in fees; failed hold → client payment link + operator alert
-- Cash payment option: card saved only (no hold); no-show → off-session charge of 100%
-- Admin quotes: bundle several days/trips into one quote with a shareable quote link and a deposit link (operator sets deposit as % or fixed amount); operator chooses how the remainder is collected (saved card, payment link, cash, invoice)
-- Admin UX: kanban of bookings by status, day/week/month calendar, collapsible sidebar, light theme toggle
-- Driver → admin status sync: driver trip-link status (en route → on site → passenger on board → completed) updates the booking status in admin; driver page shows only the single next step (strict order); "completed" triggers capture (reverses the v2.2 "trip-progress never mutates booking.status" decision)
-- Multi-stop transfers: price by km through all stops + per-stop waiting (15 min free, then a configurable fee per extra 15 min); airport pickup offset (landing 14:00, pickup 14:30) with 60 min free waiting counted from the pickup time
-- Day trips (GetYourGuide-style catalogue: Karlovy Vary, Český Krumlov, …): price per car by vehicle class from the admin, online booking; "request a custom tour" form → lead (Supabase/EspoCRM/Chatwoot) → operator answers with a quote link
 
 ## Requirements
 
@@ -82,23 +71,26 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 - ✓ SYNC-01..05, GDPR-01/02: Site → EspoCRM/Chatwoot sync via Supabase outbox + QStash (bookings, payments, status changes, admin edits, signups), cross-system contact de-dup by email/E.164 with shared-number flag and admin split, one-time backfill, /admin/outbox health + retry, single erasure request across Supabase/Chatwoot/EspoCRM with audit, privacy policy in all locales — v4.0 (Phase 82, live 2026-10-20, UAT 4/4 + verification 5/5 on 2026-10-26)
 - ✓ STAT-01..03: `/admin/stats` with tabs Overview / Conversion (inquiries → paid bookings by source and chat channel, plus all paid bookings of the period: after inquiry + direct = total) / Customers (repeat rate, repeat revenue share, top 10) / B2B (revenue and bookings per corporate Account); period in the URL; read-only service_role RPCs (migrations 081–083), no Chatwoot/EspoCRM calls at render — v4.0 (Phase 85, live 2026-11-01, UAT 2/2, verification 9/9, security 23/23)
 - ✓ ADM-01..03, DISP-01..05: collapsible admin sidebar and persistent light theme (Phase 86); `/admin/bookings` with List / Board / Calendar tabs — kanban by status with drag-and-drop or card menu (allowed transitions only, money moves confirmed in a dialog), day/week/month calendar in Prague time coloured by status, one shared booking panel, 30 s auto-refresh through an admin-only dispatch route — v5.0 (Phase 90, live 2026-11-11, UAT 6/6 on production, verification 4/4, security 0 open)
+- ✓ STAT-SVC, DRV step flow: one status service for every status writer; driver advances a trip one strict step at a time; no-show request → operator confirm — v5.0 (Phase 87)
+- ✓ PAYF-01..05, HOLD-01..07, MAIL-01: save-card checkout, scheduled off-session hold, capture on completion with fallback charge, recovery link + alert, admin payment panel, owner-controlled rollout — v5.0 (Phase 88)
+- ✓ Cancellation policy, cash with card guarantee, operator-confirmed no-show charge, public go-live (PR #94) — v5.0 (Phase 89)
+- ✓ Multi-stop transfers priced server-side, per-stop waiting fees, airport pickup offset, extra charge to the saved card — v5.0 (Phase 91)
+- ✓ QUOTE-*: multi-trip quotes with secret link, deposit / no-deposit / TBC, remainder method, versions and PDF — v5.0 (Phase 92)
+- ✓ TRIP-*: day-trip catalogue in 7 locales, online booking, custom-tour request → quote — v5.0 (Phase 93)
+- ✓ DCAB-*: driver cabinet PWA with email-code login, offers, rides, push, trip screen — v5.0 (Phase 94)
 
 ### Active
 
-<!-- v5.0 Payments, Quotes & Day Trips -->
+<!-- next milestone: not defined yet — run /gsd-new-milestone -->
 
-- [ ] Card-on-file + scheduled hold + capture-on-completion payment model
-- [ ] Cash payment with saved card and 100% no-show charge
-- [ ] Admin multi-trip quotes with quote link, deposit link and remainder method
-- [ ] Driver step-by-step status synced to booking status
-- [ ] Multi-stop transfers with waiting fees; airport pickup offset
-- [ ] Day trips catalogue + booking + custom-tour request
+- [ ] v5.0 deferred: Phase 89 live checks D2–D13; human UAT items in Phases 90–92 (touch drag, DST, live Stripe decline/3DS, quote UAT in 4 locales, counsel/accountant review); Chatwoot ops note for custom tours (`CHATWOOT_OPS_CONVERSATION_ID`); GNet tour mapping (W4); canary/test bookings cleanup; retire leaked Supabase "default" secret key
+- [ ] Performance follow-ups: cache pricing tables, parallelize admin queries, watch Supabase 1–5 s upstream spikes, motion library (~140 KB) on home
 
 <!-- infrastructure/tech-debt items carried forward + v2.2 tech debt -->
 
 - [ ] DTRIP-05 follow-up: admin trip-progress is fetched mount-only (no polling/realtime) — "live" is on-load; candidate for polling/Supabase-realtime (pairs with DTRIP-FUT work) — v2.2 tech debt
 - [ ] Phase 65 tech debt: live DB row-ordering deferred to UAT (unit tests mock RPC args); horizon upper-bound clamp (≤3650) lacks a dedicated extreme-value regression test — v2.2
-- [ ] DTRIP-FUT-01/02/03: driver GPS/geolocation, push/SMS notifications, optional push of trip-progress into GNet (explicitly out of v2.2 scope)
+- [ ] DTRIP-FUT-01/03: driver GPS/geolocation, optional push of trip-progress into GNet (push notifications shipped in v5.0 driver cabinet)
 - [ ] FOLLOW-01: Automatic reminder email after N hours unpaid (deferred from v2.1)
 - [ ] CR-02 follow-up: actual Stripe Payment Link deactivation (paymentLinks.update active:false) after price edit / manual confirm — v2.1 shipped a 409 guard + loud webhook alert only
 - [ ] Nyquist validation not run for phases 62/63/64 (VALIDATION.md status: draft)
@@ -115,7 +107,7 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 
 ### Out of Scope
 
-- Payment methods beyond Stripe; saved cards — Stripe one-off only
+- Payment methods beyond Stripe — saved cards via Stripe shipped in v5.0
 - Facebook OAuth — Google + Apple priority
 - Multi-user corporate accounts, role permissions — single profile per company in v2.0
 - Replacing admin auth or changing admin session model
@@ -135,9 +127,11 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 
 **i18n:** next-intl 4.x, `i18n/locales.ts` single source, catalogs `messages/<locale>.json`, content `content/{routes,pages,blog}/<locale>/`, translation via `scripts/i18n-translate.mjs` (GH workflow disabled while API credit is empty — translate in-session; never run `--dry-run` on the repo tree). v3.0 added ~133k lines across 841 files.
 
-**Codebase size:** phases 54–85 shipped (~100k lines in app/components/lib/infra/migrations); latest migrations 076–083 (webhook ingest, chat identity/leads, panel_bookings, stats RPCs); next migration 084. v4.0 added ~164k lines across 1,355 files (803 commits, 2026-09-27 → 2026-11-02).
+**Codebase size:** phases 54–94 shipped (~100k lines in app/components/lib/infra/migrations); latest migrations 076–083 (webhook ingest, chat identity/leads, panel_bookings, stats RPCs); next migration 101 (latest 100, driver cabinet). v5.0 added ~250k lines across 1,873 files (~1,320 commits, 2026-11-02 → 2026-12-03). v4.0 added ~164k lines across 1,355 files (803 commits, 2026-09-27 → 2026-11-02).
 
 **Helpdesk + CRM (v4.0):** VPS tree in `infra/vps/` (bootstrap, compose stacks, backup/restore, runbooks); Chatwoot and EspoCRM config as code in `infra/chatwoot/` and `infra/espocrm/` (idempotent sync scripts, owner-run, never called by the site at runtime). Outbox + QStash dispatcher in the site; `/admin/outbox` health; webhooks at `/api/webhooks/chatwoot` and `/api/webhooks/espocrm`; Dashboard App served from the site. Owner secrets live in `~/.config/prestigo/` and Vercel/VPS env only.
+
+**Hosting (2026-12):** Vercel functions run in dub1 next to Supabase eu-west-1 (`vercel.json` regions); CSS is inlined (`experimental.inlineCss`); heavy client libraries (Supabase browser client, DayPicker) load on demand.
 
 **Driver portal:** `driver_assignments` carries both the legacy single-use accept/decline token (`token`/`token_used_at`/`token_expires_at`) and the permanent `trip_token` (migration 060). Trip sheet at `/driver/trip/[token]` (noindex); token-gated write route `/api/driver/trip/[token]/progress` updates only trip-progress/note columns, CSRF-protected and rate-limited, structurally isolated from `booking.status`/GNet.
 
@@ -194,6 +188,12 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 | v4.0 (Phase 85): stats computed in Supabase SQL (STABLE SECURITY DEFINER RPCs), chat channel stored at intake and backfilled once | Stats page never depends on the VPS; one source of truth for revenue numbers | ✓ Good (Phase 85) |
 | v4.0 (Phase 85): fix WR-01 so funnel + direct reconcile to period total; leave WR-02/WR-03 open | Revenue columns must add up for the owner; WR-02 has 0 live rows, WR-03 affects 2 rows | ✓ Good (migration 083) |
 | v3.0: accept tech debt at close, defer to backlog until API credits return | Translation-dependent fixes need the AI pipeline | — Pending |
+| v5.0: saved card + scheduled hold (default 72 h) + capture on completion, not charge at booking | Free cancellation costs no Stripe fee; mandate + saved card are the real guarantee, the hold is a convenience | ✓ Good — live for all clients |
+| v5.0: one status writer (`advance_booking_status` CAS) for admin, driver, no-show, cancel | Removes racing writers; reverses v2.2 "trip-progress never mutates status" | ✓ Good — gate test blocks new direct writers |
+| v5.0: payments go public without counsel review (owner risk acceptance 2026-11-06, D-16) | Speed to market; wording accepted by owner | — Pending counsel review |
+| v5.0: quote trips cancel free and never open a no-show fee | Quotes are negotiated; fee rules apply to site bookings | ✓ Good (PR #157) |
+| v5.0: close with tech debt (audit tech_debt, override closeout) | No blockers; deferred items are human/live checks | — Pending |
+| 2026-12: Vercel functions in dub1 | iad1 → eu-west-1 added ~330 ms per Supabase query | ✓ Good — admin fast again |
 
 ## Evolution
 
@@ -213,4 +213,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-11 after Phase 90 (Dispatch Views).*
+*Last updated: 2026-12-03 after v5.0 milestone.*

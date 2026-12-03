@@ -181,6 +181,7 @@ covered_files:
   - "next.config.ts"
   - "supabase/migrations/087_cancellation_cash_fee.sql"
   - "supabase/migrations/088_erasure_payment_pii.sql"
+
 covered_digest: "v2:sha256:bce67cb662ceb4d2dcef2e2ff24ebbf6746e457841844a1450120ac237c47836"
 behavior_unverified: 0
 overrides_applied: 0
@@ -221,6 +222,10 @@ human_verification:
   - test: "First non-canary booking after the 16:30 UTC flip"
     expected: "payment_mode set (card_hold / cash_guarantee for transfer/hourly), cancel_policy_version = 2026-11-1, consent text_version = 2026-11-2"
     why_human: "Production data that does not exist yet; listed as 'Left' in 89-23-SUMMARY.md"
+audit_acknowledged:
+  milestone: v5.0
+  at: 2026-12-03
+  status: human_needed
 ---
 
 # Phase 89: Cancellation Policy, Cash Guarantee & No-Show Verification Report

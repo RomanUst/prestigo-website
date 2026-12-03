@@ -10,3 +10,4 @@
   prebuild, so production is not affected; commit them with the next blog/i18n change if the repo is meant to carry them.
 - **Turbopack warning (pre-existing):** `lib/lastmod.ts:25` builds a file path from a dynamic value, so the build pattern
   matches the whole project tree ("Overly broad patterns can lead to build performance issues"). Not a phase 92 file.
+  status: acknowledged
