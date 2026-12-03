@@ -241,7 +241,8 @@
       "aria": "Карта маршрута из {origin} в {destination}"
     },
     "progressBar": {
-      "aria": "Ход бронирования: шаг {step} из 5"
+      "aria": "Ход бронирования: шаг {step} из 5",
+      "goTo": "Вернуться к шагу {step}"
     },
     "stepper": {
       "decreaseAria": "Уменьшить {label}",

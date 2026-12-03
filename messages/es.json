@@ -241,7 +241,8 @@
       "aria": "Mapa de la ruta de {origin} a {destination}"
     },
     "progressBar": {
-      "aria": "Progreso de la reserva: paso {step} de 5"
+      "aria": "Progreso de la reserva: paso {step} de 5",
+      "goTo": "Volver al paso {step}"
     },
     "stepper": {
       "decreaseAria": "Reducir {label}",

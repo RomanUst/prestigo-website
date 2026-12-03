@@ -7,9 +7,11 @@ interface ProgressBarProps {
   currentStep: number
   completedSteps: Set<number>
   totalSteps: number
+  /** Jump back to an earlier, completed step. Omit to render a static bar. */
+  onStepClick?: (step: number) => void
 }
 
-export default function ProgressBar({ currentStep, completedSteps, totalSteps }: ProgressBarProps) {
+export default function ProgressBar({ currentStep, completedSteps, totalSteps, onStepClick }: ProgressBarProps) {
   const t = useTranslations('Booking.progressBar')
   return (
     <div
@@ -23,11 +25,22 @@ export default function ProgressBar({ currentStep, completedSteps, totalSteps }:
         const isActive = step === currentStep
         const isCompleted = completedSteps.has(step)
         const isPending = !isActive && !isCompleted
+        // Only earlier steps the client already passed: forward jumps could skip validation.
+        const canJump = !!onStepClick && step < currentStep && isCompleted
 
+        const CircleTag = canJump ? 'button' : 'div'
         return (
           <div key={step} className="flex items-center flex-1 last:flex-none">
-            {/* Circle */}
-            <div
+            {/* Circle — a button when the client can jump back to it */}
+            <CircleTag
+              {...(canJump
+                ? {
+                    type: 'button' as const,
+                    onClick: () => onStepClick!(step),
+                    'aria-label': t('goTo', { step }),
+                    className: 'progress-step-jump',
+                  }
+                : {})}
               style={{
                 width: 32,
                 height: 32,
@@ -38,6 +51,8 @@ export default function ProgressBar({ currentStep, completedSteps, totalSteps }:
                 flexShrink: 0,
                 backgroundColor: isActive || isCompleted ? 'var(--copper)' : 'var(--anthracite-mid)',
                 border: isPending ? '1px solid var(--anthracite-light)' : 'none',
+                padding: 0,
+                cursor: canJump ? 'pointer' : 'default',
               }}
               aria-current={isActive ? 'step' : undefined}
             >
@@ -60,7 +75,7 @@ export default function ProgressBar({ currentStep, completedSteps, totalSteps }:
                   {step}
                 </span>
               )}
-            </div>
+            </CircleTag>
 
             {/* Connector line (not rendered after last step) */}
             {step < totalSteps && (

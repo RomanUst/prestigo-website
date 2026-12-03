@@ -241,7 +241,8 @@
       "aria": "{origin} से {destination} तक का मार्ग मानचित्र"
     },
     "progressBar": {
-      "aria": "बुकिंग प्रगति: 5 में से चरण {step}"
+      "aria": "बुकिंग प्रगति: 5 में से चरण {step}",
+      "goTo": "चरण {step} पर वापस जाएँ"
     },
     "stepper": {
       "decreaseAria": "{label} घटाएँ",

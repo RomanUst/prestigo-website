@@ -237,7 +237,8 @@
       "aria": "Route map from {origin} to {destination}"
     },
     "progressBar": {
-      "aria": "Booking progress: Step {step} of 5"
+      "aria": "Booking progress: Step {step} of 5",
+      "goTo": "Go back to step {step}"
     },
     "stepper": {
       "decreaseAria": "Decrease {label}",

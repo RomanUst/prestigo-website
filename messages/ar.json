@@ -241,7 +241,8 @@
       "aria": "خريطة المسار من {origin} إلى {destination}"
     },
     "progressBar": {
-      "aria": "مراحل الحجز: الخطوة {step} من 5"
+      "aria": "مراحل الحجز: الخطوة {step} من 5",
+      "goTo": "العودة إلى الخطوة {step}"
     },
     "stepper": {
       "decreaseAria": "تقليل {label}",
