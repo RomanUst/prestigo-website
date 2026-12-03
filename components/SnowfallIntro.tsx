@@ -6,8 +6,8 @@ import { useEffect, useRef, useState } from 'react'
  * Seasonal snowfall over the whole site — continuous for as long as the page is
  * open (it keeps falling across client-side navigations). Skipped entirely for
  * visitors with prefers-reduced-motion. Canvas is pointer-events:none, so the
- * page stays fully clickable underneath; it starts on the visitor's first
- * interaction so it never competes with the page load, and requestAnimationFrame pauses it in
+ * page stays fully clickable underneath; it starts after mount so it never
+ * competes with the LCP render, and requestAnimationFrame pauses it in
  * background tabs. Remove <SnowfallIntro /> from app/[locale]/layout.tsx after
  * the holidays.
  */
@@ -26,18 +26,9 @@ export default function SnowfallIntro() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [active, setActive] = useState(false)
 
-  // Snow starts on the first interaction (scroll, tap, key, wheel), like the hero rotator (HeroTypewriter). A
-  // full-screen animation running from first paint keeps the viewport changing, which pushed the mobile Speed Index
-  // to 6.9 s on PageSpeed (2026-11-30) and spent main-thread time while the page was still loading.
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const events: Array<keyof WindowEventMap> = ['scroll', 'pointerdown', 'keydown', 'touchstart', 'wheel']
-    const start = () => {
-      events.forEach((e) => window.removeEventListener(e, start))
-      setActive(true)
-    }
-    events.forEach((e) => window.addEventListener(e, start, { once: true, passive: true }))
-    return () => events.forEach((e) => window.removeEventListener(e, start))
+    setActive(true)
   }, [])
 
   useEffect(() => {

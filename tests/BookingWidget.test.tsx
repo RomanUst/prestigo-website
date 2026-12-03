@@ -12,6 +12,12 @@ vi.mock('@/i18n/routing', () => ({
 }))
 
 // Mock Google Maps loader (avoid real API calls in tests)
+// BookingWidget loads react-day-picker through next/dynamic (PageSpeed 2026-11-30); the tests pick a day right after
+// render, so the dynamic wrapper resolves to the real calendar synchronously here.
+vi.mock('next/dynamic', async () => {
+  const m = await import('react-day-picker')
+  return { default: () => m.DayPicker }
+})
 vi.mock('@googlemaps/js-api-loader', () => ({
   setOptions: vi.fn(),
   importLibrary: vi.fn().mockResolvedValue({}),

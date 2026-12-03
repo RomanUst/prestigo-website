@@ -4,7 +4,6 @@ import HolidayGift from '@/components/HolidayGift'
 import { useState, useEffect, useRef } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Link, usePathname } from '@/i18n/routing'
-import { createBrowserSupabase } from '@/lib/supabase/browser'
 import type { User } from '@supabase/supabase-js'
 import { customerSignOut } from '@/app/[locale]/login/actions'
 import LocaleSwitcher from '@/components/LocaleSwitcher'
@@ -57,19 +56,30 @@ export default function Nav() {
   // for one or more frames before the subscription fires.
   // The browser client is created in the effect, not during render: Nav is
   // prerendered on every static page (see lib/supabase/browser.ts).
+  // The Supabase client (~230 KB of JavaScript) is imported on demand after the page has hydrated, not with the page
+  // (PageSpeed 2026-11-30: home page JavaScript, Speed Index 6.2 s on mobile). The sign-in state appears a moment
+  // later; the guest button is the server-rendered default anyway.
   useEffect(() => {
-    const supabase = createBrowserSupabase()
     let active = true
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (active) setUser(user)
-    })
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!active) return
-      setUser(session?.user ?? null)
-    })
+    let unsubscribe: (() => void) | null = null
+    const load = () => {
+      import('@/lib/supabase/browser').then(({ createBrowserSupabase }) => {
+        if (!active) return
+        const supabase = createBrowserSupabase()
+        supabase.auth.getUser().then(({ data: { user } }) => {
+          if (active) setUser(user)
+        })
+        const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+          if (!active) return
+          setUser(session?.user ?? null)
+        })
+        unsubscribe = () => sub.subscription.unsubscribe()
+      })
+    }
+    load()
     return () => {
       active = false
-      sub.subscription.unsubscribe()
+      unsubscribe?.()
     }
   }, [])
 
