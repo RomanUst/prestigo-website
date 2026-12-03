@@ -237,6 +237,7 @@
     },
     "routeMap": {
       "empty": "暂无法获取路线 —— 您仍可选择车型等级。",
+      "hourly": "按小时包车 —— 司机在整个预订期间全程陪同。",
       "aria": "从{origin}到{destination}的路线地图"
     },
     "progressBar": {
@@ -303,6 +304,8 @@
       "combined": "合计",
       "bothLegsIncluded": "去程与返程 · 含全部费用",
       "allFeesIncluded": "含全部费用",
+      "priceOnRequest": "价格按需报价",
+      "onRequestNote": "我们将在 2 小时内确认固定价格。现在不会扣款。",
       "selectClass": "选择 {className}",
       "selectAClass": "选择车型等级",
       "selectClassAria": "选择 {className} 车型等级 —— €{price}",
@@ -310,7 +313,8 @@
     },
     "vehicleCard": {
       "alt": "Prestigo {className}",
-      "oneWay": "{price} 单程"
+      "oneWay": "{price} 单程",
+      "onRequest": "价格按需报价"
     },
     "step3vehicle": {
       "heading": "选择您的车型",

@@ -12,9 +12,11 @@ interface VehicleCardProps {
   /** Round-trip combined total (both legs). When set, shown as the primary
    *  price with `price` (one way) as a secondary caption. */
   combinedPrice?: string | null
+  /** No fixed price for this trip (outside the priced zones): show "Price on request". */
+  onRequest?: boolean
 }
 
-export default function VehicleCard({ config, isSelected, onSelect, price, combinedPrice }: VehicleCardProps) {
+export default function VehicleCard({ config, isSelected, onSelect, price, combinedPrice, onRequest }: VehicleCardProps) {
   const t = useTranslations('Booking')
   // Class display label — single-source catalog (Booking.vehicleClasses)
   const classLabel = t(`vehicleClasses.${VEHICLE_CLASS_KEY[config.key]}.label`)
@@ -135,6 +137,18 @@ export default function VehicleCard({ config, isSelected, onSelect, price, combi
               letterSpacing: '0.02em',
             }}>
               {price}
+            </span>
+          ) : onRequest ? (
+            <span style={{
+              fontFamily: 'var(--font-montserrat)',
+              fontSize: 12,
+              fontWeight: 500,
+              color: isSelected ? 'var(--copper)' : 'var(--warmgrey)',
+              letterSpacing: '0.08em',
+              textTransform: 'uppercase',
+              whiteSpace: 'nowrap',
+            }}>
+              {t('vehicleCard.onRequest')}
             </span>
           ) : null}
         </div>

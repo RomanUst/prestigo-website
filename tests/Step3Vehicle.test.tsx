@@ -261,3 +261,42 @@ describe('Step3Vehicle route bar returns to step 1 to edit the trip', () => {
     expect(screen.queryByText(/update search/i)).not.toBeInTheDocument()
   })
 })
+
+describe('Price on request: hourly is priced by hours, an unpriced trip says "Price on request"', () => {
+  it('sends tripType hourly for an hourly booking (no destination), transfer for a round trip', async () => {
+    setupStore()
+    useBookingStore.setState({ tripType: 'hourly', destination: null, hours: 3, stops: [] })
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ prices: mockPrices, returnLegPrices: null, distanceKm: null, quoteMode: false }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { unmount } = render(<Step3Vehicle />)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    const body = JSON.parse((fetchMock.mock.calls[0] as [string, { body: string }])[1].body)
+    expect(body.tripType).toBe('hourly')
+    expect(body.hours).toBe(3)
+    unmount()
+
+    fetchMock.mockClear()
+    useBookingStore.setState({ tripType: 'round_trip' })
+    render(<Step3Vehicle />)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    expect(JSON.parse((fetchMock.mock.calls[0] as [string, { body: string }])[1].body).tripType).toBe('transfer')
+  })
+
+  it('shows "Price on request" on every card when the server answers quoteMode', async () => {
+    setupStore()
+    useBookingStore.setState({ vehicleClass: null, priceBreakdown: null, stops: [] })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ prices: null, returnLegPrices: null, distanceKm: null, quoteMode: true }),
+    }))
+    render(<Step3Vehicle />)
+    await waitFor(() => expect(screen.getAllByText('Price on request').length).toBeGreaterThanOrEqual(3))
+  })
+
+  it('VehicleCard prefers a real price over the on-request label', () => {
+    renderCard({ price: '€84', onRequest: true })
+    expect(screen.getByText('€84')).toBeInTheDocument()
+    expect(screen.queryByText('Price on request')).toBeNull()
+  })
+})

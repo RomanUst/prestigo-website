@@ -173,6 +173,8 @@ interface RouteMapProps {
   onRouteInfo?: (distanceKm: number, durationMin: number) => void
   /** Called when Directions fails or the Maps library cannot load (no route info will arrive). */
   onRouteError?: () => void
+  /** Hourly hire has no destination: the empty state explains that instead of "Route unavailable". */
+  hourly?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +188,7 @@ export default function RouteMap({
   stops,
   onRouteInfo,
   onRouteError,
+  hourly = false,
 }: RouteMapProps) {
   const t = useTranslations('Booking.routeMap')
   const mapRef = useRef<HTMLDivElement>(null)
@@ -397,7 +400,7 @@ export default function RouteMap({
             lineHeight: 1.5,
           }}
         >
-          {t('empty')}
+          {hourly && !destination ? t('hourly') : t('empty')}
         </p>
       </div>
     )

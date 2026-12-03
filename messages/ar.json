@@ -237,6 +237,7 @@
     },
     "routeMap": {
       "empty": "المسار غير متوفر — لا يزال بإمكانك اختيار فئة المركبة.",
+      "hourly": "حجز بالساعة — يبقى سائقك معك طوال مدة الحجز.",
       "aria": "خريطة المسار من {origin} إلى {destination}"
     },
     "progressBar": {
@@ -303,6 +304,8 @@
       "combined": "الإجمالي",
       "bothLegsIncluded": "كلتا الرحلتين · جميع الرسوم مشمولة",
       "allFeesIncluded": "جميع الرسوم مشمولة",
+      "priceOnRequest": "السعر عند الطلب",
+      "onRequestNote": "نؤكد لك سعرًا ثابتًا خلال ساعتين. لن يتم خصم أي مبلغ الآن.",
       "selectClass": "اختر {className}",
       "selectAClass": "اختر فئة",
       "selectClassAria": "اختر فئة {className} — €{price}",
@@ -310,7 +313,8 @@
     },
     "vehicleCard": {
       "alt": "Prestigo {className}",
-      "oneWay": "{price} للاتجاه الواحد"
+      "oneWay": "{price} للاتجاه الواحد",
+      "onRequest": "السعر عند الطلب"
     },
     "step3vehicle": {
       "heading": "اختر مركبتك",

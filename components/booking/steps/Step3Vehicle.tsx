@@ -106,7 +106,8 @@ export default function Step3Vehicle() {
         body: JSON.stringify({
           origin: s.origin ? { lat: s.origin.lat, lng: s.origin.lng } : null,
           destination: s.destination ? { lat: s.destination.lat, lng: s.destination.lng } : null,
-          tripType: 'transfer',
+          // Hourly is priced by hours (no destination); one-way and round trip are priced as a transfer leg.
+          tripType: s.tripType === 'hourly' ? 'hourly' : 'transfer',
           hours: s.hours,
           pickupDate: s.pickupDate,
           returnDate: s.returnDate,
@@ -182,6 +183,7 @@ export default function Step3Vehicle() {
         isSelected={vehicleClass === vc.key}
         price={p ? `€${p.base}` : null}
         combinedPrice={combined !== null ? `€${combined}` : null}
+        onRequest={quoteMode && !loading && !p}
         onSelect={() => {
           if (unavailable) return
           setVehicleClass(vc.key)

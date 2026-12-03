@@ -237,6 +237,7 @@
     },
     "routeMap": {
       "empty": "Itinéraire indisponible — vous pouvez néanmoins sélectionner une classe de véhicule.",
+      "hourly": "Mise à disposition à l’heure — votre chauffeur reste avec vous pendant toute la réservation.",
       "aria": "Carte de l’itinéraire de {origin} à {destination}"
     },
     "progressBar": {
@@ -303,6 +304,8 @@
       "combined": "Combiné",
       "bothLegsIncluded": "Aller et retour · tous frais inclus",
       "allFeesIncluded": "Tous frais inclus",
+      "priceOnRequest": "Prix sur demande",
+      "onRequestNote": "Nous confirmons un prix fixe sous 2 heures. Rien n’est débité maintenant.",
       "selectClass": "SÉLECTIONNER {className}",
       "selectAClass": "SÉLECTIONNER UNE CLASSE",
       "selectClassAria": "Sélectionner la classe {className} — {price} €",
@@ -310,7 +313,8 @@
     },
     "vehicleCard": {
       "alt": "Prestigo {className}",
-      "oneWay": "{price} aller simple"
+      "oneWay": "{price} aller simple",
+      "onRequest": "Prix sur demande"
     },
     "step3vehicle": {
       "heading": "Choisissez votre véhicule",

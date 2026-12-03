@@ -237,6 +237,7 @@
     },
     "routeMap": {
       "empty": "Ruta no disponible: puede seleccionar igualmente una clase de vehículo.",
+      "hourly": "Servicio por horas: su chófer le acompaña durante toda la reserva.",
       "aria": "Mapa de la ruta de {origin} a {destination}"
     },
     "progressBar": {
@@ -303,6 +304,8 @@
       "combined": "Combinado",
       "bothLegsIncluded": "Ambos trayectos · todas las tasas incluidas",
       "allFeesIncluded": "Todas las tasas incluidas",
+      "priceOnRequest": "Precio bajo consulta",
+      "onRequestNote": "Confirmamos un precio fijo en un plazo de 2 horas. Ahora no se cobra nada.",
       "selectClass": "SELECCIONAR {className}",
       "selectAClass": "SELECCIONAR UNA CLASE",
       "selectClassAria": "Seleccionar la clase {className} — {price} €",
@@ -310,7 +313,8 @@
     },
     "vehicleCard": {
       "alt": "Prestigo {className}",
-      "oneWay": "{price} solo ida"
+      "oneWay": "{price} solo ida",
+      "onRequest": "Precio bajo consulta"
     },
     "step3vehicle": {
       "heading": "Elija su vehículo",
