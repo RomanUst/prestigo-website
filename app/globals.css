@@ -848,3 +848,8 @@ input[type='date']::-webkit-date-and-time-value {
 @media (prefers-reduced-motion: reduce) {
   .holiday-gift-label { animation: none; }
 }
+
+/* Booking progress: earlier steps are buttons that jump back */
+.progress-step-jump { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.progress-step-jump:hover { transform: scale(1.08); box-shadow: 0 0 0 3px var(--copper-pale); }
+.progress-step-jump:focus-visible { outline: 2px solid var(--copper); outline-offset: 3px; }

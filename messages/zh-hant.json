@@ -241,7 +241,8 @@
       "aria": "從{origin}到{destination}的路線地圖"
     },
     "progressBar": {
-      "aria": "預訂進度：第 {step} 步，共 5 步"
+      "aria": "預訂進度：第 {step} 步，共 5 步",
+      "goTo": "返回第 {step} 步"
     },
     "stepper": {
       "decreaseAria": "減少{label}",

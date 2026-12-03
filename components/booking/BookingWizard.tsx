@@ -26,7 +26,7 @@ import Step6Checkout from './steps/Step6Checkout'
 export default function BookingWizard() {
   const t = useTranslations('Booking.bookingWizard')
   const tClass = useTranslations('Booking.vehicleClasses')
-  const { currentStep, completedSteps, nextStep, prevStep } = useBookingStore()
+  const { currentStep, completedSteps, nextStep, prevStep, goToStep } = useBookingStore()
   const router = useRouter()
   const quoteMode = useBookingStore((s) => s.quoteMode)
 
@@ -307,6 +307,7 @@ export default function BookingWizard() {
         currentStep={currentStep}
         completedSteps={completedSteps}
         totalSteps={6}
+        onStepClick={goToStep}
       />
 
       {/* Step content */}

@@ -241,7 +241,8 @@
       "aria": "Carte de l’itinéraire de {origin} à {destination}"
     },
     "progressBar": {
-      "aria": "Progression de la réservation : étape {step} sur 5"
+      "aria": "Progression de la réservation : étape {step} sur 5",
+      "goTo": "Revenir à l’étape {step}"
     },
     "stepper": {
       "decreaseAria": "Diminuer {label}",
