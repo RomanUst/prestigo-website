@@ -205,6 +205,50 @@ A Hostinger VPS with Chatwoot and EspoCRM in pinned Docker stacks behind Caddy, 
 
 ---
 
+## Milestone: v5.0 — Payments, Quotes & Day Trips
+
+**Shipped:** 2026-12-03
+**Phases:** 9 (86–94) | **Plans:** 185
+
+### What Was Built
+- Admin shell (sidebar, light/dark), List / Board / Calendar dispatch views, payment panel
+- One status service (CAS RPC) used by every status writer; strict driver step flow with no-show request
+- Saved card + scheduled off-session hold + capture on completion; recovery links; cancellation policy, cash guarantee and no-show fees live for all clients
+- Multi-stop transfers with waiting fees, airport pickup offset, extra charges
+- Multi-trip quotes with deposit / no-deposit / TBC, versions and PDF
+- Day-trip catalogue in 7 locales and custom-tour requests answered with quotes
+- Driver cabinet PWA with email-code login, offers, rides and push
+
+### What Worked
+- Owner-controlled rollout (allowlist flag → canary → public) for money paths
+- Attempt-numbered Stripe idempotency keys + ledger event keys: no double charges observed
+- Single status writer with a gate test that fails on any new direct `bookings.status` write
+- Milestone audit with gsd-integration-checker found 4 real cross-phase warnings; 3 fixed in one PR
+
+### What Was Inefficient
+- Phase scope grew mid-milestone (Phase 94 added after the roadmap said 86–93); roadmap and progress tables drifted
+- Verification goes "stale" as soon as later phases touch shared files — every phase needed an override at close
+- Many human/live checks (Stripe decline/3DS, DST, touch drag) deferred; local Stripe test key is a dead placeholder
+- Performance regressions (functions in iad1 far from Supabase, unused Noto fonts, eager client libs) only noticed after the owner complained
+
+### Patterns Established
+- Money moves only through CAS-claimed engine functions; webhooks route by `metadata.kind`
+- Owner-run scripts prompt for secrets (`read -rs`) in the Terminal panel
+- Prices in tour/blog content are live from the admin (`<Price>` / `getFares()`), never typed
+- Check region co-location and bundle weight (PageSpeed) at milestone close
+
+### Key Lessons
+1. Put the region next to the database from day one — distance cost ~330 ms per query
+2. Run PageSpeed and an admin-latency check as part of every milestone audit
+3. Keep the roadmap phase list in sync when a phase is inserted
+4. Get a working Stripe test key before payment phases so live-path checks are not deferred
+
+### Cost Observations
+- Model mix: mostly opus
+- Notable: integration checker + audit caught issues cheaply compared with production discovery
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -217,6 +261,7 @@ A Hostinger VPS with Chatwoot and EspoCRM in pinned Docker stacks behind Caddy, 
 | v2.2 Dispatch + Driver Portal | 3 (65-67) | 8 | Isolation-by-omission + single shared validity predicate |
 | v3.0 Site i18n | 8 (68-75) | 85 | Byte-parity EN safety net + production leak-scanning harness |
 | v4.0 Helpdesk + CRM | 8 of 10 (76-85; 78/79 parked) | 110 | Outbox + config-as-code + structural write guards |
+| v5.0 Payments, Quotes & Day Trips | 9 (86-94) | 185 | Single CAS status writer + idempotent money engine + owner-gated rollout |
 
 ### Recurring Issues
 
@@ -233,3 +278,4 @@ A Hostinger VPS with Chatwoot and EspoCRM in pinned Docker stacks behind Caddy, 
 - v2.1 → v2.2: Isolation contracts enforced by grep gates; token-gated write-route hardening as a reusable checklist; human UAT harvested into VERIFICATION and run post-deploy
 - v2.2 → v3.0: Byte-parity snapshots as a regression gate for large restructures; production QA scanners + deviation ledger; override closeouts recorded explicitly
 - v3.0 → v4.0: Infra as code with owner-run idempotent scripts; real outage and restore drills as acceptance; structural import-closure guards for write isolation
+- v4.0 → v5.0: Feature-flag/canary rollout for payments; milestone audit with integration checker before close; performance (region, bundle) checked after close — move it into the audit next time

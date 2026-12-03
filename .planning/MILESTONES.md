@@ -1,5 +1,34 @@
 # Milestones
 
+## v5.0 Payments, Quotes & Day Trips (Shipped: 2026-12-03)
+
+**Phases completed:** 86–94 (9 phases), 185 plans
+**Timeline:** 2026-11-02 → 2026-12-03 (31 days), ~1,320 commits, 1,873 files changed (+249k / −9.6k, excluding `.planning/`)
+**Audit:** tech_debt — 65/65 requirements, 9/9 phases, 8/8 integration seams, 7/7 E2E flows (see milestones/v5.0-MILESTONE-AUDIT.md); W1–W3 fixed in PR #157, W4 (GNet tour mapping) out of scope
+**Closeout type:** override_closeout
+
+**Key accomplishments:**
+- Admin shell: collapsible sidebar, light/dark theme, flash-free first paint (Phase 86).
+- One status service (`advance_booking_status` compare-and-set) for admin, driver steps, no-show and cancel; mobile driver step flow with slide-to-confirm, live map and no-show request (Phase 87).
+- Card on file with scheduled off-session holds, capture on completion, recovery links and a payment panel in admin, all idempotent (Phase 88).
+- Cancellation policy, cash guarantee and no-show fees, live for all clients (Phase 89).
+- Dispatch board and calendar views with drag-to-reassign (Phase 90).
+- Multi-stop transfers, airport meet-and-greet pickup and waiting-time charges (Phase 91).
+- Quotes: operator-built offers with deposit / no-deposit / TBC payment, converted into bookings through the hold engine (Phase 92).
+- Day trips & custom tours: tour booking, custom-tour inquiry → quote, tour data in dispatch, emails and calendar (Phase 93).
+- Driver cabinet PWA: email-code login, offers, rides, push notifications, trip screen (Phase 94).
+
+### Known Gaps / Deferred
+
+- Phase 89 live checks D2–D13 (status human_needed), deferred by owner.
+- Human items in Phases 90–92 (manual UI checks, live Stripe decline/3DS paths, quote UAT in 4 locales, counsel/accountant review).
+- Chatwoot ops note for custom tours waits for `CHATWOOT_OPS_CONVERSATION_ID`; GNet push has no tour mapping.
+- Open canary/test bookings, the leaked Supabase "default" secret key to retire, stale worktrees.
+
+Known verification overrides: 2 newly acknowledged, 12 carried forward from a prior close (see STATE.md Deferred Items). Phases 86–92 and 94 report "stale" verification (code changed after the verifier digest); each passed verification when it completed.
+
+---
+
 ## v4.0 Helpdesk + CRM (Shipped: 2026-11-02)
 
 **Phases completed:** 76, 77, 80–85 (8 of 10); Phase 78 partial (10/17 plans), Phase 79 not started
