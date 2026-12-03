@@ -233,6 +233,7 @@
     },
     "routeMap": {
       "empty": "Route unavailable — you can still select a vehicle class.",
+      "hourly": "Hourly hire — your chauffeur stays with you for the whole booking.",
       "aria": "Route map from {origin} to {destination}"
     },
     "progressBar": {
@@ -293,6 +294,8 @@
       "combined": "Combined",
       "bothLegsIncluded": "Both legs · all fees included",
       "allFeesIncluded": "All fees included",
+      "priceOnRequest": "Price on request",
+      "onRequestNote": "We confirm a fixed price within 2 hours. Nothing is charged now.",
       "selectClass": "SELECT {className}",
       "selectAClass": "SELECT A CLASS",
       "selectClassAria": "Select {className} class — €{price}",
@@ -300,7 +303,8 @@
     },
     "vehicleCard": {
       "alt": "Prestigo {className}",
-      "oneWay": "{price} one way"
+      "oneWay": "{price} one way",
+      "onRequest": "Price on request"
     },
     "step3vehicle": {
       "heading": "Choose your vehicle",

@@ -237,6 +237,7 @@
     },
     "routeMap": {
       "empty": "Маршрут недоступен — Вы можете выбрать класс автомобиля.",
+      "hourly": "Почасовая аренда — шофёр с вами на всё время заказа.",
       "aria": "Карта маршрута из {origin} в {destination}"
     },
     "progressBar": {
@@ -303,6 +304,8 @@
       "combined": "Суммарно",
       "bothLegsIncluded": "Оба направления · все сборы включены",
       "allFeesIncluded": "Все сборы включены",
+      "priceOnRequest": "Цена по запросу",
+      "onRequestNote": "Мы подтвердим фиксированную цену в течение 2 часов. Сейчас ничего не списывается.",
       "selectClass": "ВЫБРАТЬ {className}",
       "selectAClass": "ВЫБРАТЬ КЛАСС",
       "selectClassAria": "Выбрать класс {className} — {price} €",
@@ -310,7 +313,8 @@
     },
     "vehicleCard": {
       "alt": "Prestigo {className}",
-      "oneWay": "{price} в одну сторону"
+      "oneWay": "{price} в одну сторону",
+      "onRequest": "Цена по запросу"
     },
     "step3vehicle": {
       "heading": "Выберите автомобиль",

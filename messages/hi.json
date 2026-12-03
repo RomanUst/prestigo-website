@@ -237,6 +237,7 @@
     },
     "routeMap": {
       "empty": "मार्ग उपलब्ध नहीं है — आप फिर भी वाहन श्रेणी चुन सकते हैं।",
+      "hourly": "प्रति घंटा बुकिंग — आपका शोफ़र पूरी बुकिंग के दौरान आपके साथ रहेगा।",
       "aria": "{origin} से {destination} तक का मार्ग मानचित्र"
     },
     "progressBar": {
@@ -303,6 +304,8 @@
       "combined": "संयुक्त",
       "bothLegsIncluded": "दोनों यात्राएँ · सभी शुल्क सम्मिलित",
       "allFeesIncluded": "सभी शुल्क सम्मिलित",
+      "priceOnRequest": "कीमत अनुरोध पर",
+      "onRequestNote": "हम 2 घंटे के भीतर निश्चित कीमत की पुष्टि करेंगे। अभी कोई राशि नहीं ली जाएगी।",
       "selectClass": "{className} चुनें",
       "selectAClass": "श्रेणी चुनें",
       "selectClassAria": "{className} श्रेणी चुनें — €{price}",
@@ -310,7 +313,8 @@
     },
     "vehicleCard": {
       "alt": "Prestigo {className}",
-      "oneWay": "{price} एकतरफ़ा"
+      "oneWay": "{price} एकतरफ़ा",
+      "onRequest": "कीमत अनुरोध पर"
     },
     "step3vehicle": {
       "heading": "अपना वाहन चुनें",

@@ -171,3 +171,22 @@ describe('StickyBookingPanel shows no waiting breakdown', () => {
     expect(screen.getByText('€98')).toBeInTheDocument()
   })
 })
+
+describe('StickyBookingPanel: price on request', () => {
+  it('shows "Price on request" and the 2-hour note instead of "All fees included" in quote mode', () => {
+    setupStoreWithVehicle()
+    useBookingStore.setState({ priceBreakdown: null, quoteMode: true })
+    render(<StickyBookingPanel />)
+    expect(screen.getByTestId('sticky-price-on-request')).toHaveTextContent('Price on request')
+    expect(screen.getByText(/fixed price within 2 hours/i)).toBeInTheDocument()
+    expect(screen.queryByText('All fees included')).toBeNull()
+  })
+
+  it('keeps the price and "All fees included" when the trip is priced', () => {
+    setupStoreWithVehicle()
+    useBookingStore.setState({ quoteMode: false })
+    render(<StickyBookingPanel />)
+    expect(screen.queryByTestId('sticky-price-on-request')).toBeNull()
+    expect(screen.getByText('All fees included')).toBeInTheDocument()
+  })
+})

@@ -67,6 +67,7 @@ export default function StickyBookingPanel() {
   const distanceKm = useBookingStore((s) => s.distanceKm)
   const durationMin = useBookingStore((s) => s.durationMin)
   const tripType = useBookingStore((s) => s.tripType)
+  const quoteMode = useBookingStore((s) => s.quoteMode)
   const stops = useBookingStore((s) => s.stops)
   // Only stops that have a place are drawn; the map keys on the coordinates, so a wait edit never redraws it.
   const stopPoints = useMemo(
@@ -177,6 +178,7 @@ export default function StickyBookingPanel() {
         destination={destination}
         pickupTime={pickupTime}
         stops={stopPoints}
+        hourly={tripType === 'hourly'}
       />
 
       {/* Pickup / dropoff time row */}
@@ -248,6 +250,22 @@ export default function StickyBookingPanel() {
         </div>
       ) : (
         <>
+          {/* Price on request — no fixed fare for this trip (outside the priced zones) */}
+          {!priceDisplay && quoteMode && (
+            <p
+              data-testid="sticky-price-on-request"
+              style={{
+                fontFamily: 'var(--font-montserrat)',
+                fontSize: '16px',
+                fontWeight: 600,
+                color: 'var(--copper)',
+                marginBottom: 4,
+              }}
+            >
+              {t('stickyPanel.priceOnRequest')}
+            </p>
+          )}
+
           {/* Price */}
           {priceDisplay && (
             <p
@@ -273,7 +291,7 @@ export default function StickyBookingPanel() {
               marginBottom: 16,
             }}
           >
-            {t('stickyPanel.allFeesIncluded')}
+            {!priceDisplay && quoteMode ? t('stickyPanel.onRequestNote') : t('stickyPanel.allFeesIncluded')}
           </p>
         </>
       )}

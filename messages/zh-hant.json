@@ -237,6 +237,7 @@
     },
     "routeMap": {
       "empty": "暫無法獲取路線 —— 您仍可選擇車型等級。",
+      "hourly": "按小時包車 —— 司機在整個預訂期間全程陪同。",
       "aria": "從{origin}到{destination}的路線地圖"
     },
     "progressBar": {
@@ -303,6 +304,8 @@
       "combined": "合計",
       "bothLegsIncluded": "去程與返程 · 含全部費用",
       "allFeesIncluded": "含全部費用",
+      "priceOnRequest": "價格按需報價",
+      "onRequestNote": "我們將在 2 小時內確認固定價格。現在不會扣款。",
       "selectClass": "選擇 {className}",
       "selectAClass": "選擇車型等級",
       "selectClassAria": "選擇 {className} 車型等級 —— €{price}",
@@ -310,7 +313,8 @@
     },
     "vehicleCard": {
       "alt": "Prestigo {className}",
-      "oneWay": "{price} 單程"
+      "oneWay": "{price} 單程",
+      "onRequest": "價格按需報價"
     },
     "step3vehicle": {
       "heading": "選擇您的車型",
