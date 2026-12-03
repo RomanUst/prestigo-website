@@ -184,6 +184,7 @@ export default function Step3Vehicle() {
         price={p ? `€${p.base}` : null}
         combinedPrice={combined !== null ? `€${combined}` : null}
         onRequest={quoteMode && !loading && !p}
+        loading={loading && !p}
         onSelect={() => {
           if (unavailable) return
           setVehicleClass(vc.key)
