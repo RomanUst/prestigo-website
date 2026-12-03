@@ -58,6 +58,7 @@ function pushVehicleSelect(
 
 export default function Step3Vehicle() {
   const t = useTranslations('Booking.step3vehicle')
+  const tBooking = useTranslations('Booking')
   const tClass = useTranslations('Booking.vehicleClasses')
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState(false)
@@ -75,6 +76,7 @@ export default function Step3Vehicle() {
   const quoteMode = useBookingStore((s) => s.quoteMode)
   const returnTime = useBookingStore((s) => s.returnTime)
   const pickupDate = useBookingStore((s) => s.pickupDate)
+  const hours = useBookingStore((s) => s.hours)
 
   const setPriceBreakdown = useBookingStore((s) => s.setPriceBreakdown)
   const setRoundTripPriceBreakdown = useBookingStore((s) => s.setRoundTripPriceBreakdown)
@@ -105,7 +107,8 @@ export default function Step3Vehicle() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           origin: s.origin ? { lat: s.origin.lat, lng: s.origin.lng } : null,
-          destination: s.destination ? { lat: s.destination.lat, lng: s.destination.lng } : null,
+          // Hourly never sends a destination (a stale one may linger from an earlier transfer).
+          destination: s.tripType !== 'hourly' && s.destination ? { lat: s.destination.lat, lng: s.destination.lng } : null,
           // Hourly is priced by hours (no destination); one-way and round trip are priced as a transfer leg.
           tripType: s.tripType === 'hourly' ? 'hourly' : 'transfer',
           hours: s.hours,
@@ -113,7 +116,7 @@ export default function Step3Vehicle() {
           returnDate: s.returnDate,
           pickupTime: s.pickupTime,
           returnTime: s.returnTime,
-          isAirport: !!(isAirportPlace(s.origin) || isAirportPlace(s.destination)),
+          isAirport: !!(isAirportPlace(s.origin) || (s.tripType !== 'hourly' && isAirportPlace(s.destination))),
           intermediates,
         }),
       })
@@ -242,7 +245,7 @@ export default function Step3Vehicle() {
   return (
     <div className="theme-light">
       {/* Route summary bar — 4 clickable segments; a click returns to step 1 to edit the trip */}
-      {origin && destination && (
+      {origin && (destination || tripType === 'hourly') && (
         <div style={{
           display: 'flex', alignItems: 'stretch',
           background: 'var(--anthracite-mid)', border: '1px solid var(--anthracite-light)',
@@ -256,8 +259,9 @@ export default function Step3Vehicle() {
             <svg width="14" height="10" viewBox="0 0 14 10" fill="none"><path d="M8.5 1L13 5L8.5 9M1 5h12" stroke="var(--copper)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </div>
           <button type="button" onClick={startEditRoute} style={{ flex: 1, minWidth: 0, padding: '10px 14px', background: 'none', border: 'none', borderRight: '1px solid var(--anthracite-light)', cursor: 'pointer', textAlign: 'left' }}>
-            <p style={{ fontFamily: 'var(--font-montserrat)', fontSize: 9, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--warmgrey)', marginBottom: 3 }}>{t('to')}</p>
-            <p style={{ fontFamily: 'var(--font-montserrat)', fontSize: 12, fontWeight: 500, color: 'var(--offwhite)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shortAddr(destination.address)}</p>
+            {/* Hourly has no destination: a stale one from an earlier transfer must not show here. */}
+            <p style={{ fontFamily: 'var(--font-montserrat)', fontSize: 9, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--warmgrey)', marginBottom: 3 }}>{tripType === 'hourly' ? t('duration') : t('to')}</p>
+            <p style={{ fontFamily: 'var(--font-montserrat)', fontSize: 12, fontWeight: 500, color: 'var(--offwhite)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tripType === 'hourly' ? tBooking('priceSummary.hours', { hours }) : shortAddr(destination?.address ?? '')}</p>
           </button>
           <button type="button" onClick={startEditRoute} style={{ padding: '10px 14px', background: 'none', border: 'none', borderRight: '1px solid var(--anthracite-light)', cursor: 'pointer', textAlign: 'left', flexShrink: 0 }}>
             <p style={{ fontFamily: 'var(--font-montserrat)', fontSize: 9, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--warmgrey)', marginBottom: 3 }}>{t('date')}</p>

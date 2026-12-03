@@ -125,6 +125,17 @@ function buildIntercityPrices(route: RoutePrice): Record<string, VehiclePrice> {
   }
 }
 
+// Active coverage zones via the least-privilege public-read client (anon key), so an accidental
+// write to coverage_zones here would be silently no-op'd by RLS instead of succeeding via service_role.
+async function loadActiveZones() {
+  const supabase = createSupabasePublicReadClient()
+  const { data } = await supabase
+    .from('coverage_zones')
+    .select('id, geojson')
+    .eq('active', true)
+  return data ?? []
+}
+
 export async function POST(req: Request) {
   // 6 KB is generous for a price lookup (two coords + route fields + extras).
   const tooBig = enforceMaxBody(req, 6_000)
@@ -173,8 +184,13 @@ export async function POST(req: Request) {
 
     const isHoliday = isHolidayDate(pickupDate ?? null, rates.globals.holidayDates)
 
-    // Hourly: no distance needed, no zone check
+    // Hourly: no distance needed, but the pickup must be inside a coverage zone (Prague).
+    // An hourly hire that starts in Berlin or Salzburg has no fixed price: it is a quote.
     if (tripType === 'hourly') {
+      const zones = await loadActiveZones()
+      if (zones.length > 0 && (!origin || !isInAnyZone(origin.lat, origin.lng, zones))) {
+        return NextResponse.json({ prices: null, returnLegPrices: null, returnDiscountPercent: null, distanceKm: null, quoteMode: true, matchedRouteSlug: null })
+      }
       const prices = buildPriceMap('hourly', null, hours || 2, 0, rates)
       const adjusted = applyGlobals(prices, rates.globals, airportFlag, isNightTime(pickupTime ?? null), isHoliday, rates.minFare)
       return NextResponse.json({ prices: applyExtrasAndRound(adjusted, childSeats), returnLegPrices: null, returnDiscountPercent: null, distanceKm: null, quoteMode: false, matchedRouteSlug: null })
@@ -255,13 +271,9 @@ export async function POST(req: Request) {
     // Uses the least-privilege public-read client (anon key) so an accidental
     // write to coverage_zones here would be silently no-op'd by RLS instead
     // of succeeding via service_role privilege escalation.
-    const supabase = createSupabasePublicReadClient()
-    const { data: zones } = await supabase
-      .from('coverage_zones')
-      .select('id, geojson')
-      .eq('active', true)
+    const zones = await loadActiveZones()
 
-    if (zones && zones.length > 0) {
+    if (zones.length > 0) {
       const originInZone = isInAnyZone(origin.lat, origin.lng, zones)
       const destInZone = isInAnyZone(destination.lat, destination.lng, zones)
       if (!originInZone && !destInZone) {

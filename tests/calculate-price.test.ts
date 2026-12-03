@@ -415,3 +415,27 @@ describe('STOP-01 + STOP-03: intermediates / waypoints', () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 })
+
+describe('hourly hire is priced only when the pickup is inside a coverage zone', () => {
+  const hourlyBody = { tripType: 'hourly', hours: 3, pickupDate: '2026-05-10', pickupTime: '12:00', destination: null }
+
+  it('pickup in Prague → hourly prices', async () => {
+    const { POST } = await import('@/app/api/calculate-price/route')
+    const json = await (await POST(makeRequest({ ...hourlyBody, origin: { lat: 50.08, lng: 14.42 } }))).json()
+    expect(json.quoteMode).toBe(false)
+    expect(json.prices.business.base).toBeGreaterThan(0)
+  })
+
+  it('pickup in Berlin → quote mode, no price', async () => {
+    const { POST } = await import('@/app/api/calculate-price/route')
+    const json = await (await POST(makeRequest({ ...hourlyBody, origin: { lat: 52.52, lng: 13.405 } }))).json()
+    expect(json.quoteMode).toBe(true)
+    expect(json.prices).toBeNull()
+  })
+
+  it('no pickup → quote mode', async () => {
+    const { POST } = await import('@/app/api/calculate-price/route')
+    const json = await (await POST(makeRequest({ ...hourlyBody, origin: null }))).json()
+    expect(json.quoteMode).toBe(true)
+  })
+})
