@@ -313,6 +313,7 @@
       "whatsIncluded": "What’s included in every ride",
       "from": "From",
       "to": "To",
+      "duration": "Duration",
       "date": "Date",
       "time": "Time",
       "pickupLocationLabel": "PICKUP LOCATION",

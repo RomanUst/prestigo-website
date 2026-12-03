@@ -323,6 +323,7 @@
       "whatsIncluded": "Qué incluye cada trayecto",
       "from": "Desde",
       "to": "Hasta",
+      "duration": "Duración",
       "date": "Fecha",
       "time": "Hora",
       "pickupLocationLabel": "LUGAR DE RECOGIDA",

@@ -323,6 +323,7 @@
       "whatsIncluded": "Ce qui est inclus dans chaque trajet",
       "from": "De",
       "to": "À",
+      "duration": "Durée",
       "date": "Date",
       "time": "Heure",
       "pickupLocationLabel": "LIEU DE PRISE EN CHARGE",

@@ -316,4 +316,19 @@ describe('Price on request: hourly is priced by hours, an unpriced trip says "Pr
     renderCard({ price: '€84', loading: true })
     expect(screen.queryByTestId('vehicle-price-loading')).toBeNull()
   })
+
+  it('hourly never sends a stale destination left from an earlier transfer, and the route bar shows the duration', async () => {
+    setupStore()
+    useBookingStore.setState({ tripType: 'hourly', hours: 4, stops: [] })
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ prices: null, returnLegPrices: null, distanceKm: null, quoteMode: true }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<Step3Vehicle />)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    const body = JSON.parse((fetchMock.mock.calls[0] as [string, { body: string }])[1].body)
+    expect(body.destination).toBeNull()
+    expect(screen.getByText('Duration')).toBeInTheDocument()
+    expect(screen.getByText('4 hours')).toBeInTheDocument()
+  })
 })

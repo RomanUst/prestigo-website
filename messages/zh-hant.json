@@ -323,6 +323,7 @@
       "whatsIncluded": "每次行程均包含的服務",
       "from": "出發地",
       "to": "目的地",
+      "duration": "時長",
       "date": "日期",
       "time": "時間",
       "pickupLocationLabel": "上車地點",
