@@ -14,9 +14,11 @@ interface VehicleCardProps {
   combinedPrice?: string | null
   /** No fixed price for this trip (outside the priced zones): show "Price on request". */
   onRequest?: boolean
+  /** Price request in flight: show a shimmer placeholder where the price will appear. */
+  loading?: boolean
 }
 
-export default function VehicleCard({ config, isSelected, onSelect, price, combinedPrice, onRequest }: VehicleCardProps) {
+export default function VehicleCard({ config, isSelected, onSelect, price, combinedPrice, onRequest, loading }: VehicleCardProps) {
   const t = useTranslations('Booking')
   // Class display label — single-source catalog (Booking.vehicleClasses)
   const classLabel = t(`vehicleClasses.${VEHICLE_CLASS_KEY[config.key]}.label`)
@@ -86,7 +88,7 @@ export default function VehicleCard({ config, isSelected, onSelect, price, combi
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 16, rowGap: 10, marginTop: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ color: 'var(--warmgrey)', flexShrink: 0 }}>
@@ -150,6 +152,8 @@ export default function VehicleCard({ config, isSelected, onSelect, price, combi
             }}>
               {t('vehicleCard.onRequest')}
             </span>
+          ) : loading ? (
+            <span className="skeleton-shimmer" data-testid="vehicle-price-loading" aria-hidden="true" />
           ) : null}
         </div>
       </div>

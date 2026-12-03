@@ -358,13 +358,15 @@ export default function BookingWizard() {
 
           {/* Mobile sticky button bar */}
           <div
-            className="flex md:hidden items-center justify-end gap-4 sticky bottom-0"
+            className="flex md:hidden items-center gap-3 sticky bottom-0 [&>button]:flex-1 [&>button]:px-4"
             style={{
               backgroundColor: 'var(--anthracite)',
               borderTop: '1px solid var(--anthracite-light)',
-              padding: '0 16px',
-              paddingBottom: 'env(safe-area-inset-bottom)',
-              height: 72,
+              // Padding (not a fixed height) so the 44px+ buttons always sit inside
+              // the bar, below its top border, with room for the iPhone home bar.
+              padding: '12px 16px calc(12px + env(safe-area-inset-bottom))',
+              marginLeft: -24,
+              marginRight: -24,
             }}
           >
             {buttons}

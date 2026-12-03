@@ -299,4 +299,21 @@ describe('Price on request: hourly is priced by hours, an unpriced trip says "Pr
     expect(screen.getByText('€84')).toBeInTheDocument()
     expect(screen.queryByText('Price on request')).toBeNull()
   })
+
+  it('shows a shimmer while the price is loading, then replaces it with the answer', async () => {
+    setupStore()
+    useBookingStore.setState({ vehicleClass: null, priceBreakdown: null, stops: [] })
+    let resolve!: (v: unknown) => void
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise((r) => { resolve = r })))
+    render(<Step3Vehicle />)
+    expect(screen.getAllByTestId('vehicle-price-loading').length).toBeGreaterThanOrEqual(3)
+    resolve({ json: () => Promise.resolve({ prices: null, returnLegPrices: null, distanceKm: null, quoteMode: true }) })
+    await waitFor(() => expect(screen.queryByTestId('vehicle-price-loading')).toBeNull())
+    expect(screen.getAllByText('Price on request').length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('VehicleCard never shows the shimmer once a price is known', () => {
+    renderCard({ price: '€84', loading: true })
+    expect(screen.queryByTestId('vehicle-price-loading')).toBeNull()
+  })
 })

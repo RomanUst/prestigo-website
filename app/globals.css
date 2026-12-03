@@ -421,17 +421,23 @@ h4 {
 }
 
 .skeleton-shimmer {
-  width: 80px;
-  height: 20px;
+  display: inline-block;
+  width: 72px;
+  height: 14px;
+  border-radius: 999px;
   background: linear-gradient(
     90deg,
-    var(--anthracite-mid) 0px,
-    var(--copper-pale) 40px,
-    var(--anthracite-mid) 80px
+    var(--anthracite-light) 0px,
+    var(--copper-pale) 50px,
+    var(--anthracite-light) 100px
   );
-  background-size: 200px 100%;
-  animation: shimmer 1.2s infinite linear;
-  border-radius: 2px;
+  background-size: 240px 100%;
+  animation: shimmer 1.3s infinite ease-in-out;
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer { animation: none; }
 }
 
 /* Full-width skeleton bar — route-level loading.tsx fallbacks */
