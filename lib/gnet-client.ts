@@ -142,12 +142,13 @@ async function postOnce(
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
- * Shape of the token for the error record, never the token itself. A value with a space in it
+ * Shape of the token for the error record, never the token itself. A value made of letters only
  * is not a credential but a message getToken2 answered with, so that text is kept.
  */
 function describeToken(token: string): string {
   if (GUID_RE.test(token)) return 'token: guid'
-  if (/\s/.test(token)) return `token: not a guid, text "${token.slice(0, 80)}"`
+  // Letters only (or with spaces): a word such as GNet's "InvalidToken", not a credential.
+  if (/^[A-Za-z ]+$/.test(token)) return `token: not a guid, text "${token.slice(0, 80)}"`
   return `token: not a guid, ${token.length} chars`
 }
 
