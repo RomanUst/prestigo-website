@@ -400,7 +400,7 @@ describe('advanceBookingStatus — profile full (admin PATCH parity)', () => {
     })
     await flushAfterCallbacks()
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', '120.00')
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', '120.00', expect.any(Object))
     expect(mockGnetBookingsUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ last_push_status: 'ASSIGNED', last_push_error: null }),
     )
@@ -544,7 +544,7 @@ describe('advanceBookingStatus — profile assign-route', () => {
     })
     await flushAfterCallbacks()
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', '120.00')
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', '120.00', expect.any(Object))
     expect(errorSpy).toHaveBeenCalledWith(
       '[assign:gnet-push] failed',
       expect.objectContaining({ bookingId: BOOKING_ID, error: 'GNet 503' }),

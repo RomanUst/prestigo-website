@@ -166,7 +166,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
 
     expect(res.status).toBe(200)
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'CONFIRMED', expect.any(String))
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'CONFIRMED', null, expect.any(Object))
   })
 
   it('STATUS-02: PATCH returns 200 ok:true even when pushGnetStatus throws', async () => {
@@ -224,7 +224,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
     await PATCH(req)
     await flushAfterCallbacks()
 
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'COMPLETE', expect.any(String))
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'COMPLETE', null, expect.any(Object))
   })
 
   it('STATUS-04 mapping: cancelled → CANCEL', async () => {
@@ -235,7 +235,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
     await PATCH(req)
     await flushAfterCallbacks()
 
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'CANCEL', expect.any(String))
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'CANCEL', null, expect.any(Object))
   })
 
   it('D-03 guard: non-GNet booking does NOT call pushGnetStatus', async () => {
@@ -282,7 +282,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
     await flushAfterCallbacks()
     expect(res.status).toBe(200)
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', expect.any(String))
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', null, expect.any(Object))
     expect(mockGnetBookingsUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ last_push_status: 'ASSIGNED', last_push_error: null }),
     )
@@ -294,7 +294,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
     const res = await PATCH(req)
     await flushAfterCallbacks()
     expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'EN_ROUTE', expect.any(String))
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'EN_ROUTE', null, expect.any(Object))
   })
 
   it('Phase 52: en_route → on_location triggers ON_LOCATION push', async () => {
@@ -303,7 +303,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
     const res = await PATCH(req)
     await flushAfterCallbacks()
     expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ON_LOCATION', expect.any(String))
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ON_LOCATION', null, expect.any(Object))
   })
 
   it('Phase 52: on_location → completed triggers COMPLETE push', async () => {
@@ -312,7 +312,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
     const res = await PATCH(req)
     await flushAfterCallbacks()
     expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'COMPLETE', expect.any(String))
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'COMPLETE', null, expect.any(Object))
   })
 
   it('Phase 52: invalid transition confirmed → en_route returns 422', async () => {
@@ -342,12 +342,13 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
     expect(mockGnetBookingsUpdate).not.toHaveBeenCalled()
   })
 
-  it('87-03 D-22: on_location -> on_board pushes nothing to GNet (no mapping); 89-09: PATCH no_show is refused', async () => {
+  it('on_location -> on_board pushes PASSENGER_ON_BOARD (docs.grdd.dev status codes); 89-09: PATCH no_show is refused', async () => {
     buildSupabaseMock({ bookingData: { ...bookingRow, status: 'on_location', booking_source: 'gnet' } })
     const res1 = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'on_board' }))
     await flushAfterCallbacks()
     expect(res1.status).toBe(200)
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'PASSENGER_ON_BOARD', null, expect.any(Object))
+    mockPushGnetStatus.mockClear()
 
     // no_show now goes only through the no-show route (WR-04); PATCH answers use_no_show_route.
     const res2 = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'no_show' }))

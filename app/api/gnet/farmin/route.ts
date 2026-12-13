@@ -20,6 +20,9 @@ export const dynamic = 'force-dynamic'
 
 const MAX_BODY_BYTES = 50_000
 
+// GNet's unpriced success reply keeps the totalAmount key with an empty string.
+const UNPRICED = ''
+
 // Prague Václav Havel Airport (PRG) — used when pickup or dropoff is an airport
 // without lat/lon in the GNet payload (typical for IATA-only entries).
 const PRG_LAT = 50.1008
@@ -351,6 +354,9 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   // 13. BOOKING / UPDATE branch
+  // The computed price is stored as the office's starting figure only. It is NOT returned
+  // to GNet here: the price is agreed first and goes out with the CONFIRMED status push
+  // (lib/gnet-push.ts). Only an explicit QUOTE request above is answered with a price.
   const supabase = createSupabaseServiceClient()
   const amountEur = price
   const amountCzk = eurToCzk(price)
@@ -418,8 +424,8 @@ export async function POST(req: Request): Promise<Response> {
         {
           success:       true,
           reservationId: updatedBooking.booking_reference,
-          totalAmount:   price.toFixed(2),
-          transactionId: parsed.data.transactionId,
+          totalAmount:   UNPRICED,
+            transactionId: parsed.data.transactionId,
         },
         { status: 200 },
       )
@@ -492,7 +498,7 @@ export async function POST(req: Request): Promise<Response> {
       {
         success:       true,
         reservationId: insertedBooking.booking_reference,
-        totalAmount:   price.toFixed(2),
+        totalAmount:   UNPRICED,
         transactionId: parsed.data.transactionId,
       },
       { status: 200 },
@@ -528,7 +534,7 @@ export async function POST(req: Request): Promise<Response> {
     {
       success:       true,
       reservationId: existingBooking.booking_reference,
-      totalAmount:   price.toFixed(2),
+      totalAmount:   UNPRICED,
       transactionId: parsed.data.transactionId,
     },
     { status: 200 },

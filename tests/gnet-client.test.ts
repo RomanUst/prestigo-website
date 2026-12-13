@@ -43,15 +43,58 @@ describe('pushGnetStatus happy path', () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(1)
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit]
-    expect(url).toContain('providerUpdateStatusByResNo/prestigo-test/RES-123/1')
+    expect(url).toContain('providerUpdateStatusByResNo/prestigo-test/RES-123/V1')
     expect((init.headers as Record<string, string>)['token']).toBe('tok-1')
     expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json')
     expect(JSON.parse(init.body as string)).toEqual({
-      status: 'CONFIRMED', totalAmount: '120.00', resNo: 'RES-123', griddID: 'prestigo-test',
+      status: 'CONFIRMED', totalAmount: '120.00', resNo: 'RES-123', requesterResNo: 'RES-123',
+      griddID: 'prestigo-test',
+      UTCtimestamp: expect.any(String), LocalTimestamp: expect.any(String),
     })
     expect(mockGetGnetToken).toHaveBeenCalledTimes(1)
     // First call should be without force arg (cached path)
     expect(mockGetGnetToken.mock.calls[0][0]).toBeFalsy()
+  })
+})
+
+describe('pushGnetStatus with reservation details', () => {
+  it('goes by transaction id and carries our reference, the driver and the vehicle', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(new Response('"OK"', { status: 200 }))
+
+    await pushGnetStatus('8531', 'ASSIGNED', '88.84', {
+      transactionId: 'tx-1',
+      providerResNo: 'PRG-1',
+      chauffeur: { chauffeurId: 'd1', firstName: 'Jan', lastName: 'Novak', phoneNumber: '+420000000000' },
+      vehicle: { make: 'Mercedes-Benz', model: 'V-Class', plateNo: '1AB2345', vehicleType: 'VAN_MINI_LUXURY' },
+    })
+
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('providerUpdateStatusByTransactionId/tx-1/V1')
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      status: 'ASSIGNED', totalAmount: '88.84', resNo: 'PRG-1', requesterResNo: '8531', transactionId: 'tx-1',
+      chauffeur: { firstName: 'Jan', lastName: 'Novak', phoneNumber: '+420000000000' },
+      vehicle: { plateNo: '1AB2345', vehicleType: 'VAN_MINI_LUXURY' },
+    })
+  })
+
+  it('sends no price when none is passed', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(new Response('"OK"', { status: 200 }))
+
+    await pushGnetStatus('8531', 'CANCEL', null, { transactionId: 'tx-1' })
+
+    const [, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).not.toHaveProperty('totalAmount')
+  })
+
+  it('puts GNet\'s own explanation into the error', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(new Response('Reservation not found', { status: 400 }))
+
+    await expect(pushGnetStatus('8531', 'CONFIRMED', '10.00')).rejects.toThrow(
+      'GNet returned 400: Reservation not found',
+    )
   })
 })
 
@@ -203,13 +246,13 @@ describe('prestigoToGnetStatus', () => {
   })
   // Phase 87 D-22: no documented GNet status for on board / no-show, so nothing is pushed.
   // If GRiDD support names one later it is a one-line change in PRESTIGO_TO_GNET_STATUS.
-  it('returns null for on_board (D-22: nothing is pushed)', async () => {
+  it('maps on_board to PASSENGER_ON_BOARD', async () => {
     const { prestigoToGnetStatus } = await import('@/lib/gnet-client')
-    expect(prestigoToGnetStatus('on_board')).toBeNull()
+    expect(prestigoToGnetStatus('on_board')).toBe('PASSENGER_ON_BOARD')
   })
-  it('returns null for no_show (D-22: nothing is pushed)', async () => {
+  it('maps no_show to NO_SHOW', async () => {
     const { prestigoToGnetStatus } = await import('@/lib/gnet-client')
-    expect(prestigoToGnetStatus('no_show')).toBeNull()
+    expect(prestigoToGnetStatus('no_show')).toBe('NO_SHOW')
   })
 })
 

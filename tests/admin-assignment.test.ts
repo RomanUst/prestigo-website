@@ -769,8 +769,16 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     const mockGnetClaimSelectFn = vi.fn().mockResolvedValue({ data: [mockGnetRow], error: null })
     const mockNfSingleFn = vi.fn().mockResolvedValue({ data: mockNotificationFlags, error: null })
     let callCount = 0
-    stubSupabaseFrom.mockImplementation(() => {
+    stubSupabaseFrom.mockImplementation((table: string) => {
       callCount++
+      // The push runs in after() next to the handler, so its queries are matched by table.
+      if (callCount > 3 && table === 'pricing_globals') {
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: mockNfSingleFn }) }) }
+      }
+      if (callCount > 4 && (table === 'bookings' || table === 'drivers')) {
+        const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle }) }) }
+      }
       if (callCount === 1) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockDriver, error: null })
         return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
@@ -800,7 +808,7 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     // after() mock runs synchronously in test env — wait a tick
     await new Promise((r) => setTimeout(r, 10))
     // GNet push MUST be called with gnet_res_no and 'ASSIGNED'
-    expect(stubPushGnetStatus).toHaveBeenCalledWith('GR-123', 'ASSIGNED', expect.any(String))
+    expect(stubPushGnetStatus).toHaveBeenCalledWith('GR-123', 'ASSIGNED', null, expect.any(Object))
   })
 
   it('87-03: first assign loses the compare-and-set — assignment kept, no GNet push, logged, 201 with the current status', async () => {

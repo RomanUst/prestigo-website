@@ -1,5 +1,76 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { pushGnetStatus, prestigoToGnetStatus } from '@/lib/gnet-client'
+import {
+  pushGnetStatus,
+  prestigoToGnetStatus,
+  type GnetChauffeur,
+  type GnetPushDetails,
+  type GnetVehicle,
+} from '@/lib/gnet-client'
+
+type SvcClient = ReturnType<typeof createSupabaseServiceClient>
+
+// Fleet per lib/gnet-vehicle-map.ts.
+const MODEL_BY_CLASS: Record<string, string> = {
+  business: 'E-Class',
+  first_class: 'S-Class',
+  business_van: 'V-Class',
+}
+
+// drivers.vehicle_info is free text; it is sent as the plate only when it looks like one.
+const PLATE_RE = /^[A-Z0-9][A-Z0-9 -]{3,11}$/i
+
+/**
+ * Driver and vehicle for the push, read fresh so a just-assigned driver is included.
+ * Best effort: any failure returns what is known and the status still goes out.
+ */
+async function loadPushDetails(
+  svc: SvcClient,
+  bookingId: string,
+  gnetRow: { transaction_id?: string | null; raw_payload?: unknown },
+): Promise<GnetPushDetails> {
+  const details: GnetPushDetails = { transactionId: gnetRow.transaction_id ?? null }
+  try {
+    const { data: booking } = await svc
+      .from('bookings')
+      .select('booking_reference, vehicle_class, driver_id')
+      .eq('id', bookingId)
+      .maybeSingle()
+    if (!booking) return details
+    details.providerResNo = (booking.booking_reference as string | null) ?? null
+
+    const vehicle: GnetVehicle = {}
+    const gnetType = (gnetRow.raw_payload as { preferredVehicleType?: unknown } | null)?.preferredVehicleType
+    if (typeof gnetType === 'string' && gnetType) vehicle.vehicleType = gnetType
+    const model = MODEL_BY_CLASS[booking.vehicle_class as string]
+    if (model) {
+      vehicle.make = 'Mercedes-Benz'
+      vehicle.model = model
+    }
+
+    if (booking.driver_id) {
+      const { data: driver } = await svc
+        .from('drivers')
+        .select('id, name, phone, vehicle_info')
+        .eq('id', booking.driver_id as string)
+        .maybeSingle()
+      if (driver) {
+        const [firstName, ...rest] = String(driver.name ?? '').trim().split(/\s+/)
+        const chauffeur: GnetChauffeur = { chauffeurId: String(driver.id) }
+        if (firstName) chauffeur.firstName = firstName
+        if (rest.length) chauffeur.lastName = rest.join(' ')
+        if (driver.phone) chauffeur.phoneNumber = String(driver.phone)
+        details.chauffeur = chauffeur
+        const info = typeof driver.vehicle_info === 'string' ? driver.vehicle_info.trim() : ''
+        if (info && PLATE_RE.test(info)) vehicle.plateNo = info
+        // Vehicle goes out together with the driver, never before one is assigned.
+        if (Object.keys(vehicle).length) details.vehicle = vehicle
+      }
+    }
+  } catch {
+    // keep what we have
+  }
+  return details
+}
 
 /**
  * Single GNet status push (Phase 87 D-04). Before this helper the same block
@@ -56,7 +127,7 @@ export async function pushGnetForTransition(input: {
       .update({ last_push_status: gnetStatus, last_push_error: null, last_pushed_at: nowIso })
       .eq('booking_id', bookingId)
       .or(`last_push_status.is.null,last_push_status.neq.${gnetStatus},last_push_error.not.is.null`)
-      .select('id, gnet_res_no')
+      .select('id, gnet_res_no, transaction_id, raw_payload')
 
     if (claimErr) {
       console.error(`${logTag} claim failed`, { bookingId, gnetStatus, error: claimErr.message })
@@ -80,8 +151,13 @@ export async function pushGnetForTransition(input: {
 
     // STATUS-01: push the mapped status
     try {
-      const totalAmount = Number(amountEur).toFixed(2)
-      await pushGnetStatus(gnetRow.gnet_res_no, gnetStatus, totalAmount)
+      // The price is the one agreed with the partner: it goes out from CONFIRMED on,
+      // never with a cancellation (the farm-in reply carries no price either).
+      const amount = Number(amountEur)
+      const totalAmount =
+        gnetStatus !== 'CANCEL' && gnetStatus !== 'NO_SHOW' && Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : null
+      const details = await loadPushDetails(svcSupabase, bookingId, gnetRow)
+      await pushGnetStatus(gnetRow.gnet_res_no, gnetStatus, totalAmount, details)
     } catch (err) {
       // STATUS-02: never block admin — swallow, log and record the error.
       // last_push_status stays X (STATUS-03) so the next call retries.
