@@ -139,6 +139,18 @@ async function postOnce(
   }
 }
 
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Shape of the token for the error record, never the token itself. A value with a space in it
+ * is not a credential but a message getToken2 answered with, so that text is kept.
+ */
+function describeToken(token: string): string {
+  if (GUID_RE.test(token)) return 'token: guid'
+  if (/\s/.test(token)) return `token: not a guid, text "${token.slice(0, 80)}"`
+  return `token: not a guid, ${token.length} chars`
+}
+
 /** GNet's own explanation of a rejected push, trimmed for the log and last_push_error. */
 async function readErrorDetail(res: Response): Promise<string> {
   try {
@@ -186,15 +198,33 @@ export async function pushGnetStatus(
       if (err instanceof GnetTokenError) throw err
       throw new GnetClientError('AUTH_FAILED', 'getGnetToken (retry) failed', undefined, err)
     }
+    token = freshToken
     res = await postOnce(freshToken, gnetResNo, status, totalAmount, griddID, details)
     if (res.status === 401) {
       throw new GnetClientError('AUTH_FAILED', 'GNet auth rejected after token refresh', 401)
     }
   }
 
+  // GNet looks the token up as a GUID. A cached value that is not one (a stale entry, or an
+  // error text getToken2 answered with) makes every call fail with 400, never 401, so the 401
+  // retry above does not cover it: fetch a fresh token once and try again.
+  if (res.status === 400 && !GUID_RE.test(token)) {
+    try {
+      token = await getGnetToken(true)
+    } catch (err) {
+      if (err instanceof GnetTokenError) throw err
+      throw new GnetClientError('AUTH_FAILED', 'getGnetToken (retry) failed', undefined, err)
+    }
+    res = await postOnce(token, gnetResNo, status, totalAmount, griddID, details)
+  }
+
   if (!res.ok) {
     const detail = await readErrorDetail(res)
-    throw new GnetClientError('API_ERROR', `GNet returned ${res.status}${detail}`, res.status)
+    throw new GnetClientError(
+      'API_ERROR',
+      `GNet returned ${res.status}${detail} [${describeToken(token)}]`,
+      res.status,
+    )
   }
 }
 
