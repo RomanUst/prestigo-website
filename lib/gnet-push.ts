@@ -110,8 +110,10 @@ export async function pushGnetForTransition(input: {
   status: string
   amountEur: unknown
   logTag: string
+  /** Send again even when this status was already pushed (the agreed price changed). */
+  force?: boolean
 }): Promise<void> {
-  const { bookingId, bookingSource, status, amountEur, logTag } = input
+  const { bookingId, bookingSource, status, amountEur, logTag, force = false } = input
 
   if (bookingSource !== 'gnet') return
   const gnetStatus = prestigoToGnetStatus(status)
@@ -122,12 +124,16 @@ export async function pushGnetForTransition(input: {
     const svcSupabase = createSupabaseServiceClient()
 
     const nowIso = new Date().toISOString()
-    const { data: claimed, error: claimErr } = await svcSupabase
+    const claimBase = svcSupabase
       .from('gnet_bookings')
       .update({ last_push_status: gnetStatus, last_push_error: null, last_pushed_at: nowIso })
       .eq('booking_id', bookingId)
-      .or(`last_push_status.is.null,last_push_status.neq.${gnetStatus},last_push_error.not.is.null`)
-      .select('id, gnet_res_no, transaction_id, raw_payload')
+    const claim = force
+      ? claimBase
+      : claimBase.or(`last_push_status.is.null,last_push_status.neq.${gnetStatus},last_push_error.not.is.null`)
+    const { data: claimed, error: claimErr } = await claim.select(
+      'id, gnet_res_no, transaction_id, raw_payload, agreed_amount_eur',
+    )
 
     if (claimErr) {
       console.error(`${logTag} claim failed`, { bookingId, gnetStatus, error: claimErr.message })
@@ -153,7 +159,9 @@ export async function pushGnetForTransition(input: {
     try {
       // The price is the one agreed with the partner: it goes out from CONFIRMED on,
       // never with a cancellation (the farm-in reply carries no price either).
-      const amount = Number(amountEur)
+      // The office's agreed figure (with cents) wins over the booking's whole-number amount.
+      const agreed = Number((gnetRow as { agreed_amount_eur?: unknown }).agreed_amount_eur)
+      const amount = Number.isFinite(agreed) && agreed > 0 ? agreed : Number(amountEur)
       const totalAmount =
         gnetStatus !== 'CANCEL' && gnetStatus !== 'NO_SHOW' && Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : null
       const details = await loadPushDetails(svcSupabase, bookingId, gnetRow)

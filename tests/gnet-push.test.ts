@@ -146,7 +146,7 @@ describe('pushGnetForTransition — claim-then-push (D-04, DRV-05)', () => {
       'last_push_status.is.null,last_push_status.neq.EN_ROUTE,last_push_error.not.is.null',
     ])
     expect(claimEqs).toEqual([['booking_id', BOOKING_ID]])
-    expect(selectCols).toContain('id, gnet_res_no, transaction_id, raw_payload')
+    expect(selectCols).toContain('id, gnet_res_no, transaction_id, raw_payload, agreed_amount_eur')
     expect(updatePayloads[0]).toMatchObject({ last_push_status: 'EN_ROUTE', last_push_error: null })
     expect(typeof updatePayloads[0].last_pushed_at).toBe('string')
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
@@ -235,6 +235,29 @@ describe('pushGnetForTransition — claim-then-push (D-04, DRV-05)', () => {
     await push(status)
     expect(mockFrom).not.toHaveBeenCalled()
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
+  })
+
+  it('force: the same status goes out again, with the agreed price ahead of the booking amount', async () => {
+    const row = { ...freshRow(), last_push_status: 'CONFIRMED', last_push_error: null }
+    installMock(row)
+    mockFrom.mockImplementation(() => ({
+      update: () => ({
+        eq: () => ({
+          select: async () => ({
+            data: [{ id: row.id, gnet_res_no: row.gnet_res_no, agreed_amount_eur: '72.89' }],
+            error: null,
+          }),
+        }),
+      }),
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+    }))
+    mockPushGnetStatus.mockResolvedValue(undefined)
+
+    await pushGnetForTransition({
+      bookingId: BOOKING_ID, bookingSource: 'gnet', status: 'confirmed', amountEur: 76, logTag: '[test-push]', force: true,
+    })
+
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-1', 'CONFIRMED', '72.89', expect.any(Object))
   })
 
   it('never throws into the caller when the claim query itself errors', async () => {
