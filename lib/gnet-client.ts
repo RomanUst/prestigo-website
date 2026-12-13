@@ -152,6 +152,19 @@ function describeToken(token: string): string {
   return `token: not a guid, ${token.length} chars`
 }
 
+/** Which GNet hosts the calls went to (GNET_API_URL / GNET_AUTH_URL can point at the test system). */
+function describeHosts(): string {
+  const host = (url: string): string => {
+    try {
+      return new URL(url).host
+    } catch {
+      return 'invalid url'
+    }
+  }
+  const authUrl = process.env.GNET_AUTH_URL?.replace(/\\n$/, '').trim() ?? 'https://api.grdd.net/Platform.svc/getToken2'
+  return `api ${host(gnetBaseUrl())}, auth ${host(authUrl)}`
+}
+
 /** GNet's own explanation of a rejected push, trimmed for the log and last_push_error. */
 async function readErrorDetail(res: Response): Promise<string> {
   try {
@@ -223,7 +236,7 @@ export async function pushGnetStatus(
     const detail = await readErrorDetail(res)
     throw new GnetClientError(
       'API_ERROR',
-      `GNet returned ${res.status}${detail} [${describeToken(token)}]`,
+      `GNet returned ${res.status}${detail} [${describeToken(token)}; ${describeHosts()}]`,
       res.status,
     )
   }
