@@ -1,6 +1,6 @@
 /**
  * GNet outbound client (CLIENT-02).
- * Server-only. Wraps providerUpdateStatusByResNo with typed errors and retry-on-401.
+ * Server-only. Wraps providerUpdateStatusByTransactionId / ByResNo with typed errors and retry-on-401.
  */
 
 import { getGnetToken, GnetTokenError } from '@/lib/gnet-token'
@@ -10,8 +10,10 @@ export type GnetStatus =
   | 'ASSIGNED'
   | 'EN_ROUTE'
   | 'ON_LOCATION'
+  | 'PASSENGER_ON_BOARD'
   | 'COMPLETE'
   | 'CANCEL'
+  | 'NO_SHOW'
 
 export type GnetClientErrorCode =
   | 'API_ERROR'
@@ -37,18 +39,91 @@ function gnetBaseUrl(): string {
   return base.replace(/\/$/, '')
 }
 
-const GNET_API_VERSION = '1'
+// docs.grdd.dev: the version path segment must be V1.
+const GNET_API_VERSION = 'V1'
+
+/** Driver block of GRDD's statusUpdateObj. Every value is a string on the wire. */
+export type GnetChauffeur = {
+  chauffeurId?: string
+  firstName?: string
+  lastName?: string
+  phoneNumber?: string
+}
+
+/** Vehicle block of GRDD's statusUpdateObj. */
+export type GnetVehicle = {
+  make?: string
+  model?: string
+  plateNo?: string
+  vehicleType?: string
+}
+
+/**
+ * Optional parts of a status push.
+ * transactionId: GNet's own id for the reservation. When present the push goes to
+ *   providerUpdateStatusByTransactionId, which needs no griddID/resNo pairing.
+ * providerResNo: our booking reference (GNet knows it as providerResNo).
+ */
+export type GnetPushDetails = {
+  transactionId?: string | null
+  providerResNo?: string | null
+  chauffeur?: GnetChauffeur | null
+  vehicle?: GnetVehicle | null
+}
+
+/** Wall-clock time in Prague as YYYY-MM-DDTHH:MM:SS (GNet's LocalTimestamp). */
+function pragueLocalTimestamp(d: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Prague',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d)
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? '00'
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}`
+}
+
+function buildStatusBody(
+  gnetResNo: string,
+  status: GnetStatus,
+  totalAmount: string | null,
+  griddID: string,
+  details: GnetPushDetails,
+): Record<string, unknown> {
+  const now = new Date()
+  const body: Record<string, unknown> = {
+    status,
+    // resNo is the provider's (our) reservation number; requesterResNo is the partner's.
+    resNo: details.providerResNo || gnetResNo,
+    requesterResNo: gnetResNo,
+    griddID,
+    // GNet's format: YYYY-MM-DDTHH:mm:ss, no offset or milliseconds.
+    UTCtimestamp: now.toISOString().slice(0, 19),
+    LocalTimestamp: pragueLocalTimestamp(now),
+  }
+  if (details.transactionId) body.transactionId = details.transactionId
+  // The price goes out only when the caller passes one (agreed, from confirmation on).
+  if (totalAmount !== null) body.totalAmount = totalAmount
+  if (details.chauffeur) body.chauffeur = details.chauffeur
+  if (details.vehicle) body.vehicle = details.vehicle
+  return body
+}
 
 async function postOnce(
   token: string,
   gnetResNo: string,
   status: GnetStatus,
-  totalAmount: string,
+  totalAmount: string | null,
   griddID: string,
+  details: GnetPushDetails,
 ): Promise<Response> {
-  // Per GRDD docs: POST /providerUpdateStatusByResNo/{griddID}/{resNo}/{version}
-  // Headers: token (NOT Bearer). Body: { status, totalAmount, resNo, griddID }.
-  const url = `${gnetBaseUrl()}/providerUpdateStatusByResNo/${encodeURIComponent(griddID)}/${encodeURIComponent(gnetResNo)}/${GNET_API_VERSION}`
+  // Per GRDD docs: POST /providerUpdateStatusByTransactionId/{transactionId}/{version}
+  // or, with no transaction id on file, /providerUpdateStatusByResNo/{griddID}/{resNo}/{version}.
+  // In the ByResNo form both parts are the PROVIDER's: our GRiDD ID with OUR reservation number
+  // (GNet: never mix one side's ID with the other side's number - that mix was the old 400).
+  // Headers: token (NOT Bearer). Body: statusUpdateObj.
+  const url = details.transactionId
+    ? `${gnetBaseUrl()}/providerUpdateStatusByTransactionId/${encodeURIComponent(details.transactionId)}/${GNET_API_VERSION}`
+    : `${gnetBaseUrl()}/providerUpdateStatusByResNo/${encodeURIComponent(griddID)}/${encodeURIComponent(details.providerResNo || gnetResNo)}/${GNET_API_VERSION}`
   try {
     return await fetch(url, {
       method: 'POST',
@@ -56,7 +131,7 @@ async function postOnce(
         token,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ status, totalAmount, resNo: gnetResNo, griddID }),
+      body: JSON.stringify(buildStatusBody(gnetResNo, status, totalAmount, griddID, details)),
       cache: 'no-store',
     })
   } catch (err) {
@@ -64,15 +139,27 @@ async function postOnce(
   }
 }
 
+/** GNet's own explanation of a rejected push, trimmed for the log and last_push_error. */
+async function readErrorDetail(res: Response): Promise<string> {
+  try {
+    const text = (await res.text()).replace(/\s+/g, ' ').trim()
+    return text ? `: ${text.slice(0, 300)}` : ''
+  } catch {
+    return ''
+  }
+}
+
 /**
  * Push a status update to GNet for a given reservation.
+ * totalAmount null = send no price (nothing agreed yet, or a cancellation).
  * Retries exactly once with a force-refreshed token on 401.
  * Throws GnetClientError on non-2xx; rethrows GnetTokenError unchanged.
  */
 export async function pushGnetStatus(
   gnetResNo: string,
   status: GnetStatus,
-  totalAmount: string,
+  totalAmount: string | null,
+  details: GnetPushDetails = {},
 ): Promise<void> {
   const griddID = process.env.GNET_GRIDDID?.replace(/\\n$/, '').trim()
   if (!griddID) {
@@ -88,7 +175,7 @@ export async function pushGnetStatus(
     throw new GnetClientError('AUTH_FAILED', 'getGnetToken failed', undefined, err)
   }
 
-  let res = await postOnce(token, gnetResNo, status, totalAmount, griddID)
+  let res = await postOnce(token, gnetResNo, status, totalAmount, griddID, details)
 
   if (res.status === 401) {
     // Single retry with forced fresh token (Pitfall 2 — no recursion, no loop)
@@ -99,20 +186,22 @@ export async function pushGnetStatus(
       if (err instanceof GnetTokenError) throw err
       throw new GnetClientError('AUTH_FAILED', 'getGnetToken (retry) failed', undefined, err)
     }
-    res = await postOnce(freshToken, gnetResNo, status, totalAmount, griddID)
+    res = await postOnce(freshToken, gnetResNo, status, totalAmount, griddID, details)
     if (res.status === 401) {
       throw new GnetClientError('AUTH_FAILED', 'GNet auth rejected after token refresh', 401)
     }
   }
 
   if (!res.ok) {
-    throw new GnetClientError('API_ERROR', `GNet returned ${res.status}`, res.status)
+    const detail = await readErrorDetail(res)
+    throw new GnetClientError('API_ERROR', `GNet returned ${res.status}${detail}`, res.status)
   }
 }
 
 /**
  * Map a Prestigo booking status string to its GNet equivalent.
  * Phase 52 (STATUS-04-EXT) extended the map with assigned/en_route/on_location.
+ * on_board and no_show use the codes published on docs.grdd.dev (status-codes).
  * Returns null for any unmapped status (e.g. 'pending') — caller MUST exit silently on null.
  */
 const PRESTIGO_TO_GNET_STATUS: Record<string, GnetStatus> = {
@@ -120,8 +209,10 @@ const PRESTIGO_TO_GNET_STATUS: Record<string, GnetStatus> = {
   assigned:    'ASSIGNED',
   en_route:    'EN_ROUTE',
   on_location: 'ON_LOCATION',
+  on_board:    'PASSENGER_ON_BOARD',
   completed:   'COMPLETE',
   cancelled:   'CANCEL',
+  no_show:     'NO_SHOW',
 }
 
 export function prestigoToGnetStatus(status: string): GnetStatus | null {

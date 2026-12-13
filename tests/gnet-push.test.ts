@@ -146,11 +146,11 @@ describe('pushGnetForTransition — claim-then-push (D-04, DRV-05)', () => {
       'last_push_status.is.null,last_push_status.neq.EN_ROUTE,last_push_error.not.is.null',
     ])
     expect(claimEqs).toEqual([['booking_id', BOOKING_ID]])
-    expect(selectCols).toContain('id, gnet_res_no')
+    expect(selectCols).toContain('id, gnet_res_no, transaction_id, raw_payload')
     expect(updatePayloads[0]).toMatchObject({ last_push_status: 'EN_ROUTE', last_push_error: null })
     expect(typeof updatePayloads[0].last_pushed_at).toBe('string')
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-1', 'EN_ROUTE', '120.00')
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-1', 'EN_ROUTE', '120.00', expect.any(Object))
     expect(errSpy).not.toHaveBeenCalled()
   })
 
@@ -173,7 +173,7 @@ describe('pushGnetForTransition — claim-then-push (D-04, DRV-05)', () => {
     await push('on_location')
 
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(2)
-    expect(mockPushGnetStatus).toHaveBeenLastCalledWith('RES-1', 'ON_LOCATION', '120.00')
+    expect(mockPushGnetStatus).toHaveBeenLastCalledWith('RES-1', 'ON_LOCATION', '120.00', expect.any(Object))
   })
 
   it('failed push: records the error only, keeps last_push_status, retries once, then stays quiet', async () => {
@@ -230,7 +230,7 @@ describe('pushGnetForTransition — claim-then-push (D-04, DRV-05)', () => {
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
   })
 
-  it.each(['on_board', 'no_show', 'pending'])('status %s has no GNet mapping: no query and no push', async (status) => {
+  it.each(['pending', 'unpaid'])('status %s has no GNet mapping: no query and no push', async (status) => {
     installMock(freshRow())
     await push(status)
     expect(mockFrom).not.toHaveBeenCalled()

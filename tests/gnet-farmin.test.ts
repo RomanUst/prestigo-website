@@ -419,6 +419,8 @@ describe('POST /api/gnet/farmin BOOKING + idempotency (FARMIN-01, FARMIN-06)', (
     expect(body.success).toBe(true)
     expect(body.reservationId).toBe('PRG-20260510-ABC123')
     expect(body.transactionId).toBe('tx-001')
+    // The price is agreed first and goes out with the CONFIRMED push, never in this reply.
+    expect(body.totalAmount).toBe('')
 
     const bookingsInsert = calls.find(c => c.table === 'bookings' && c.op === 'insert')
     expect(bookingsInsert).toBeDefined()
