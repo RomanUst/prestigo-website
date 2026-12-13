@@ -202,6 +202,107 @@ function SaveHint({ state, errorText }: { state: SaveState; errorText?: string }
   return null
 }
 
+/**
+ * Price agreed with the GNet partner (EUR, cents allowed). Saving stores it and re-sends the
+ * booking's current status to GNet with that price.
+ */
+function PartnerPriceField({
+  bookingId,
+  onSaved,
+}: {
+  bookingId: string
+  onSaved: (amounts: { amount_eur: number; amount_czk: number }) => void
+}) {
+  const [value, setValue] = useState('')
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [note, setNote] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    fetch(`/api/admin/bookings/${bookingId}/partner-price`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!alive || !d) return
+        if (typeof d.agreed_amount_eur === 'number') setValue(d.agreed_amount_eur.toFixed(2))
+        if (d.last_push_error) setNote(`Last GNet update failed: ${d.last_push_error}`)
+        else if (d.last_push_status) setNote(`Last status sent to GNet: ${d.last_push_status}`)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [bookingId])
+
+  const save = async () => {
+    const amount = Number(value.replace(',', '.'))
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setState('error')
+      setNote('Enter a valid amount.')
+      return
+    }
+    setState('saving')
+    try {
+      const res = await fetch(`/api/admin/bookings/${bookingId}/partner-price`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount_eur: Math.round(amount * 100) / 100 }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        setState('error')
+        setNote(typeof data?.error === 'string' ? data.error : 'Save failed.')
+        return
+      }
+      setValue(Number(data.agreed_amount_eur).toFixed(2))
+      setState('saved')
+      setNote('Saved. The price goes to GNet with the booking status.')
+      onSaved({ amount_eur: data.amount_eur, amount_czk: data.amount_czk })
+    } catch {
+      setState('error')
+      setNote('Save failed.')
+    }
+  }
+
+  return (
+    <div style={{ marginBottom: 16 }} data-testid="partner-price">
+      <div style={editHeaderLabelStyle}>Partner price (EUR)</div>
+      <input
+        type="text"
+        inputMode="decimal"
+        value={value}
+        onChange={(e) => {
+          setValue(e.target.value)
+          setState('idle')
+        }}
+        placeholder="Agreed price"
+        maxLength={10}
+        aria-label="Partner price in EUR"
+        style={editInputStyle}
+        onFocus={editFocusOn}
+        onBlur={editFocusOff}
+      />
+      <button
+        type="button"
+        onClick={save}
+        disabled={state === 'saving'}
+        style={{ ...ghostCopperButtonStyle, marginTop: 8 }}
+      >
+        {state === 'saving' ? 'Saving…' : 'Save Partner Price'}
+      </button>
+      {note && (
+        <div
+          style={{
+            fontSize: 11, fontFamily: 'var(--font-montserrat)', marginTop: 8,
+            color: state === 'error' ? 'var(--status-error-text, #b3261e)' : 'var(--warmgrey)',
+          }}
+        >
+          {note}
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface TripEditPanelProps {
   booking: Booking
   patchBooking: (body: PatchBody) => Promise<unknown>
@@ -435,6 +536,13 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
 
   return (
     <div style={{ marginTop: 16 }} onClick={(e) => e.stopPropagation()}>
+      {/* A partner booking carries no Prestigo money flow, so its agreed price stays editable after completion. */}
+      {booking.booking_source === 'gnet' && booking.status !== 'cancelled' && booking.status !== 'no_show' && (
+        <PartnerPriceField
+          bookingId={booking.id}
+          onSaved={(amounts) => onUpdated(booking.id, amounts)}
+        />
+      )}
       {isTerminal ? (
         <div style={{ fontSize: 13, fontFamily: 'var(--font-montserrat)', color: 'var(--warmgrey)' }}>
           {STATUS_LABELS[booking.status] ?? booking.status} bookings are final and cannot be edited.
