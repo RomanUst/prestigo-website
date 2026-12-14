@@ -27,6 +27,7 @@ import {
   publishAfterResponse,
   noShowAlertKey,
   customTourAlertKey,
+  gnetPriceKey,
 } from '@/lib/outbox'
 
 const ID = '0b9f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
@@ -396,5 +397,38 @@ describe('enqueueOutboxEvent', () => {
       throw new Error('supabaseUrl is required')
     })
     expect(await enqueueOutboxEvent(input)).toBe(false)
+  })
+})
+
+describe('parseOutboxKey - gnet.price (Phase 95)', () => {
+  it('parses the first-price key', () => {
+    expect(parseOutboxKey(`gnet.price:${ID}`)).toEqual({
+      eventType: 'gnet.price',
+      aggregateId: ID,
+      leadStatus: null,
+      tag: null,
+    })
+  })
+
+  it('parses a re-price key with its epoch tag', () => {
+    expect(parseOutboxKey(`gnet.price:${ID}:u1765700000`)).toEqual({
+      eventType: 'gnet.price',
+      aggregateId: ID,
+      leadStatus: null,
+      tag: 'u1765700000',
+    })
+  })
+
+  it('rejects a bad id, a bad tag and an upper-case uuid', () => {
+    expect(parseOutboxKey('gnet.price:not-a-uuid')).toBeNull()
+    expect(parseOutboxKey(`gnet.price:${ID}:x123`)).toBeNull()
+    expect(parseOutboxKey(`gnet.price:${ID}:u12`)).toBeNull()
+    expect(parseOutboxKey(`gnet.price:${ID.toUpperCase()}`)).toBeNull()
+  })
+
+  it('gnetPriceKey is the inverse of the parser', () => {
+    expect(parseOutboxKey(gnetPriceKey(ID))?.tag).toBeNull()
+    expect(gnetPriceKey(ID, 1765700000999)).toBe(`gnet.price:${ID}:u1765700000`)
+    expect(parseOutboxKey(gnetPriceKey(ID, 1765700000999))?.tag).toBe('u1765700000')
   })
 })

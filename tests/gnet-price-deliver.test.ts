@@ -18,6 +18,7 @@ import { computeOutboundLegTotal } from '@/lib/server-pricing'
 import { eurToCzk } from '@/lib/currency'
 import type { PricingConfig } from '@/lib/server-pricing'
 import type { OutboxRow } from '@/lib/outbox-store'
+import { outboxEventLabel, outboxErrorHint } from '@/lib/outbox-labels'
 
 const BOOKING_ID = '3b0f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
 const KEY = `gnet.price:${BOOKING_ID}`
@@ -218,5 +219,163 @@ describe('dispatcher branch', () => {
     expect(result).toEqual({ outcome: 'sent' })
     expect(store.applyPrice).toHaveBeenCalledTimes(1)
     expect(outbox.complete).toHaveBeenCalledWith(KEY, 'sent', null)
+  })
+})
+
+describe('deliverGnetPrice - retries and give-up (D-15)', () => {
+  for (const attempts of [1, 2, 3, 4]) {
+    it(`reschedules a Google failure on attempt ${attempts}`, async () => {
+      const store = storeOf(context())
+      const d = outboxDeps()
+      const result = await deliverGnetPrice(row({ attempts }), d, {
+        store,
+        distanceKm: async () => null,
+        pricing: async () => RATES,
+      })
+      expect(result).toEqual({ outcome: 'rescheduled', code: 'google_failed' })
+      expect(d.store.reschedule).toHaveBeenCalledTimes(1)
+      expect(d.publish).toHaveBeenCalledTimes(1)
+      expect(store.markFailed).not.toHaveBeenCalled()
+      expect(store.applyPrice).not.toHaveBeenCalled()
+    })
+  }
+
+  it('gives up on the fifth failure: row failed price_unavailable and price_calc_state failed', async () => {
+    const store = storeOf(context())
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(row({ attempts: GNET_PRICE_MAX_ATTEMPTS }), d, {
+      store,
+      distanceKm: async () => null,
+      pricing: async () => RATES,
+    })
+    expect(d.store.complete).toHaveBeenCalledWith(KEY, 'failed', 'price_unavailable')
+    expect(store.markFailed).toHaveBeenCalledWith(BOOKING_ID)
+    expect(d.store.reschedule).not.toHaveBeenCalled()
+    expect(result).toEqual({ outcome: 'failed', code: 'price_unavailable' })
+  })
+
+  it('reschedules a pricing-config failure and gives up on the fifth', async () => {
+    const pricing = async () => {
+      throw new Error('db down')
+    }
+    const first = outboxDeps()
+    const r1 = await deliverGnetPrice(row({ attempts: 2 }), first, {
+      store: storeOf(context()),
+      distanceKm: async () => 20,
+      pricing,
+    })
+    expect(r1).toEqual({ outcome: 'rescheduled', code: 'pricing_config' })
+
+    const last = outboxDeps()
+    const store = storeOf(context())
+    const r5 = await deliverGnetPrice(row({ attempts: 5 }), last, { store, distanceKm: async () => 20, pricing })
+    expect(r5).toEqual({ outcome: 'failed', code: 'price_unavailable' })
+    expect(store.markFailed).toHaveBeenCalledWith(BOOKING_ID)
+  })
+
+  it('gives up at once when the pickup cannot be resolved', async () => {
+    const store = storeOf(context({ pickup: {} }))
+    const d = outboxDeps()
+    const distanceKm = vi.fn(async () => 20)
+    const result = await deliverGnetPrice(row(), d, { store, distanceKm, pricing: async () => RATES })
+    expect(distanceKm).not.toHaveBeenCalled()
+    expect(d.store.complete).toHaveBeenCalledWith(KEY, 'failed', 'no_waypoint')
+    expect(store.markFailed).toHaveBeenCalledWith(BOOKING_ID)
+    expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
+  })
+
+  it('gives up at once when a transfer has no resolvable drop-off', async () => {
+    const store = storeOf(context({ dropOff: null }))
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(row(), d, { store, distanceKm: async () => 20, pricing: async () => RATES })
+    expect(d.store.complete).toHaveBeenCalledWith(KEY, 'failed', 'no_waypoint')
+    expect(store.markFailed).toHaveBeenCalledWith(BOOKING_ID)
+    expect(result.code).toBe('no_waypoint')
+  })
+
+  it('never imports an email module', async () => {
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync('lib/gnet-price-deliver.ts', 'utf8')
+    const imports = source.split('\n').filter((l) => /^import\b/.test(l)).join('\n')
+    expect(imports).not.toMatch(/resend|email|mailer/i)
+  })
+})
+
+describe('deliverGnetPrice - skips', () => {
+  for (const status of ['cancelled', 'completed', 'no_show']) {
+    it(`skips booking_closed for a ${status} booking`, async () => {
+      const store = storeOf(context({ status }))
+      const d = outboxDeps()
+      const distanceKm = vi.fn(async () => 20)
+      const result = await deliverGnetPrice(row(), d, { store, distanceKm, pricing: async () => RATES })
+      expect(result).toEqual({ outcome: 'skipped', code: 'booking_closed' })
+      expect(distanceKm).not.toHaveBeenCalled()
+      expect(store.applyPrice).not.toHaveBeenCalled()
+    })
+  }
+
+  it('skips agreed_price when the office agreed a price', async () => {
+    const store = storeOf(context({ agreedAmountEur: 120 }))
+    const distanceKm = vi.fn(async () => 20)
+    const result = await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm, pricing: async () => RATES })
+    expect(result).toEqual({ outcome: 'skipped', code: 'agreed_price' })
+    expect(distanceKm).not.toHaveBeenCalled()
+    expect(store.applyPrice).not.toHaveBeenCalled()
+  })
+
+  it('skips already_priced for the first job when amount_eur is set', async () => {
+    const store = storeOf(context({ amountEur: 80 }))
+    const result = await deliverGnetPrice(row(), outboxDeps(), {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => RATES,
+    })
+    expect(result).toEqual({ outcome: 'skipped', code: 'already_priced' })
+    expect(store.applyPrice).not.toHaveBeenCalled()
+  })
+
+  it('a u-tag re-price proceeds even when amount_eur is set', async () => {
+    const store = storeOf(context({ amountEur: 80 }))
+    const repriceKey = gnetPriceKey(BOOKING_ID, 1765700000123)
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(row({ idempotency_key: repriceKey }), d, {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => RATES,
+    })
+    expect(result).toEqual({ outcome: 'sent' })
+    expect(store.applyPrice).toHaveBeenCalledTimes(1)
+    expect(d.store.complete).toHaveBeenCalledWith(repriceKey, 'sent', null)
+  })
+})
+
+describe('deliverGnetPrice - hourly', () => {
+  it('prices an hourly booking from its hours with no Google call', async () => {
+    const store = storeOf(context({ tripType: 'hourly', hours: 3, dropOff: null }))
+    const distanceKm = vi.fn(async () => 20)
+    const result = await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm, pricing: async () => RATES })
+    const expected = computeOutboundLegTotal('business', null, 3, 0, 'hourly', '2026-12-20', '10:00', true, RATES)
+    expect(expected).toBeGreaterThan(0)
+    expect(distanceKm).not.toHaveBeenCalled()
+    expect(store.applyPrice).toHaveBeenCalledWith(BOOKING_ID, {
+      distanceKm: null,
+      amountEur: Math.round(expected),
+      amountCzk: eurToCzk(expected),
+    })
+    expect(result).toEqual({ outcome: 'sent' })
+  })
+
+  it('gives up with no_waypoint only when the hourly pickup is unresolvable', async () => {
+    const store = storeOf(context({ tripType: 'hourly', hours: 3, pickup: {}, dropOff: null }))
+    const result = await deliverGnetPrice(row(), outboxDeps(), { store, pricing: async () => RATES })
+    expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
+  })
+})
+
+describe('outbox label and hints', () => {
+  it('labels the event and explains the give-up codes', () => {
+    expect(outboxEventLabel('gnet.price')).toBe('GNet price')
+    expect(outboxErrorHint('price_unavailable')).toEqual(expect.any(String))
+    expect(outboxErrorHint('no_waypoint')).toEqual(expect.any(String))
   })
 })
