@@ -139,3 +139,138 @@ describe('105_gnet_intake.sql - gnet_intake_new', () => {
     expect(intake).toMatch(/IF v_constraint = 'gnet_bookings_gnet_res_no_key' THEN\s+RETURN jsonb_build_object\('status', 'res_no_conflict'\);\s+END IF;\s+RAISE;/)
   })
 })
+
+// The 12 rows of the retired code map (lib/gnet-vehicle-map.ts). Kept inline: this fixture outlives that file.
+const SEED_FIXTURE: Record<string, { cls: string; exact: boolean }> = {
+  SEDAN: { cls: 'business', exact: true },
+  SEDAN_LUX: { cls: 'first_class', exact: true },
+  VAN_MINI_LUXURY: { cls: 'business_van', exact: true },
+  SEDAN_CORP: { cls: 'business', exact: false },
+  SEDAN_HYBRID: { cls: 'business', exact: false },
+  SEDAN_ECONOMY: { cls: 'business', exact: false },
+  VAN_MINI: { cls: 'business_van', exact: false },
+  VAN_MINI_ECONOMY: { cls: 'business_van', exact: false },
+  VAN_CORP: { cls: 'business_van', exact: false },
+  SUV: { cls: 'business_van', exact: false },
+  SUV_LUX: { cls: 'business_van', exact: false },
+  SUV_CORP: { cls: 'business_van', exact: false },
+}
+
+describe('104_gnet_partners_vehicle_types.sql - gnet_vehicle_types seed', () => {
+  const seedStart = m104.indexOf('INSERT INTO public.gnet_vehicle_types')
+  const seedSql = seedStart === -1 ? '' : m104.slice(seedStart, m104.indexOf(';', seedStart))
+  const seeded = [...seedSql.matchAll(/\('([A-Z0-9_]+)',\s*'(business|first_class|business_van)',\s*(true|false)\)/g)].map(
+    (m) => ({ type: m[1], cls: m[2], exact: m[3] === 'true' }),
+  )
+
+  it('seeds exactly the 12 distinct gnet types of the retired code map with the same classes', () => {
+    expect(seeded).toHaveLength(12)
+    expect(new Set(seeded.map((s) => s.type)).size).toBe(12)
+    expect(Object.fromEntries(seeded.map((s) => [s.type, s.cls]))).toEqual(
+      Object.fromEntries(Object.entries(SEED_FIXTURE).map(([k, v]) => [k, v.cls])),
+    )
+  })
+
+  it('marks is_exact true only for SEDAN, SEDAN_LUX and VAN_MINI_LUXURY', () => {
+    expect(seeded.filter((s) => s.exact).map((s) => s.type).sort()).toEqual(['SEDAN', 'SEDAN_LUX', 'VAN_MINI_LUXURY'])
+  })
+
+  it('seeds idempotently with ON CONFLICT (gnet_type) DO NOTHING', () => {
+    expect(seedSql).toMatch(/ON CONFLICT \(gnet_type\) DO NOTHING/)
+  })
+
+  it('constrains gnet_type and vehicle_class, enables RLS and revokes all from anon/authenticated', () => {
+    expect(m104).toMatch(/CREATE TABLE IF NOT EXISTS public\.gnet_vehicle_types/)
+    expect(m104).toMatch(/gnet_type\s+text\s+PRIMARY KEY CHECK \(gnet_type ~ '\^\[A-Z0-9_\]\{1,50\}\$'\)/)
+    expect(m104).toMatch(/vehicle_class\s+text\s+NOT NULL CHECK \(vehicle_class IN \('business', 'first_class', 'business_van'\)\)/)
+    expect(m104).toMatch(/ALTER TABLE public\.gnet_vehicle_types ENABLE ROW LEVEL SECURITY/)
+    expect(m104).toMatch(/ON public\.gnet_vehicle_types FOR SELECT\s+USING \(false\)/)
+    expect(m104).toMatch(/ON public\.gnet_vehicle_types FOR INSERT\s+WITH CHECK \(false\)/)
+    expect(m104).toMatch(/ON public\.gnet_vehicle_types FOR UPDATE\s+USING \(false\)/)
+    expect(m104).toMatch(/ON public\.gnet_vehicle_types FOR DELETE\s+USING \(false\)/)
+    expect(m104).toMatch(/REVOKE ALL ON public\.gnet_vehicle_types FROM anon, authenticated/)
+  })
+})
+
+describe('104_gnet_partners_vehicle_types.sql - backfill', () => {
+  it('links rows without an account number to the service record and only touches unlinked rows', () => {
+    expect(m104).toMatch(
+      /SET partner_id = \(SELECT id FROM public\.gnet_partners WHERE account_number IS NULL\)\s+WHERE partner_id IS NULL/,
+    )
+    expect(m104).toMatch(/SET partner_id = p\.id, account_number = p\.account_number[\s\S]*?AND gb\.partner_id IS NULL/)
+  })
+
+  it('creates reviewed migration-sourced partners with ON CONFLICT on the partial unique index', () => {
+    expect(m104).toMatch(/'reviewed', 'migration'[\s\S]*?ON CONFLICT \(account_number\) WHERE account_number IS NOT NULL DO NOTHING/)
+  })
+
+  it('is idempotent: requested type, timezone and price state fill only NULL columns', () => {
+    expect(m104).toMatch(/WHERE gb\.requested_vehicle_type IS NULL/)
+    expect(m104).toMatch(/SET pickup_tz = 'Europe\/Prague', pickup_tz_source = 'default'\s+WHERE pickup_tz IS NULL/)
+    expect(m104).toMatch(/SET price_calc_state = 'done'\s+WHERE price_calc_state IS NULL/)
+  })
+
+  it('never sets an email on a backfilled partner', () => {
+    const start = m104.indexOf('INSERT INTO public.gnet_partners (account_number, name, review_state, source)\nSELECT DISTINCT')
+    expect(start).toBeGreaterThan(-1)
+    expect(m104.slice(start)).not.toMatch(/contact_email/)
+  })
+})
+
+describe('105_gnet_intake.sql - gnet_find_booking', () => {
+  const find = tryBody('gnet_find_booking')
+
+  it('takes the same advisory lock before it selects by transaction id', () => {
+    const lock = find.indexOf("pg_advisory_xact_lock(hashtextextended('gnet:farmin:' || p_transaction_id, 0))")
+    const select = find.indexOf('g.transaction_id = p_transaction_id')
+    expect(lock).toBeGreaterThan(-1)
+    expect(select).toBeGreaterThan(-1)
+    expect(lock).toBeLessThan(select)
+  })
+
+  it('returns NULL when absent and is locked down to service_role', () => {
+    expect(find).toMatch(/RETURN NULL/)
+    expect(find).toMatch(/SECURITY DEFINER/)
+    expect(find).toMatch(/SET search_path = ''/)
+    expect(m105).toContain('REVOKE EXECUTE ON FUNCTION public.gnet_find_booking(text) FROM PUBLIC, anon, authenticated;')
+    expect(m105).toContain('GRANT EXECUTE ON FUNCTION public.gnet_find_booking(text) TO service_role;')
+  })
+})
+
+describe('105_gnet_intake.sql - gnet_apply_price', () => {
+  const apply = tryBody('gnet_apply_price')
+  const SIG = 'uuid,double precision,integer,integer'
+
+  it('writes the price only while no agreed amount exists and the booking is still open', () => {
+    expect(apply).toMatch(/UPDATE public\.bookings/)
+    expect(apply).toMatch(/status NOT IN \('cancelled', 'completed', 'no_show'\)/)
+    expect(apply).toMatch(/agreed_amount_eur IS NULL/)
+  })
+
+  it('marks price_calc_state done and answers applied or skipped', () => {
+    expect(apply).toMatch(/SET price_calc_state = 'done'/)
+    expect(apply).toMatch(/RETURN 'applied'/)
+    expect(apply).toMatch(/RETURN 'skipped'/)
+  })
+
+  it('refuses a zero or negative price', () => {
+    expect(apply).toMatch(/p_amount_eur IS NULL OR p_amount_eur <= 0/)
+    expect(apply).toMatch(/p_amount_czk IS NULL OR p_amount_czk <= 0/)
+    expect(apply).toMatch(/RAISE EXCEPTION/)
+  })
+
+  it('is SECURITY DEFINER with an empty search_path and locked down to service_role', () => {
+    expect(apply).toMatch(/SECURITY DEFINER/)
+    expect(apply).toMatch(/SET search_path = ''/)
+    expect(m105).toContain(`REVOKE EXECUTE ON FUNCTION public.gnet_apply_price(${SIG}) FROM PUBLIC, anon, authenticated;`)
+    expect(m105).toContain(`GRANT EXECUTE ON FUNCTION public.gnet_apply_price(${SIG}) TO service_role;`)
+  })
+
+  it('every SECURITY DEFINER function of 105 has a REVOKE and a GRANT', () => {
+    const defs = m105.match(/CREATE OR REPLACE FUNCTION public\.\w+\(/g) ?? []
+    expect(defs).toHaveLength(3)
+    expect((m105.match(/REVOKE EXECUTE ON FUNCTION/g) ?? []).length).toBe(3)
+    expect((m105.match(/GRANT EXECUTE ON FUNCTION/g) ?? []).length).toBe(3)
+    expect((m105.match(/SET search_path = ''/g) ?? []).length).toBe(3)
+  })
+})
