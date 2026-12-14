@@ -166,6 +166,10 @@ export async function pushGnetForTransition(input: {
         gnetStatus !== 'CANCEL' && gnetStatus !== 'NO_SHOW' && Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : null
       const details = await loadPushDetails(svcSupabase, bookingId, gnetRow)
       await pushGnetStatus(gnetRow.gnet_res_no, gnetStatus, totalAmount, details)
+      // GNet closes a finished trip with a separate CLOSE carrying the final charge.
+      if (gnetStatus === 'COMPLETE') {
+        await pushGnetStatus(gnetRow.gnet_res_no, 'CLOSE', totalAmount, details)
+      }
     } catch (err) {
       // STATUS-02: never block admin — swallow, log and record the error.
       // last_push_status stays X (STATUS-03) so the next call retries.

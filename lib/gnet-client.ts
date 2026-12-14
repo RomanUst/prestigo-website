@@ -12,6 +12,7 @@ export type GnetStatus =
   | 'ON_LOCATION'
   | 'PASSENGER_ON_BOARD'
   | 'COMPLETE'
+  | 'CLOSE'
   | 'CANCEL'
   | 'NO_SHOW'
 
