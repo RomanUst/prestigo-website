@@ -379,3 +379,19 @@ describe('outbox label and hints', () => {
     expect(outboxErrorHint('no_waypoint')).toEqual(expect.any(String))
   })
 })
+
+describe('deliverGnetPrice - a zero price is never written', () => {
+  it('gives up with price_unavailable instead of calling applyPrice with a zero', async () => {
+    const zeroRates: PricingConfig = { ...RATES, ratePerKm: { business: 0 }, minFare: { business: 0 } }
+    const store = storeOf(context())
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(row(), d, {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => zeroRates,
+    })
+    expect(store.applyPrice).not.toHaveBeenCalled()
+    expect(store.markFailed).toHaveBeenCalledWith(BOOKING_ID)
+    expect(result).toEqual({ outcome: 'failed', code: 'price_unavailable' })
+  })
+})

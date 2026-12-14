@@ -2,6 +2,7 @@ import type { OutboxRow } from '@/lib/outbox-store'
 import { OutboxStoreError } from '@/lib/outbox-store'
 import { retryLater, skip, type DispatchResult } from '@/lib/dispatch-outcomes'
 import type { DispatchDeps } from '@/lib/lead-sync'
+import { parseOutboxKey } from '@/lib/outbox'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal, type PricingConfig } from '@/lib/server-pricing'
@@ -151,6 +152,31 @@ export async function deliverGnetPrice(
   return result
 }
 
+const CLOSED_STATUSES = new Set(['cancelled', 'completed', 'no_show'])
+
+/** Retrying cannot help: end the row visibly and mark the booking's price as failed. No email (D-15). */
+async function giveUp(
+  row: OutboxRow,
+  d: DispatchDeps,
+  store: GnetPriceStore,
+  code: string,
+): Promise<DispatchResult> {
+  await d.store.complete(row.idempotency_key, 'failed', code)
+  await store.markFailed(row.aggregate_id)
+  return { outcome: 'failed', code }
+}
+
+/** A transient failure: retry with the outbox backoff until the fifth attempt, then give up. */
+async function retryOrGiveUp(
+  row: OutboxRow,
+  d: DispatchDeps,
+  store: GnetPriceStore,
+  code: string,
+): Promise<DispatchResult> {
+  if (row.attempts >= GNET_PRICE_MAX_ATTEMPTS) return giveUp(row, d, store, 'price_unavailable')
+  return retryLater(row, code, d)
+}
+
 async function run(row: OutboxRow, d: DispatchDeps, deps: GnetPriceDeps): Promise<DispatchResult> {
   const store = deps.store ?? createGnetPriceStore()
   const distanceKmFn = deps.distanceKm ?? googleRoutesDistanceKm
@@ -158,20 +184,32 @@ async function run(row: OutboxRow, d: DispatchDeps, deps: GnetPriceDeps): Promis
 
   const ctx = await store.load(row.aggregate_id)
   if (!ctx) return skip(row, d, 'booking_gone')
+  if (CLOSED_STATUSES.has(ctx.status)) return skip(row, d, 'booking_closed')
+  if (ctx.agreedAmountEur !== null && ctx.agreedAmountEur > 0) return skip(row, d, 'agreed_price')
+  // The first job prices once; a u-tag re-price row is an explicit request to price again.
+  const isReprice = (parseOutboxKey(row.idempotency_key)?.tag ?? null) !== null
+  if (!isReprice && ctx.amountEur !== null) return skip(row, d, 'already_priced')
 
   const isHourly = ctx.tripType === 'hourly'
   const origin = resolveWaypoint(ctx.pickup)
   const destination = ctx.dropOff ? resolveWaypoint(ctx.dropOff) : null
+  if (!origin || (!isHourly && !destination)) return giveUp(row, d, store, 'no_waypoint')
 
   let distanceKm: number | null = null
-  if (!isHourly && origin && destination) {
+  if (!isHourly && destination) {
     distanceKm = await distanceKmFn(origin, destination, {
       signal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     })
+    if (distanceKm === null) return retryOrGiveUp(row, d, store, 'google_failed')
   }
-  if (!isHourly && distanceKm === null) return retryLater(row, 'google_failed', d)
 
-  const rates = await pricing()
+  let rates: PricingConfig
+  try {
+    rates = await pricing()
+  } catch {
+    return retryOrGiveUp(row, d, store, 'pricing_config')
+  }
+
   const isAirport = isAirportLocation(ctx.pickup) || (ctx.dropOff !== null && isAirportLocation(ctx.dropOff))
   const price = computeOutboundLegTotal(
     ctx.vehicleClass,
@@ -184,11 +222,15 @@ async function run(row: OutboxRow, d: DispatchDeps, deps: GnetPriceDeps): Promis
     isAirport,
     rates,
   )
+  const amountEur = Math.round(price)
+  const amountCzk = eurToCzk(price)
+  // gnet_apply_price refuses a zero or negative amount; never call it with one.
+  if (!Number.isFinite(amountEur) || amountEur <= 0 || amountCzk <= 0) return giveUp(row, d, store, 'price_unavailable')
 
   const applied = await store.applyPrice(row.aggregate_id, {
     distanceKm: distanceKm === null ? null : Math.round(distanceKm * 10) / 10,
-    amountEur: Math.round(price),
-    amountCzk: eurToCzk(price),
+    amountEur,
+    amountCzk,
   })
   if (applied === 'skipped') return skip(row, d, 'agreed_price')
 

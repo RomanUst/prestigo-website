@@ -161,6 +161,16 @@ async function deferOrFinish(key: string, d: DispatchDeps): Promise<DispatchResu
 }
 
 async function handleClaimed(row: OutboxRow, d: DispatchDeps): Promise<DispatchResult> {
+  // Phase 95 (D-15): GNet starting price (Google distance + pricing engine). Supabase and Google only, so it
+  // sits BEFORE the CRM gate: a missing CRM configuration must never hold a price back.
+  if (row.event_type === 'gnet.price') {
+    try {
+      return await deliverGnetPrice(row, d, d.gnetPrice)
+    } catch (err) {
+      return handleFailure(row, err, d)
+    }
+  }
+
   // Phase 82 resolver hop: Supabase only, so it runs WITHOUT the EspoCRM gate below.
   if (row.event_type === 'sync.booking' || row.event_type === 'sync.signup') {
     try {
@@ -237,16 +247,6 @@ async function handleClaimed(row: OutboxRow, d: DispatchDeps): Promise<DispatchR
     if (!d.chatwootConfig || !d.chatwoot) return breaker(row, 'chatwoot_unconfigured', d)
     try {
       return await deliverContactInquiryToChatwoot(row, d, d.contactInquiry)
-    } catch (err) {
-      return handleFailure(row, err, d)
-    }
-  }
-
-  // Phase 95 (D-15): GNet starting price (Google distance + pricing engine). Supabase and Google only, so it
-  // sits BEFORE the CRM gate: a missing CRM configuration must never hold a price back.
-  if (row.event_type === 'gnet.price') {
-    try {
-      return await deliverGnetPrice(row, d, d.gnetPrice)
     } catch (err) {
       return handleFailure(row, err, d)
     }
