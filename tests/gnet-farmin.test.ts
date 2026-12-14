@@ -1,9 +1,15 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const afterCallbacks: Array<() => unknown> = []
 
 const {
-  mockGetPricingConfig, mockSupabaseFrom, mockPublicFrom, mockFetch,
+  mockGetPricingConfig, mockSupabaseFrom, mockPublicFrom, mockFetch, mockRpc, mockDispatchAfterResponse,
   mockPushGnetStatus, mockAdvanceBookingStatus, mockPushGnetForTransition,
 } = vi.hoisted(() => ({
+  mockRpc: vi.fn(),
+  mockDispatchAfterResponse: vi.fn(),
   mockPushGnetStatus: vi.fn(),
   mockAdvanceBookingStatus: vi.fn(),
   mockPushGnetForTransition: vi.fn(),
@@ -25,8 +31,23 @@ vi.mock('@/lib/pricing-config', () => ({
   getPricingConfig: mockGetPricingConfig,
 }))
 
+// RECV-02: the price job is scheduled through dispatchAfterResponse (the real gnetPriceKey builder stays).
+vi.mock('@/lib/outbox', async (importActual) => {
+  const actual = await importActual<typeof import('@/lib/outbox')>()
+  return { ...actual, dispatchAfterResponse: mockDispatchAfterResponse }
+})
+
+// after() callbacks are captured so a test can run them after the reply (pattern from booking-status-service.test.ts).
+vi.mock('next/server', async (importActual) => {
+  const actual = await importActual<typeof import('next/server')>()
+  return {
+    ...actual,
+    after: (cb: () => unknown) => { afterCallbacks.push(cb) },
+  }
+})
+
 vi.mock('@/lib/supabase', () => ({
-  createSupabaseServiceClient:    () => ({ from: mockSupabaseFrom }),
+  createSupabaseServiceClient:    () => ({ from: mockSupabaseFrom, rpc: mockRpc }),
   createSupabasePublicReadClient: () => ({ from: mockPublicFrom }),
 }))
 
@@ -147,6 +168,9 @@ function stubGoogleDistance(km: number): void {
 }
 
 beforeEach(() => {
+  afterCallbacks.length = 0
+  mockRpc.mockReset()
+  mockDispatchAfterResponse.mockReset()
   mockGetPricingConfig.mockReset()
   mockGetPricingConfig.mockResolvedValue(fakeRates)
   mockSupabaseFrom.mockReset()
@@ -362,118 +386,267 @@ describe('POST /api/gnet/farmin business failures (FARMIN-08)', () => {
 })
 
 /**
- * Helper to build a chainable Supabase mock that mimics:
- *   .from(table).insert(rows).select(...).single()
- *   .from(table).upsert(rows, opts).select(...)
- *   .from(table).select(...).eq(...).single()
- *   .from(table).delete().eq(...)
+ * Supabase table doubles for the NEW path. gnet_bookings serves the replay lookup:
+ *   .from('gnet_bookings').select(...).eq('transaction_id', tx).maybeSingle()
+ * A hit carries the embedded booking reference the way PostgREST returns it.
  */
-function buildSupabaseMock(opts: {
-  bookingsInsertResult?: { data: { id: string; booking_reference: string } | null; error: unknown };
-  gnetUpsertResult?:    { data: { id: string; booking_id: string }[] | null; error: unknown };
-  gnetSelectExisting?:  { data: { id: string; booking_id: string } | null; error: unknown };
-  bookingsSelectByPk?:  { data: { booking_reference: string } | null; error: unknown };
-}) {
-  const calls: { table: string; op: string; args: unknown[] }[] = []
-  const fromImpl = (table: string) => {
-    const chain: any = {
-      insert: (rows: unknown) => {
-        calls.push({ table, op: 'insert', args: [rows] })
-        return {
-          select: () => ({
-            single: async () => opts.bookingsInsertResult ?? { data: null, error: 'not configured' },
-          }),
-        }
-      },
-      upsert: (rows: unknown, upsertOpts: unknown) => {
-        calls.push({ table, op: 'upsert', args: [rows, upsertOpts] })
-        return {
-          select: async () => opts.gnetUpsertResult ?? { data: null, error: 'not configured' },
-        }
-      },
-      select: (_cols: string) => {
-        calls.push({ table, op: 'select', args: [_cols] })
-        return {
-          eq: (_col: string, _val: unknown) => ({
-            single: async () => {
-              if (table === 'gnet_bookings') return opts.gnetSelectExisting ?? { data: null, error: 'not configured' }
-              if (table === 'bookings')      return opts.bookingsSelectByPk ?? { data: null, error: 'not configured' }
-              return { data: null, error: 'unknown table' }
+function serveReplay(opts: { hit?: { bookingId: string; reference: string } | null; error?: boolean } = {}) {
+  mockSupabaseFrom.mockImplementation((table: string) => {
+    if (table === 'gnet_bookings') {
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => {
+              if (opts.error) return { data: null, error: { code: 'XX000' } }
+              return {
+                data: opts.hit ? { booking_id: opts.hit.bookingId, bookings: { booking_reference: opts.hit.reference } } : null,
+                error: null,
+              }
             },
           }),
-        }
-      },
-      delete: () => {
-        calls.push({ table, op: 'delete', args: [] })
-        return {
-          eq: async () => ({ error: null }),
-        }
-      },
+        }),
+      }
     }
-    return chain
-  }
-  mockSupabaseFrom.mockImplementation(fromImpl)
-  return { calls }
+    return {}
+  })
 }
 
-describe('POST /api/gnet/farmin BOOKING + idempotency (FARMIN-01, FARMIN-06)', () => {
-  it('valid BOOKING creates bookings row + gnet_bookings row (FARMIN-01)', async () => {
-    stubGoogleDistance(150)
-    const { calls } = buildSupabaseMock({
-      bookingsInsertResult: { data: { id: 'booking-uuid-1', booking_reference: 'PRG-20260510-ABC123' }, error: null },
-      gnetUpsertResult:     { data: [{ id: 'gnet-uuid-1', booking_id: 'booking-uuid-1' }], error: null },
-    })
+function rpcCreated(over: Record<string, unknown> = {}) {
+  mockRpc.mockResolvedValue({
+    data: { status: 'created', booking_id: 'b1', booking_reference: 'PRG-20990510-AAAAAA', partner_id: 'p1', partner_created: false, ...over },
+    error: null,
+  })
+}
 
-    const res = await POST(makeReq(validBookingPayload, { authorization: validAuth }))
+const authed = { authorization: validAuth }
+
+describe('POST /api/gnet/farmin NEW intake: replay (RECV-01)', () => {
+  it('first NEW goes through one gnet_intake_new call and is answered with the reservation number', async () => {
+    serveReplay()
+    rpcCreated()
+    const res = await POST(makeReq(validBookingPayload, authed))
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.success).toBe(true)
-    expect(body.reservationId).toBe('PRG-20260510-ABC123')
-    expect(body.transactionId).toBe('tx-001')
-    // The price is agreed first and goes out with the CONFIRMED push, never in this reply.
-    expect(body.totalAmount).toBe('')
-
-    const bookingsInsert = calls.find(c => c.table === 'bookings' && c.op === 'insert')
-    expect(bookingsInsert).toBeDefined()
-    const row = (bookingsInsert!.args[0] as any[])[0]
-    expect(row.booking_source).toBe('gnet')
-    expect(row.status).toBe('pending')
-    expect(row.leg).toBe('outbound')
-    expect(row.vehicle_class).toBe('business')
-    expect(row.trip_type).toBe('transfer')
-    expect(row.distance_km).toBe(150)
-
-    const gnetUpsert = calls.find(c => c.table === 'gnet_bookings' && c.op === 'upsert')
-    expect(gnetUpsert).toBeDefined()
-    const gnetRow = (gnetUpsert!.args[0] as any[])[0]
-    expect(gnetRow.transaction_id).toBe('tx-001')
-    expect(gnetRow.gnet_res_no).toBe('GR-001')
-    expect(gnetRow.booking_id).toBe('booking-uuid-1')
-    expect(gnetRow.raw_payload).toMatchObject({ griddID: 'PRESTIGO-PROVIDER-ID', transactionId: 'tx-001' })
-    expect(gnetUpsert!.args[1]).toMatchObject({ onConflict: 'transaction_id', ignoreDuplicates: true })
+    expect(body).toEqual({
+      success: true,
+      reservationId: 'PRG-20990510-AAAAAA',
+      totalAmount: '',
+      transactionId: 'tx-001',
+    })
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(mockRpc.mock.calls[0][0]).toBe('gnet_intake_new')
   })
 
-  it('duplicate transaction_id returns existing reservationId, no new rows (FARMIN-06)', async () => {
-    stubGoogleDistance(150)
-    const { calls } = buildSupabaseMock({
-      bookingsInsertResult: { data: { id: 'orphan-booking-uuid', booking_reference: 'PRG-ORPHAN-REF' }, error: null },
-      gnetUpsertResult:     { data: [], error: null },
-      gnetSelectExisting:   { data: { id: 'gnet-uuid-existing', booking_id: 'booking-uuid-existing' }, error: null },
-      bookingsSelectByPk:   { data: { booking_reference: 'PRG-20260101-EXIST1' }, error: null },
+  it('rpc args: pickup stored as sent, no price or distance keys, transaction id byte for byte', async () => {
+    serveReplay()
+    rpcCreated()
+    const tx = 'TX-a /é 1'
+    await POST(makeReq({ ...validBookingPayload, transactionId: tx }, authed))
+    const args = mockRpc.mock.calls[0][1] as Record<string, unknown>
+    expect(args.p_transaction_id).toBe(tx)
+    expect(args.p_gnet_res_no).toBe('GR-001')
+    expect(args.p_booking_reference).toMatch(/^PRG-\d{8}-[A-F0-9]{6}$/)
+    const booking = args.p_booking as Record<string, unknown>
+    expect(booking).toMatchObject({
+      trip_type: 'transfer',
+      hours: null,
+      passengers: 1,
+      luggage: 0,
+      pickup_date: '2099-05-10',
+      pickup_time: '14:30',
+      origin_address: 'PRG',
+      destination_address: 'Dresden, Germany',
+      client_first_name: 'Test',
+      client_last_name: 'Passenger',
     })
+    for (const key of ['amount_eur', 'amount_czk', 'distance_km', 'vehicle_class', 'status', 'booking_reference', 'booking_type', 'leg', 'booking_source']) {
+      expect(booking).not.toHaveProperty(key)
+    }
+    expect(args.p_raw_payload).toMatchObject({ transactionId: tx, locations: { pickup: { address: 'PRG' }, dropOff: { address: 'Dresden, Germany' } } })
+    expect(args.p_requester_id).toBe('PRESTIGO-PROVIDER-ID')
+  })
 
-    const res = await POST(makeReq(validBookingPayload, { authorization: validAuth }))
-    expect(res.status).toBe(200)
+  it('replay: second identical NEW is answered from the lookup with the same reservationId, no rpc, nothing scheduled', async () => {
+    serveReplay()
+    rpcCreated({ booking_reference: 'PRG-20260101-EXIST1' })
+    const first = await (await POST(makeReq(validBookingPayload, authed))).json()
+    mockRpc.mockClear()
+    mockDispatchAfterResponse.mockClear()
+
+    serveReplay({ hit: { bookingId: 'b1', reference: 'PRG-20260101-EXIST1' } })
+    const second = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(second.reservationId).toBe(first.reservationId)
+    expect(second.success).toBe(true)
+    expect(mockRpc).not.toHaveBeenCalled()
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+  })
+
+  it('replay: an rpc answering duplicate (race) gives the same reply and schedules nothing', async () => {
+    serveReplay()
+    mockRpc.mockResolvedValue({ data: { status: 'duplicate', booking_id: 'b1', booking_reference: 'PRG-20260101-EXIST1' }, error: null })
+    const res = await POST(makeReq(validBookingPayload, authed))
+    const body = await res.json()
+    expect(body).toEqual({ success: true, reservationId: 'PRG-20260101-EXIST1', totalAmount: '', transactionId: 'tx-001' })
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+  })
+
+  it('replay: the lookup runs before the past-pickup check, so a late replay still gets its reservation number', async () => {
+    serveReplay({ hit: { bookingId: 'b1', reference: 'PRG-20260101-EXIST1' } })
+    const res = await POST(makeReq({
+      ...validBookingPayload,
+      locations: {
+        ...validBookingPayload.locations,
+        pickup: { ...validBookingPayload.locations.pickup, time: '2020-01-01T10:00:00' },
+      },
+    }, authed))
     const body = await res.json()
     expect(body.success).toBe(true)
     expect(body.reservationId).toBe('PRG-20260101-EXIST1')
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
 
-    const deleteCalls = calls.filter(c => c.table === 'bookings' && c.op === 'delete')
-    expect(deleteCalls.length).toBeGreaterThanOrEqual(1)
+  it('replay: a failing lookup is a business failure, not a booking', async () => {
+    serveReplay({ error: true })
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Internal error (lookup)' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
 
-    const gnetUpsert = calls.find(c => c.table === 'gnet_bookings' && c.op === 'upsert')
-    expect(gnetUpsert).toBeDefined()
-    expect(gnetUpsert!.args[1]).toMatchObject({ onConflict: 'transaction_id', ignoreDuplicates: true })
+  it('replay: the route never removes a booking and never inserts into bookings or gnet_bookings itself', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    expect(source).not.toMatch(/\.delete\(/)
+    expect(source).not.toMatch(/from\('bookings'\)\s*\.insert/)
+    expect(source).not.toMatch(/from\('gnet_bookings'\)\s*\.(insert|upsert)/)
+    expect(source).toContain('runIntake(')
+    expect(source).toContain('lookupReplay(')
+  })
+
+  it('replay: rpc error → 200 success:false Internal error (intake)', async () => {
+    serveReplay()
+    mockRpc.mockResolvedValue({ data: null, error: { code: '23505', message: 'boom with a passenger name' } })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await POST(makeReq(validBookingPayload, authed))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: false, message: 'Internal error (intake)' })
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+    const logged = spy.mock.calls.map((c) => c.join(' ')).join('\n')
+    expect(logged).not.toContain('passenger name')
+    expect(logged).not.toContain('Passenger')
+    spy.mockRestore()
+  })
+
+  it('replay: res_no_conflict → 200 success:false This reservation number is already in use', async () => {
+    serveReplay()
+    mockRpc.mockResolvedValue({ data: { status: 'res_no_conflict' }, error: null })
+    const res = await POST(makeReq(validBookingPayload, authed))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: false, message: 'This reservation number is already in use' })
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+  })
+
+  it('replay: a created intake schedules the price job exactly once, keyed by the booking id', async () => {
+    serveReplay()
+    rpcCreated()
+    await POST(makeReq(validBookingPayload, authed))
+    expect(mockDispatchAfterResponse).toHaveBeenCalledTimes(1)
+    expect(mockDispatchAfterResponse).toHaveBeenCalledWith('gnet.price:b1')
+  })
+
+  it('replay: a rpc answer without a booking id is not accepted as created', async () => {
+    serveReplay()
+    mockRpc.mockResolvedValue({ data: { status: 'created' }, error: null })
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Internal error (intake)' })
+  })
+
+  it('replay: transactionId of 200 characters is accepted, 201 is refused and writes nothing', async () => {
+    serveReplay()
+    rpcCreated()
+    const ok = await (await POST(makeReq({ ...validBookingPayload, transactionId: 'x'.repeat(200) }, authed))).json()
+    expect(ok.success).toBe(true)
+    expect((mockRpc.mock.calls[0][1] as { p_transaction_id: string }).p_transaction_id).toHaveLength(200)
+
+    mockRpc.mockClear()
+    mockSupabaseFrom.mockClear()
+    const bad = await (await POST(makeReq({ ...validBookingPayload, transactionId: 'x'.repeat(201) }, authed))).json()
+    expect(bad).toEqual({ success: false, message: 'Invalid payload schema' })
+    expect(mockRpc).not.toHaveBeenCalled()
+    expect(mockSupabaseFrom).not.toHaveBeenCalled()
+  })
+
+  it('replay: account fields with a line break or too long are refused as an invalid payload', async () => {
+    serveReplay()
+    rpcCreated()
+    const bodies = [
+      { account: { accountNumber: 'ACC\nX' } },
+      { account: { accountNumber: 'A'.repeat(101) } },
+      { account: { accountName: 'Name\r\nBcc: x@y.z' } },
+      { account: { accountName: 'N'.repeat(201) } },
+      { account: { callerName: 'C'.repeat(201) } },
+      { affiliateReservation: { requesterId: 'R'.repeat(201) } },
+      { affiliateReservation: { requesterResNo: 'R'.repeat(201) } },
+    ]
+    for (const extra of bodies) {
+      const res = await (await POST(makeReq({ ...validBookingPayload, ...extra }, authed))).json()
+      expect(res).toEqual({ success: false, message: 'Invalid payload schema' })
+    }
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('replay: the zod failure log carries issue paths only, never payload values', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await POST(makeReq({ ...validBookingPayload, account: { accountNumber: 'SECRET-ACCOUNT\nX' } }, authed))
+    const logged = spy.mock.calls.map((c) => JSON.stringify(c)).join('\n')
+    expect(logged).not.toContain('SECRET-ACCOUNT')
+    spy.mockRestore()
+  })
+
+  it('NEW with a transfer drop-off that has no location is refused before any write', async () => {
+    serveReplay()
+    const res = await POST(makeReq({
+      ...validBookingPayload,
+      locations: { ...validBookingPayload.locations, dropOff: { city: 'Nowhere' } },
+    }, authed))
+    expect(await res.json()).toEqual({ success: false, message: 'Cannot resolve dropoff coordinates' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/gnet/farmin NEW intake: no Google (RECV-02, D-15)', () => {
+  it('no Google: a NEW makes no fetch and no pricing call even when fetch would reject', async () => {
+    serveReplay()
+    rpcCreated()
+    mockFetch.mockRejectedValue(new Error('network down'))
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body.success).toBe(true)
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockGetPricingConfig).not.toHaveBeenCalled()
+  })
+
+  it('no Google: a NEW is answered although fetch never resolves', async () => {
+    serveReplay()
+    rpcCreated()
+    mockFetch.mockImplementation(() => new Promise(() => {}))
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body.success).toBe(true)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('no Google: a pricing configuration failure cannot refuse a NEW', async () => {
+    serveReplay()
+    rpcCreated()
+    mockGetPricingConfig.mockRejectedValue(new Error('pricing down'))
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body.success).toBe(true)
+    expect(mockGetPricingConfig).not.toHaveBeenCalled()
+  })
+
+  it('no Google: the reply is exactly { success, reservationId, totalAmount, transactionId } with an empty total', async () => {
+    serveReplay()
+    rpcCreated()
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(Object.keys(body).sort()).toEqual(['reservationId', 'success', 'totalAmount', 'transactionId'])
+    expect(body.totalAmount).toBe('')
   })
 })
 
@@ -548,36 +721,34 @@ describe('POST /api/gnet/farmin cancellation (Pitfall 7, D-22 no echo)', () => {
 
 describe('POST /api/gnet/farmin certification checks', () => {
   it('past pickup time → 200 { success:false } and nothing is stored', async () => {
+    serveReplay()
     const res = await POST(makeReq({
       ...validBookingPayload,
       locations: {
         ...validBookingPayload.locations,
         pickup: { ...validBookingPayload.locations.pickup, time: '2020-01-01T10:00:00' },
       },
-    }, { authorization: validAuth }))
+    }, authed))
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.success).toBe(false)
     expect(body.message).toBe('Pickup time is in the past')
-    expect(mockSupabaseFrom).not.toHaveBeenCalled()
+    expect(mockRpc).not.toHaveBeenCalled()
   })
 
   it('CANCEL for an unknown transaction → success:false with a reason', async () => {
     mockSupabaseFrom.mockImplementation(() => ({
       select: () => ({ eq: () => ({ single: async () => ({ data: null, error: null }) }) }),
     }))
-    const res = await POST(makeReq({ ...validBookingPayload, affiliateReservation: { action: 'CANCEL' } }, { authorization: validAuth }))
+    const res = await POST(makeReq({ ...validBookingPayload, affiliateReservation: { action: 'CANCEL' } }, authed))
     const body = await res.json()
     expect(body.success).toBe(false)
     expect(body.message).toBe('No matching reservation')
   })
 
-  it('partner notes, account, flight and luggage land on the booking', async () => {
-    stubGoogleDistance(150)
-    const { calls } = buildSupabaseMock({
-      bookingsInsertResult: { data: { id: 'booking-uuid-1', booking_reference: 'PRG-NOTES-1' }, error: null },
-      gnetUpsertResult:     { data: [{ id: 'gnet-uuid-1', booking_id: 'booking-uuid-1' }], error: null },
-    })
+  it('partner notes, account, flight and luggage reach the rpc as the booking notes', async () => {
+    serveReplay()
+    rpcCreated()
     const res = await POST(makeReq({
       ...validBookingPayload,
       luggageCount: '3',
@@ -588,15 +759,14 @@ describe('POST /api/gnet/farmin certification checks', () => {
         pickup:  { ...validBookingPayload.locations.pickup, specialInstructions: 'Meet at arrivals', flightInfo: { airlineCode: 'LH', flightNumber: '1392' } },
         dropOff: { ...validBookingPayload.locations.dropOff, specialInstructions: 'Ring the bell' },
       },
-    }, { authorization: validAuth }))
+    }, authed))
     const body = await res.json()
     expect(body.success).toBe(true)
     expect(body).not.toHaveProperty('message')
-    const insert = calls.find(c => c.table === 'bookings' && c.op === 'insert')
-    const row = (insert!.args[0] as Record<string, unknown>[])[0]
-    expect(row.luggage).toBe(3)
-    expect(row.flight_number).toBe('LH1392')
-    expect(row.special_requests).toBe(
+    const booking = (mockRpc.mock.calls[0][1] as { p_booking: Record<string, unknown> }).p_booking
+    expect(booking.luggage).toBe(3)
+    expect(booking.flight_number).toBe('LH1392')
+    expect(booking.special_requests).toBe(
       'GNet account: gnettest (ACC-7)\nTrip notes: Child seat\nName sign: Mr Test\nPickup notes: Meet at arrivals\nDrop-off notes: Ring the bell',
     )
   })
@@ -604,10 +774,8 @@ describe('POST /api/gnet/farmin certification checks', () => {
 
 describe('POST /api/gnet/farmin certification scenarios', () => {
   it('hourly hire with a substituted vehicle, a stop and partner notes', async () => {
-    const { calls } = buildSupabaseMock({
-      bookingsInsertResult: { data: { id: 'booking-uuid-h', booking_reference: 'PRG-HOURLY-1' }, error: null },
-      gnetUpsertResult:     { data: [{ id: 'gnet-uuid-h', booking_id: 'booking-uuid-h' }], error: null },
-    })
+    serveReplay()
+    rpcCreated({ booking_reference: 'PRG-HOURLY-1' })
     const res = await POST(makeReq({
       ...validBookingPayload,
       preferredVehicleType: 'VAN_MINI',
@@ -619,18 +787,18 @@ describe('POST /api/gnet/farmin certification scenarios', () => {
         dropOff: { address: 'Prague, Czechia', locationType: 'address' },
         stops:   [{ address: 'Old Town Square', stopNumber: '1', specialInstructions: 'Wait 10 min' }],
       },
-    }, { authorization: validAuth }))
+    }, authed))
     const body = await res.json()
     expect(body.success).toBe(true)
     expect(body.reservationId).toBe('PRG-HOURLY-1')
-    // Priced by time: no route lookup.
+    // Priced by time after the reply: no route lookup in the answer.
     expect(mockFetch).not.toHaveBeenCalled()
-    const row = (calls.find(c => c.table === 'bookings' && c.op === 'insert')!.args[0] as Record<string, unknown>[])[0]
-    expect(row.trip_type).toBe('hourly')
-    expect(row.hours).toBe(3)
-    expect(row.vehicle_class).toBe('business_van')
-    expect(row.distance_km).toBeNull()
-    expect(row.special_requests).toBe(
+    const args = mockRpc.mock.calls[0][1] as { p_booking: Record<string, unknown>; p_mapped_class: string }
+    expect(args.p_booking.trip_type).toBe('hourly')
+    expect(args.p_booking.hours).toBe(3)
+    expect(args.p_mapped_class).toBe('business_van')
+    expect(args.p_booking).not.toHaveProperty('distance_km')
+    expect(args.p_booking.special_requests).toBe(
       'Requested vehicle type: VAN_MINI\nStop 1: Old Town Square (Wait 10 min)\nDriver note: Call on arrival',
     )
   })
