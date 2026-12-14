@@ -8,7 +8,7 @@ import { getAlternates, toAbsoluteUrl } from '@/lib/seo'
 import { getLiveAggregateRating } from '@/lib/google-reviews'
 import { findLandingPage, getLandingPrices, landingPagesFor, type LandingContent } from '@/lib/landing-pages'
 
-export const revalidate = 3600
+export const revalidate = 86400
 // Only the configured landing slugs (lib/landing-pages.ts) are served here;
 // /fleet itself stays the static hub page.
 export const dynamicParams = false

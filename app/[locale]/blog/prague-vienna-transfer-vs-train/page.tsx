@@ -1,8 +1,8 @@
 import type { Metadata } from 'next'
 
 export const dynamic = 'force-static'
-// ISR: live prices from the admin (lib/live-prices.ts) refresh hourly, like the route pages.
-export const revalidate = 3600
+// ISR: daily safety net, like the route pages; admin price writes revalidate the layout on demand.
+export const revalidate = 86400
 
 import Nav from '@/components/Nav'
 import Footer from '@/components/Footer'

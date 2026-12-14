@@ -4,7 +4,7 @@ import { getCancellationPolicy } from '@/lib/cancellation-settings'
 
 // Regenerated hourly so prices always match the pricing DB (route pages
 // revalidate on the same source). Cancellation numbers come from the admin settings.
-export const revalidate = 3600
+export const revalidate = 86400
 
 export async function GET() {
   const [data, policy] = await Promise.all([loadLlmsData(), getCancellationPolicy()])

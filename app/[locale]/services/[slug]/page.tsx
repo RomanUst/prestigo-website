@@ -29,7 +29,7 @@ import { getPathname, routing } from '@/i18n/routing'
 import type { AppLocale } from '@/i18n/locales'
 
 // ISR safety net; admin writes revalidate the layout (93-07).
-export const revalidate = 3600
+export const revalidate = 86400
 // Landing slugs are prerendered; published tour slugs are prerendered too, and a tour published after the
 // build renders on first request (success criterion: admin-created tours work without a redeploy).
 export const dynamicParams = true
