@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import { useBookingPanel } from '../BookingPanelProvider'
-import { STATUS_LABELS, showsPaymentBadge, tourDisplay, vehicleClassMap, type AdminBooking } from '../bookingTypes'
+import { STATUS_LABELS, gnetDisplay, showsPaymentBadge, tourDisplay, vehicleClassMap, type AdminBooking } from '../bookingTypes'
+import { GnetPriceMarker, gnetHasNoPrice } from '../gnet/GnetBookingBits'
 import { STATUS_CONFLICT_STYLE } from '../statusConflict'
 import { BadgeShell } from '../StatusBadge'
 import { PaymentStateBadge } from '../PaymentStateBadge'
@@ -233,6 +234,18 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
         </span>
       ),
     })
+    // Phase 95 (MAP-01, D-08): a dispatched class that differs from what the partner asked for.
+    if (gnetDisplay(b).substitution) {
+      flags.push({
+        key: 'gnet-substitution',
+        label: 'Substitution',
+        node: (
+          <span data-testid={`board-gnet-substitution-${b.id}`}>
+            <BadgeShell family="amber" label="Substitution" />
+          </span>
+        ),
+      })
+    }
   }
   return flags
 }
@@ -318,7 +331,8 @@ function CardContent({
           {booking.client_first_name} {booking.client_last_name}
         </span>
         <span data-testid="board-amount" style={{ whiteSpace: 'nowrap', color: 'var(--admin-text)' }}>
-          {czkFormat.format(booking.amount_czk)} CZK
+          {/* D-15: an unpriced GNet booking shows the marker, never "0 CZK". */}
+          {gnetHasNoPrice(booking) ? <GnetPriceMarker booking={booking} /> : <>{czkFormat.format(booking.amount_czk)} CZK</>}
         </span>
       </div>
     </>
