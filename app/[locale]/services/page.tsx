@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 
-export const revalidate = 3600
+export const revalidate = 86400
 
 import Nav from '@/components/Nav'
 import Footer from '@/components/Footer'

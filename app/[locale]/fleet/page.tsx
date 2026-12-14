@@ -10,7 +10,7 @@ import { getPageContent } from '@/lib/page-content'
 import { getPathname } from '@/i18n/routing'
 import { businessNodeDoc } from '@/lib/jsonld'
 
-export const revalidate = 3600
+export const revalidate = 86400
 
 type FleetContent = {
   metadata: { title: string; description: string; ogTitle: string; ogDescription: string }

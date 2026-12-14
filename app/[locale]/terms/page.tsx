@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 
-// ISR: the cancellation numbers in section 4 come from the admin settings (D-24); a changed setting shows within 5 minutes.
-export const revalidate = 300
+// ISR: the cancellation numbers in section 4 come from the admin settings (D-24); the admin settings save revalidates this page on demand; daily ISR is the safety net.
+export const revalidate = 86400
 
 import Nav from '@/components/Nav'
 import Footer from '@/components/Footer'

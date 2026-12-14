@@ -9,7 +9,7 @@ import { getAlternates, toAbsoluteUrl } from '@/lib/seo'
 import { getPathname } from '@/i18n/routing'
 import { routeBookQuery } from '@/lib/route-match'
 
-export const revalidate = 3600
+export const revalidate = 86400
 
 
 import Image from 'next/image'
