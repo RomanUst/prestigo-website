@@ -10,7 +10,7 @@
 
 ### Receiving reservations (RECV)
 
-- [ ] **RECV-01**: A NEW that carries a transaction ID we already hold returns the existing reservation number and creates no second booking (no insert-then-delete), and a CANCEL sent after a lost reply reaches that booking. *(FI-30, FI-2)*
+- [x] **RECV-01**: A NEW that carries a transaction ID we already hold returns the existing reservation number and creates no second booking (no insert-then-delete), and a CANCEL sent after a lost reply reaches that booking. *(FI-30, FI-2)*
 - [ ] **RECV-02**: The Farm In endpoint answers GNet within 3 seconds, including the first request after a deploy; the answer does not depend on an external call that can stall it. *(FI-1)*
 - [ ] **RECV-03**: The pickup time is stored and shown everywhere (admin, driver, emails) as the local wall-clock time of the pickup location, with no conversion; "pickup in the past" is judged in the pickup location's timezone, not Prague's. *(FI-3, FI-26)*
 - [ ] **RECV-04**: Every passenger of the reservation is stored — first name, last name and each phone number — together with the passenger count and the name sign, and dispatch can see all of them. *(FI-5)*
@@ -25,7 +25,7 @@
 
 ### Vehicle and account mapping (MAP)
 
-- [ ] **MAP-01**: The mapping from GNet vehicle types to our classes is managed from the admin without a deploy; a booking shows both the requested type and the class dispatched; a type with no mapping is refused with a clear reason. *(FI-6, FI-27)*
+- [x] **MAP-01**: The mapping from GNet vehicle types to our classes is managed from the admin without a deploy; a booking shows both the requested type and the class dispatched; a type with no mapping is refused with a clear reason. *(FI-6, FI-27)*
 - [ ] **MAP-02**: `account.accountNumber` selects a partner account record; two senders land on two different records; a new partner can be added from the admin without code changes. *(FI-8)*
 
 ### Status updates (STAT)
@@ -114,7 +114,7 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| RECV-01 | Phase 95 | Pending |
+| RECV-01 | Phase 95 | Complete |
 | RECV-02 | Phase 95 | Pending |
 | RECV-03 | Phase 95 | Pending |
 | RECV-04 | Phase 96 | Pending |
@@ -123,7 +123,7 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | RECV-07 | Phase 96 | Pending |
 | NOTE-01 | Phase 96 | Pending |
 | NOTE-02 | Phase 96 | Pending |
-| MAP-01 | Phase 95 | Pending |
+| MAP-01 | Phase 95 | Complete |
 | MAP-02 | Phase 95 | Pending |
 | STAT-01 | Phase 97 | Pending |
 | STAT-02 | Phase 97 | Pending |

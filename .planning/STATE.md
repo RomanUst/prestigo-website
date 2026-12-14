@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 95
 current_phase_name: Reliable Intake & Partner Mapping
 status: executing
-stopped_at: Completed 95-12-PLAN.md
-last_updated: "2026-12-14T22:46:02.002Z"
+stopped_at: Completed 95-13-PLAN.md
+last_updated: "2026-12-14T22:59:51.948Z"
 last_activity: 2026-12-14
 last_activity_desc: Phase 95 execution started
-state_head: 8660a17297d7b1165be6ab40c42900081ea1ba44
+state_head: d432d8d08ed21453c209763ad3fbf78872506e91
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 14
-  completed_plans: 13
+  completed_plans: 14
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 95 (Reliable Intake & Partner Mapping) — EXECUTING
-Plan: 13 of 14
+Plan: 14 of 14
 Status: Ready to execute
 Last activity: 2026-12-14 — Phase 95 execution started
 
@@ -202,6 +202,7 @@ Recent decisions affecting current work:
 - [Phase 95]: 95-08: gnet.price branch sits at the top of handleClaimed (no CRM/Chatwoot config can touch a price job); failed calculation sets price_calc_state failed itself and never calls gnet_apply_price with <=0
 - [Phase 95]: 95-08: googleRoutesDistanceKm races fetch against its abort signal and defaults to an 8 s signal, so no caller can hang; price job gives up at attempt 5 with price_unavailable and no operator email
 - [Phase 95]: 95-12: NEW price job scheduled with a direct dispatchAfterResponse; UPDATE calls Google only when a stored booking exists; passengers clamped to an integer 1-99 before gnet_intake_new
+- [Phase 95]: 95-13: QUOTE waits for Google only inside max(400 ms, 2200 ms minus spent); UPDATE never calls Google and re-prices un-agreed bookings via gnet.price u-key; CANCEL uses gnet_find_booking
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -390,8 +391,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14T22:46:01.952Z
-Stopped at: Completed 95-12-PLAN.md
+Last session: 2026-12-14T22:59:51.900Z
+Stopped at: Completed 95-13-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -485,6 +486,7 @@ Resume file: None
 | Phase 95 P11 | 25 min | 2 tasks | 7 files |
 | Phase 95 P08 | 25 min | 3 tasks | 8 files |
 | Phase 95 P12 | 20 min | 3 tasks | 8 files |
+| Phase 95 P13 | 40min | 3 tasks | 8 files |
 
 ## Operator Next Steps
 
