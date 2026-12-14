@@ -4,6 +4,7 @@
 // Distance comes from Google Routes API.
 
 import { timingSafeEqual } from 'crypto'
+import { after } from 'next/server'
 import { z } from 'zod'
 import { enforceMaxBody } from '@/lib/request-guards'
 import { lookupGnetVehicleType } from '@/lib/gnet-vehicle-types'
@@ -13,6 +14,7 @@ import { createSupabaseServiceClient } from '@/lib/supabase'
 import { eurToCzk } from '@/lib/currency'
 import { lookupReplay, runIntake, intakeSuccess } from '@/lib/gnet-intake'
 import { dispatchAfterResponse, gnetPriceKey } from '@/lib/outbox'
+import { isPickupInPast, resolvePickupTimezone } from '@/lib/gnet-pickup-timezone'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal } from '@/lib/server-pricing'
 import { readEnv } from '@/lib/env'
@@ -135,17 +137,6 @@ function parsePickupDateTime(isoStr: string): { date: string; time: string } | n
   const match = isoStr.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/)
   if (!match) return null
   return { date: match[1], time: match[2] }
-}
-
-/** Current Prague wall-clock time as 'YYYY-MM-DDTHH:MM' — GNet pickup times are local. */
-function pragueNow(): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Prague',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date())
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
-  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
 }
 
 const NOTES_MAX = 1000
@@ -449,8 +440,11 @@ export async function POST(req: Request): Promise<Response> {
     return businessFailure('Invalid pickup time format')
   }
 
-  // 7b. A pickup time that has already passed is refused (GNet certification check).
-  if (`${dt.date}T${dt.time}` < pragueNow()) {
+  // 7b. A pickup time that has already passed is refused (GNet certification check). "Passed" is judged on
+  // the wall clock at the pickup location (D-12); a location whose zone cannot be told is judged in Prague
+  // (D-13). The partner's date and time are stored exactly as sent, never converted (D-11).
+  const pickupTz = resolvePickupTimezone(parsed.data.locations.pickup)
+  if (isPickupInPast(dt.date, dt.time, pickupTz.tz)) {
     return businessFailure('Pickup time is in the past')
   }
 
@@ -615,8 +609,8 @@ export async function POST(req: Request): Promise<Response> {
     requestedType,
     mappedClass:    vehicleClass,
     mappingExact,
-    pickupTz:       'Europe/Prague',
-    pickupTzSource: 'default',
+    pickupTz:       pickupTz.tz,
+    pickupTzSource: pickupTz.source,
   })
 
   if (intake.status === 'res_no_conflict') return businessFailure('This reservation number is already in use')
@@ -625,5 +619,24 @@ export async function POST(req: Request): Promise<Response> {
 
   // The price is calculated after the answer; the row is already stored as pending (RECV-02).
   dispatchAfterResponse(gnetPriceKey(intake.bookingId))
+
+  // A first reservation from a new account tells the office once (D-03). It runs after the reply; the email
+  // module is imported only then, so Resend and the large email module stay off the answer's path.
+  if (intake.partnerCreated && accountNumber) {
+    const alert = { accountNumber, accountName: accountName || null, bookingReference: intake.bookingReference }
+    try {
+      after(async () => {
+        try {
+          const { sendGnetNewPartnerAlert } = await import('@/lib/email')
+          await sendGnetNewPartnerAlert(alert)
+        } catch {
+          console.error('[gnet-farmin] new partner alert failed')
+        }
+      })
+    } catch {
+      // No request scope: the partner is flagged "New partner" in the admin anyway.
+      console.warn('[gnet-farmin] after() unavailable, new partner alert skipped')
+    }
+  }
   return intakeSuccess(intake.bookingReference, transactionId)
 }

@@ -853,6 +853,49 @@ export async function sendNoShowRequestAlert(data: {
   }
 }
 
+/**
+ * Phase 95 (D-03): operator email when a GNet reservation creates a NEW partner account record. Goes to
+ * MANAGER_EMAIL only, plain text, fixed subject (no partner data in the subject). Each partner value is
+ * flattened to one line, so a value cannot add a line or a header. Never throws and logs no partner value.
+ */
+export async function sendGnetNewPartnerAlert(data: {
+  accountNumber: string
+  accountName: string | null
+  bookingReference: string
+}): Promise<void> {
+  const manager = process.env.MANAGER_EMAIL
+  if (!manager) return
+
+  const oneLine = (v: string | null | undefined) => (v ?? '').replace(/[\r\n]+/g, ' ').trim()
+  const name = oneLine(data.accountName)
+  const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim()
+  const text = [
+    'A reservation from a new GNet partner account was accepted.',
+    '',
+    `Account number: ${oneLine(data.accountNumber)}`,
+    `Account name: ${name || 'not sent'}`,
+    `First booking: ${oneLine(data.bookingReference)}`,
+    '',
+    'The partner is flagged "New partner" in the admin. Nothing is blocked: you can confirm and assign its bookings as usual.',
+    '',
+    `Review it here: ${base}/admin/gnet/partners`,
+  ].join('\n')
+
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO System <bookings@rideprestigo.com>',
+      to: [manager],
+      replyTo: manager,
+      subject: 'New GNet partner account',
+      text,
+    })
+    if (error) console.error('Resend GNet new partner alert error:', error.name ?? 'unknown')
+  } catch {
+    console.error('Resend GNet new partner alert exception')
+    // Non-fatal — do not throw
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // ROUND-TRIP (Phase 27) — additive, one-way helpers above remain unchanged
 // ═══════════════════════════════════════════════════════════════════════════
