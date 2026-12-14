@@ -19,6 +19,8 @@ DECLARE
   lower_a  jsonb;  -- SMOKE-95-a, case differs
   b1       jsonb;  -- SMOKE-95-B, other account
   c1       jsonb;  -- SMOKE-95-C, blank account
+  d1       jsonb;  -- SMOKE-95-D, reservation number of SMOKE-95-A
+  applied  text;   -- gnet_apply_price answer
   svc_id   uuid;
   n        integer;
 BEGIN
@@ -130,7 +132,10 @@ BEGIN
   END IF;
 
   -- Test 10: gnet_apply_price writes the price on an open booking without an agreed amount ...
-  IF public.gnet_apply_price((a1 ->> 'booking_id')::uuid, 12.5, 120, 3000) = 'applied'
+  -- The call and the read-back are separate statements: sub-selects in the same expression as the call
+  -- would read the snapshot taken before the function wrote.
+  applied := public.gnet_apply_price((a1 ->> 'booking_id')::uuid, 12.5, 120, 3000);
+  IF applied = 'applied'
      AND (SELECT amount_eur FROM public.bookings WHERE id = (a1 ->> 'booking_id')::uuid) = 120
      AND (SELECT price_calc_state FROM public.gnet_bookings WHERE booking_id = (a1 ->> 'booking_id')::uuid) = 'done' THEN
     r := r || 'price_applied ';
@@ -140,7 +145,8 @@ BEGIN
 
   -- ... and leaves a booking with an agreed amount alone.
   UPDATE public.gnet_bookings SET agreed_amount_eur = 100 WHERE booking_id = (b1 ->> 'booking_id')::uuid;
-  IF public.gnet_apply_price((b1 ->> 'booking_id')::uuid, 12.5, 120, 3000) = 'skipped'
+  applied := public.gnet_apply_price((b1 ->> 'booking_id')::uuid, 12.5, 120, 3000);
+  IF applied = 'skipped'
      AND (SELECT amount_eur FROM public.bookings WHERE id = (b1 ->> 'booking_id')::uuid) IS NULL THEN
     r := r || 'agreed_price_skipped ';
   ELSE
@@ -148,8 +154,9 @@ BEGIN
   END IF;
 
   -- Test 11: a different transaction id with the reservation number of SMOKE-95-A is a res_no conflict, no row left.
-  IF public.gnet_intake_new('SMOKE-95-D', 'SMOKE-RES-A', 'PRG-SMK95D', bk, '{}'::jsonb,
-       'SMOKE-ACC-1', 'Smoke Account One', 'REQ-1', 'SEDAN', 'business', true, 'Europe/Prague', 'default') ->> 'status' = 'res_no_conflict'
+  d1 := public.gnet_intake_new('SMOKE-95-D', 'SMOKE-RES-A', 'PRG-SMK95D', bk, '{}'::jsonb,
+       'SMOKE-ACC-1', 'Smoke Account One', 'REQ-1', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  IF d1 ->> 'status' = 'res_no_conflict'
      AND NOT EXISTS (SELECT 1 FROM public.bookings WHERE booking_reference = 'PRG-SMK95D') THEN
     r := r || 'res_no_conflict ';
   ELSE
