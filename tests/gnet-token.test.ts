@@ -171,4 +171,34 @@ describe('getGnetToken', () => {
     warnSpy.mockRestore()
     infoSpy.mockRestore()
   })
+
+  it('falls back to the core legacy token when getToken2 answers "Unauthorized"', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(String(url))
+      if (String(url).includes('getToken2')) {
+        return new Response(JSON.stringify('Unauthorized'), { status: 200 })
+      }
+      return new Response(JSON.stringify({ success: true, token: 'jwt.access', legacy: 'legacy-123' }), { status: 200 })
+    }))
+    const { getGnetToken } = await import('@/lib/gnet-token')
+    await expect(getGnetToken(true)).resolves.toBe('legacy-123')
+    expect(calls[1]).toBe('https://core.grdd.net/api/token')
+  })
+
+  it('reports both refusals when neither login gives a token', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      String(url).includes('getToken2')
+        ? new Response(JSON.stringify('Unauthorized'), { status: 200 })
+        : new Response(JSON.stringify({ success: false, message: 'Unauthorized' }), { status: 401 }),
+    ))
+    const { getGnetToken } = await import('@/lib/gnet-token')
+    await expect(getGnetToken(true)).rejects.toThrow(
+      'GNet login failed: getToken2 answered "Unauthorized"; core login returned 401 "Unauthorized"',
+    )
+  })
 })
