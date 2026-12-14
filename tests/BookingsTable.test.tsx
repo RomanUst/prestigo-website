@@ -2079,12 +2079,13 @@ describe('Phase 95-11 — GNet vehicle line, New partner chip and price marker i
       partner: { ...row.gnet!.partner!, review_state: 'to_review' },
     }
     await renderList([row], 375)
-    await waitFor(() => expect(screen.getByTestId('gnet-badge-mobile-g95')).toBeDefined())
-    expect(screen.getByTestId('gnet-vehicle-line-g95').textContent).toContain('Requested: SUV')
-    expect(screen.getByTestId('gnet-substitution-g95')).toBeDefined()
-    expect(screen.getByTestId('gnet-new-partner-g95')).toBeDefined()
-    expect(screen.getByTestId('gnet-price-marker-g95').textContent).toBe('Price not calculated')
-    const card = screen.getByTestId('gnet-badge-mobile-g95').closest('[data-testid]:not([data-testid^="gnet-"])') as HTMLElement | null
-    expect(card?.textContent ?? '').not.toContain('0 CZK')
+    const cards = within(await screen.findByTestId('mobile-cards'))
+    await waitFor(() => expect(cards.getByTestId('gnet-badge-mobile-g95')).toBeDefined())
+    expect(cards.getByTestId('gnet-vehicle-line-g95').textContent).toContain('Requested: SUV')
+    expect(cards.getByTestId('gnet-substitution-g95')).toBeDefined()
+    expect(cards.getByTestId('gnet-new-partner-g95')).toBeDefined()
+    expect(cards.getByTestId('gnet-price-marker-g95').textContent).toBe('Price not calculated')
+    expect(screen.getByTestId('mobile-cards').textContent).not.toContain('0 CZK')
+    expect(screen.getByTestId('mobile-cards').textContent).toContain('14:30')
   })
 })

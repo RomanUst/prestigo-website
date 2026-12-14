@@ -13,6 +13,13 @@ const mutedLabel: React.CSSProperties = { fontSize: 'var(--admin-fs-label)', col
 /** A price still counts as "calculating" for this long after intake (UI-SPEC price marker). */
 const CALCULATING_WINDOW_MS = 120_000
 
+/** True for a GNet booking with no price yet: amount_eur null and amount_czk 0 (D-15). Strict, so a real 0 never matches. */
+export function gnetHasNoPrice(
+  booking: Pick<AdminBooking, 'booking_source' | 'amount_eur' | 'amount_czk'>,
+): boolean {
+  return booking.booking_source === 'gnet' && booking.amount_eur === null && booking.amount_czk === 0
+}
+
 /** `Requested: {TYPE} → Dispatched: {Class}` plus the Substitution chip when it applies. GNet bookings only. */
 export function GnetVehicleLine({ booking }: { booking: Pick<AdminBooking, 'id' | 'vehicle_class' | 'gnet'> }) {
   const g = gnetDisplay(booking)
@@ -100,7 +107,7 @@ export function GnetPriceMarker({
   // moment the 2-minute window ends so "Calculating..." does not stay stale on a panel left open.
   const [mountedAt] = useState(() => Date.now())
   const [expired, setExpired] = useState(false)
-  const hasNoPrice = booking.booking_source === 'gnet' && booking.amount_eur === null && booking.amount_czk === 0
+  const hasNoPrice = gnetHasNoPrice(booking)
   const created = Date.parse(booking.created_at)
   const pending = booking.gnet?.price_calc_state === 'pending' && Number.isFinite(created)
   const reference = now ?? mountedAt

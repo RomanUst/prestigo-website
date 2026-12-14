@@ -8,7 +8,8 @@ import {
 } from '@tanstack/react-table'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
-import { StatusBadge } from './StatusBadge'
+import { StatusBadge, BadgeShell } from './StatusBadge'
+import { GnetPriceMarker, gnetHasNoPrice } from './gnet/GnetBookingBits'
 import { PaymentStateBadge } from './PaymentStateBadge'
 import { FeeCaseBadge, CashChip, hasPendingFeeCase } from './FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from './NoShowBanner'
@@ -20,10 +21,51 @@ import {
   showsPaymentBadge,
   vehicleClassMap,
   STATUS_LABELS,
+  gnetDisplay,
   type AdminBooking,
 } from './bookingTypes'
 
 type Booking = AdminBooking
+
+// Phase 95 plan 11 (MAP-01, D-08): second line of the Vehicle cell for a GNet booking, `Requested: {TYPE}` plus the
+// Substitution chip when it applies. Site bookings and GNet bookings with no recorded type render nothing. The partner
+// text is React text only (T-95-33). The line wraps so a 375px card never clips; the type truncates with an ellipsis.
+function GnetRequestedLine({ booking }: { booking: Booking }) {
+  if (booking.booking_source !== 'gnet') return null
+  const g = gnetDisplay(booking)
+  if (!g.requestedType) return null
+  return (
+    <div
+      data-testid={`gnet-vehicle-line-${booking.id}`}
+      style={{
+        display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px', marginTop: '4px', minWidth: 0,
+        fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)',
+      }}
+    >
+      <span
+        title={`Requested: ${g.requestedType}`}
+        style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+      >
+        Requested: {g.requestedType}
+      </span>
+      {g.substitution && (
+        <span data-testid={`gnet-substitution-${booking.id}`}>
+          <BadgeShell family="amber" label="Substitution" />
+        </span>
+      )}
+    </div>
+  )
+}
+
+// D-02, D-03: the New partner chip sits next to the GNet chip while the partner is in review.
+function GnetNewPartnerChip({ booking, marginLeft }: { booking: Booking; marginLeft: string }) {
+  if (booking.booking_source !== 'gnet' || !gnetDisplay(booking).partnerInReview) return null
+  return (
+    <span data-testid={`gnet-new-partner-${booking.id}`} style={{ marginLeft, display: 'inline-block' }}>
+      <BadgeShell family="amber" label="New partner" />
+    </span>
+  )
+}
 
 interface BookingsTableProps {
   // DISP-02: the persisted default, read from /api/admin/settings by the
@@ -299,6 +341,7 @@ export default function BookingsTable({
               GNet
             </span>
           )}
+          <GnetNewPartnerChip booking={row.original} marginLeft="8px" />
         </span>
       ),
     },
@@ -331,20 +374,37 @@ export default function BookingsTable({
       accessorKey: 'vehicle_class',
       header: 'Vehicle',
       size: 120,
-      cell: ({ getValue }) => {
+      cell: ({ row, getValue }) => {
         const v = getValue<string>()
-        return <span>{vehicleClassMap[v] ?? v}</span>
+        if (row.original.booking_source !== 'gnet') return <span>{vehicleClassMap[v] ?? v}</span>
+        return (
+          <span style={{ display: 'block', minWidth: 0 }}>
+            <span style={{ display: 'block' }}>{vehicleClassMap[v] ?? v}</span>
+            <GnetRequestedLine booking={row.original} />
+          </span>
+        )
       },
     },
     {
       accessorKey: 'amount_czk',
       header: 'Amount',
-      size: 100,
-      cell: ({ getValue }) => (
-        <span style={{ textAlign: 'right', display: 'block' }}>
-          {getValue<number>()} CZK
-        </span>
-      ),
+      // 160, not 100: "Price not calculated" does not fit 100px at 1280px (D-15). Site rows keep their text as before.
+      size: 160,
+      cell: ({ row, getValue }) => {
+        // D-15: an unpriced GNet booking shows the marker, never "0 CZK".
+        if (gnetHasNoPrice(row.original)) {
+          return (
+            <span style={{ display: 'flex', justifyContent: 'flex-end', maxWidth: '100%' }}>
+              <GnetPriceMarker booking={row.original} />
+            </span>
+          )
+        }
+        return (
+          <span style={{ textAlign: 'right', display: 'block' }}>
+            {getValue<number>()} CZK
+          </span>
+        )
+      },
     },
     {
       id: 'status',
@@ -769,6 +829,7 @@ export default function BookingsTable({
                           GNet
                         </span>
                       )}
+                      <GnetNewPartnerChip booking={booking} marginLeft="8px" />
                     </span>
                     <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', maxWidth: '100%' }}>
                       <span style={{ display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: '4px' }}>
@@ -810,6 +871,7 @@ export default function BookingsTable({
                     <span>{booking.pickup_date} · {booking.pickup_time}</span>
                     <span>{vehicleClassMap[booking.vehicle_class] ?? booking.vehicle_class}</span>
                   </div>
+                  <GnetRequestedLine booking={booking} />
 
                   {/* Amount */}
                   <div style={{
@@ -819,7 +881,9 @@ export default function BookingsTable({
                     textAlign: 'right' as const,
                     marginBottom: 8,
                   }}>
-                    {booking.amount_czk} CZK
+                    {gnetHasNoPrice(booking)
+                      ? <span style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap' }}><GnetPriceMarker booking={booking} /></span>
+                      : <>{booking.amount_czk} CZK</>}
                   </div>
 
                   {/* Status transitions */}
