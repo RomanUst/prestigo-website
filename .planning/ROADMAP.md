@@ -170,7 +170,7 @@ Detail sections for the active milestone v6.0 (Phases 95-102). Parser note: the 
   4. Operator edits the GNet-type → class mapping in the admin without a deploy; each booking shows both the type GNet asked for and the class dispatched; a type with no mapping is refused with a clear reason (robot FI-6 and FI-27 Pass).
   5. Operator adds a partner account in the admin and the next NEW carrying that `accountNumber` lands on it; NEWs with two different account numbers land on two different partner records (the FI-8 capability — the robot grades it in Phase 102 once GNet opens the second test sender).
 
-**Plans**: 11/14 plans executed
+**Plans**: 12/14 plans executed
 
 Plans:
 **Wave 1**
@@ -189,7 +189,7 @@ Plans:
 - [x] 95-11-PLAN.md — GNet flags in the bookings list and dispatch board
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 95-08-PLAN.md — Deferred distance and price via the outbox (gnet.price job, bounded Google client)
+- [x] 95-08-PLAN.md — Deferred distance and price via the outbox (gnet.price job, bounded Google client)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 95-12-PLAN.md — Farm In NEW rewrite: replay-first, table mapping, local past check, one RPC, new-partner email
@@ -426,7 +426,7 @@ Plans:
 | 92. Quotes | v5.0 | — | Complete | 2026-11-18 |
 | 93. Day Trips & Custom Tours | v5.0 | 35/35 | Complete | 2026-11-30 |
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
-| 95. Reliable Intake & Partner Mapping | v6.0 | 11/14 | In Progress|  |
+| 95. Reliable Intake & Partner Mapping | v6.0 | 12/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 0/0 | Not started | - |
 | 97. Reliable Status Delivery | v6.0 | 0/0 | Not started | - |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
