@@ -1,20 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v5.0
-milestone_name: Payments, Quotes & Day Trips
-status: Awaiting next milestone
-stopped_at: Milestone v5.0 closed (Phases 86-94)
-last_updated: "2026-12-03T18:26:13.171Z"
-last_activity: 2026-12-03
-last_activity_desc: Milestone v5.0 completed and archived
-state_head: e538b1898057eec9fc885c14c7a3a8e5748abd09
+milestone: v6.0
+milestone_name: GNet Farm In Certification
+status: planning
+last_updated: "2026-12-14T09:39:26.478Z"
+last_activity: 2026-12-14
 progress:
-  total_phases: 9
-  completed_phases: 9
-  total_plans: 185
-  completed_plans: 185
-  percent: 100
-current_phase: 94
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-03)
 
 ## Current Position
 
-Phase: Milestone v5.0 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-03 — Milestone v5.0 completed and archived
+Status: Defining requirements
+Last activity: 2026-12-14 — Milestone v6.0 started
 
 ## Accumulated Context
 
