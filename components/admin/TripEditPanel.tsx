@@ -14,6 +14,7 @@ import {
   type AdminBooking,
   type PatchBody,
 } from './bookingTypes'
+import { GnetPriceMarker } from './gnet/GnetBookingBits'
 
 type Booking = AdminBooking
 
@@ -207,9 +208,11 @@ function SaveHint({ state, errorText }: { state: SaveState; errorText?: string }
  * booking's current status to GNet with that price.
  */
 function PartnerPriceField({
+  booking,
   bookingId,
   onSaved,
 }: {
+  booking: Booking
   bookingId: string
   onSaved: (amounts: { amount_eur: number; amount_czk: number }) => void
 }) {
@@ -265,6 +268,8 @@ function PartnerPriceField({
 
   return (
     <div style={{ marginBottom: 16 }} data-testid="partner-price">
+      {/* Phase 95 D-15: shown while no price exists; saving a price patches amount_eur, which removes it. */}
+      <GnetPriceMarker booking={booking} />
       <div style={editHeaderLabelStyle}>Partner price (EUR)</div>
       <input
         type="text"
@@ -293,7 +298,7 @@ function PartnerPriceField({
         <div
           style={{
             fontSize: 11, fontFamily: 'var(--font-montserrat)', marginTop: 8,
-            color: state === 'error' ? 'var(--status-error-text, #b3261e)' : 'var(--warmgrey)',
+            color: state === 'error' ? 'var(--status-danger-fg)' : 'var(--warmgrey)',
           }}
         >
           {note}
@@ -539,6 +544,7 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
       {/* A partner booking carries no Prestigo money flow, so its agreed price stays editable after completion. */}
       {booking.booking_source === 'gnet' && booking.status !== 'cancelled' && booking.status !== 'no_show' && (
         <PartnerPriceField
+          booking={booking}
           bookingId={booking.id}
           onSaved={(amounts) => onUpdated(booking.id, amounts)}
         />
