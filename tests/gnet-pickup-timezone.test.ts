@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
+import { AIRPORT_TZ_GROUPS, COUNTRY_TZ } from '@/lib/data/airport-timezones'
 import { isAirportLocation, parseCoordinates } from '@/lib/gnet-location'
 import {
   resolvePickupTimezone,
@@ -94,5 +95,72 @@ describe('isPickupInPast', () => {
   it('does not throw on the spring-forward day', () => {
     const now = new Date('2026-03-29T00:45:00Z')
     expect(typeof isPickupInPast('2026-03-29', '02:30', 'Europe/Prague', now)).toBe('boolean')
+  })
+})
+
+describe('resolvePickupTimezone - airport tier', () => {
+  it.each([
+    ['LHR', 'Europe/London'],
+    ['lhr', 'Europe/London'],
+    ['JFK', 'America/New_York'],
+    ['PRG', 'Europe/Prague'],
+  ])('airport %s', (address, tz) => {
+    expect(resolvePickupTimezone({ locationType: 'AIRPORT', address })).toEqual({ tz, source: 'airport' })
+  })
+
+  it('unknown code falls through to the country tier, else default', () => {
+    expect(resolvePickupTimezone({ locationType: 'airport', address: 'QQQ' })).toEqual({
+      tz: 'Europe/Prague',
+      source: 'default',
+    })
+    expect(resolvePickupTimezone({ locationType: 'airport', address: 'QQQ', country: 'DE' })).toEqual({
+      tz: 'Europe/Berlin',
+      source: 'country',
+    })
+  })
+
+  it('an address that is not three letters skips the airport tier', () => {
+    expect(resolvePickupTimezone({ locationType: 'AIRPORT', address: 'Heathrow Terminal 5' })).toEqual({
+      tz: 'Europe/Prague',
+      source: 'default',
+    })
+  })
+
+  it('a non-airport location ignores a three-letter address', () => {
+    expect(resolvePickupTimezone({ locationType: 'ADDRESS', address: 'LHR' }).source).toBe('default')
+  })
+
+  it('coordinates win over the airport code', () => {
+    expect(
+      resolvePickupTimezone({ locationType: 'AIRPORT', address: 'LHR', lat: '40.6413', lon: '-73.7781' }),
+    ).toEqual({ tz: 'America/New_York', source: 'coordinates' })
+  })
+})
+
+describe('resolvePickupTimezone - country tier', () => {
+  it.each([
+    ['DE', 'Europe/Berlin', 'country'],
+    ['de', 'Europe/Berlin', 'country'],
+    ['US', 'Europe/Prague', 'default'],
+    ['Czech Republic', 'Europe/Prague', 'default'],
+  ])('country %s', (country, tz, source) => {
+    expect(resolvePickupTimezone({ country })).toEqual({ tz, source })
+  })
+})
+
+describe('generated table', () => {
+  it('contains only zones Intl accepts', () => {
+    const zones = [...Object.keys(AIRPORT_TZ_GROUPS), ...Object.values(COUNTRY_TZ)]
+    expect(zones.length).toBeGreaterThan(100)
+    for (const timeZone of zones) {
+      expect(() => new Intl.DateTimeFormat('en', { timeZone })).not.toThrow()
+    }
+  })
+
+  it('has only three-letter upper-case codes and two-letter countries', () => {
+    for (const codes of Object.values(AIRPORT_TZ_GROUPS)) {
+      for (const code of codes.split(' ')) expect(code).toMatch(/^[A-Z]{3}$/)
+    }
+    for (const cc of Object.keys(COUNTRY_TZ)) expect(cc).toMatch(/^[A-Z]{2}$/)
   })
 })
