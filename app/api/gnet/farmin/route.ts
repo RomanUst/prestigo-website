@@ -17,7 +17,8 @@ import { dispatchAfterResponse, gnetPriceKey } from '@/lib/outbox'
 import { isPickupInPast, resolvePickupTimezone } from '@/lib/gnet-pickup-timezone'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal } from '@/lib/server-pricing'
-import { readEnv } from '@/lib/env'
+import { googleRoutesDistanceKm, resolveWaypoint, type Waypoint } from '@/lib/gnet-geo'
+import { isAirportLocation } from '@/lib/gnet-location'
 import type { VehicleClass } from '@/types/booking'
 
 export const runtime = 'nodejs'
@@ -27,11 +28,6 @@ const MAX_BODY_BYTES = 50_000
 
 // GNet's unpriced success reply keeps the totalAmount key with an empty string (UPDATE reply).
 const UNPRICED = ''
-
-// Prague Václav Havel Airport (PRG) — used when pickup or dropoff is an airport
-// without lat/lon in the GNet payload (typical for IATA-only entries).
-const PRG_LAT = 50.1008
-const PRG_LNG = 14.26
 
 // ── Zod schemas (actual GNet payload format) ───────────────────────────────
 const GnetLocationSchema = z
@@ -180,90 +176,22 @@ function buildFlightNumber(data: GnetPayload): string | null {
   return flight ? flight.slice(0, 20) : null
 }
 
-type Waypoint = { lat: number; lng: number } | { address: string }
-
-/**
- * Where a location is, for the distance lookup: its coordinates when the payload has them,
- * otherwise its address (GNet does not require lat/lon), which Google resolves itself.
- */
-function resolveCoords(
-  loc: { lat?: string; lon?: string; locationType?: string; address?: string; city?: string; country?: string },
-): Waypoint | null {
-  if (loc.lat && loc.lon) {
-    const lat = parseFloat(loc.lat)
-    const lng = parseFloat(loc.lon)
-    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng }
-  }
-  const address = (loc.address ?? '').trim()
-  if (loc.locationType?.toLowerCase() === 'airport') {
-    // Airports arrive as an IATA code. PRG (or nothing) is our own airport; any other
-    // code is looked up by name.
-    if (!address || address.toUpperCase() === 'PRG') return { lat: PRG_LAT, lng: PRG_LNG }
-    return { address: /^[A-Za-z]{3}$/.test(address) ? `${address.toUpperCase()} airport` : address }
-  }
-  if (address) return { address }
-  return null
-}
-
-function toRoutesWaypoint(w: Waypoint): Record<string, unknown> {
-  return 'address' in w
-    ? { address: w.address }
-    : { location: { latLng: { latitude: w.lat, longitude: w.lng } } }
-}
-
-async function googleRoutesDistanceKm(
-  origin: Waypoint,
-  destination: Waypoint,
-): Promise<number | null> {
-  const apiKey = readEnv('GOOGLE_MAPS_API_KEY')
-  if (!apiKey) {
-    console.error('[gnet-farmin] GOOGLE_MAPS_API_KEY not configured')
-    return null
-  }
-  try {
-    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': apiKey,
-        'X-Goog-FieldMask': 'routes.distanceMeters',
-        'Referer': 'https://rideprestigo.com',
-      },
-      body: JSON.stringify({
-        origin:      toRoutesWaypoint(origin),
-        destination: toRoutesWaypoint(destination),
-        travelMode:  'DRIVE',
-      }),
-    })
-    if (!res.ok) {
-      const errBody = await res.text()
-      console.error('[gnet-farmin] Google Routes error:', res.status, errBody)
-      return null
-    }
-    const data = await res.json()
-    const meters = data?.routes?.[0]?.distanceMeters
-    if (!Number.isFinite(meters) || meters <= 0) {
-      console.error('[gnet-farmin] No distanceMeters in Google Routes response')
-      return null
-    }
-    return meters / 1000
-  } catch (err) {
-    console.error('[gnet-farmin] Google Routes fetch failed:', err)
-    return null
-  }
-}
+// QUOTE is the one action that waits for Google, and only inside a fixed window (D-17): GNet gives a Farm In
+// request 3 seconds, so Google gets whatever is left of 2.2 s, never less than 0.4 s.
+const QUOTE_WINDOW_MS = 2200
+const QUOTE_MIN_WAIT_MS = 400
 
 type PriceResult =
-  | { ok: true; price: number; distanceRounded: number | null }
+  | { ok: true; price: number }
   | { ok: false; message: string }
 
 /**
- * Distance via Google Routes plus the admin pricing engine (same as /api/calculate-price). Used by QUOTE and by
- * UPDATE of a stored booking only: a NEW never calls this (RECV-02). Note: GNet bookings are NOT subject to
- * coverage zone restrictions; zone gating only applies to public website quotes. An hourly hire is priced
- * by time, so it needs no route.
+ * Distance via Google Routes (bounded by the time budget) plus the admin pricing engine, same as
+ * /api/calculate-price. Used by QUOTE only: a NEW and an UPDATE never call this (RECV-02). GNet bookings
+ * are NOT subject to coverage zone restrictions; zone gating only applies to public website quotes.
+ * An hourly hire is priced by time, so it needs no route. Never answers with a guessed price.
  */
-async function priceTrip(args: {
+async function quoteTrip(args: {
   data: GnetPayload
   vehicleClass: VehicleClass
   dt: { date: string; time: string }
@@ -272,12 +200,9 @@ async function priceTrip(args: {
   isHourly: boolean
   originCoords: Waypoint
   destCoords: Waypoint | null
+  startedAt: number
 }): Promise<PriceResult> {
-  const { data, vehicleClass, dt, hours, tripType, isHourly, originCoords, destCoords } = args
-  const distanceKm = isHourly || !destCoords ? null : await googleRoutesDistanceKm(originCoords, destCoords)
-  if (distanceKm === null && !isHourly) {
-    return { ok: false, message: 'Distance calculation failed' }
-  }
+  const { data, vehicleClass, dt, hours, tripType, isHourly, originCoords, destCoords, startedAt } = args
 
   let rates
   try {
@@ -287,13 +212,20 @@ async function priceTrip(args: {
     return { ok: false, message: 'Pricing config unavailable' }
   }
 
-  const isAirport =
-    data.locations.pickup.locationType === 'airport' ||
-    data.locations.dropOff.locationType === 'airport'
+  let distanceKm: number | null = null
+  if (!isHourly) {
+    if (!destCoords) return { ok: false, message: 'Price not available right now' }
+    const budgetMs = Math.max(QUOTE_MIN_WAIT_MS, QUOTE_WINDOW_MS - (Date.now() - startedAt))
+    distanceKm = await googleRoutesDistanceKm(originCoords, destCoords, { signal: AbortSignal.timeout(budgetMs) })
+    if (distanceKm === null) return { ok: false, message: 'Price not available right now' }
+  }
+
+  const isAirport = isAirportLocation(data.locations.pickup) || isAirportLocation(data.locations.dropOff)
   const price = computeOutboundLegTotal(
     vehicleClass, distanceKm, hours, 0, tripType, dt.date, dt.time, isAirport, rates,
   )
-  return { ok: true, price, distanceRounded: distanceKm === null ? null : Math.round(distanceKm * 10) / 10 }
+  if (!Number.isFinite(price) || price <= 0) return { ok: false, message: 'Price not available right now' }
+  return { ok: true, price }
 }
 
 // ── Handlers ───────────────────────────────────────────────────────────────
@@ -306,6 +238,8 @@ export function GET(req: Request): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const startedAt = Date.now()
+
   // 1. Body-size guard
   const tooBig = enforceMaxBody(req, MAX_BODY_BYTES)
   if (tooBig) return tooBig
@@ -457,15 +391,15 @@ export async function POST(req: Request): Promise<Response> {
   const tripType: 'transfer' | 'hourly' = isHourly ? 'hourly' : 'transfer'
 
   // 8. The location must at least say where it is. Pure checks: no Google here.
-  const originCoords = resolveCoords(parsed.data.locations.pickup)
-  const destCoords   = resolveCoords(parsed.data.locations.dropOff)
+  const originCoords = resolveWaypoint(parsed.data.locations.pickup)
+  const destCoords   = resolveWaypoint(parsed.data.locations.dropOff)
   if (!originCoords) return businessFailure('Cannot resolve pickup coordinates')
   if (!destCoords && !isHourly) return businessFailure('Cannot resolve dropoff coordinates')
 
-  // 9. QUOTE branch — priced with Google and the admin pricing, no DB writes. (Reworked in plan 95-13.)
+  // 9. QUOTE branch — priced with Google (inside the time budget) and the admin pricing, no DB writes.
   if (isQuote) {
-    const priced = await priceTrip({
-      data: parsed.data, vehicleClass, dt, hours, tripType, isHourly, originCoords, destCoords,
+    const priced = await quoteTrip({
+      data: parsed.data, vehicleClass, dt, hours, tripType, isHourly, originCoords, destCoords, startedAt,
     })
     if (!priced.ok) return businessFailure(priced.message)
     return Response.json(
@@ -514,8 +448,8 @@ export async function POST(req: Request): Promise<Response> {
       .single()
 
     if (existingGnet) {
-      const priced = await priceTrip({
-        data: parsed.data, vehicleClass, dt, hours, tripType, isHourly, originCoords, destCoords,
+      const priced = await quoteTrip({
+        data: parsed.data, vehicleClass, dt, hours, tripType, isHourly, originCoords, destCoords, startedAt,
       })
       if (!priced.ok) return businessFailure(priced.message)
 
@@ -529,7 +463,6 @@ export async function POST(req: Request): Promise<Response> {
           pickup_date:         dt.date,
           pickup_time:         dt.time,
           vehicle_class:       vehicleClass,
-          distance_km:         priced.distanceRounded,
           trip_type:           tripType,
           hours:               isHourly ? hours : null,
           ...(keepPrice ? {} : { amount_eur: priced.price, amount_czk: eurToCzk(priced.price) }),
