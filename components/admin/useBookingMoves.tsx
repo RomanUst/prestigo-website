@@ -48,6 +48,10 @@ interface UseBookingMovesOptions {
 
 const MOVE_TOAST_MS = 4000
 
+/** D-16 / UI-SPEC S8: shown inline when the server refuses to confirm a partner booking that has no price. */
+export const PRICE_REQUIRED_MESSAGE =
+  'Add the partner price before confirming this booking. Open the booking and enter it under Partner price.'
+
 export function useBookingMoves(opts: UseBookingMovesOptions): BookingMovesApi {
   const { onPatched, onStale } = opts
 
@@ -109,6 +113,9 @@ export function useBookingMoves(opts: UseBookingMovesOptions): BookingMovesApi {
         // Lost the race: show the locked inline copy, keep the row as it is, no automatic reload
         setStatusConflict(prev => ({ ...prev, [bookingId]: statusConflictMessage(err.currentStatus) }))
         onStale?.(bookingId)
+      } else if (err instanceof PatchError && err.status === 422 && err.message === 'price_required') {
+        // D-16: a partner booking cannot be confirmed without a price; fixed sentence, row unchanged, no reload
+        setStatusConflict(prev => ({ ...prev, [bookingId]: PRICE_REQUIRED_MESSAGE }))
       } else {
         // Show alert on failure — simple for v1.3 single-operator admin
         alert(err instanceof Error ? err.message : 'Status update failed')

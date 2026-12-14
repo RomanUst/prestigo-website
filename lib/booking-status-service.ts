@@ -78,7 +78,7 @@ export type AdvanceBookingStatusResult =
   | {
       ok: false
       // 'conflict': the stored status is not the one this change was validated against
-      code: 'not_found' | 'invalid_transition' | 'conflict' | 'db_error'
+      code: 'not_found' | 'invalid_transition' | 'conflict' | 'db_error' | 'price_required'
       message: string
       currentStatus?: string
     }
@@ -123,6 +123,30 @@ export async function advanceBookingStatus(
       ok: false,
       code: 'invalid_transition',
       message: `Cannot transition from '${previousStatus}' to '${to}'`,
+    }
+  }
+
+  // D-16 / FI-12: a partner (GNet) booking never reaches CONFIRMED without a price, because CONFIRMED is
+  // pushed to GNet. A computed amount_eur > 0 or an office-entered agreed_amount_eur > 0 is enough. This is
+  // the single status writer, so the gate holds for every profile; it runs before the RPC and any side effect.
+  if (to === 'confirmed' && isPartnerBooking(current as { booking_source?: string | null })) {
+    if (!(Number(current.amount_eur) > 0)) {
+      const { data: gnetRow, error: gnetReadError } = await supabase
+        .from('gnet_bookings')
+        .select('agreed_amount_eur')
+        .eq('booking_id', bookingId)
+        .maybeSingle()
+      if (gnetReadError) {
+        return { ok: false, code: 'db_error', message: 'DB read failed' }
+      }
+      const agreed = Number((gnetRow as { agreed_amount_eur?: unknown } | null)?.agreed_amount_eur)
+      if (!(agreed > 0)) {
+        return {
+          ok: false,
+          code: 'price_required',
+          message: 'A partner booking needs a price before it can be confirmed',
+        }
+      }
     }
   }
 
@@ -342,6 +366,8 @@ export function advanceResultToResponse(
         { error: 'status_conflict', currentStatus: result.currentStatus },
         { status: 409 },
       )
+    case 'price_required':
+      return NextResponse.json({ error: 'price_required' }, { status: 422 })
     case 'db_error':
       return NextResponse.json({ error: 'DB update failed' }, { status: 500 })
   }
