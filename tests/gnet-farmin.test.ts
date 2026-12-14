@@ -1170,3 +1170,133 @@ describe('POST /api/gnet/farmin certification scenarios', () => {
     )
   })
 })
+
+// ── Plan 95-13: QUOTE under a fixed time budget (D-17, T-95-41) ──────────────────────────────────────────────
+describe('POST /api/gnet/farmin quote budget (RECV-02, D-17)', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  /** AbortSignal.timeout replaced by a signal the test fires itself; records the budget it was asked for. */
+  function controlTimeout() {
+    const controller = new AbortController()
+    const budgets: number[] = []
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      budgets.push(ms)
+      return controller.signal
+    })
+    return { controller, budgets }
+  }
+
+  /** A fetch that never answers on its own but honours the abort signal, like the real one. */
+  function hangingFetch() {
+    mockFetch.mockImplementation((_url: string, init?: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      }),
+    )
+  }
+
+  it('quote budget: a Google call that never answers ends in "Price not available right now" and does not hang', async () => {
+    const { controller, budgets } = controlTimeout()
+    hangingFetch()
+    const pending = POST(makeReq(validQuotePayload, authed))
+    // Give the route time to reach Google, then let the budget run out.
+    await new Promise((r) => setTimeout(r, 50))
+    controller.abort()
+    const outcome = await Promise.race([pending, new Promise<'hang'>((r) => setTimeout(() => r('hang'), 1500))])
+    expect(outcome).not.toBe('hang')
+    const res = outcome as Response
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: false, message: 'Price not available right now' })
+    expect(budgets).toHaveLength(1)
+  })
+
+  it('quote budget: the wait is max(400 ms, 2200 ms minus the time already spent), never more than 2200 ms', async () => {
+    const { budgets } = controlTimeout()
+    stubGoogleDistance(150)
+    await POST(makeReq(validQuotePayload, authed))
+    expect(budgets).toHaveLength(1)
+    expect(budgets[0]).toBeGreaterThan(400)
+    expect(budgets[0]).toBeLessThanOrEqual(2200)
+  })
+
+  it('quote budget: when the request has already used most of the window the wait is the 400 ms floor', async () => {
+    const { budgets } = controlTimeout()
+    stubGoogleDistance(150)
+    const realNow = Date.now()
+    let calls = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => (calls++ === 0 ? realNow : realNow + 1900))
+    await POST(makeReq(validQuotePayload, authed))
+    expect(budgets).toEqual([400])
+  })
+
+  it('quote budget: a Google error status is the same honest refusal, never a zero or empty price', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 500, text: async () => 'boom' } as unknown as Response)
+    const body = await (await POST(makeReq(validQuotePayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Price not available right now' })
+    expect(body.totalAmount).toBeUndefined()
+  })
+
+  it('quote budget: a Google answer without a distance is refused, not priced as zero', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ routes: [{}] }) } as unknown as Response)
+    const body = await (await POST(makeReq(validQuotePayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Price not available right now' })
+  })
+
+  it('quote budget: a pricing config failure keeps its own refusal', async () => {
+    mockGetPricingConfig.mockRejectedValue(new Error('pricing down'))
+    const body = await (await POST(makeReq(validQuotePayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Pricing config unavailable' })
+  })
+
+  it('quote budget: an upper-case AIRPORT pickup carries the airport fee exactly like "airport"', async () => {
+    stubGoogleDistance(150)
+    const upper = {
+      ...validQuotePayload,
+      locations: {
+        ...validQuotePayload.locations,
+        pickup: { ...validQuotePayload.locations.pickup, locationType: 'AIRPORT' },
+      },
+    }
+    const body = await (await POST(makeReq(upper, authed))).json()
+    // 233 base + 40 airport fee
+    expect(body.totalAmount).toBe('273.00')
+  })
+
+  it('quote budget: an upper-case AIRPORT drop-off carries the airport fee too', async () => {
+    stubGoogleDistance(150)
+    const payload = {
+      ...validQuotePayload,
+      locations: {
+        pickup: { address: 'Hotel Imperial, Prague', lat: '50.0880', lon: '14.4300', time: '2099-05-10T14:30:00' },
+        dropOff: { address: 'PRG', locationType: 'AIRPORT' },
+      },
+    }
+    const body = await (await POST(makeReq(payload, authed))).json()
+    expect(body.totalAmount).toBe('273.00')
+  })
+
+  it('quote budget: an hourly QUOTE needs no Google call and answers with a real hourly price', async () => {
+    mockFetch.mockImplementation(() => { throw new Error('Google must not be called for an hourly QUOTE') })
+    const hourly = {
+      ...validQuotePayload,
+      runType: 'HOURLY',
+      totalTripDuration: 180,
+      locations: {
+        pickup: { ...validQuotePayload.locations.pickup, locationType: 'address', address: 'Hotel Imperial, Prague' },
+        dropOff: { address: 'Hotel Imperial, Prague' },
+      },
+    }
+    const body = await (await POST(makeReq(hourly, authed))).json()
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(body.success).toBe(true)
+    expect(Number(body.totalAmount)).toBeGreaterThan(0)
+    expect(body.totalAmount).toMatch(/^\d+\.\d{2}$/)
+  })
+
+  it('quote budget: the route defines no Google helper of its own and uses the shared bounded client', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    expect(source).toContain('Price not available right now')
+    expect(source).toContain('AbortSignal.timeout(')
+    expect(source).toContain("from '@/lib/gnet-geo'")
+  })
+})
