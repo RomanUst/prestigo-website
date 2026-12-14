@@ -32,6 +32,8 @@ vi.mock('next/link', () => ({
 
 import GnetPartnersPanel from '@/components/admin/gnet/GnetPartnersPanel'
 import AdminSidebar from '@/components/admin/AdminSidebar'
+import GnetTabs from '@/components/admin/gnet/GnetTabs'
+import GnetLayout from '@/app/(internal)/admin/(dashboard)/gnet/layout'
 
 function partner(over: Partial<GnetPartnerRow> & { id: string }): GnetPartnerRow {
   return {
@@ -229,5 +231,53 @@ describe('GnetPartnersPanel list (Task 1)', () => {
     const some = screen.getByTestId('gnet-partner-row-some')
     expect(within(none).getByTestId('gnet-partner-contact-none').textContent).toBe('-')
     expect(within(some).getByTestId('gnet-partner-contact-some').textContent).toBe('a@b.cz')
+  })
+})
+
+describe('GNet shell (Task 2)', () => {
+  it('GnetTabs renders the labelled nav with both route links, aria-current on the active one', () => {
+    nav.pathname = '/admin/gnet/partners'
+    const { rerender } = render(<GnetTabs />)
+    const navEl = screen.getByRole('navigation', { name: 'GNet sections' })
+    const partners = within(navEl).getByRole('link', { name: 'Partners' })
+    const vehicles = within(navEl).getByRole('link', { name: 'Vehicle types' })
+    expect(partners.getAttribute('href')).toBe('/admin/gnet/partners')
+    expect(vehicles.getAttribute('href')).toBe('/admin/gnet/vehicle-types')
+    expect(partners.getAttribute('aria-current')).toBe('page')
+    expect(vehicles.getAttribute('aria-current')).toBeNull()
+
+    nav.pathname = '/admin/gnet/vehicle-types'
+    rerender(<GnetTabs />)
+    expect(screen.getByRole('link', { name: 'Vehicle types' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', { name: 'Partners' }).getAttribute('aria-current')).toBeNull()
+  })
+
+  it('GnetTabs is plain route links, not an ARIA tablist', () => {
+    nav.pathname = '/admin/gnet/partners'
+    render(<GnetTabs />)
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+  })
+
+  it('the layout renders the GNet heading, the subtitle, the tabs and its children', () => {
+    nav.pathname = '/admin/gnet/partners'
+    render(
+      <GnetLayout>
+        <div data-testid="child">content</div>
+      </GnetLayout>,
+    )
+    expect(screen.getByRole('heading', { level: 1, name: 'GNet' })).toBeInTheDocument()
+    expect(
+      screen.getByText('Partner accounts and vehicle types for reservations that arrive from GNet.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'GNet sections' })).toBeInTheDocument()
+    expect(screen.getByTestId('child')).toBeInTheDocument()
+  })
+
+  it('/admin/gnet redirects to /admin/gnet/partners', async () => {
+    const navigation = await import('next/navigation')
+    const { default: GnetIndexPage } = await import('@/app/(internal)/admin/(dashboard)/gnet/page')
+    GnetIndexPage()
+    expect(navigation.redirect).toHaveBeenCalledWith('/admin/gnet/partners')
   })
 })
