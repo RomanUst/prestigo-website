@@ -58,7 +58,7 @@ describe('lookupGnetVehicleType (MAP-01)', () => {
 
   it('an input that cannot be a GNet type is unmapped without any query', async () => {
     const { client, queries } = fakeClient(SEED)
-    for (const bad of ['SUV LUX', '', '   ', "SEDAN'; --", 'A'.repeat(51), 'SEDAN\n']) {
+    for (const bad of ['SUV LUX', '', '   ', "SEDAN'; --", 'A'.repeat(51), 'SE\nDAN']) {
       expect(await lookupGnetVehicleType(client, bad)).toEqual({ ok: false, reason: 'unmapped' })
     }
     expect(queries).toHaveLength(0)

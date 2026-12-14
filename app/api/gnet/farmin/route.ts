@@ -6,7 +6,8 @@
 import { timingSafeEqual } from 'crypto'
 import { z } from 'zod'
 import { enforceMaxBody } from '@/lib/request-guards'
-import { mapGnetVehicle, GNET_EXACT_VEHICLE_CODES } from '@/lib/gnet-vehicle-map'
+import { lookupGnetVehicleType } from '@/lib/gnet-vehicle-types'
+import { GNET_TYPE_RE } from '@/lib/gnet-admin-schemas'
 import { generateBookingReference } from '@/lib/booking-reference'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { eurToCzk } from '@/lib/currency'
@@ -412,20 +413,31 @@ export async function POST(req: Request): Promise<Response> {
   const supabase = createSupabaseServiceClient()
 
   // 5d. Replay first (RECV-01): a NEW that was already accepted gets its original reservation number back,
-  // even when its pickup has passed in the meantime or its vehicle mapping has been removed.
+  // even when its pickup has passed in the meantime or its vehicle mapping has been removed. The replay
+  // lookup and the vehicle type lookup start together (two reads, one wait); the replay result is judged first.
+  const requestedType = parsed.data.preferredVehicleType.trim().toUpperCase()
+  let typeLookup: Awaited<ReturnType<typeof lookupGnetVehicleType>>
   if (isNew) {
-    const replay = await lookupReplay(supabase, transactionId)
+    const [replay, lookup] = await Promise.all([
+      lookupReplay(supabase, transactionId),
+      lookupGnetVehicleType(supabase, requestedType),
+    ])
     if (!replay.ok) return businessFailure('Internal error (lookup)')
     if (replay.hit) return intakeSuccess(replay.hit.bookingReference, transactionId)
+    typeLookup = lookup
+  } else {
+    typeLookup = await lookupGnetVehicleType(supabase, requestedType)
   }
 
-  // 6. Vehicle type mapping
-  const vehicleClass: VehicleClass | null = mapGnetVehicle(parsed.data.preferredVehicleType)
-  if (!vehicleClass) {
-    return businessFailure('Unknown vehicle type')
+  // 6. Vehicle type mapping: the admin-managed table decides what is offered (MAP-01, D-07).
+  if (!typeLookup.ok) {
+    if (typeLookup.reason === 'db_error') return businessFailure('Internal error (vehicle type)')
+    return businessFailure(
+      GNET_TYPE_RE.test(requestedType) ? `Vehicle type ${requestedType} is not offered` : 'Vehicle type is not offered',
+    )
   }
-  const requestedType = parsed.data.preferredVehicleType.trim().toUpperCase()
-  const mappingExact = GNET_EXACT_VEHICLE_CODES.has(requestedType)
+  const vehicleClass: VehicleClass = typeLookup.vehicleClass
+  const mappingExact = typeLookup.isExact
 
   // 7. Parse pickup date/time
   const pickupTimeRaw = parsed.data.locations.pickup.time
