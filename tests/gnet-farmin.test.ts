@@ -1,14 +1,16 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const afterCallbacks: Array<() => unknown> = []
+let afterShouldThrow = false
 
 const {
-  mockGetPricingConfig, mockSupabaseFrom, mockPublicFrom, mockFetch, mockRpc, mockDispatchAfterResponse,
+  mockGetPricingConfig, mockSupabaseFrom, mockPublicFrom, mockFetch, mockRpc, mockSendPartnerAlert, mockDispatchAfterResponse,
   mockPushGnetStatus, mockAdvanceBookingStatus, mockPushGnetForTransition,
 } = vi.hoisted(() => ({
   mockRpc: vi.fn(),
+  mockSendPartnerAlert: vi.fn(),
   mockDispatchAfterResponse: vi.fn(),
   mockPushGnetStatus: vi.fn(),
   mockAdvanceBookingStatus: vi.fn(),
@@ -42,9 +44,15 @@ vi.mock('next/server', async (importActual) => {
   const actual = await importActual<typeof import('next/server')>()
   return {
     ...actual,
-    after: (cb: () => unknown) => { afterCallbacks.push(cb) },
+    after: (cb: () => unknown) => {
+      if (afterShouldThrow) throw new Error('after() outside a request scope')
+      afterCallbacks.push(cb)
+    },
   }
 })
+
+// The operator email is imported lazily by the route; the double records what it is asked to send.
+vi.mock('@/lib/email', () => ({ sendGnetNewPartnerAlert: mockSendPartnerAlert }))
 
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient:    () => ({ from: mockSupabaseFrom, rpc: mockRpc }),
@@ -169,6 +177,8 @@ function stubGoogleDistance(km: number): void {
 
 beforeEach(() => {
   afterCallbacks.length = 0
+  afterShouldThrow = false
+  mockSendPartnerAlert.mockReset()
   mockRpc.mockReset()
   mockDispatchAfterResponse.mockReset()
   mockGetPricingConfig.mockReset()
@@ -752,6 +762,220 @@ describe('POST /api/gnet/farmin vehicle type from the admin table (MAP-01)', () 
     stubGoogleDistance(150)
     const body = await (await POST(makeReq({ ...validQuotePayload, preferredVehicleType: 'SEDAN_LUX' }, authed))).json()
     expect(body.totalAmount).toBe('423.00')
+  })
+})
+
+async function flushAfter(): Promise<void> {
+  const callbacks = afterCallbacks.splice(0)
+  await Promise.all(callbacks.map((cb) => cb()))
+}
+
+const NEW_YORK_PICKUP = {
+  address: '350 5th Ave, New York',
+  lat: '40.7128',
+  lon: '-74.0060',
+  locationType: 'address',
+  country: 'US',
+}
+
+function withPickup(pickup: Record<string, unknown>, over: Record<string, unknown> = {}) {
+  return {
+    ...validBookingPayload,
+    ...over,
+    locations: { ...validBookingPayload.locations, pickup },
+  }
+}
+
+describe('POST /api/gnet/farmin pickup in the location\'s own zone (RECV-03)', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  function freezeClock() {
+    // 2026-12-14 23:30 UTC = 18:30 in New York, 00:30 on the 15th in Prague.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-14T23:30:00Z'))
+  }
+
+  it('pickup: a New York pickup that is still ahead in New York is accepted although it is behind in Prague', async () => {
+    freezeClock()
+    rpcCreated()
+    const res = await POST(makeReq(withPickup({ ...NEW_YORK_PICKUP, time: '2026-12-14T19:00:00' }), authed))
+    expect((await res.json()).success).toBe(true)
+    const args = mockRpc.mock.calls[0][1] as { p_pickup_tz: string; p_pickup_tz_source: string; p_booking: Record<string, unknown> }
+    expect(args.p_pickup_tz).toBe('America/New_York')
+    expect(args.p_pickup_tz_source).toBe('coordinates')
+    // D-11: stored exactly as sent, no conversion.
+    expect(args.p_booking.pickup_date).toBe('2026-12-14')
+    expect(args.p_booking.pickup_time).toBe('19:00')
+  })
+
+  it('pickup: a New York pickup already past in New York is refused "Pickup time is in the past"', async () => {
+    freezeClock()
+    rpcCreated()
+    const body = await (await POST(makeReq(withPickup({ ...NEW_YORK_PICKUP, time: '2026-12-14T18:00:00' }), authed))).json()
+    expect(body).toEqual({ success: false, message: 'Pickup time is in the past' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('pickup: free text with no coordinates, airport or country is judged in Europe/Prague', async () => {
+    freezeClock()
+    rpcCreated()
+    const ahead = await (await POST(makeReq(withPickup({ address: 'Somewhere 1, Anywhere', time: '2026-12-15T09:00:00' }), authed))).json()
+    expect(ahead.success).toBe(true)
+    const args = mockRpc.mock.calls[0][1] as { p_pickup_tz: string; p_pickup_tz_source: string }
+    expect(args.p_pickup_tz).toBe('Europe/Prague')
+    expect(args.p_pickup_tz_source).toBe('default')
+
+    const behind = await (await POST(makeReq(withPickup({ address: 'Somewhere 1, Anywhere', time: '2026-12-14T23:45:00' }, { transactionId: 'tx-late' }), authed))).json()
+    expect(behind).toEqual({ success: false, message: 'Pickup time is in the past' })
+  })
+
+  it('pickup: an upper-case AIRPORT code resolves its airport zone', async () => {
+    freezeClock()
+    rpcCreated()
+    await POST(makeReq(withPickup({ address: 'LHR', locationType: 'AIRPORT', time: '2026-12-15T09:00:00' }), authed))
+    const args = mockRpc.mock.calls[0][1] as { p_pickup_tz: string; p_pickup_tz_source: string }
+    expect(args.p_pickup_tz).toBe('Europe/London')
+    expect(args.p_pickup_tz_source).toBe('airport')
+  })
+
+  it('pickup: the check also guards QUOTE in the location zone', async () => {
+    freezeClock()
+    const quote = (time: string) => ({
+      ...validQuotePayload,
+      locations: { ...validQuotePayload.locations, pickup: { ...NEW_YORK_PICKUP, time } },
+    })
+    expect((await (await POST(makeReq(quote('2026-12-14T18:00:00'), authed))).json()).message).toBe('Pickup time is in the past')
+    expect((await (await POST(makeReq(quote('2026-12-14T19:00:00'), authed))).json()).success).toBe(true)
+  })
+
+  it('pickup: no timezone text reaches the rpc booking, the notes or the reply', async () => {
+    freezeClock()
+    rpcCreated()
+    const res = await POST(makeReq(withPickup({ ...NEW_YORK_PICKUP, time: '2026-12-14T19:00:00' }), authed))
+    const reply = JSON.stringify(await res.json())
+    const booking = JSON.stringify((mockRpc.mock.calls[0][1] as { p_booking: unknown }).p_booking)
+    for (const text of [reply, booking]) {
+      expect(text).not.toMatch(/New_York|America\/|Europe\/Prague|pickup_tz|UTC|GMT/)
+    }
+  })
+
+  it('pickup: the route no longer defines pragueNow and judges with isPickupInPast', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    expect(source).not.toContain('pragueNow')
+    expect(source).toContain('isPickupInPast(')
+  })
+})
+
+describe('POST /api/gnet/farmin partner accounts (MAP-02, D-01..D-05)', () => {
+  const withAccount = (account: unknown, over: Record<string, unknown> = {}) => ({
+    ...validBookingPayload,
+    ...(account === undefined ? {} : { account }),
+    ...over,
+  })
+
+  it('partner: a newly created partner sends exactly one plain operator email, from inside after()', async () => {
+    serveReplay()
+    rpcCreated({ partner_created: true })
+    const res = await POST(makeReq(withAccount({ accountNumber: ' ACC-9 ', accountName: ' Acme Travel ' }), authed))
+    expect((await res.json()).success).toBe(true)
+    expect(mockSendPartnerAlert).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(1)
+    await flushAfter()
+    expect(mockSendPartnerAlert).toHaveBeenCalledTimes(1)
+    expect(mockSendPartnerAlert).toHaveBeenCalledWith({
+      accountNumber: 'ACC-9',
+      accountName: 'Acme Travel',
+      bookingReference: 'PRG-20990510-AAAAAA',
+    })
+  })
+
+  it('partner: a blank account name is passed as null', async () => {
+    serveReplay()
+    rpcCreated({ partner_created: true })
+    await POST(makeReq(withAccount({ accountNumber: 'ACC-9' }), authed))
+    await flushAfter()
+    expect(mockSendPartnerAlert).toHaveBeenCalledWith(expect.objectContaining({ accountName: null }))
+  })
+
+  it('partner: a known partner, a duplicate and a replay send no email', async () => {
+    serveReplay()
+    rpcCreated({ partner_created: false })
+    await POST(makeReq(withAccount({ accountNumber: 'ACC-9' }), authed))
+
+    mockRpc.mockResolvedValue({ data: { status: 'duplicate', booking_id: 'b1', booking_reference: 'PRG-1', partner_created: true }, error: null })
+    await POST(makeReq(withAccount({ accountNumber: 'ACC-9' }), authed))
+
+    serveReplay({ hit: { bookingId: 'b1', reference: 'PRG-1' } })
+    await POST(makeReq(withAccount({ accountNumber: 'ACC-9' }), authed))
+
+    expect(afterCallbacks).toHaveLength(0)
+    await flushAfter()
+    expect(mockSendPartnerAlert).not.toHaveBeenCalled()
+  })
+
+  it('partner: a failing email or a missing request scope never reaches the reply', async () => {
+    serveReplay()
+    rpcCreated({ partner_created: true })
+    mockSendPartnerAlert.mockRejectedValue(new Error('resend down'))
+    const first = await (await POST(makeReq(withAccount({ accountNumber: 'ACC-9' }), authed))).json()
+    expect(first.success).toBe(true)
+    await expect(flushAfter()).resolves.toBeUndefined()
+
+    afterShouldThrow = true
+    const second = await (await POST(makeReq(withAccount({ accountNumber: 'ACC-9' }, { transactionId: 'tx-2', affiliateReservation: { requesterResNo: 'GR-2' } }), authed))).json()
+    expect(second.success).toBe(true)
+  })
+
+  it('partner: the email module is imported lazily, never at the top of the route', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    expect(source).toContain("import('@/lib/email')")
+    expect(source).not.toMatch(/^import .* from '@\/lib\/email'/m)
+  })
+
+  it('partner: every NEW variant reaches the rpc with one account value and is answered success (invariant)', async () => {
+    serveReplay()
+    rpcCreated()
+    const variants: Array<{ account: unknown; expected: string }> = [
+      { account: { accountNumber: 'ACC-1' }, expected: 'ACC-1' },
+      { account: { accountNumber: ' ACC-2 ' }, expected: 'ACC-2' },
+      { account: undefined, expected: '' },
+      { account: { accountNumber: '' }, expected: '' },
+    ]
+    let i = 0
+    for (const v of variants) {
+      i += 1
+      const res = await POST(makeReq(
+        withAccount(v.account, { transactionId: `tx-v${i}`, affiliateReservation: { requesterResNo: `GR-V${i}` } }),
+        authed,
+      ))
+      expect((await res.json()).success).toBe(true)
+      expect((mockRpc.mock.calls[i - 1][1] as { p_account_number: string }).p_account_number).toBe(v.expected)
+    }
+    expect(mockRpc).toHaveBeenCalledTimes(4)
+  })
+
+  it('partner: two account numbers reach the rpc as two different values', async () => {
+    serveReplay()
+    rpcCreated()
+    await POST(makeReq(withAccount({ accountNumber: 'ACC-1' }), authed))
+    await POST(makeReq(withAccount({ accountNumber: 'ACC-2' }, { transactionId: 'tx-2', affiliateReservation: { requesterResNo: 'GR-2' } }), authed))
+    const values = mockRpc.mock.calls.map((c) => (c[1] as { p_account_number: string }).p_account_number)
+    expect(values).toEqual(['ACC-1', 'ACC-2'])
+  })
+
+  it('partner: an unknown account is never refused, and the logs carry no account values', async () => {
+    serveReplay()
+    rpcCreated({ partner_created: true })
+    const logs = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'log')]
+    logs.forEach((l) => l.mockImplementation(() => {}))
+    const res = await POST(makeReq(withAccount({ accountNumber: 'SECRET-ACC-5', accountName: 'Secret Name Ltd' }), authed))
+    expect((await res.json()).success).toBe(true)
+    await flushAfter()
+    const all = logs.flatMap((l) => l.mock.calls).map((c) => JSON.stringify(c)).join('\n')
+    expect(all).not.toContain('SECRET-ACC-5')
+    expect(all).not.toContain('Secret Name')
+    expect(all).not.toContain('Passenger')
+    logs.forEach((l) => l.mockRestore())
   })
 })
 
