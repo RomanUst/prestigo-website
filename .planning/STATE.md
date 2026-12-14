@@ -2,9 +2,14 @@
 gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
+current_phase: 95
+current_phase_name: Reliable Intake & Partner Mapping
 status: planning
-last_updated: "2026-12-14T09:44:25.000Z"
+stopped_at: Phase 95 context gathered
+last_updated: "2026-12-14T10:07:46.024Z"
 last_activity: 2026-12-14
+last_activity_desc: v6.0 roadmap created (8 phases, 27/27 requirements mapped)
+state_head: 15bbdeb685f69092b4acef483731f1e51dc8291d
 progress:
   total_phases: 8
   completed_phases: 0
@@ -372,9 +377,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14
-Stopped at: Milestone v6.0 roadmap created (Phases 95-102)
-Resume file: None — next is /gsd-discuss-phase 95
+Last session: 2026-12-14T10:07:45.970Z
+Stopped at: Phase 95 context gathered
+Resume file: .planning/phases/95-reliable-intake-partner-mapping/95-CONTEXT.md
 
 ## Performance Metrics
 
