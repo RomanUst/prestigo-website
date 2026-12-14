@@ -19,6 +19,7 @@ const {
   mockEmitCompleted,
   mockSettleBooking,
   mockGnetBookingsUpdate,
+  mockGnetBookingsSelect,
   mockBuildPolicyBlock,
 } = vi.hoisted(() => ({
   mockPushGnetStatus: vi.fn(),
@@ -33,6 +34,7 @@ const {
   mockEmitCompleted: vi.fn(),
   mockSettleBooking: vi.fn(),
   mockGnetBookingsUpdate: vi.fn(),
+  mockGnetBookingsSelect: vi.fn(),
   mockBuildPolicyBlock: vi.fn(),
 }))
 
@@ -108,6 +110,7 @@ function buildSupabaseMock({
   rpcData = undefined as unknown,
   gnetData = { id: GNET_ROW_ID, gnet_res_no: 'RES-123' } as Record<string, unknown> | null,
   flags = null as Record<string, boolean> | null,
+  gnetReadError = null as unknown,
 } = {}) {
   // advance_booking_status RPC (migration 084): applied row by default, or the supplied result
   mockRpc.mockImplementation(async (_fn: string, args: Record<string, unknown>) => {
@@ -142,11 +145,21 @@ function buildSupabaseMock({
     if (table === 'gnet_bookings') {
       return {
         // 87-07: existence check after a zero-row claim
-        select: () => ({
-          eq: () => ({
-            maybeSingle: async () => ({ data: gnetData ? { id: gnetData.id } : null, error: null }),
-          }),
-        }),
+        // D-16 gate read: select('agreed_amount_eur') by booking_id
+        select: (cols: string) => {
+          mockGnetBookingsSelect(cols)
+          return {
+            eq: () => ({
+              maybeSingle: async () =>
+                gnetReadError
+                  ? { data: null, error: gnetReadError }
+                  : {
+                      data: gnetData ? { id: gnetData.id, agreed_amount_eur: gnetData.agreed_amount_eur ?? null } : null,
+                      error: null,
+                    },
+            }),
+          }
+        },
         update: (payload: unknown) => {
           mockGnetBookingsUpdate(payload)
           return {
@@ -946,6 +959,101 @@ describe('emitBookingCompleted (booking-events module)', () => {
     expect(JSON.stringify(errSpy.mock.calls[0])).not.toMatch(/@|\+420|stripe down/)
     logSpy.mockRestore()
     errSpy.mockRestore()
+  })
+})
+
+describe('D-16 price gate', () => {
+  const gnetPending = { ...baseRow, booking_source: 'gnet', amount_eur: null as number | null }
+  const confirmInput = {
+    bookingId: BOOKING_ID,
+    to: 'confirmed',
+    actor: adminActor,
+    source: 'admin_patch',
+    profile: 'full' as const,
+  }
+
+  it('refuses a GNet booking with no amount and no agreed price: price_required, no rpc, no side effect', async () => {
+    buildSupabaseMock({ bookingData: gnetPending, gnetData: { id: GNET_ROW_ID, gnet_res_no: 'RES-123', agreed_amount_eur: null } })
+    const result = await advanceBookingStatus(confirmInput)
+    expect(result).toMatchObject({ ok: false, code: 'price_required' })
+    expect(mockGnetBookingsSelect).toHaveBeenCalledWith('agreed_amount_eur')
+    expect(mockRpc).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(0)
+    await flushAfterCallbacks()
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockSendConfirmed).not.toHaveBeenCalled()
+    expect(mockScheduleQStash).not.toHaveBeenCalled()
+    expect(mockDeactivateLink).not.toHaveBeenCalled()
+  })
+
+  it('refuses when there is no gnet_bookings row at all', async () => {
+    buildSupabaseMock({ bookingData: gnetPending, gnetData: null })
+    const result = await advanceBookingStatus(confirmInput)
+    expect(result).toMatchObject({ ok: false, code: 'price_required' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('refuses amount_eur 0 with agreed_amount_eur 0', async () => {
+    buildSupabaseMock({
+      bookingData: { ...gnetPending, amount_eur: 0 },
+      gnetData: { id: GNET_ROW_ID, gnet_res_no: 'RES-123', agreed_amount_eur: 0 },
+    })
+    const result = await advanceBookingStatus(confirmInput)
+    expect(result).toMatchObject({ ok: false, code: 'price_required' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('allows amount_eur 0 with an agreed price above 0', async () => {
+    buildSupabaseMock({
+      bookingData: { ...gnetPending, amount_eur: 0 },
+      gnetData: { id: GNET_ROW_ID, gnet_res_no: 'RES-123', agreed_amount_eur: 0.4 },
+    })
+    const result = await advanceBookingStatus(confirmInput)
+    expect(result.ok).toBe(true)
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows a GNet booking with a computed amount_eur without reading gnet_bookings', async () => {
+    buildSupabaseMock({ bookingData: { ...gnetPending, amount_eur: 180 } })
+    const result = await advanceBookingStatus(confirmInput)
+    expect(result.ok).toBe(true)
+    expect(mockGnetBookingsSelect).not.toHaveBeenCalled()
+  })
+
+  it('returns db_error when the gnet_bookings read fails', async () => {
+    buildSupabaseMock({ bookingData: gnetPending, gnetReadError: { message: 'boom' } })
+    const result = await advanceBookingStatus(confirmInput)
+    expect(result).toMatchObject({ ok: false, code: 'db_error' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('leaves an online booking with no amount untouched: no gnet_bookings read', async () => {
+    buildSupabaseMock({ bookingData: { ...baseRow, booking_source: 'online', amount_eur: null } })
+    const result = await advanceBookingStatus(confirmInput)
+    expect(result.ok).toBe(true)
+    expect(mockGnetBookingsSelect).not.toHaveBeenCalled()
+  })
+
+  it('does not gate a GNet booking moving confirmed -> assigned', async () => {
+    buildSupabaseMock({ bookingData: { ...gnetPending, status: 'confirmed' } })
+    const result = await advanceBookingStatus({ ...confirmInput, to: 'assigned', profile: 'assign-route' })
+    expect(result.ok).toBe(true)
+    expect(mockGnetBookingsSelect).not.toHaveBeenCalled()
+  })
+
+  it('a gated attempt reaches neither the GNet push nor the status email', async () => {
+    buildSupabaseMock({ bookingData: gnetPending })
+    await advanceBookingStatus(confirmInput)
+    await flushAfterCallbacks()
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockSendConfirmed).not.toHaveBeenCalled()
+    expect(mockLogEmail).not.toHaveBeenCalled()
+  })
+
+  it('advanceResultToResponse maps price_required to 422 { error: "price_required" }', async () => {
+    const res = advanceResultToResponse({ ok: false, code: 'price_required', message: 'needs a price' })
+    expect(res?.status).toBe(422)
+    expect(await res?.json()).toEqual({ error: 'price_required' })
   })
 })
 
