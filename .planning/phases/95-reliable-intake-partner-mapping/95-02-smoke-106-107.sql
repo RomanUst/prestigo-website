@@ -79,10 +79,64 @@ BEGIN
     r := r || 'stop_position_cap_20 ';
   END;
 
-  -- Test 5: deleting the booking cascades to every new row (checked at the end, inside the rolled-back block).
-  -- (Fleet, exchange log and test flag checks are appended by plan 95-02 task 2.)
+  -- Test 5: fleet_vehicles. A second row with the same plate is a unique violation.
+  INSERT INTO public.fleet_vehicles (make, model, color, plate, year, vehicle_class)
+  VALUES ('Mercedes-Benz', 'E-Class', 'black', 'SMK 9500', 2025, 'business');
+  r := r || 'vehicle_inserted ';
 
-  -- <task2-checks>
+  BEGIN
+    INSERT INTO public.fleet_vehicles (make, model, plate) VALUES ('Mercedes-Benz', 'S-Class', 'SMK 9500');
+    RAISE EXCEPTION 'SMOKE_FAIL_107 duplicate_plate_accepted';
+  EXCEPTION WHEN unique_violation THEN
+    r := r || 'plate_unique ';
+  END;
+
+  -- Test 6: the exchange log takes an incoming message linked to the booking; a bad direction is rejected.
+  INSERT INTO public.gnet_exchange_log (booking_id, transaction_id, direction, kind, http_status, success, request_body)
+  VALUES (bk, 'SMOKE-95-X', 'in', 'farmin_new', 200, true, '{"smoke":true}'::jsonb);
+  r := r || 'exchange_logged ';
+
+  BEGIN
+    INSERT INTO public.gnet_exchange_log (direction, kind) VALUES ('sideways', 'farmin_new');
+    RAISE EXCEPTION 'SMOKE_FAIL_107 bad_direction_accepted';
+  EXCEPTION WHEN check_violation THEN
+    r := r || 'direction_check ';
+  END;
+
+  -- Test 7: the test flag defaults to false on the throwaway booking.
+  IF (SELECT is_test FROM public.bookings WHERE id = bk) IS FALSE THEN
+    r := r || 'is_test_false ';
+  ELSE
+    RAISE EXCEPTION 'SMOKE_FAIL_107 is_test_default';
+  END IF;
+
+  -- Test 8: deleting the vehicle clears driver_assignments.vehicle_id; deleting the booking cascades to the content
+  -- tables and keeps the exchange log row with booking_id NULL. (driver_assignments needs a driver row, which the
+  -- smoke does not create; the ON DELETE SET NULL rule is read from the catalog instead.)
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint c
+    WHERE c.conrelid = 'public.driver_assignments'::regclass
+      AND c.confrelid = 'public.fleet_vehicles'::regclass
+      AND c.confdeltype = 'n'
+  ) THEN
+    r := r || 'vehicle_fk_set_null ';
+  ELSE
+    RAISE EXCEPTION 'SMOKE_FAIL_107 vehicle_fk_set_null';
+  END IF;
+
+  DELETE FROM public.bookings WHERE id = bk;
+  SELECT (SELECT count(*) FROM public.booking_passengers WHERE booking_id = bk)
+       + (SELECT count(*) FROM public.booking_location_parts WHERE booking_id = bk)
+       + (SELECT count(*) FROM public.booking_notes WHERE booking_id = bk)
+       + (SELECT count(*) FROM public.booking_stops WHERE booking_id = bk)
+    INTO n;
+  IF n = 0 THEN r := r || 'cascade_clean '; ELSE RAISE EXCEPTION 'SMOKE_FAIL_107 cascade_left=%', n; END IF;
+
+  IF (SELECT count(*) FROM public.gnet_exchange_log WHERE transaction_id = 'SMOKE-95-X' AND booking_id IS NULL) = 1 THEN
+    r := r || 'exchange_log_kept ';
+  ELSE
+    RAISE EXCEPTION 'SMOKE_FAIL_107 exchange_log_kept';
+  END IF;
 
   RAISE EXCEPTION 'SMOKE_OK_107 %', r;
 END $$;

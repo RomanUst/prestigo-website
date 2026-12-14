@@ -27,6 +27,7 @@ function tryRaw(name: string): string {
 }
 
 const m106 = tryLoad('106_gnet_reservation_content.sql')
+const m107 = tryLoad('107_gnet_fleet_exchange_log.sql')
 
 /** Text of one CREATE TABLE statement, up to the closing ");" at line start. */
 function tableBody(sql: string, table: string): string {
@@ -152,5 +153,95 @@ describe('106_gnet_reservation_content.sql - old code keeps working', () => {
     const raw = tryRaw('106_gnet_reservation_content.sql')
     expect(raw).toMatch(/NO WRITER EXISTS YET/)
     expect(raw).toMatch(/Phase 96/)
+  })
+})
+
+describe('107_gnet_fleet_exchange_log.sql - fleet_vehicles', () => {
+  it('creates the directory with a unique plate', () => {
+    expect(m107).toMatch(/CREATE TABLE IF NOT EXISTS public\.fleet_vehicles/)
+    const body = tableBody(m107, 'fleet_vehicles')
+    expect(body).toMatch(/make\s+text\s+NOT NULL/)
+    expect(body).toMatch(/model\s+text\s+NOT NULL/)
+    expect(body).toMatch(/color\s+text/)
+    expect(body).toMatch(/plate\s+text\s+NOT NULL/)
+    expect(body).toMatch(/year\s+smallint\s+CHECK \(year IS NULL OR year BETWEEN 1990 AND 2100\)/)
+    expect(body).toMatch(/CONSTRAINT fleet_vehicles_plate_key UNIQUE \(plate\)/)
+    expect(body).toMatch(/vehicle_class IN \('business', 'first_class', 'business_van'\)/)
+  })
+
+  it('reuses the shared updated_at trigger function of migration 104 without redefining it', () => {
+    expect(m107).toMatch(/EXECUTE FUNCTION public\.gnet_set_updated_at\(\)/)
+    expect(m107).not.toMatch(/CREATE OR REPLACE FUNCTION public\.gnet_set_updated_at/)
+  })
+
+  it('is deny-all', () => {
+    expectDenyAll(m107, 'fleet_vehicles')
+  })
+})
+
+describe('107_gnet_fleet_exchange_log.sql - driver_assignments.vehicle_id', () => {
+  it('adds a nullable vehicle link that is cleared when the vehicle is deleted', () => {
+    expect(m107).toMatch(
+      /ALTER TABLE public\.driver_assignments\s+ADD COLUMN IF NOT EXISTS vehicle_id uuid REFERENCES public\.fleet_vehicles\(id\) ON DELETE SET NULL/,
+    )
+    expect(m107).toMatch(/CREATE INDEX IF NOT EXISTS driver_assignments_vehicle_id_idx\s+ON public\.driver_assignments \(vehicle_id\)/)
+  })
+})
+
+describe('107_gnet_fleet_exchange_log.sql - gnet_exchange_log', () => {
+  it('creates the log with an in/out direction and a restricted kind', () => {
+    expect(m107).toMatch(/CREATE TABLE IF NOT EXISTS public\.gnet_exchange_log/)
+    const body = tableBody(m107, 'gnet_exchange_log')
+    expect(body).toMatch(/booking_id\s+uuid\s+REFERENCES public\.bookings\(id\) ON DELETE SET NULL/)
+    expect(body).toMatch(/direction\s+text\s+NOT NULL CHECK \(direction IN \('in', 'out'\)\)/)
+    expect(body).toMatch(/kind\s+text\s+NOT NULL CHECK \(kind ~ '\^\[a-z_\]\{1,40\}\$'\)/)
+    expect(body).toMatch(/request_body\s+jsonb/)
+    expect(body).toMatch(/response_body\s+jsonb/)
+  })
+
+  it('has the booking and transaction lookup indexes', () => {
+    expect(m107).toMatch(/gnet_exchange_log_booking_created_idx\s+ON public\.gnet_exchange_log \(booking_id, created_at\)/)
+    expect(m107).toMatch(/gnet_exchange_log_transaction_idx\s+ON public\.gnet_exchange_log \(transaction_id\)/)
+  })
+
+  it('declares no column that could hold an Authorization header or a token', () => {
+    const body = tableBody(m107, 'gnet_exchange_log')
+    const columns = body
+      .split('\n')
+      .slice(1)
+      .map((l) => l.trim().split(/\s+/)[0].toLowerCase())
+      .filter((c) => /^[a-z_]+$/.test(c))
+    expect(columns.length).toBeGreaterThan(5)
+    for (const c of columns) {
+      expect(c).not.toMatch(/authorization|token/)
+    }
+  })
+
+  it('is deny-all', () => {
+    expectDenyAll(m107, 'gnet_exchange_log')
+  })
+})
+
+describe('107_gnet_fleet_exchange_log.sql - bookings.is_test', () => {
+  it('adds the test flag as a constant default so old code and old rows keep working', () => {
+    expect(m107).toMatch(/ALTER TABLE public\.bookings\s+ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false/)
+  })
+})
+
+describe('107_gnet_fleet_exchange_log.sql - old code keeps working', () => {
+  it('declares no NOT NULL column without a default beyond the structural ones', () => {
+    const allowed = new Set(['id', 'make', 'model', 'plate', 'direction', 'kind'])
+    for (const table of ['fleet_vehicles', 'gnet_exchange_log']) {
+      const offenders = notNullWithoutDefault(tableBody(m107, table)).filter((c) => !allowed.has(c))
+      expect(offenders).toEqual([])
+    }
+  })
+
+  it('states in the header which phase brings each writer', () => {
+    const raw = tryRaw('107_gnet_fleet_exchange_log.sql')
+    expect(raw).toMatch(/NO WRITER EXISTS YET/)
+    expect(raw).toMatch(/Phase 98/)
+    expect(raw).toMatch(/Phase 100/)
+    expect(raw).toMatch(/Authorization headers or tokens/)
   })
 })
