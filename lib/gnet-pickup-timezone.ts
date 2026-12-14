@@ -6,6 +6,7 @@
  * exactly as the partner sent it (D-11, D-12, D-13). Never throws, never does I/O.
  */
 import tzLookup from '@photostructure/tz-lookup'
+import { AIRPORT_TZ_GROUPS, COUNTRY_TZ } from '@/lib/data/airport-timezones'
 import { isAirportLocation, parseCoordinates, type GnetLocationLike } from '@/lib/gnet-location'
 
 export const DEFAULT_PICKUP_TZ = 'Europe/Prague'
@@ -33,12 +34,29 @@ function fromCoordinates(loc: GnetLocationLike): string | null {
   }
 }
 
-function fromAirportCode(_loc: GnetLocationLike): string | null {
-  return null
+let airportMap: Map<string, string> | null = null
+
+function getAirportMap(): Map<string, string> {
+  if (!airportMap) {
+    const map = new Map<string, string>()
+    for (const [zone, codes] of Object.entries(AIRPORT_TZ_GROUPS)) {
+      for (const code of codes.split(' ')) if (code) map.set(code, zone)
+    }
+    airportMap = map
+  }
+  return airportMap
 }
 
-function fromCountry(_loc: GnetLocationLike): string | null {
-  return null
+function fromAirportCode(loc: GnetLocationLike): string | null {
+  const code = typeof loc.address === 'string' ? loc.address.trim().toUpperCase() : ''
+  if (!/^[A-Z]{3}$/.test(code)) return null
+  return getAirportMap().get(code) ?? null
+}
+
+function fromCountry(loc: GnetLocationLike): string | null {
+  const cc = typeof loc.country === 'string' ? loc.country.trim().toUpperCase() : ''
+  if (!/^[A-Z]{2}$/.test(cc)) return null
+  return Object.prototype.hasOwnProperty.call(COUNTRY_TZ, cc) ? COUNTRY_TZ[cc] : null
 }
 
 export function resolvePickupTimezone(loc: GnetLocationLike): { tz: string; source: PickupTzSource } {
