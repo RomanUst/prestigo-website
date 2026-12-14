@@ -6,7 +6,7 @@
 import { timingSafeEqual } from 'crypto'
 import { z } from 'zod'
 import { enforceMaxBody } from '@/lib/request-guards'
-import { mapGnetVehicle } from '@/lib/gnet-vehicle-map'
+import { mapGnetVehicle, GNET_EXACT_VEHICLE_CODES } from '@/lib/gnet-vehicle-map'
 import { generateBookingReference } from '@/lib/booking-reference'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { eurToCzk } from '@/lib/currency'
@@ -69,7 +69,14 @@ export const GnetPayloadSchema = z
     locations: z.object({
       pickup:  GnetLocationSchema,
       dropOff: GnetLocationSchema,
+      stops:   z.array(GnetLocationSchema).max(20).optional(),
     }),
+    runType:           z.string().optional(),
+    totalTripDuration: z.union([z.string(), z.number()]).optional(),
+    notes: z
+      .array(z.object({ context: z.string().optional(), message: z.string().optional() }).passthrough())
+      .max(20)
+      .optional(),
     passengerCount: z.union([z.string(), z.number()]).optional(),
     passengers:     z.array(GnetPassengerSchema).optional(),
     reservationType: z.string().optional(),
@@ -147,12 +154,26 @@ function buildNotes(data: GnetPayload): string | null {
   const clean = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
   const account = clean(data.account?.accountName) || clean(data.account?.accountNumber)
   const accountNumber = clean(data.account?.accountNumber)
+  const requested = data.preferredVehicleType.toUpperCase()
+  const stops = (data.locations.stops ?? []).map((stop, i) => {
+    const where = clean(stop.address) || clean(stop.landmark)
+    const note = clean(stop.specialInstructions)
+    return where || note ? `Stop ${i + 1}: ${where}${note ? ` (${note})` : ''}` : ''
+  })
+  const partnerNotes = (data.notes ?? []).map((n) => {
+    const message = clean(n.message)
+    const context = clean(n.context).toLowerCase()
+    return message ? `${context ? context.charAt(0).toUpperCase() + context.slice(1) : 'Partner'} note: ${message}` : ''
+  })
   const lines = [
     account ? `GNet account: ${account}${accountNumber && accountNumber !== account ? ` (${accountNumber})` : ''}` : '',
+    GNET_EXACT_VEHICLE_CODES.has(requested) ? '' : `Requested vehicle type: ${requested}`,
     clean(data.specialInstructions) ? `Trip notes: ${clean(data.specialInstructions)}` : '',
     clean(data.namesignInstructions) ? `Name sign: ${clean(data.namesignInstructions)}` : '',
     clean(data.locations.pickup.specialInstructions) ? `Pickup notes: ${clean(data.locations.pickup.specialInstructions)}` : '',
+    ...stops,
     clean(data.locations.dropOff.specialInstructions) ? `Drop-off notes: ${clean(data.locations.dropOff.specialInstructions)}` : '',
+    ...partnerNotes,
   ].filter(Boolean)
   if (lines.length === 0) return null
   return lines.join('\n').slice(0, NOTES_MAX)
@@ -164,29 +185,40 @@ function buildFlightNumber(data: GnetPayload): string | null {
   return flight ? flight.slice(0, 20) : null
 }
 
+type Waypoint = { lat: number; lng: number } | { address: string }
+
+/**
+ * Where a location is, for the distance lookup: its coordinates when the payload has them,
+ * otherwise its address (GNet does not require lat/lon), which Google resolves itself.
+ */
 function resolveCoords(
-  loc: { lat?: string; lon?: string; locationType?: string; address?: string },
-): { lat: number; lng: number } | null {
-  // Airport without lat/lon → assume PRG (Prestigo only operates from PRG anyway).
-  if (loc.locationType === 'airport') {
-    if (loc.lat && loc.lon) {
-      const lat = parseFloat(loc.lat)
-      const lng = parseFloat(loc.lon)
-      if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng }
-    }
-    return { lat: PRG_LAT, lng: PRG_LNG }
-  }
+  loc: { lat?: string; lon?: string; locationType?: string; address?: string; city?: string; country?: string },
+): Waypoint | null {
   if (loc.lat && loc.lon) {
     const lat = parseFloat(loc.lat)
     const lng = parseFloat(loc.lon)
     if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng }
   }
+  const address = (loc.address ?? '').trim()
+  if (loc.locationType?.toLowerCase() === 'airport') {
+    // Airports arrive as an IATA code. PRG (or nothing) is our own airport; any other
+    // code is looked up by name.
+    if (!address || address.toUpperCase() === 'PRG') return { lat: PRG_LAT, lng: PRG_LNG }
+    return { address: /^[A-Za-z]{3}$/.test(address) ? `${address.toUpperCase()} airport` : address }
+  }
+  if (address) return { address }
   return null
 }
 
+function toRoutesWaypoint(w: Waypoint): Record<string, unknown> {
+  return 'address' in w
+    ? { address: w.address }
+    : { location: { latLng: { latitude: w.lat, longitude: w.lng } } }
+}
+
 async function googleRoutesDistanceKm(
-  origin: { lat: number; lng: number },
-  destination: { lat: number; lng: number },
+  origin: Waypoint,
+  destination: Waypoint,
 ): Promise<number | null> {
   const apiKey = readEnv('GOOGLE_MAPS_API_KEY')
   if (!apiKey) {
@@ -203,8 +235,8 @@ async function googleRoutesDistanceKm(
         'Referer': 'https://rideprestigo.com',
       },
       body: JSON.stringify({
-        origin:      { location: { latLng: { latitude: origin.lat,      longitude: origin.lng } } },
-        destination: { location: { latLng: { latitude: destination.lat, longitude: destination.lng } } },
+        origin:      toRoutesWaypoint(origin),
+        destination: toRoutesWaypoint(destination),
         travelMode:  'DRIVE',
       }),
     })
@@ -345,20 +377,30 @@ export async function POST(req: Request): Promise<Response> {
     return businessFailure('Pickup time is in the past')
   }
 
+  // 7c. Hourly hire: GNet sends runType HOURLY with the duration in minutes.
+  const isHourly = parsed.data.runType?.toUpperCase() === 'HOURLY'
+  const durationMin = Number(parsed.data.totalTripDuration)
+  const hours = isHourly
+    ? Math.min(24, Math.max(1, Math.ceil((Number.isFinite(durationMin) && durationMin > 0 ? durationMin : 60) / 60)))
+    : 0
+  const tripType: 'transfer' | 'hourly' = isHourly ? 'hourly' : 'transfer'
+
   // 8. Resolve pickup + dropoff coords
   const originCoords = resolveCoords(parsed.data.locations.pickup)
   const destCoords   = resolveCoords(parsed.data.locations.dropOff)
   if (!originCoords) return businessFailure('Cannot resolve pickup coordinates')
-  if (!destCoords)   return businessFailure('Cannot resolve dropoff coordinates')
+  if (!destCoords && !isHourly) return businessFailure('Cannot resolve dropoff coordinates')
 
   // 9. Distance via Google Routes API
   // Note: GNet bookings are NOT subject to coverage zone restrictions —
   // we always quote a price for any pickup/dropoff pair. Zone gating only
   // applies to public website quotes (/api/calculate-price).
-  const distanceKm = await googleRoutesDistanceKm(originCoords, destCoords)
-  if (distanceKm === null) {
+  // An hourly hire is priced by time, so it needs no route.
+  const distanceKm = isHourly || !destCoords ? null : await googleRoutesDistanceKm(originCoords, destCoords)
+  if (distanceKm === null && !isHourly) {
     return businessFailure('Distance calculation failed')
   }
+  const distanceRounded = distanceKm === null ? null : Math.round(distanceKm * 10) / 10
 
   // 10. Load admin-configured pricing
   let rates
@@ -376,9 +418,9 @@ export async function POST(req: Request): Promise<Response> {
   const price = computeOutboundLegTotal(
     vehicleClass,
     distanceKm,
+    hours,
     0,
-    0,
-    'transfer',
+    tripType,
     dt.date,
     dt.time,
     isAirport,
@@ -448,7 +490,9 @@ export async function POST(req: Request): Promise<Response> {
           pickup_date:         dt.date,
           pickup_time:         dt.time,
           vehicle_class:       vehicleClass,
-          distance_km:         Math.round(distanceKm * 10) / 10,
+          distance_km:         distanceRounded,
+          trip_type:           tripType,
+          hours:               isHourly ? hours : null,
           ...(keepPrice ? {} : { amount_eur: amountEur, amount_czk: amountCzk }),
           luggage,
           flight_number:       flightNumber,
@@ -501,7 +545,8 @@ export async function POST(req: Request): Promise<Response> {
     booking_type:        'confirmed',
     status:              'pending',
     leg:                 'outbound',
-    trip_type:           'transfer',
+    trip_type:           tripType,
+    hours:               isHourly ? hours : null,
     booking_source:      'gnet',
     passengers:          passengerCount,
     luggage,
@@ -510,7 +555,7 @@ export async function POST(req: Request): Promise<Response> {
     pickup_date:         dt.date,
     pickup_time:         dt.time,
     vehicle_class:       vehicleClass,
-    distance_km:         Math.round(distanceKm * 10) / 10,
+    distance_km:         distanceRounded,
     amount_eur:          amountEur,
     amount_czk:          amountCzk,
     origin_address:      originAddress,

@@ -28,12 +28,16 @@ describe('CLIENT-03: mapGnetVehicle', () => {
     expect(Object.isFrozen(GNET_VEHICLE_MAP)).toBe(true)
   })
 
-  it('GNET_VEHICLE_MAP contains exactly the 3 authoritative GRDD codes (no extra placeholder entries)', () => {
-    // Only the 3 real codes confirmed from GRDD dashboard should be present
-    const keys = Object.keys(GNET_VEHICLE_MAP)
-    expect(keys).toHaveLength(3)
-    expect(keys).toContain('SEDAN')
-    expect(keys).toContain('SEDAN_LUX')
-    expect(keys).toContain('VAN_MINI_LUXURY')
+  it('keeps the 3 exact GRDD codes and maps the other partner codes to the nearest class', () => {
+    expect(GNET_VEHICLE_MAP.SEDAN).toBe('business')
+    expect(GNET_VEHICLE_MAP.SEDAN_LUX).toBe('first_class')
+    expect(GNET_VEHICLE_MAP.VAN_MINI_LUXURY).toBe('business_van')
+    expect(mapGnetVehicle('VAN_MINI')).toBe('business_van')
+    expect(mapGnetVehicle('SUV_LUX')).toBe('business_van')
+    expect(mapGnetVehicle('SEDAN_CORP')).toBe('business')
+    // Nothing we cannot serve: buses, coaches, limousines.
+    expect(mapGnetVehicle('COACH')).toBeNull()
+    expect(mapGnetVehicle('BUS_MINI')).toBeNull()
+    expect(mapGnetVehicle('LIMO')).toBeNull()
   })
 })

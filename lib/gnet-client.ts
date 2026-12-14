@@ -56,7 +56,17 @@ export type GnetVehicle = {
   make?: string
   model?: string
   plateNo?: string
+  vColor?: string
   vehicleType?: string
+}
+
+/** One charge line of GRDD's statusUpdateObj; fee is a string amount. */
+export type GnetFee = {
+  type: string
+  code: string
+  description: string
+  fee: string
+  currency: string
 }
 
 /**
@@ -70,6 +80,8 @@ export type GnetPushDetails = {
   providerResNo?: string | null
   chauffeur?: GnetChauffeur | null
   vehicle?: GnetVehicle | null
+  /** Charge lines; GNet wants them on CLOSE and they must add up to totalAmount. */
+  fees?: GnetFee[] | null
 }
 
 /** Wall-clock time in Prague as YYYY-MM-DDTHH:MM:SS (GNet's LocalTimestamp). */
@@ -106,6 +118,7 @@ function buildStatusBody(
   if (totalAmount !== null) body.totalAmount = totalAmount
   if (details.chauffeur) body.chauffeur = details.chauffeur
   if (details.vehicle) body.vehicle = details.vehicle
+  if (details.fees?.length) body.fees = details.fees
   return body
 }
 

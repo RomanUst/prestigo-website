@@ -9,6 +9,7 @@ import { notifyCabinetDriverOfOffer } from '@/lib/driver-cabinet/offer-notify'
 import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
 import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { advanceBookingStatus } from '@/lib/booking-status-service'
+import { pushGnetForTransition } from '@/lib/gnet-push'
 
 const assignSchema = z.object({
   driver_id: z.string().uuid(),
@@ -138,6 +139,19 @@ export async function POST(
         .eq('id', bookingId)
       if (updateErr) {
         console.error('[assign] bookings reassign update failed:', updateErr.message)
+      } else if (booking.booking_source === 'gnet') {
+        // The partner must see the new chauffeur: re-send ASSIGNED with the driver now on the
+        // booking (GNet wants an update whenever driver or vehicle changes, status or not).
+        after(() =>
+          pushGnetForTransition({
+            bookingId,
+            bookingSource: 'gnet',
+            status: 'assigned',
+            amountEur: booking.amount_eur,
+            logTag: '[assign:gnet-reassign]',
+            force: true,
+          }),
+        )
       }
     }
     // else: status not in valid transition AND not 'assigned' (e.g. pending) —
