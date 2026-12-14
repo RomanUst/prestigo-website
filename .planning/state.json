@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v5.0 — Payments, Quotes & Day Trips",
+  "milestone": "v6.0",
   "phases": [
     {
       "number": "54",
@@ -166,12 +166,12 @@
     {
       "number": "86",
       "name": "Admin Shell",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "87",
       "name": "Status Service & Driver Step Flow",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "88",
@@ -186,28 +186,33 @@
     {
       "number": "90",
       "name": "Dispatch Views",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "91",
       "name": "Multi-Stop Transfers, Airport Pickup & Waiting Fees",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "92",
       "name": "Quotes",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "93",
       "name": "Day Trips & Custom Tours",
-      "status": "in_progress"
+      "status": "complete"
+    },
+    {
+      "number": "94",
+      "name": "Driver Cabinet",
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "/gsd:progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "/gsd:discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-12-03T18:26:13.259Z"
+  "updated_at": "2026-12-14T09:39:26.488Z"
 }

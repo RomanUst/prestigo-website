@@ -1,37 +1,35 @@
 ---
 gsd_state_version: "1.0"
-milestone: v5.0
-milestone_name: Payments, Quotes & Day Trips
-status: Awaiting next milestone
-stopped_at: Milestone v5.0 closed (Phases 86-94)
-last_updated: "2026-12-03T18:26:13.171Z"
-last_activity: 2026-12-03
-last_activity_desc: Milestone v5.0 completed and archived
-state_head: e538b1898057eec9fc885c14c7a3a8e5748abd09
+milestone: v6.0
+milestone_name: GNet Farm In Certification
+status: planning
+last_updated: "2026-12-14T09:44:25.000Z"
+last_activity: 2026-12-14
 progress:
-  total_phases: 9
-  completed_phases: 9
-  total_plans: 185
-  completed_plans: 185
-  percent: 100
-current_phase: 94
+  total_phases: 8
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-03)
+See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Planning next milestone (`/gsd-new-milestone`)
+**Current focus:** Phase 95 — Reliable Intake & Partner Mapping (milestone v6.0 GNet Farm In Certification)
 
 ## Current Position
 
-Phase: Milestone v5.0 complete
+Phase: 95 of 102 (Reliable Intake & Partner Mapping) — not started
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-03 — Milestone v5.0 completed and archived
+Status: Roadmap created, ready to plan Phase 95
+Last activity: 2026-12-14 — v6.0 roadmap created (8 phases, 27/27 requirements mapped)
+
+Progress: [░░░░░░░░░░] 0%
 
 ## Accumulated Context
 
@@ -40,6 +38,7 @@ Last activity: 2026-12-03 — Milestone v5.0 completed and archived
 Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
+- v6.0 roadmap: 8 phases (95-102) derived from 27 v1 requirements across 6 categories (RECV/NOTE/MAP/STAT/CHG/CERT), continuing numbering from 94. "Done" is the GNet Integration Robot report, so every phase names the robot checks it closes and the last phase (102) is the robot re-run, the second test sender (FI-8), the pilot trip (LV-1) and GNet's sign-off (CERT-03). Order: 95 intake plus the whole database change set (migrations 104+: passengers, structured addresses and stops, per-field notes, vehicles directory, partner accounts, vehicle-type mapping, test flag, exchange log, pickup timezone) -> 96 reservation content -> 97 status delivery -> 98 chauffeur, vehicle and closing charges -> 99 partner UPDATE/CANCEL -> 100 certification tooling and evidence (needs the fields from 96-99) -> 101 GPS (STAT-08, the only warning-graded item, cuttable) -> 102 run and sign-off. Judgement calls: MAP-01/02 sit in Phase 95 because they decide how a NEW is interpreted, and MAP-02 is built there while FI-8 is graded only in Phase 102 once GNet opens the second test sender; STAT-03 sits in 97 (the price already travels with CONFIRMED since migration 103); CERT-01/02 wait for 99 because the evidence view shows the UPDATE and cancel results (FI-20, FI-23); RECV-07 and NOTE-01/02 ride with 96. Phases 95, 99, 100 and 101 are security-relevant (`security:` prefix). Next migration 104.
 - v5.0 roadmap: 8 phases (86-93) derived from 52 v1 requirements across 12 categories (PAYF/HOLD/CASH/CANC/EXTRA/MAIL/DRV/ADM/DISP/STOP/QUOTE/TRIP), continuing numbering from 85. The payment scope is split in two on the lifecycle boundary: Phase 88 = card-on-file engine (save card, scheduled hold, capture + fallback, failure recovery, admin panel, webhook routing, owner canary behind the PAYF-05 flag); Phase 89 = policy-driven cancellation, cash guarantee, operator-confirmed no-show, counsel-reviewed wording and the public go-live. Order 86 -> 87 -> 88 -> 89 -> 90 -> 91 -> 92 -> 93: admin shell first (stops hex-colour debt and merge conflicts), status service + driver sync before any money moves (capture needs one trusted status writer), dispatch views after payment badges exist and BookingDetailPanel is extracted, stops before quotes (stop semantics), quotes before day trips (custom tour -> quote). Judgement calls: DRV-03 stays in 87 (capture itself verified in 88 under HOLD-04); MAIL-01 owned by 88 (later phases add templates through the same mechanism); EXTRA-01 sits with 91 (waiting rates and free-wait rules are defined there). Hold lead time is configurable (default 72 h), never ~5 days (Visa 4 d 18 h merchant-initiated limit). Phases 87, 88, 89, 91, 92 are security-relevant (`security:` prefix). Next migration 084.
 - v4.0 roadmap: 10 phases derived from 45 v1 requirements across 12 categories (INFRA/INBOX/WA/SOC/CRM/LEAD/SYNC/HOOK/PANEL/OPS/STAT/GDPR), continuing phase numbering from 75 -> starting at 76. OPS-01/02 folded into Phase 77 (Chatwoot core channels - canned responses/automation are native Chatwoot features, not WhatsApp-specific). GDPR-01/02 folded into Phase 82 (Sync Foundation - erasure needs the outbox, and the privacy-policy update documents the same systems). Execution order: 76 -> (77 || 80) -> 78 -> 79; 80 -> 81 -> 82 (needs 77+80+81) -> 83 -> 84; 85 (Statistics) depends on 80/81/82's data existing. WhatsApp (78) and IG/FB (79) isolated as their own phases per research risk-sequencing (Meta verification lead time, blast-radius reduction); Dashboard App (84) sequenced last among integration phases pending CVE-2025-12245 confirmation. Outbox core built in Phase 81 (leads + site bookings as leads, LEAD-06), extended by Phase 82. Phases 82/83/84 flagged security-relevant for `security:` commit prefix per CLAUDE.md.
 - v3.0 (Phase 73): ar/hi/zh non-Latin + RTL infra shipped. Noto Sans Arabic/Devanagari/SC delivered per-locale via a single `localeFontClassName` ternary in SiteChrome (zero Noto bytes on en/ru/es/fr, no cross-family leak). Physical-direction Tailwind → logical properties; Arabic `dir="rtl"` with `.wordmark { direction: ltr }` to keep the PRESTIGO wordmark un-reversed. DNT price/phone/time tokens bidi-isolated via `interpolateBidi()`/`<bdi>` at the render site on all 30 route pages; FAQPage JSON-LD `acceptedAnswer.text` kept a plain `f.a` string (never a ReactNode) — guarded by strengthened CR-02 backstop. FONT-01 glyph-tofu independently browser-verified (0 tofu) 2026-09-20; security 16/16 threats closed.
@@ -261,6 +260,19 @@ Recent decisions affecting current work:
 - Phase 93: Day Trips & Custom Tours — TRIP-01..07 (catalogue in 7 locales, per-car-class prices in admin, booking with payment modes, custom-tour lead -> quote; migrations 089-090; research first)
 - Execution: 86 -> 87 -> 88 -> 89 -> 90 -> 91 -> 92 -> 93 (86 and 87 may overlap). In parallel with 86-87 (owner): Stripe test-mode scripts and counsel review of mandate / cancellation / no-show wording.
 
+### v6.0 roadmap (Phases 95-102, planning)
+
+- Milestone: GNet Farm In Certification — the Integration Robot report (dashboard.grdd.net) must carry no failure, warning or "needs review" item that is ours to fix, and a real pilot trip with a partner on another platform is graded. Baseline report 0494892c (2026-12-14): 79 blocking checks passed, 0 failed, 11 need review, 14 not run.
+- Phase 95: Reliable Intake & Partner Mapping — RECV-01, RECV-02, RECV-03, MAP-01, MAP-02 (idempotent NEW, 3 s answer, pickup local time, vehicle mapping and partner accounts in the admin; ships the whole database change set, migrations 104+; security)
+- Phase 96: Reservation Content — Passengers, Addresses, Stops & Notes — RECV-04, RECV-05, RECV-06, RECV-07, NOTE-01, NOTE-02
+- Phase 97: Reliable Status Delivery — STAT-01, STAT-02, STAT-03, STAT-09, STAT-10 (order, nothing after the end, price on confirm, REJECT, visible and retried failures)
+- Phase 98: Chauffeur, Vehicle & Closing Charges — STAT-04, STAT-05, STAT-06, STAT-07 (fleet directory, charge lines, driver/vehicle change)
+- Phase 99: Partner Updates & Cancellations — CHG-01, CHG-02, CHG-03 (security)
+- Phase 100: Certification Tooling & Evidence — CERT-01, CERT-02 (test flag, purge command, evidence view, exchange log; security)
+- Phase 101: Driver GPS to GNet — STAT-08 (security; warning-only, cuttable; research first)
+- Phase 102: Certification Run & Pilot — CERT-03 (robot re-run, FI-8 second sender, LV-1 pilot, GNet sign-off; external dependency on GNet)
+- Execution: 95 -> 96 -> 97 -> 98 -> 99 -> 100 -> 101 -> 102 (96 and 97 may overlap after 95). Zero new runtime dependencies expected.
+
 ### Key i18n grounding (verify during /gsd-plan-phase 68)
 
 - `middleware.ts` is a single default export doing CSP nonce (`buildCsp`) + Supabase `updateSession` + CSRF Origin-guard; broad matcher. next-intl locale-middleware must be COMPOSED into this chain, not replace it — highest-risk item.
@@ -273,6 +285,7 @@ Recent decisions affecting current work:
 ### Roadmap Evolution
 
 - Phase 94 added (2026-11-03): Driver Cabinet — driver login, ride list, offers, profile; after Phase 93 (deferred from Phase 87 discussion)
+- Milestone v6.0 roadmap created (2026-12-14): Phases 95-102 (GNet Farm In Certification); Phases 78 and 79 stay parked in the Backlog
 
 ### Pending Todos
 
@@ -299,6 +312,9 @@ None yet.
 - [v5.0] `.env.local` Stripe test key is a dead placeholder: use owner-run scripts (PAYF-04) and a canary booking; hold expiry cannot be simulated with test cards, so mock the `canceled` branch.
 - [v5.0] Open owner decisions before planning: Phase 87 (`on_board` as real status, `no_show` terminal + lead/stats/Chatwoot mapping, GNet statuses to push), Phase 88 (72 h lead, ~6-day on-session cutoff, multi-day quote handling), Phase 89 (no-show wait thresholds).
 - [v5.0] QStash free-plan schedule quota is unverified (sources conflict) — if unavailable, the daily Vercel cron backstop must still place holds, just later. Existing debts surfaced by research: QStash 2 h reminder skips bookings more than 7 days out, CZK/EUR rate drift (WR-03), stale payment-link deactivation (CR-02); `charge.refunded` status guard is fixed in Phase 88, the rest stay in backlog.
+- [v6.0] GNet externals: FI-8 (second test sender) and LV-1 (pilot trip) wait on GNet; requested by email to support@grdd.net on 2026-12-14, no answer yet. Only Phase 102 depends on them.
+- [v6.0] The `gnettest` robot bookings stay in production data until certification passes (owner decision 2026-12-14); until the Phase 100 test flag lands nothing separates them from real bookings.
+- [v6.0] The GNet status push signs in with the Core login `legacy` token because getToken2 answers "Unauthorized" for the production GNET_UID/GNET_PW; an email 2FA on that login would break it, which is why STAT-10 (Phase 97) raises an operator alert on a sign-in failure.
 
 ## Deferred Items
 
@@ -356,9 +372,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-03
-Stopped at: Milestone v5.0 closed and archived
-Resume file: None — next is /gsd-new-milestone
+Last session: 2026-12-14
+Stopped at: Milestone v6.0 roadmap created (Phases 95-102)
+Resume file: None — next is /gsd-discuss-phase 95
 
 ## Performance Metrics
 
@@ -442,4 +458,4 @@ Resume file: None — next is /gsd-new-milestone
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Discuss Phase 95 with /gsd-discuss-phase 95, then plan it with /gsd-plan-phase 95

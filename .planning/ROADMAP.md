@@ -9,8 +9,35 @@
 - ✅ **v3.0 Site Internationalization (i18n)** — Phases 68-75 (shipped 2026-09-27)
 - ✅ **v4.0 Helpdesk + CRM** — Phases 76-85 (shipped 2026-11-02; 78/79 parked in backlog)
 - ✅ **v5.0 Payments, Quotes & Day Trips** — Phases 86-94 (shipped 2026-12-03)
+- 🚧 **v6.0 GNet Farm In Certification** — Phases 95-102 (in progress)
 
 ## Phases
+
+### 🚧 v6.0 GNet Farm In Certification (In Progress)
+
+**Milestone Goal:** GNet signs off the Farm In direction — the Integration Robot report carries no failure, warning or "needs review" item that is ours to fix, and a real partner trip is graded.
+
+**Phase Numbering:** Integer phases continue from v5.0 (last phase 94). Decimal phases (e.g. 97.1) are urgent insertions. Next DB migration is 104. Phases 78 and 79 stay parked in the Backlog.
+
+- [ ] **Phase 95: Reliable Intake & Partner Mapping** - A reservation is accepted exactly once, answered inside 3 seconds, kept at the pickup's local time and tied to the right vehicle class and partner account, all managed from the admin; ships the milestone's database change set
+- [ ] **Phase 96: Reservation Content — Passengers, Addresses, Stops & Notes** - Dispatch and the driver see every passenger, structured addresses, ordered stops, the hourly duration and each partner note in its own field
+- [ ] **Phase 97: Reliable Status Delivery** - Every dispatch step reaches GNet once, in order, with the agreed price on confirm; dispatch can reject a reservation; failed pushes are visible, retried and re-sendable
+- [ ] **Phase 98: Chauffeur, Vehicle & Closing Charges** - ASSIGNED carries the chauffeur, the vehicle comes from a fleet directory, CLOSE carries charge lines that add up, and a change of driver or vehicle reaches GNet
+- [ ] **Phase 99: Partner Updates & Cancellations** - A partner UPDATE is applied to every field and a CANCEL gets an honest answer; the driver and the calendar follow
+- [ ] **Phase 100: Certification Tooling & Evidence** - Test reservations are flagged and kept out of stats, calendar and driver alerts; every booking shows the evidence GNet asks for and a log of the exchange with GNet
+- [ ] **Phase 101: Driver GPS to GNet** - The chauffeur's position reaches GNet from EN_ROUTE until PASSENGER_ON_BOARD (warning-only check, can be cut without touching the others)
+- [ ] **Phase 102: Certification Run & Pilot** - Written run procedure, robot re-run with nothing left that is ours to fix, GNet's second test sender, the pilot trip and GNet's sign-off
+
+**Milestone-wide guardrails (apply to every phase):**
+- **"Done" is the GNet Integration Robot report, not our tests alone.** Each requirement names the robot checks it closes (REQUIREMENTS.md → Robot check coverage); baseline report `0494892c` (2026-12-14): 79 blocking checks passed, 0 failed, 11 need review, 14 not run.
+- **Existing `gnettest` robot bookings stay in production data until certification passes** (owner decision 2026-12-14). The purge command arrives in Phase 100 and is not run against them before sign-off.
+- **Partner (GNet) bookings skip every money path** — no hold, capture, no-show or extra charge (carried from v5.0). The agreed partner price lives in `gnet_bookings.agreed_amount_eur`; no hard-coded prices in `app/` or `components/`.
+- **Status changes stay on the single writer** (`advance_booking_status`); partner UPDATE/CANCEL and driver steps must not bring back direct status writes.
+- **GNet credentials stay in env only**; live calls to GNet run from owner-run scripts, never by reading `.env.local`.
+- **Security-relevant phases (commit with `security:` prefix per CLAUDE.md):** 95 (public webhook: idempotency, validation, partner accounts), 99 (partner-driven state changes), 100 (partner personal data in the exchange log, purge command), 101 (driver position endpoint).
+- **External dependencies (requested from GNet support@grdd.net on 2026-12-14):** FI-8 needs GNet to set up a second test sender and LV-1 needs the pilot trip. Both are graded only in Phase 102 so Phases 95-101 are never blocked on GNet.
+
+**Execution order:** 95 → 96 → 97 → 98 → 99 → 100 → 101 → 102. Phases 96 and 97 depend only on 95 and may overlap. Phase 101 is the only phase graded as a warning (FI-17) and may be cut; Phase 102 then accepts FI-17 as a known warning.
 
 <details>
 <summary>✅ v5.0 Payments, Quotes & Day Trips (Phases 86-94) — SHIPPED 2026-12-03</summary>
@@ -127,6 +154,141 @@ See [milestones/v2.2-ROADMAP.md](milestones/v2.2-ROADMAP.md) for full phase deta
 
 </details>
 
+## Phase Details
+
+Detail sections for the active milestone v6.0 (Phases 95-102). Parser note: the `### Phase N:` headers below are read by downstream tools.
+
+### Phase 95: Reliable Intake & Partner Mapping
+
+**Goal**: A GNet reservation is accepted exactly once, answered inside 3 seconds, kept at the pickup's local time and tied to the right vehicle class and partner account — with the vehicle mapping and the partner accounts managed from the admin.
+**Depends on**: Nothing (first phase of v6.0; builds on the shipped Farm In endpoint, the status push and the v5.0 driver cabinet)
+**Requirements**: RECV-01, RECV-02, RECV-03, MAP-01, MAP-02
+**Success Criteria** (what must be TRUE):
+  1. Sending the same NEW twice with the same transaction ID returns the same reservation number both times and the admin shows exactly one booking (none appears and vanishes); a CANCEL sent after a lost reply finds that booking (robot FI-30 and FI-2 Pass).
+  2. The endpoint answers GNet in under 3 seconds every time, including the first request after a deploy and when Google's distance service is slow or down (robot FI-1 Pass with no timeout).
+  3. A pickup the partner sends as 14:30 at a place outside Prague shows as 14:30 in the admin, the driver cabinet, the trip sheet and emails with no conversion; a pickup already past at its own location is refused with a reason, and one still ahead there is accepted even when Prague's clock says otherwise (robot FI-3 and FI-26 Pass).
+  4. Operator edits the GNet-type → class mapping in the admin without a deploy; each booking shows both the type GNet asked for and the class dispatched; a type with no mapping is refused with a clear reason (robot FI-6 and FI-27 Pass).
+  5. Operator adds a partner account in the admin and the next NEW carrying that `accountNumber` lands on it; NEWs with two different account numbers land on two different partner records (the FI-8 capability — the robot grades it in Phase 102 once GNet opens the second test sender).
+
+**Plans**: TBD
+**UI hint**: yes
+**Security-relevant**: yes — commit with `security:` prefix. The public Farm In webhook changes how it deduplicates, validates and attributes partner input; partner accounts decide whose trip an incoming NEW is.
+**Database change set (migrations 104+)**: This phase ships the whole data model of the milestone so later phases only add writers, readers and screens: passengers (several per booking), structured address parts for pickup, drop-off and stops, per-field notes, a vehicles directory linked to driver assignments, partner accounts, the vehicle-type mapping, a test flag, the exchange log, and a pickup timezone. Later phases add a migration only if planning finds a gap.
+**Research before planning**: How to derive the pickup location's timezone (coordinates, airport code or city) without a call that can stall the 3-second answer; what to answer and what to finish after the answer (distance and starting price) so the reply never waits on Google.
+**Owner decisions before planning**: What happens to a NEW whose `accountNumber` has no partner record yet (refuse with a reason vs create a pending record for the office to confirm) — matters for the robot's "newly connected partner" scenario.
+**Planning notes**: Today a NEW inserts the booking, upserts `gnet_bookings` on `transaction_id` and deletes the booking again when the transaction already exists (insert-then-delete), calls Google Routes inside the request, judges "pickup in the past" against Prague time and maps vehicle types from a code constant (`lib/gnet-vehicle-map.ts`); `accountNumber` only ends up inside the notes text.
+
+### Phase 96: Reservation Content — Passengers, Addresses, Stops & Notes
+
+**Goal**: Dispatch and the driver see everything the partner sent — every passenger, structured addresses, ordered stops, the booked duration of an hourly trip and each note in its own field.
+**Depends on**: Phase 95 (database change set, intake)
+**Requirements**: RECV-04, RECV-05, RECV-06, RECV-07, NOTE-01, NOTE-02
+**Success Criteria** (what must be TRUE):
+  1. A reservation with several passengers shows every passenger (first name, last name, each phone number), the passenger count and the name sign in the admin booking view and to the assigned driver in the cabinet and on the trip sheet (robot FI-5 evidence).
+  2. Pickup, drop-off and each stop show their address in separate parts (line, city, state, postcode, country); an airport leg also shows the airport code, airline and flight number (FI-4 evidence).
+  3. A reservation with intermediate stops shows them in the order sent, to dispatch and to the driver, and the stored distance and starting price include them (FI-4).
+  4. An hourly reservation shows its booked duration to dispatch and to the driver (supports FI-9).
+  5. Trip, pickup, drop-off and each stop note appear each in its own field; the driver note is visible to the driver in the cabinet and on the trip sheet, and the affiliate note only to the office (FI-7).
+
+**Plans**: TBD
+**UI hint**: yes
+**Security-relevant**: no — but partner-supplied text is untrusted: render it as plain text only, as the driver note already is.
+**Planning notes**: Today only the first passenger is stored (`client_*` columns), addresses are one text line, stops and the three note kinds are folded into one `special_requests` text capped at 1000 characters. Stops should reuse `booking_stops` (v5.0 migration 089) rather than a second table; partner trips take no per-stop waiting fee (they skip every money path).
+
+### Phase 97: Reliable Status Delivery
+
+**Goal**: Every dispatch step reaches GNet exactly once, in order and with documented codes only; the agreed price travels with CONFIRMED; dispatch can reject a reservation; and a failed push is visible, retried and re-sendable.
+**Depends on**: Phase 95 (booking and partner-account shape)
+**Requirements**: STAT-01, STAT-02, STAT-03, STAT-09, STAT-10
+**Success Criteria** (what must be TRUE):
+  1. A trip taken through the steps reaches GNet as CONFIRMED, ASSIGNED, EN_ROUTE, ON_LOCATION, PASSENGER_ON_BOARD, COMPLETE, CLOSE in that order using documented codes only; a step moved back in dispatch or a fast double click never sends an earlier or a duplicate code (robot FI-9, FI-10, FI-18 Pass).
+  2. Once a trip is cancelled, rejected or closed nothing more is sent to GNet for it, whoever changes it afterwards (FI-11 and FI-24 Pass).
+  3. CONFIRMED carries the agreed price with a currency GNet reads unambiguously (FI-12 Pass).
+  4. Dispatch declines a received reservation from the admin and gives a reason; GNet receives REJECT with that reason (the declined outcome of FI-18).
+  5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
+
+**Plans**: TBD
+**Security-relevant**: no — no new public surface; the GNet token and credentials stay in env.
+**Planning notes**: `lib/gnet-push.ts` claims a status then pushes (at-most-once per status) and records `last_push_error`, which the code comment says is never surfaced to the admin and never retried; the sign-in path is `lib/gnet-token.ts` (getToken2, then the Core login `legacy` token). Decide whether retries ride the existing scheduler (QStash / cron) or a new one.
+
+### Phase 98: Chauffeur, Vehicle & Closing Charges
+
+**Goal**: GNet sees who is driving, in which car and what the trip cost, all from real records, and a change of driver or vehicle or a corrected closing reaches GNet.
+**Depends on**: Phase 97 (status delivery), Phase 95 (vehicles directory table)
+**Requirements**: STAT-04, STAT-05, STAT-06, STAT-07
+**Success Criteria** (what must be TRUE):
+  1. Operator keeps a fleet directory in the admin (make, model, colour, plate, year) and links one vehicle to each assignment; what GNet receives about the vehicle comes only from that record, never from a constant or free text (robot FI-14 Pass).
+  2. Assigning a chauffeur sends ASSIGNED with the chauffeur's name and phone, and GNet can observe ASSIGNED as its own state before EN_ROUTE (FI-13 Pass).
+  3. Closing a trip sends CLOSE with charge lines (base fare and any extras such as waiting or parking) that add up to the total; the operator can correct the lines and send CLOSE again (FI-15 Pass).
+  4. Changing the driver or the vehicle at any step after assignment sends the new chauffeur and vehicle to GNet (the FI-16 warning, seen three times in the baseline, is cleared).
+
+**Plans**: TBD
+**UI hint**: yes
+**Planning notes**: Today the vehicle sent to GNet is built from a model-by-class constant, a fixed colour and `drivers.vehicle_info` free text matched against a plate pattern; CLOSE carries one all-inclusive line. Assignment goes through `app/api/admin/bookings/[id]/assign/route.ts`. Check GNet's documented fee types for waiting and parking before fixing the line codes.
+
+### Phase 99: Partner Updates & Cancellations
+
+**Goal**: A partner UPDATE is applied to every field and a CANCEL gets an explicit answer that matches the booking's state in dispatch, and the driver and the calendar follow both.
+**Depends on**: Phase 96 (fields to update), Phase 97 (status delivery), Phase 95 (mapping)
+**Requirements**: CHG-01, CHG-02, CHG-03
+**Success Criteria** (what must be TRUE):
+  1. A partner UPDATE that changes time, addresses, stops, passengers, notes or vehicle type is applied to every one of those fields, answered with success, and written to the booking history with what changed (robot FI-19 and FI-20 Pass).
+  2. The assigned driver is told about the change and sees the new details on the trip sheet.
+  3. A CANCEL is answered explicitly — cancelled, or refused with a reason — and the answer always matches the booking's state in dispatch; a trip already in progress is never cancelled silently (FI-22 and FI-23 Pass).
+  4. On an accepted cancel the assigned driver is notified and the ops calendar event is removed (FI-23).
+
+**Plans**: TBD
+**Security-relevant**: yes — commit with `security:` prefix. A partner can now change or cancel trips that are already dispatched; the answer must never claim a state dispatch does not have.
+**Owner decisions before planning**: From which status a partner CANCEL is refused as "trip in progress" (for example from EN_ROUTE onward) and what dispatch sees when it is refused.
+**Planning notes**: The CANCEL branch of the Farm In route writes `bookings.status` directly and the UPDATE branch overwrites flat columns and the single `client_*` passenger; check whether both can go through `advance_booking_status` and the Phase 96 stores. History may reuse the per-field booking edit log (v2.1).
+
+### Phase 100: Certification Tooling & Evidence
+
+**Goal**: Robot runs are safe to repeat and every piece of evidence GNet asks for is one view away: test reservations are flagged and contained, and each booking shows its fields and its exchange with GNet.
+**Depends on**: Phase 99 (the fields and results the evidence view shows), Phase 95 (test flag and exchange-log tables)
+**Requirements**: CERT-01, CERT-02
+**Success Criteria** (what must be TRUE):
+  1. A reservation from a sender flagged as test is marked as test in the admin and stays out of revenue statistics, the ops calendar and driver notifications (robot CX-1 and CX-3 stay Pass).
+  2. One documented command lists and then removes every test reservation with its dependent rows; real bookings are never matched, and it is not run against the existing `gnettest` bookings before sign-off.
+  3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
+  4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
+
+**Plans**: TBD
+**UI hint**: yes
+**Security-relevant**: yes — commit with `security:` prefix. The exchange log holds partner passengers' names and phone numbers: admin-only, no secrets stored, with a check whether the erasure process must reach it; the purge command must be impossible to point at real bookings.
+**Planning notes**: The Farm In route and `lib/gnet-client.ts` are the two places where exchanges are captured. Stats, the ops calendar sync (database trigger + webhook, `lib/google-calendar.ts`) and driver notifications each need the test flag respected; `/admin/stats` already reads through SQL RPCs.
+
+### Phase 101: Driver GPS to GNet
+
+**Goal**: GNet follows the chauffeur's position from the moment the trip is EN_ROUTE until the passenger is on board.
+**Depends on**: Phase 98 (chauffeur and assignment records), Phase 97 (status delivery and the nothing-after-the-end rule), v5.0 Phase 94 (driver cabinet)
+**Requirements**: STAT-08
+**Success Criteria** (what must be TRUE):
+  1. While a GNet trip is EN_ROUTE, and until PASSENGER_ON_BOARD, the chauffeur's position reaches GNet at most once per second and with no gap longer than two minutes while the driver has the trip open (robot FI-17 Pass).
+  2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
+  3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
+
+**Plans**: TBD
+**Security-relevant**: yes — commit with `security:` prefix. A new authenticated write path from the driver's phone that forwards to a partner; it must be bound to the driver's own assignment, rate-limited and unusable outside the EN_ROUTE-to-on-board window.
+**Cut rule**: The only check graded as a warning (FI-17) and the largest single item. If it is cut, no other phase changes and Phase 102 accepts FI-17 as a known warning.
+**Research before planning**: What a PWA can keep sending when the screen sleeps or the app is in the background (wake lock, foreground-only limits), and how GNet's position endpoint paces updates.
+
+### Phase 102: Certification Run & Pilot
+
+**Goal**: GNet signs off the Farm In direction: the robot report has nothing left that is ours to fix, the second test sender and the pilot trip with a partner on another platform are graded, and the owner can repeat the whole procedure alone.
+**Depends on**: Phase 100 (tooling and evidence), Phases 95-99 (all behaviours), Phase 101 (unless cut); external — GNet must set up the second test sender and open the pilot
+**Requirements**: CERT-03
+**Success Criteria** (what must be TRUE):
+  1. A written run procedure covers every robot scenario, the "newly connected partner" scenario and the pilot trip step by step — what to do in the admin, what to look at, how to remove test data afterwards — and the owner can follow it without a developer.
+  2. After the Integration Robot is re-run, its report shows no failure, no warning and no "needs review" item that is ours to fix: every blocking check passes and the baseline items FI-3, FI-4, FI-5, FI-6, FI-7, FI-13, FI-16, FI-17, FI-20, FI-23 and FI-30 are cleared (FI-17 may stay as an accepted warning only if Phase 101 was cut).
+  3. With GNet's second test sender enabled, the robot's account-number scenario shows FI-8 Pass: two senders land on two different partner records.
+  4. A real pilot trip with a partner on another platform is received, dispatched, status-pushed and closed with charge lines, and GNet grades it (LV-1 Pass).
+  5. GNet's sign-off of the Farm In direction is received and recorded in the repo; only then may the existing `gnettest` robot bookings be removed with the Phase 100 purge command.
+
+**Plans**: TBD
+**Owner decisions before planning**: Who asks GNet for the sign-off and how it is evidenced; whether to run the robot after each earlier phase as a progress check (cheap, shows the baseline moving).
+**Planning notes**: The request for the second test sender and the pilot was emailed to support@grdd.net on 2026-12-14; if GNet has not answered by the time Phase 101 ends, Phase 102 starts with the parts that need nothing from GNet (procedure, robot re-run) and finishes when FI-8 and LV-1 become gradable.
+
 ## Parked Phase Details (from v4.0, in Backlog)
 
 Kept here so `/gsd-execute-phase 78` and `/gsd-discuss-phase 79` still resolve; the Phase 78 directory stays in `.planning/phases/`.
@@ -193,7 +355,7 @@ Plans:
 
 ## Progress
 
-**Next milestone:** not started — run `/gsd-new-milestone`.
+**Execution Order (v6.0):** 95 → 96 → 97 → 98 → 99 → 100 → 101 → 102
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
@@ -238,6 +400,14 @@ Plans:
 | 92. Quotes | v5.0 | — | Complete | 2026-11-18 |
 | 93. Day Trips & Custom Tours | v5.0 | 35/35 | Complete | 2026-11-30 |
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
+| 95. Reliable Intake & Partner Mapping | v6.0 | 0/0 | Not started | - |
+| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 0/0 | Not started | - |
+| 97. Reliable Status Delivery | v6.0 | 0/0 | Not started | - |
+| 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
+| 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
+| 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
+| 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
+| 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
 ## Backlog
 

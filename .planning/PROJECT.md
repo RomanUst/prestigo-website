@@ -23,6 +23,19 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 
 </details>
 
+## Current Milestone: v6.0 GNet Farm In Certification
+
+**Goal:** GNet signs off the Farm In direction — the Integration Robot report carries no failure, warning or "needs review" item that is ours to fix, and a real partner trip is graded.
+
+**Target features:**
+- Receive every reservation intact: idempotent NEW, fast answer, local pickup time, all passengers, structured addresses and stops, notes in their own fields
+- Vehicle-type mapping and partner accounts managed from the admin
+- Status updates with full detail: chauffeur and vehicle from a fleet directory, closing charge lines, driver/vehicle change, GPS during the trip, provider reject, visible and retried push failures
+- Partner UPDATE and CANCEL applied, answered and reflected in dispatch and for the driver
+- Certification tooling: test-booking flag, exchange log and evidence view, run procedure through to the pilot trip
+
+**Baseline (2026-12-14):** report 0494892c — 79 blocking checks passed, 0 failed, 11 need review, 14 not run; warnings FI-16 (driver change) ×3, FI-17 (GPS) and FI-13/FI-7 reviews. Status push works through the Core login `legacy` token (PRs #170–#177, migration 103).
+
 ## Requirements
 
 ### Validated
@@ -81,7 +94,17 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 
 ### Active
 
-<!-- next milestone: not defined yet — run /gsd-new-milestone -->
+<!-- v6.0 GNet Farm In Certification — full list with REQ-IDs in .planning/REQUIREMENTS.md -->
+
+- [ ] RECV-01..07: reservations received intact (idempotent NEW, answer within 3 s, local pickup time, all passengers, structured addresses, stops, hourly duration)
+- [ ] NOTE-01..02: each partner note in its own field; driver note reaches the driver
+- [ ] MAP-01..02: vehicle-type mapping and partner account records managed from the admin
+- [ ] STAT-01..10: status updates with chauffeur, vehicle, charge lines, driver change, GPS, reject, visible and retried failures
+- [ ] CHG-01..03: partner UPDATE and CANCEL applied, answered, and reflected for dispatch and driver
+- [ ] CERT-01..03: test-booking flag, exchange log and evidence view, certification run through to the pilot
+
+<!-- carried forward -->
+
 
 - [ ] v5.0 deferred: Phase 89 live checks D2–D13; human UAT items in Phases 90–92 (touch drag, DST, live Stripe decline/3DS, quote UAT in 4 locales, counsel/accountant review); Chatwoot ops note for custom tours (`CHATWOOT_OPS_CONVERSATION_ID`); GNet tour mapping (W4); canary/test bookings cleanup; retire leaked Supabase "default" secret key
 - [ ] Performance follow-ups: cache pricing tables, parallelize admin queries, watch Supabase 1–5 s upstream spikes, motion library (~140 KB) on home
@@ -132,6 +155,8 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 **Helpdesk + CRM (v4.0):** VPS tree in `infra/vps/` (bootstrap, compose stacks, backup/restore, runbooks); Chatwoot and EspoCRM config as code in `infra/chatwoot/` and `infra/espocrm/` (idempotent sync scripts, owner-run, never called by the site at runtime). Outbox + QStash dispatcher in the site; `/admin/outbox` health; webhooks at `/api/webhooks/chatwoot` and `/api/webhooks/espocrm`; Dashboard App served from the site. Owner secrets live in `~/.config/prestigo/` and Vercel/VPS env only.
 
 **Hosting (2026-12):** Vercel functions run in dub1 next to Supabase eu-west-1 (`vercel.json` regions); CSS is inlined (`experimental.inlineCss`); heavy client libraries (Supabase browser client, DayPicker) load on demand.
+
+**GNet (2026-12):** Farm In webhook `app/api/gnet/farmin/route.ts` (Basic Auth; NEW / UPDATE / CANCEL by `affiliateReservation.action`); outbound status push `lib/gnet-push.ts` + `lib/gnet-client.ts` (`providerUpdateStatusByTransactionId`, version `V1`), token in `lib/gnet-token.ts` — getToken2 first, then the Core login `legacy` token (the account has no API Gateway user; email 2FA on the Connect login would break it). Agreed partner price in `gnet_bookings.agreed_amount_eur` (migration 103; next migration 104). Certification is graded by the Integration Robot at dashboard.grdd.net; docs at docs.grdd.dev. Robot bookings from `gnettest` are in production data until certification passes.
 
 **Driver portal:** `driver_assignments` carries both the legacy single-use accept/decline token (`token`/`token_used_at`/`token_expires_at`) and the permanent `trip_token` (migration 060). Trip sheet at `/driver/trip/[token]` (noindex); token-gated write route `/api/driver/trip/[token]/progress` updates only trip-progress/note columns, CSRF-protected and rate-limited, structurally isolated from `booking.status`/GNet.
 
@@ -213,4 +238,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-03 after v5.0 milestone.*
+*Last updated: 2026-12-14 — milestone v6.0 GNet Farm In Certification started.*
