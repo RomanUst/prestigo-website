@@ -1,10 +1,11 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Pencil, RefreshCw } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { Modal } from '@/components/admin/Modal'
 import { BadgeShell } from '@/components/admin/StatusBadge'
 import GnetVehicleTypeForm from '@/components/admin/gnet/GnetVehicleTypeForm'
+import GnetRemoveMappingDialog from '@/components/admin/gnet/GnetRemoveMappingDialog'
 import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
 import type { GnetVehicleTypeRow } from '@/lib/gnet-admin-schemas'
 
@@ -36,6 +37,9 @@ export default function GnetVehicleTypesPanel() {
   const [loadError, setLoadError] = useState(false)
   const [hovered, setHovered] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
+  const [focusAdd, setFocusAdd] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -68,6 +72,20 @@ export default function GnetVehicleTypesPanel() {
   }, [])
 
   const closeForm = useCallback(() => setForm(null), [])
+  const closeRemove = useCallback(() => setRemoving(null), [])
+
+  // The row (and its trash button, the dialog's trigger) leaves without a refetch: focus goes to Add mapping.
+  const handleRemoved = useCallback((gnetType: string) => {
+    setTypes((prev) => prev.filter((t) => t.gnet_type !== gnetType))
+    setRemoving(null)
+    setFocusAdd(true)
+  }, [])
+
+  useEffect(() => {
+    if (!focusAdd) return
+    addButton.current?.focus()
+    setFocusAdd(false)
+  }, [focusAdd])
 
   return (
     <div>
@@ -82,7 +100,7 @@ export default function GnetVehicleTypesPanel() {
         }}
       >
         <p style={{ ...bodyText, color: 'var(--admin-text-muted)', maxWidth: '640px', margin: 0 }}>{HELPER}</p>
-        <button type="button" style={primaryButton} onClick={() => setForm({ mode: 'add' })}>
+        <button type="button" ref={addButton} style={primaryButton} onClick={() => setForm({ mode: 'add' })}>
           Add mapping
         </button>
       </div>
@@ -159,6 +177,7 @@ export default function GnetVehicleTypesPanel() {
                   hovered={hovered === t.gnet_type}
                   onHover={(on) => setHovered(on ? t.gnet_type : null)}
                   onEdit={() => setForm({ mode: 'edit', mapping: t })}
+                  onRemove={() => setRemoving(t.gnet_type)}
                 />
               ))
             )}
@@ -180,6 +199,13 @@ export default function GnetVehicleTypesPanel() {
           />
         )}
       </Modal>
+
+      <GnetRemoveMappingDialog
+        key={removing ?? 'none'}
+        gnetType={removing}
+        onRemoved={handleRemoved}
+        onClose={closeRemove}
+      />
     </div>
   )
 }
@@ -189,13 +215,16 @@ function VehicleTypeRow({
   hovered,
   onHover,
   onEdit,
+  onRemove,
 }: {
   type: GnetVehicleTypeRow
   hovered: boolean
   onHover: (on: boolean) => void
   onEdit: () => void
+  onRemove: () => void
 }) {
   const [editHover, setEditHover] = useState(false)
+  const [trashHover, setTrashHover] = useState(false)
   const note = type.note && type.note.trim() !== '' ? type.note : null
   return (
     <tr
@@ -245,6 +274,16 @@ function VehicleTypeRow({
             style={{ ...iconButton, color: editHover ? 'var(--admin-text)' : 'var(--admin-text-muted)' }}
           >
             <Pencil size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={onRemove}
+            onMouseEnter={() => setTrashHover(true)}
+            onMouseLeave={() => setTrashHover(false)}
+            aria-label={`Remove mapping ${type.gnet_type}`}
+            style={{ ...iconButton, color: trashHover ? 'var(--status-danger-fg)' : 'var(--admin-text-muted)' }}
+          >
+            <Trash2 size={16} aria-hidden="true" />
           </button>
         </div>
       </td>
