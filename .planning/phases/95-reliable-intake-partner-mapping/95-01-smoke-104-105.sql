@@ -111,5 +111,50 @@ BEGIN
     RAISE EXCEPTION 'SMOKE_FAIL_105 booking_row';
   END IF;
 
+  -- Test 8: the vehicle-type table holds the 12 retired-map rows, 3 of them exact.
+  SELECT count(*) INTO n FROM public.gnet_vehicle_types;
+  IF n = 12 THEN r := r || 'vehicle_types_12 '; ELSE RAISE EXCEPTION 'SMOKE_FAIL_105 vehicle_types=%', n; END IF;
+  SELECT count(*) INTO n FROM public.gnet_vehicle_types WHERE is_exact;
+  IF n = 3 THEN r := r || 'vehicle_types_exact_3 '; ELSE RAISE EXCEPTION 'SMOKE_FAIL_105 exact_types=%', n; END IF;
+
+  -- Test 9: gnet_find_booking finds the first booking and answers NULL for an unknown transaction.
+  IF (public.gnet_find_booking('SMOKE-95-A') ->> 'booking_id') = a1 ->> 'booking_id' THEN
+    r := r || 'find_booking_hit ';
+  ELSE
+    RAISE EXCEPTION 'SMOKE_FAIL_105 find_hit';
+  END IF;
+  IF public.gnet_find_booking('SMOKE-95-NONE') IS NULL THEN
+    r := r || 'find_booking_miss_null ';
+  ELSE
+    RAISE EXCEPTION 'SMOKE_FAIL_105 find_miss';
+  END IF;
+
+  -- Test 10: gnet_apply_price writes the price on an open booking without an agreed amount ...
+  IF public.gnet_apply_price((a1 ->> 'booking_id')::uuid, 12.5, 120, 3000) = 'applied'
+     AND (SELECT amount_eur FROM public.bookings WHERE id = (a1 ->> 'booking_id')::uuid) = 120
+     AND (SELECT price_calc_state FROM public.gnet_bookings WHERE booking_id = (a1 ->> 'booking_id')::uuid) = 'done' THEN
+    r := r || 'price_applied ';
+  ELSE
+    RAISE EXCEPTION 'SMOKE_FAIL_105 price_applied';
+  END IF;
+
+  -- ... and leaves a booking with an agreed amount alone.
+  UPDATE public.gnet_bookings SET agreed_amount_eur = 100 WHERE booking_id = (b1 ->> 'booking_id')::uuid;
+  IF public.gnet_apply_price((b1 ->> 'booking_id')::uuid, 12.5, 120, 3000) = 'skipped'
+     AND (SELECT amount_eur FROM public.bookings WHERE id = (b1 ->> 'booking_id')::uuid) IS NULL THEN
+    r := r || 'agreed_price_skipped ';
+  ELSE
+    RAISE EXCEPTION 'SMOKE_FAIL_105 agreed_skipped';
+  END IF;
+
+  -- Test 11: a different transaction id with the reservation number of SMOKE-95-A is a res_no conflict, no row left.
+  IF public.gnet_intake_new('SMOKE-95-D', 'SMOKE-RES-A', 'PRG-SMK95D', bk, '{}'::jsonb,
+       'SMOKE-ACC-1', 'Smoke Account One', 'REQ-1', 'SEDAN', 'business', true, 'Europe/Prague', 'default') ->> 'status' = 'res_no_conflict'
+     AND NOT EXISTS (SELECT 1 FROM public.bookings WHERE booking_reference = 'PRG-SMK95D') THEN
+    r := r || 'res_no_conflict ';
+  ELSE
+    RAISE EXCEPTION 'SMOKE_FAIL_105 res_no_conflict';
+  END IF;
+
   RAISE EXCEPTION 'SMOKE_OK_105 %', r;
 END $$;

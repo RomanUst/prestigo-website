@@ -153,3 +153,94 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_intake_new(text,text,text,jsonb,jsonb,text,text,text,text,text,boolean,text,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_intake_new(text,text,text,jsonb,jsonb,text,text,text,text,text,boolean,text,text) TO service_role;
+
+-- == 2. gnet_find_booking ============================================================
+-- CANCEL lookup. Takes the same per-transaction lock as gnet_intake_new, so a CANCEL that arrives while the matching
+-- NEW is still committing waits for it and then finds the booking, instead of answering "not found" (a lost reply
+-- makes GNet retry fast). Returns NULL when no booking exists for the exact transaction id.
+CREATE OR REPLACE FUNCTION public.gnet_find_booking(p_transaction_id text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_booking_id uuid;
+  v_ref        text;
+BEGIN
+  IF p_transaction_id IS NULL OR char_length(p_transaction_id) NOT BETWEEN 1 AND 200 THEN
+    RETURN NULL;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('gnet:farmin:' || p_transaction_id, 0));
+
+  SELECT g.booking_id, b.booking_reference
+    INTO v_booking_id, v_ref
+    FROM public.gnet_bookings g
+    JOIN public.bookings b ON b.id = g.booking_id
+   WHERE g.transaction_id = p_transaction_id;
+
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+
+  RETURN jsonb_build_object('booking_id', v_booking_id, 'booking_reference', v_ref);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_find_booking(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_find_booking(text) TO service_role;
+
+-- == 3. gnet_apply_price =============================================================
+-- Compare-and-set price write for the gnet.price job. A price the office agreed by hand (gnet_bookings.agreed_amount_eur)
+-- and a booking that is already cancelled, completed or no-show are never overwritten (D-15, D-16). Answers
+-- 'applied' when it wrote, 'skipped' when it left the row alone. A zero or negative amount is a bug upstream: refuse it
+-- so a zero never lands as a price.
+CREATE OR REPLACE FUNCTION public.gnet_apply_price(
+  p_booking_id  uuid,
+  p_distance_km double precision,
+  p_amount_eur  integer,
+  p_amount_czk  integer
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_rows integer;
+BEGIN
+  IF p_amount_eur IS NULL OR p_amount_eur <= 0 THEN
+    RAISE EXCEPTION 'gnet_apply_price: amount_eur must be positive';
+  END IF;
+  IF p_amount_czk IS NULL OR p_amount_czk <= 0 THEN
+    RAISE EXCEPTION 'gnet_apply_price: amount_czk must be positive';
+  END IF;
+
+  UPDATE public.bookings b
+     SET distance_km = p_distance_km,
+         amount_eur  = p_amount_eur,
+         amount_czk  = p_amount_czk
+   WHERE b.id = p_booking_id
+     AND b.status NOT IN ('cancelled', 'completed', 'no_show')
+     AND EXISTS (
+       SELECT 1 FROM public.gnet_bookings g
+        WHERE g.booking_id = b.id
+          AND g.agreed_amount_eur IS NULL
+     );
+
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+
+  IF v_rows > 0 THEN
+    UPDATE public.gnet_bookings
+       SET price_calc_state = 'done'
+     WHERE booking_id = p_booking_id;
+    RETURN 'applied';
+  END IF;
+
+  RETURN 'skipped';
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_apply_price(uuid,double precision,integer,integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_apply_price(uuid,double precision,integer,integer) TO service_role;
