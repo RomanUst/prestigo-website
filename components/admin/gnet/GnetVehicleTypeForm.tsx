@@ -199,7 +199,13 @@ export default function GnetVehicleTypeForm({ mapping, onSaved, onClose }: GnetV
             aria-invalid={errors.vehicleClass ? true : undefined}
             aria-describedby={errors.vehicleClass ? 'gnet-vt-class-error' : undefined}
             style={{ ...inputBaseStyle, fontWeight: 400 }}
-            {...focusRingHandlers}
+            onFocus={(e) => {
+              e.currentTarget.style.outline = '2px solid var(--admin-focus)'
+              e.currentTarget.style.outlineOffset = '2px'
+            }}
+            onBlur={(e) => {
+              e.currentTarget.style.outline = 'none'
+            }}
           >
             <option value="" disabled>
               Choose a class
