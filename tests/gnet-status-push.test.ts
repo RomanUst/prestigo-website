@@ -225,6 +225,8 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
     await flushAfterCallbacks()
 
     expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'COMPLETE', null, expect.any(Object))
+    // A finished trip is closed out right after COMPLETE.
+    expect(mockPushGnetStatus).toHaveBeenLastCalledWith('RES-123', 'CLOSE', null, expect.any(Object))
   })
 
   it('STATUS-04 mapping: cancelled → CANCEL', async () => {

@@ -68,7 +68,7 @@ const validBookingPayload = {
     pickup: {
       address:      'PRG',
       locationType: 'airport',
-      time:         '2026-05-10T14:30:00',
+      time:         '2099-05-10T14:30:00',
       country:      'Czech Republic',
     },
     dropOff: {
@@ -98,7 +98,7 @@ const validQuotePayload = {
     pickup: {
       address:      'PRG',
       locationType: 'airport',
-      time:         '2026-05-10T14:30:00',
+      time:         '2099-05-10T14:30:00',
     },
     dropOff: {
       address: 'Dresden, Germany',
@@ -295,7 +295,7 @@ describe('POST /api/gnet/farmin QUOTE pricing', () => {
       ...validQuotePayload,
       locations: {
         ...validQuotePayload.locations,
-        pickup: { ...validQuotePayload.locations.pickup, time: '2026-05-10T23:30:00' },
+        pickup: { ...validQuotePayload.locations.pickup, time: '2099-05-10T23:30:00' },
       },
     }
     const res = await POST(makeReq(nightPayload, { authorization: validAuth }))
@@ -500,7 +500,7 @@ describe('POST /api/gnet/farmin cancellation (Pitfall 7, D-22 no echo)', () => {
     expect(mockAdvanceBookingStatus).not.toHaveBeenCalled()
   })
 
-  it('WR-05: CANCEL never rewrites a completed or no_show booking and still acknowledges', async () => {
+  it('WR-05: CANCEL never rewrites a completed or no_show booking and refuses explicitly', async () => {
     const notFilters: unknown[][] = []
     mockSupabaseFrom.mockImplementation((table: string) => {
       if (table === 'gnet_bookings') {
@@ -527,10 +527,66 @@ describe('POST /api/gnet/farmin cancellation (Pitfall 7, D-22 no echo)', () => {
     const res = await POST(makeReq({ ...validBookingPayload, affiliateReservation: { action: 'CANCEL' } }, { authorization: validAuth }))
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.success).toBe(true)
-    expect(body.reservationId).toBe('PRG-DONE-1')
+    // GNet certification: a refused cancellation is success:false with the reason.
+    expect(body.success).toBe(false)
     expect(body.message).toBe('Reservation already finished')
     expect(notFilters).toEqual([['status', 'in', '(completed,no_show)']])
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/gnet/farmin certification checks', () => {
+  it('past pickup time → 200 { success:false } and nothing is stored', async () => {
+    const res = await POST(makeReq({
+      ...validBookingPayload,
+      locations: {
+        ...validBookingPayload.locations,
+        pickup: { ...validBookingPayload.locations.pickup, time: '2020-01-01T10:00:00' },
+      },
+    }, { authorization: validAuth }))
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.success).toBe(false)
+    expect(body.message).toBe('Pickup time is in the past')
+    expect(mockSupabaseFrom).not.toHaveBeenCalled()
+  })
+
+  it('CANCEL for an unknown transaction → success:false with a reason', async () => {
+    mockSupabaseFrom.mockImplementation(() => ({
+      select: () => ({ eq: () => ({ single: async () => ({ data: null, error: null }) }) }),
+    }))
+    const res = await POST(makeReq({ ...validBookingPayload, affiliateReservation: { action: 'CANCEL' } }, { authorization: validAuth }))
+    const body = await res.json()
+    expect(body.success).toBe(false)
+    expect(body.message).toBe('No matching reservation')
+  })
+
+  it('partner notes, account, flight and luggage land on the booking', async () => {
+    stubGoogleDistance(150)
+    const { calls } = buildSupabaseMock({
+      bookingsInsertResult: { data: { id: 'booking-uuid-1', booking_reference: 'PRG-NOTES-1' }, error: null },
+      gnetUpsertResult:     { data: [{ id: 'gnet-uuid-1', booking_id: 'booking-uuid-1' }], error: null },
+    })
+    const res = await POST(makeReq({
+      ...validBookingPayload,
+      luggageCount: '3',
+      specialInstructions: 'Child seat',
+      namesignInstructions: 'Mr Test',
+      account: { accountName: 'gnettest', accountNumber: 'ACC-7' },
+      locations: {
+        pickup:  { ...validBookingPayload.locations.pickup, specialInstructions: 'Meet at arrivals', flightInfo: { airlineCode: 'LH', flightNumber: '1392' } },
+        dropOff: { ...validBookingPayload.locations.dropOff, specialInstructions: 'Ring the bell' },
+      },
+    }, { authorization: validAuth }))
+    const body = await res.json()
+    expect(body.success).toBe(true)
+    expect(body).not.toHaveProperty('message')
+    const insert = calls.find(c => c.table === 'bookings' && c.op === 'insert')
+    const row = (insert!.args[0] as Record<string, unknown>[])[0]
+    expect(row.luggage).toBe(3)
+    expect(row.flight_number).toBe('LH1392')
+    expect(row.special_requests).toBe(
+      'GNet account: gnettest (ACC-7)\nTrip notes: Child seat\nName sign: Mr Test\nPickup notes: Meet at arrivals\nDrop-off notes: Ring the bell',
+    )
   })
 })

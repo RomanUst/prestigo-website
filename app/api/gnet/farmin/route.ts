@@ -41,6 +41,7 @@ const GnetLocationSchema = z
     zipCode:  z.string().optional(),
     landmark: z.string().optional(),
     time:     z.string().optional(),
+    specialInstructions: z.string().optional(),
     flightInfo: z
       .object({
         airlineCode:  z.string().optional(),
@@ -72,6 +73,17 @@ export const GnetPayloadSchema = z
     passengerCount: z.union([z.string(), z.number()]).optional(),
     passengers:     z.array(GnetPassengerSchema).optional(),
     reservationType: z.string().optional(),
+    luggageCount:        z.union([z.string(), z.number()]).optional(),
+    specialInstructions: z.string().optional(),
+    namesignInstructions: z.string().optional(),
+    account: z
+      .object({
+        accountName:   z.string().optional(),
+        accountNumber: z.string().optional(),
+        callerName:    z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
     affiliateReservation: z
       .object({
         requesterResNo: z.string().optional(),
@@ -112,6 +124,44 @@ function parsePickupDateTime(isoStr: string): { date: string; time: string } | n
   const match = isoStr.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/)
   if (!match) return null
   return { date: match[1], time: match[2] }
+}
+
+/** Current Prague wall-clock time as 'YYYY-MM-DDTHH:MM' — GNet pickup times are local. */
+function pragueNow(): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Prague',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date())
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
+}
+
+const NOTES_MAX = 1000
+
+/**
+ * Everything the partner wrote for the trip, in one text for the booking's notes:
+ * the account it is billed to, trip notes, name sign, pickup and drop-off notes.
+ */
+function buildNotes(data: GnetPayload): string | null {
+  const clean = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
+  const account = clean(data.account?.accountName) || clean(data.account?.accountNumber)
+  const accountNumber = clean(data.account?.accountNumber)
+  const lines = [
+    account ? `GNet account: ${account}${accountNumber && accountNumber !== account ? ` (${accountNumber})` : ''}` : '',
+    clean(data.specialInstructions) ? `Trip notes: ${clean(data.specialInstructions)}` : '',
+    clean(data.namesignInstructions) ? `Name sign: ${clean(data.namesignInstructions)}` : '',
+    clean(data.locations.pickup.specialInstructions) ? `Pickup notes: ${clean(data.locations.pickup.specialInstructions)}` : '',
+    clean(data.locations.dropOff.specialInstructions) ? `Drop-off notes: ${clean(data.locations.dropOff.specialInstructions)}` : '',
+  ].filter(Boolean)
+  if (lines.length === 0) return null
+  return lines.join('\n').slice(0, NOTES_MAX)
+}
+
+function buildFlightNumber(data: GnetPayload): string | null {
+  const f = data.locations.pickup.flightInfo ?? data.locations.dropOff.flightInfo
+  const flight = `${f?.airlineCode ?? ''}${f?.flightNumber ?? ''}`.replace(/[^A-Za-z0-9]/g, '')
+  return flight ? flight.slice(0, 20) : null
 }
 
 function resolveCoords(
@@ -230,11 +280,8 @@ export async function POST(req: Request): Promise<Response> {
       .single()
 
     if (!existingGnet) {
-      // Nothing to cancel on our side — acknowledge silently.
-      return Response.json(
-        { success: true, transactionId: parsed.data.transactionId, message: 'No matching reservation' },
-        { status: 200 },
-      )
+      // Nothing to cancel on our side — say so explicitly (GNet: success:false + reason).
+      return businessFailure('No matching reservation')
     }
 
     // A partner CANCEL never rewrites a finished trip: completed and no_show are terminal (D-09).
@@ -257,15 +304,8 @@ export async function POST(req: Request): Promise<Response> {
           bookingId: existingGnet.booking_id,
           status: finished.status,
         })
-        return Response.json(
-          {
-            success:       true,
-            reservationId: finished.booking_reference,
-            transactionId: parsed.data.transactionId,
-            message:       'Reservation already finished',
-          },
-          { status: 200 },
-        )
+        // The trip is over, so the cancellation is refused: success:false with the reason.
+        return businessFailure('Reservation already finished')
       }
     }
 
@@ -298,6 +338,11 @@ export async function POST(req: Request): Promise<Response> {
   const dt = parsePickupDateTime(pickupTimeRaw)
   if (!dt) {
     return businessFailure('Invalid pickup time format')
+  }
+
+  // 7b. A pickup time that has already passed is refused (GNet certification check).
+  if (`${dt.date}T${dt.time}` < pragueNow()) {
+    return businessFailure('Pickup time is in the past')
   }
 
   // 8. Resolve pickup + dropoff coords
@@ -376,6 +421,11 @@ export async function POST(req: Request): Promise<Response> {
   const destinationAddress =
     parsed.data.locations.dropOff.address ?? parsed.data.locations.dropOff.landmark ?? 'Unknown dropoff'
 
+  const notes = buildNotes(parsed.data)
+  const flightNumber = buildFlightNumber(parsed.data)
+  const luggageRaw = Number(parsed.data.luggageCount)
+  const luggage = Number.isFinite(luggageRaw) ? Math.min(20, Math.max(0, Math.trunc(luggageRaw))) : 0
+
   // 13a. UPDATE branch — affiliateReservation.action === 'UPDATE'.
   // Find existing booking by transaction_id, recompute price from the new
   // payload, and update the editable fields. If we don't have it on file,
@@ -383,11 +433,15 @@ export async function POST(req: Request): Promise<Response> {
   if (action === 'UPDATE') {
     const { data: existingGnet } = await supabase
       .from('gnet_bookings')
-      .select('booking_id')
+      .select('booking_id, agreed_amount_eur')
       .eq('transaction_id', parsed.data.transactionId)
       .single()
 
     if (existingGnet) {
+      // A price already agreed with the partner survives the update; only an
+      // un-agreed booking gets the freshly computed starting figure.
+      const agreed = Number((existingGnet as { agreed_amount_eur?: unknown }).agreed_amount_eur)
+      const keepPrice = Number.isFinite(agreed) && agreed > 0
       const { data: updatedBooking, error: updateErr } = await supabase
         .from('bookings')
         .update({
@@ -395,8 +449,10 @@ export async function POST(req: Request): Promise<Response> {
           pickup_time:         dt.time,
           vehicle_class:       vehicleClass,
           distance_km:         Math.round(distanceKm * 10) / 10,
-          amount_eur:          amountEur,
-          amount_czk:          amountCzk,
+          ...(keepPrice ? {} : { amount_eur: amountEur, amount_czk: amountCzk }),
+          luggage,
+          flight_number:       flightNumber,
+          special_requests:    notes,
           origin_address:      originAddress,
           destination_address: destinationAddress,
           passengers:          passengerCount,
@@ -406,12 +462,17 @@ export async function POST(req: Request): Promise<Response> {
           client_phone:        firstPassenger?.phoneNumber || 'unknown',
         })
         .eq('id', existingGnet.booking_id)
+        .not('status', 'in', '(cancelled,completed,no_show)')
         .select('booking_reference')
-        .single()
+        .maybeSingle()
 
-      if (updateErr || !updatedBooking) {
+      if (updateErr) {
         console.error('[gnet-farmin] update failed', updateErr)
         return businessFailure('Internal error (update)')
+      }
+      if (!updatedBooking) {
+        // Cancelled or finished trips are not reopened by a partner update.
+        return businessFailure('Reservation is cancelled or already finished')
       }
 
       // Refresh raw_payload audit on gnet_bookings.
@@ -425,7 +486,7 @@ export async function POST(req: Request): Promise<Response> {
           success:       true,
           reservationId: updatedBooking.booking_reference,
           totalAmount:   UNPRICED,
-            transactionId: parsed.data.transactionId,
+          transactionId: parsed.data.transactionId,
         },
         { status: 200 },
       )
@@ -443,7 +504,9 @@ export async function POST(req: Request): Promise<Response> {
     trip_type:           'transfer',
     booking_source:      'gnet',
     passengers:          passengerCount,
-    luggage:             0,
+    luggage,
+    flight_number:       flightNumber,
+    special_requests:    notes,
     pickup_date:         dt.date,
     pickup_time:         dt.time,
     vehicle_class:       vehicleClass,
