@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 95
 current_phase_name: Reliable Intake & Partner Mapping
 status: executing
-stopped_at: Completed 95-06-PLAN.md
-last_updated: "2026-12-14T21:23:32.258Z"
+stopped_at: Completed 95-03-PLAN.md
+last_updated: "2026-12-14T21:34:07.447Z"
 last_activity: 2026-12-14
 last_activity_desc: Phase 95 execution started
-state_head: 0d5f646e7023080810498437c99f7d345d6b313a
+state_head: 1a41696266e0381cad7c51d6313e5340d95e0e32
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 14
-  completed_plans: 6
+  completed_plans: 7
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 95 (Reliable Intake & Partner Mapping) — EXECUTING
-Plan: 7 of 14
+Plan: 8 of 14
 Status: Ready to execute
 Last activity: 2026-12-14 — Phase 95 execution started
 
@@ -194,6 +194,7 @@ Recent decisions affecting current work:
 - [Phase 95]: 95-04: partner list sorted to_review-first in TS; whitespace-only optional contact fields stored as NULL; partner note multi-line, single-line fields NO_CRLF
 - [Phase 95]: 95-05: price_required gate lives in advanceBookingStatus (single writer); gnet_bookings read only when amount_eur is not > 0; failed read fails closed as db_error
 - [Phase 95]: 95-06: GNet price marker is a full-width Price row in the detail panel (no amount cell exists); marker flips from Calculating to Price not calculated via one-shot timer
+- [Phase 95]: 95-03: a country counts as single-zone when all its zone.tab zones share one UTC-offset history (DE = Berlin + Busingen); tz-lookup Etc/ answers rejected
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -382,8 +383,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14T21:23:32.214Z
-Stopped at: Completed 95-06-PLAN.md
+Last session: 2026-12-14T21:34:07.403Z
+Stopped at: Completed 95-03-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -471,6 +472,7 @@ Resume file: None
 | Phase 95 P04 | 25min | 3 tasks | 7 files |
 | Phase 95 P05 | 10min | 2 tasks | 5 files |
 | Phase 95 P06 | 10min | 2 tasks | 9 files |
+| Phase 95 P03 | 3 min | 2 tasks | 5 files |
 
 ## Operator Next Steps
 
