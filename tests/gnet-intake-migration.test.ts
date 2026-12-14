@@ -77,7 +77,8 @@ describe('104_gnet_partners_vehicle_types.sql - gnet_partners', () => {
     }
     expect(m104).toMatch(/partner_id\s+uuid REFERENCES public\.gnet_partners\(id\) ON DELETE RESTRICT/)
     expect(m104).toMatch(/price_calc_state\s+text\s+CHECK \(price_calc_state IN \('pending', 'done', 'failed'\)\)/)
-    expect(m104).not.toMatch(/price_calc_state[^,]*DEFAULT/)
+    const priceState = m104.slice(m104.indexOf('ADD COLUMN IF NOT EXISTS price_calc_state'))
+    expect(priceState.slice(0, priceState.indexOf(';'))).not.toMatch(/DEFAULT/)
     expect(m104).toMatch(/gnet_bookings_partner_id_idx\s+ON public\.gnet_bookings \(partner_id\)/)
   })
 })
