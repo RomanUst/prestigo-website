@@ -1,8 +1,10 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Pencil, RefreshCw } from 'lucide-react'
+import { Modal } from '@/components/admin/Modal'
 import { BadgeShell } from '@/components/admin/StatusBadge'
+import GnetPartnerForm from '@/components/admin/gnet/GnetPartnerForm'
 import type { GnetPartnerRow } from '@/lib/gnet-admin-schemas'
 
 // Phase 95-09 (MAP-02, D-02, D-03, D-04, D-05): the Partners tab of the admin "GNet" section.
@@ -20,6 +22,11 @@ const EMPTY_HEADING = 'No partners yet'
 const EMPTY_BODY =
   'A partner appears here when its first reservation arrives. You can also add one ahead of time with Add partner.'
 const LOAD_ERROR = 'Could not load partners. Refresh to retry.'
+const REVIEWED_ANNOUNCEMENT = 'Partner marked as reviewed.'
+const REVIEW_ERROR = 'Could not mark as reviewed. Try again.'
+
+/** Which modal is open: adding a new partner, or editing one row. */
+type FormState = { mode: 'add' } | { mode: 'edit'; partner: GnetPartnerRow } | null
 
 /** In-review partners first, then newest first (the API already does this; local inserts and edits re-sort here). */
 export function sortPartners(rows: GnetPartnerRow[]): GnetPartnerRow[] {
@@ -44,6 +51,13 @@ export default function GnetPartnersPanel() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [hovered, setHovered] = useState<string | null>(null)
+  const [form, setForm] = useState<FormState>(null)
+  const [reviewing, setReviewing] = useState<Set<string>>(() => new Set())
+  const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({})
+  const [announcement, setAnnouncement] = useState('')
+  const [focusEditId, setFocusEditId] = useState<string | null>(null)
+  const editButtons = useRef(new Map<string, HTMLButtonElement>())
+  const reviewingRef = useRef(new Set<string>())
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -66,6 +80,53 @@ export default function GnetPartnersPanel() {
 
   const rows = useMemo(() => sortPartners(partners), [partners])
 
+  // After Mark reviewed the pressed button unmounts: hand focus to the same row's Edit button.
+  useEffect(() => {
+    if (!focusEditId) return
+    editButtons.current.get(focusEditId)?.focus()
+    setFocusEditId(null)
+  }, [focusEditId])
+
+  // Insert or replace a row locally after a save: no refetch.
+  const handleSaved = useCallback((saved: GnetPartnerRow) => {
+    setPartners((prev) =>
+      prev.some((p) => p.id === saved.id) ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev],
+    )
+  }, [])
+
+  const closeForm = useCallback(() => setForm(null), [])
+
+  const markReviewed = useCallback(async (id: string) => {
+    if (reviewingRef.current.has(id)) return
+    reviewingRef.current.add(id)
+    setReviewing(new Set(reviewingRef.current))
+    setAnnouncement('')
+    setReviewErrors((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    try {
+      const res = await fetch(`${PARTNERS_API}/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ review_state: 'reviewed' }),
+      })
+      if (!res.ok) throw new Error(`status ${res.status}`)
+      const json = (await res.json()) as { partner?: GnetPartnerRow }
+      if (!json.partner) throw new Error('no partner in response')
+      const updated = json.partner
+      setPartners((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+      setAnnouncement(REVIEWED_ANNOUNCEMENT)
+      setFocusEditId(id)
+    } catch {
+      setReviewErrors((prev) => ({ ...prev, [id]: REVIEW_ERROR }))
+    } finally {
+      reviewingRef.current.delete(id)
+      setReviewing(new Set(reviewingRef.current))
+    }
+  }, [])
+
   return (
     <div>
       <div
@@ -79,7 +140,7 @@ export default function GnetPartnersPanel() {
         }}
       >
         <p style={{ ...bodyText, color: 'var(--admin-text-muted)', maxWidth: '640px', margin: 0 }}>{HELPER}</p>
-        <button type="button" style={primaryButton}>
+        <button type="button" style={primaryButton} onClick={() => setForm({ mode: 'add' })}>
           Add partner
         </button>
       </div>
@@ -155,12 +216,40 @@ export default function GnetPartnersPanel() {
                   partner={p}
                   hovered={hovered === p.id}
                   onHover={(on) => setHovered(on ? p.id : null)}
+                  onEdit={() => setForm({ mode: 'edit', partner: p })}
+                  onMarkReviewed={() => void markReviewed(p.id)}
+                  reviewing={reviewing.has(p.id)}
+                  reviewError={reviewErrors[p.id]}
+                  registerEditButton={(el) => {
+                    if (el) editButtons.current.set(p.id, el)
+                    else editButtons.current.delete(p.id)
+                  }}
                 />
               ))
             )}
           </tbody>
         </table>
       </div>
+
+      {/* Polite announcement for Mark reviewed; the chip flipping is the visual signal. */}
+      <div aria-live="polite" style={hiddenStyle}>
+        {announcement}
+      </div>
+
+      <Modal
+        isOpen={form !== null}
+        onClose={closeForm}
+        title={form?.mode === 'edit' ? 'Edit partner' : 'Add partner'}
+      >
+        {form && (
+          <GnetPartnerForm
+            key={form.mode === 'edit' ? form.partner.id : 'add'}
+            partner={form.mode === 'edit' ? form.partner : null}
+            onSaved={handleSaved}
+            onClose={closeForm}
+          />
+        )}
+      </Modal>
     </div>
   )
 }
@@ -169,11 +258,22 @@ function PartnerRow({
   partner,
   hovered,
   onHover,
+  onEdit,
+  onMarkReviewed,
+  reviewing,
+  reviewError,
+  registerEditButton,
 }: {
   partner: GnetPartnerRow
   hovered: boolean
   onHover: (on: boolean) => void
+  onEdit: () => void
+  onMarkReviewed: () => void
+  reviewing: boolean
+  reviewError?: string
+  registerEditButton: (el: HTMLButtonElement | null) => void
 }) {
+  const [editHover, setEditHover] = useState(false)
   const isServiceRecord = partner.account_number === null
   const inReview = partner.review_state === 'to_review'
   const contact = [partner.contact_name, partner.contact_email, partner.contact_phone].filter(
@@ -236,7 +336,45 @@ function PartnerRow({
       <td style={{ ...cellStyle, color: 'var(--admin-text-muted)' }} title={formatDateTime(partner.created_at)}>
         {formatDate(partner.created_at)}
       </td>
-      <td style={cellStyle} />
+      <td style={{ ...cellStyle, height: 'auto', minHeight: '48px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+          {inReview && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={onMarkReviewed}
+                disabled={reviewing}
+                style={{
+                  ...textButton,
+                  opacity: reviewing ? 0.6 : 1,
+                  cursor: reviewing ? 'default' : 'pointer',
+                }}
+              >
+                Mark reviewed
+              </button>
+              {reviewError && (
+                <div role="alert" style={{ ...errorText, maxWidth: '200px', textAlign: 'right' }}>
+                  {reviewError}
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            ref={registerEditButton}
+            onClick={onEdit}
+            onMouseEnter={() => setEditHover(true)}
+            onMouseLeave={() => setEditHover(false)}
+            aria-label={`Edit partner ${partner.name}`}
+            style={{
+              ...iconButton,
+              color: editHover ? 'var(--admin-text)' : 'var(--admin-text-muted)',
+            }}
+          >
+            <Pencil size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </td>
     </tr>
   )
 }
@@ -298,6 +436,49 @@ const emptyCellStyle: React.CSSProperties = {
   textAlign: 'center',
   ...bodyText,
   color: 'var(--admin-text-muted)',
+}
+
+// Visually hidden but still announced by assistive technology.
+const hiddenStyle: React.CSSProperties = {
+  position: 'absolute',
+  width: '1px',
+  height: '1px',
+  padding: 0,
+  margin: '-1px',
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+}
+
+const errorText: React.CSSProperties = {
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: 'var(--admin-fs-label)',
+  fontWeight: 400,
+  lineHeight: 1.5,
+  color: 'var(--status-danger-fg)',
+}
+
+const textButton: React.CSSProperties = {
+  minHeight: '44px',
+  padding: '0 8px',
+  background: 'transparent',
+  border: 'none',
+  color: 'var(--admin-accent-text)',
+  ...bodyText,
+  fontWeight: 'var(--admin-fw-strong)',
+  whiteSpace: 'nowrap',
+}
+
+const iconButton: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: '44px',
+  height: '44px',
+  background: 'transparent',
+  border: 'none',
+  cursor: 'pointer',
 }
 
 const primaryButton: React.CSSProperties = {
