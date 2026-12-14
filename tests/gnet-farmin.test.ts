@@ -335,16 +335,27 @@ describe('POST /api/gnet/farmin business failures (FARMIN-08)', () => {
     expect(body.success).toBe(false)
   })
 
-  it('dropoff without lat/lon → 200 { success:false }', async () => {
+  it('dropoff without lat/lon is looked up by its address (GNet does not require coordinates)', async () => {
+    stubGoogleDistance(12)
     const noCoords = {
       ...validQuotePayload,
       locations: {
         ...validQuotePayload.locations,
-        dropOff: { address: 'Somewhere', city: 'Anywhere' },
+        dropOff: { address: 'Somewhere 1, Anywhere', city: 'Anywhere' },
       },
     }
     const res = await POST(makeReq(noCoords, { authorization: validAuth }))
-    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.success).toBe(true)
+    const sent = JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body)
+    expect(sent.destination).toEqual({ address: 'Somewhere 1, Anywhere' })
+  })
+
+  it('dropoff with neither coordinates nor address → 200 { success:false }', async () => {
+    const res = await POST(makeReq({
+      ...validQuotePayload,
+      locations: { ...validQuotePayload.locations, dropOff: { city: 'Anywhere' } },
+    }, { authorization: validAuth }))
     const body = await res.json()
     expect(body.success).toBe(false)
   })
@@ -587,6 +598,40 @@ describe('POST /api/gnet/farmin certification checks', () => {
     expect(row.flight_number).toBe('LH1392')
     expect(row.special_requests).toBe(
       'GNet account: gnettest (ACC-7)\nTrip notes: Child seat\nName sign: Mr Test\nPickup notes: Meet at arrivals\nDrop-off notes: Ring the bell',
+    )
+  })
+})
+
+describe('POST /api/gnet/farmin certification scenarios', () => {
+  it('hourly hire with a substituted vehicle, a stop and partner notes', async () => {
+    const { calls } = buildSupabaseMock({
+      bookingsInsertResult: { data: { id: 'booking-uuid-h', booking_reference: 'PRG-HOURLY-1' }, error: null },
+      gnetUpsertResult:     { data: [{ id: 'gnet-uuid-h', booking_id: 'booking-uuid-h' }], error: null },
+    })
+    const res = await POST(makeReq({
+      ...validBookingPayload,
+      preferredVehicleType: 'VAN_MINI',
+      runType: 'Hourly',
+      totalTripDuration: '180',
+      notes: [{ context: 'DRIVER', message: 'Call on arrival' }],
+      locations: {
+        pickup:  validBookingPayload.locations.pickup,
+        dropOff: { address: 'Prague, Czechia', locationType: 'address' },
+        stops:   [{ address: 'Old Town Square', stopNumber: '1', specialInstructions: 'Wait 10 min' }],
+      },
+    }, { authorization: validAuth }))
+    const body = await res.json()
+    expect(body.success).toBe(true)
+    expect(body.reservationId).toBe('PRG-HOURLY-1')
+    // Priced by time: no route lookup.
+    expect(mockFetch).not.toHaveBeenCalled()
+    const row = (calls.find(c => c.table === 'bookings' && c.op === 'insert')!.args[0] as Record<string, unknown>[])[0]
+    expect(row.trip_type).toBe('hourly')
+    expect(row.hours).toBe(3)
+    expect(row.vehicle_class).toBe('business_van')
+    expect(row.distance_km).toBeNull()
+    expect(row.special_requests).toBe(
+      'Requested vehicle type: VAN_MINI\nStop 1: Old Town Square (Wait 10 min)\nDriver note: Call on arrival',
     )
   })
 })

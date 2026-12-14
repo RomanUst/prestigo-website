@@ -16,6 +16,9 @@ const MODEL_BY_CLASS: Record<string, string> = {
   business_van: 'V-Class',
 }
 
+// The whole fleet is black.
+const FLEET_COLOUR = 'Black'
+
 // drivers.vehicle_info is free text; it is sent as the plate only when it looks like one.
 const PLATE_RE = /^[A-Z0-9][A-Z0-9 -]{3,11}$/i
 
@@ -45,6 +48,7 @@ async function loadPushDetails(
     if (model) {
       vehicle.make = 'Mercedes-Benz'
       vehicle.model = model
+      vehicle.vColor = FLEET_COLOUR
     }
 
     if (booking.driver_id) {
@@ -166,9 +170,13 @@ export async function pushGnetForTransition(input: {
         gnetStatus !== 'CANCEL' && gnetStatus !== 'NO_SHOW' && Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : null
       const details = await loadPushDetails(svcSupabase, bookingId, gnetRow)
       await pushGnetStatus(gnetRow.gnet_res_no, gnetStatus, totalAmount, details)
-      // GNet closes a finished trip with a separate CLOSE carrying the final charge.
+      // GNet closes a finished trip with a separate CLOSE carrying the final charge:
+      // one all-inclusive line, so the lines add up to the total.
       if (gnetStatus === 'COMPLETE') {
-        await pushGnetStatus(gnetRow.gnet_res_no, 'CLOSE', totalAmount, details)
+        const fees = totalAmount
+          ? [{ type: 'CHARGE', code: 'base', description: 'Transfer, all inclusive', fee: totalAmount, currency: 'EUR' }]
+          : null
+        await pushGnetStatus(gnetRow.gnet_res_no, 'CLOSE', totalAmount, { ...details, fees })
       }
     } catch (err) {
       // STATUS-02: never block admin — swallow, log and record the error.

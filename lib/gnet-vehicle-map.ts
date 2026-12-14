@@ -19,7 +19,21 @@ export const GNET_VEHICLE_MAP: Readonly<Record<string, VehicleClass>> = Object.f
   SEDAN:           'business',      // Mercedes-Benz E-Class (3 pax, 2 large + 2 cabin)
   SEDAN_LUX:       'first_class',   // Mercedes-Benz S-Class (3 pax, 2 large + 2 cabin)
   VAN_MINI_LUXURY: 'business_van',  // Mercedes-Benz V-Class (6 pax, 6 luggage)
+  // Nearest class for the other GNet codes a partner can send (docs.grdd.dev vehicle-types).
+  // The booking's notes name the type that was asked for, so the office sees the substitution.
+  SEDAN_CORP:       'business',
+  SEDAN_HYBRID:     'business',
+  SEDAN_ECONOMY:    'business',
+  VAN_MINI:         'business_van',
+  VAN_MINI_ECONOMY: 'business_van',
+  VAN_CORP:         'business_van',
+  SUV:              'business_van',
+  SUV_LUX:          'business_van',
+  SUV_CORP:         'business_van',
 })
+
+/** GNet codes that are our own classes exactly; any other mapped code is a substitution. */
+export const GNET_EXACT_VEHICLE_CODES: ReadonlySet<string> = new Set(['SEDAN', 'SEDAN_LUX', 'VAN_MINI_LUXURY'])
 
 /**
  * Maps a GNet vehicle type string to a Prestigo VehicleClass.
