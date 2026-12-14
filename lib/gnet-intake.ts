@@ -6,6 +6,7 @@
  *  - lookupReplay  answers a repeated NEW from the stored booking (replay-first, RECV-01)
  *  - runIntake     one gnet_intake_new call: partner, booking, gnet row and price job in one transaction
  *  - intakeSuccess the one success reply GNet receives for a NEW (unpriced, RECV-02)
+ *  - findBookingForCancel  CANCEL lookup that waits on the intake's advisory lock (RECV-01)
  */
 import type { createSupabaseServiceClient } from '@/lib/supabase'
 
@@ -137,4 +138,32 @@ export function intakeSuccess(reservationId: string, transactionId: string): Res
     { success: true, reservationId, totalAmount: '', transactionId },
     { status: 200 },
   )
+}
+
+export type CancelLookup = { ok: true; bookingId: string | null } | { ok: false }
+
+/**
+ * The booking behind a GNet transaction id for a CANCEL, through gnet_find_booking. The function takes the same
+ * advisory lock as gnet_intake_new, so a CANCEL that arrives while the matching NEW is still committing waits for it
+ * and finds the booking instead of answering "No matching reservation" (a lost reply makes GNet retry fast).
+ * `{ ok: true, bookingId: null }` means no booking exists; `{ ok: false }` means the lookup itself failed.
+ */
+export async function findBookingForCancel(supabase: ServiceClient, transactionId: string): Promise<CancelLookup> {
+  try {
+    const { data, error } = await supabase.rpc('gnet_find_booking', { p_transaction_id: transactionId })
+    if (error) {
+      console.error(`[gnet-farmin] cancel lookup failed code=${error.code ?? 'unknown'}`)
+      return { ok: false }
+    }
+    if (data === null || data === undefined) return { ok: true, bookingId: null }
+    const bookingId = (data as { booking_id?: unknown }).booking_id
+    if (typeof bookingId !== 'string' || bookingId === '') {
+      console.error('[gnet-farmin] cancel lookup returned an unreadable row')
+      return { ok: false }
+    }
+    return { ok: true, bookingId }
+  } catch {
+    console.error('[gnet-farmin] cancel lookup threw')
+    return { ok: false }
+  }
 }
