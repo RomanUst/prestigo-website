@@ -170,7 +170,7 @@ Detail sections for the active milestone v6.0 (Phases 95-102). Parser note: the 
   4. Operator edits the GNet-type → class mapping in the admin without a deploy; each booking shows both the type GNet asked for and the class dispatched; a type with no mapping is refused with a clear reason (robot FI-6 and FI-27 Pass).
   5. Operator adds a partner account in the admin and the next NEW carrying that `accountNumber` lands on it; NEWs with two different account numbers land on two different partner records (the FI-8 capability — the robot grades it in Phase 102 once GNet opens the second test sender).
 
-**Plans**: 14 plans
+**Plans**: 1/14 plans executed
 
 Plans:
 **Wave 1**
@@ -179,7 +179,7 @@ Plans:
 - [ ] 95-04-PLAN.md — Admin APIs for GNet partners and vehicle types
 - [ ] 95-05-PLAN.md — Confirm gate: no CONFIRMED without a price (D-16) + inline message
 - [ ] 95-06-PLAN.md — Booking enrichment + detail panel: Requested/Dispatched, partner, price marker
-- [ ] 95-14-PLAN.md — [BLOCKING] Install @photostructure/tz-lookup 11.8.0 (exact pin) and the airport-timezone generator input before 95-03 (orchestrator)
+- [x] 95-14-PLAN.md — [BLOCKING] Install @photostructure/tz-lookup 11.8.0 (exact pin) and the airport-timezone generator input before 95-03 (orchestrator)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 95-03-PLAN.md — Offline pickup timezone (coordinates, airport code, country, Prague fallback) and local past check
@@ -426,7 +426,7 @@ Plans:
 | 92. Quotes | v5.0 | — | Complete | 2026-11-18 |
 | 93. Day Trips & Custom Tours | v5.0 | 35/35 | Complete | 2026-11-30 |
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
-| 95. Reliable Intake & Partner Mapping | v6.0 | 0/0 | Not started | - |
+| 95. Reliable Intake & Partner Mapping | v6.0 | 1/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 0/0 | Not started | - |
 | 97. Reliable Status Delivery | v6.0 | 0/0 | Not started | - |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |

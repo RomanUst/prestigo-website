@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
 current_phase: 95
-current_phase_name: reliable-intake-partner-mapping
-status: planning
-stopped_at: Phase 95 UI-SPEC approved
-last_updated: "2026-12-14T12:59:22.638Z"
+current_phase_name: Reliable Intake & Partner Mapping
+status: executing
+stopped_at: Completed 95-14-PLAN.md
+last_updated: "2026-12-14T20:53:32.234Z"
 last_activity: 2026-12-14
-last_activity_desc: v6.0 roadmap created (8 phases, 27/27 requirements mapped)
-state_head: 84314deb577e374620b731382de3f6f581aa2026
+last_activity_desc: Phase 95 execution started
+state_head: ab1aac720555a0a209e1261dd1536b5d82300dad
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 14
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 95 — Reliable Intake & Partner Mapping (milestone v6.0 GNet Farm In Certification)
+**Current focus:** Phase 95 — Reliable Intake & Partner Mapping
 
 ## Current Position
 
-Phase: 95 (reliable-intake-partner-mapping) — READY TO EXECUTE
-Plan: —
-Status: Roadmap created, ready to plan Phase 95
-Last activity: 2026-12-14 — v6.0 roadmap created (8 phases, 27/27 requirements mapped)
+Phase: 95 (Reliable Intake & Partner Mapping) — EXECUTING
+Plan: 2 of 14
+Status: Ready to execute
+Last activity: 2026-12-14 — Phase 95 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -377,9 +377,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14T12:16:17.528Z
-Stopped at: Phase 95 UI-SPEC approved
-Resume file: .planning/phases/95-reliable-intake-partner-mapping/95-UI-SPEC.md
+Last session: 2026-12-14T20:53:32.170Z
+Stopped at: Completed 95-14-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -460,6 +460,7 @@ Resume file: .planning/phases/95-reliable-intake-partner-mapping/95-UI-SPEC.md
 | Phase 76 P06 | ~40min (continuation) | 3 tasks | 5 files |
 | Phase 76 P07 | 20min | 1 tasks | 2 files |
 | Phase 76 P09 | 49min | 4 tasks | 3 files |
+| Phase 95 P14 | 5min | 2 tasks | 2 files |
 
 ## Operator Next Steps
 
