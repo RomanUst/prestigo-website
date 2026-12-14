@@ -446,3 +446,160 @@ describe('GnetVehicleTypeForm edit (Task 2)', () => {
     expect(btn).toHaveStyle({ width: '44px', height: '44px' })
   })
 })
+
+// ---------------------------------------------------------------------------
+// Task 3: remove a mapping through a consequence-stating confirmation
+// ---------------------------------------------------------------------------
+
+async function openRemove(user: ReturnType<typeof userEvent.setup>, type: string) {
+  await user.click(screen.getByRole('button', { name: `Remove mapping ${type}` }))
+  return screen.getByRole('dialog')
+}
+
+describe('GnetRemoveMappingDialog (Task 3)', () => {
+  it('the trash button opens a confirmation that states the consequence, focus on Keep mapping', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    const dlg = await openRemove(user, 'SUV_LUX')
+
+    expect(within(dlg).getByRole('heading', { name: 'Remove mapping for SUV_LUX?' })).toBeInTheDocument()
+    expect(
+      within(dlg).getByText(
+        'New reservations with this type will be refused until you add it again. Existing bookings keep the Requested and Dispatched values they already show.',
+      ),
+    ).toBeInTheDocument()
+    const keep = within(dlg).getByRole('button', { name: 'Keep mapping' })
+    const remove = within(dlg).getByRole('button', { name: 'Remove mapping' })
+    expect(keep).toHaveFocus()
+    expect(remove).toHaveStyle({ background: 'var(--admin-danger-solid)', color: 'var(--admin-on-danger)' })
+    // Nothing is sent until the operator confirms.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('the trash buttons are 44x44 and hover to the danger colour', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    const trash = screen.getByRole('button', { name: 'Remove mapping SEDAN' })
+    expect(trash).toHaveStyle({ width: '44px', height: '44px', color: 'var(--admin-text-muted)' })
+    await user.hover(trash)
+    expect(trash).toHaveStyle({ color: 'var(--status-danger-fg)' })
+  })
+
+  it('Keep mapping closes the dialog and the row stays, nothing sent', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    const dlg = await openRemove(user, 'SUV_LUX')
+    await user.click(within(dlg).getByRole('button', { name: 'Keep mapping' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByTestId('gnet-vehicle-type-row-SUV_LUX')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('Esc and scrim click cancel while nothing is pending', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    await openRemove(user, 'SUV_LUX')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await openRemove(user, 'SUV_LUX')
+    await user.click(screen.getByRole('dialog'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('confirming sends DELETE /{TYPE}; while pending both buttons are locked and Esc, scrim and a second click do nothing', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    const dlg = await openRemove(user, 'SUV_LUX')
+
+    let resolve!: (r: Response) => void
+    fetchMock.mockReturnValueOnce(new Promise<Response>((r) => (resolve = r)))
+    await user.click(within(dlg).getByRole('button', { name: 'Remove mapping' }))
+
+    const removing = await within(dlg).findByRole('button', { name: 'Removing...' })
+    expect(removing).toBeDisabled()
+    expect(within(dlg).getByRole('button', { name: 'Keep mapping' })).toBeDisabled()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await user.click(screen.getByRole('dialog')) // scrim
+    await user.click(removing)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe('/api/admin/gnet/vehicle-types/SUV_LUX')
+    expect(init.method).toBe('DELETE')
+
+    resolve(jsonResponse({ ok: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('success closes the dialog, removes the row without a refetch and moves focus to Add mapping', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    const dlg = await openRemove(user, 'SUV_LUX')
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+    await user.click(within(dlg).getByRole('button', { name: 'Remove mapping' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('gnet-vehicle-type-row-SUV_LUX')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId(/^gnet-vehicle-type-row-/)).toHaveLength(SEED.length - 1)
+    expect(fetchMock).toHaveBeenCalledTimes(2) // list + delete, no refetch
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add mapping' })).toHaveFocus())
+  })
+
+  it('removing the last row shows the empty state', async () => {
+    const user = userEvent.setup()
+    await renderPanel([row('SEDAN', 'business', true)])
+    const dlg = await openRemove(user, 'SEDAN')
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+    await user.click(within(dlg).getByRole('button', { name: 'Remove mapping' }))
+    expect(await screen.findByText('No vehicle types mapped')).toBeInTheDocument()
+  })
+
+  it('a failed DELETE shows the alert in the dialog, re-enables the buttons and keeps the row', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    const dlg = await openRemove(user, 'SUV_LUX')
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'boom' }, 500))
+    await user.click(within(dlg).getByRole('button', { name: 'Remove mapping' }))
+
+    const alert = await within(dlg).findByRole('alert')
+    expect(alert).toHaveTextContent('Could not remove mapping. Try again.')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(dlg).getByRole('button', { name: 'Remove mapping' })).toBeEnabled()
+    expect(within(dlg).getByRole('button', { name: 'Keep mapping' })).toBeEnabled()
+    expect(screen.getByTestId('gnet-vehicle-type-row-SUV_LUX')).toBeInTheDocument()
+
+    // Retry works and clears the error.
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+    await user.click(within(dlg).getByRole('button', { name: 'Remove mapping' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('gnet-vehicle-type-row-SUV_LUX')).not.toBeInTheDocument()
+  })
+
+  it('a network failure shows the same alert', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    const dlg = await openRemove(user, 'SUV_LUX')
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+    await user.click(within(dlg).getByRole('button', { name: 'Remove mapping' }))
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('Could not remove mapping. Try again.')
+    expect(screen.getByTestId('gnet-vehicle-type-row-SUV_LUX')).toBeInTheDocument()
+  })
+
+  it('a second open starts clean after a failure', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    let dlg = await openRemove(user, 'SUV_LUX')
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'boom' }, 500))
+    await user.click(within(dlg).getByRole('button', { name: 'Remove mapping' }))
+    await within(dlg).findByRole('alert')
+    await user.click(within(dlg).getByRole('button', { name: 'Keep mapping' }))
+
+    dlg = await openRemove(user, 'SUV_LUX')
+    expect(within(dlg).queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
