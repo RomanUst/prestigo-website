@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 95
 current_phase_name: Reliable Intake & Partner Mapping
 status: executing
-stopped_at: Completed 95-02-PLAN.md
-last_updated: "2026-12-14T21:04:04.695Z"
+stopped_at: Completed 95-04-PLAN.md
+last_updated: "2026-12-14T21:08:30.952Z"
 last_activity: 2026-12-14
 last_activity_desc: Phase 95 execution started
-state_head: 62f71c9b55b392a10003ea1348d76cfb6b0693fe
+state_head: f9f9d3aac5aa03c0f666d3e5b9ca1020e6694460
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 14
-  completed_plans: 3
+  completed_plans: 4
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 95 (Reliable Intake & Partner Mapping) — EXECUTING
-Plan: 4 of 14
+Plan: 5 of 14
 Status: Ready to execute
 Last activity: 2026-12-14 — Phase 95 execution started
 
@@ -191,6 +191,7 @@ Recent decisions affecting current work:
 - [Phase 76]: EspoCRM login retries during Task 3 were confirmed an operator typo, not a restore defect, via byte-identical password hash/salt comparison against production before the owner retried
 - [Phase 95]: [95-01] Partner record is the primary noun: every GNet booking points at exactly one gnet_partners row (account or service record); notes account text is display only
 - [Phase 95]: [95-01] gnet_bookings.price_calc_state has no default so old-route rows stay NULL; RPC writes pending, backfill sets done
+- [Phase 95]: 95-04: partner list sorted to_review-first in TS; whitespace-only optional contact fields stored as NULL; partner note multi-line, single-line fields NO_CRLF
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -379,8 +380,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14T21:04:04.642Z
-Stopped at: Completed 95-02-PLAN.md
+Last session: 2026-12-14T21:08:30.909Z
+Stopped at: Completed 95-04-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -465,6 +466,7 @@ Resume file: None
 | Phase 95 P14 | 5min | 2 tasks | 2 files |
 | Phase 95 P01 | ~15min | 2 tasks | 4 files |
 | Phase 95 P02 | 12min | 2 tasks | 4 files |
+| Phase 95 P04 | 25min | 3 tasks | 7 files |
 
 ## Operator Next Steps
 
