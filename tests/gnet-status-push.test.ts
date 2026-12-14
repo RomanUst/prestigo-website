@@ -93,6 +93,9 @@ const bookingRow = {
   client_last_name: 'User',
 }
 
+// D-16: confirming a GNet booking needs a price; a priced booking is what the office confirms
+const pricedPending = { ...bookingRow, amount_eur: 180 }
+
 const gnetRow = { id: GNET_ROW_UUID, gnet_res_no: 'RES-123' }
 
 function buildSupabaseMock({
@@ -157,7 +160,7 @@ beforeEach(() => {
 describe('GNet status push — STATUS-01..04 + guards', () => {
 
   it('STATUS-01: confirmed status on GNet booking calls pushGnetStatus with CONFIRMED', async () => {
-    buildSupabaseMock()
+    buildSupabaseMock({ bookingData: pricedPending })
     mockPushGnetStatus.mockResolvedValue(undefined)
 
     const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
@@ -166,11 +169,12 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
 
     expect(res.status).toBe(200)
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'CONFIRMED', null, expect.any(Object))
+    // a priced booking goes out with its price from CONFIRMED on
+    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'CONFIRMED', '180.00', expect.any(Object))
   })
 
   it('STATUS-02: PATCH returns 200 ok:true even when pushGnetStatus throws', async () => {
-    buildSupabaseMock()
+    buildSupabaseMock({ bookingData: pricedPending })
     mockPushGnetStatus.mockRejectedValueOnce(new Error('GNet 503'))
 
     const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
@@ -183,7 +187,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
   })
 
   it('STATUS-03 failure: gnet_bookings.update receives last_push_error with error message', async () => {
-    buildSupabaseMock()
+    buildSupabaseMock({ bookingData: pricedPending })
     mockPushGnetStatus.mockRejectedValueOnce(new Error('GNet timeout'))
 
     const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
@@ -201,7 +205,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
   })
 
   it('STATUS-03 success: gnet_bookings.update receives last_push_error null', async () => {
-    buildSupabaseMock()
+    buildSupabaseMock({ bookingData: pricedPending })
     mockPushGnetStatus.mockResolvedValueOnce(undefined)
 
     const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
@@ -256,7 +260,7 @@ describe('GNet status push — STATUS-01..04 + guards', () => {
   })
 
   it('D-05 guard: missing gnet_bookings row does NOT call pushGnetStatus', async () => {
-    buildSupabaseMock({ gnetData: null })
+    buildSupabaseMock({ bookingData: pricedPending, gnetData: null })
 
     const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
     const res = await PATCH(req)
