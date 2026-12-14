@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 95
 current_phase_name: Reliable Intake & Partner Mapping
 status: executing
-stopped_at: Completed 95-09-PLAN.md
-last_updated: "2026-12-14T22:06:40.047Z"
+stopped_at: Completed 95-10-PLAN.md
+last_updated: "2026-12-14T22:14:24.800Z"
 last_activity: 2026-12-14
 last_activity_desc: Phase 95 execution started
-state_head: a4e76c0d155334ddd65634a5803a99407b6a03e2
+state_head: 890ac78962f0c2bdec970883aa4df509e43027c3
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 14
-  completed_plans: 8
+  completed_plans: 10
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 95 (Reliable Intake & Partner Mapping) — EXECUTING
-Plan: 9 of 14
+Plan: 10 of 14
 Status: Ready to execute
 Last activity: 2026-12-14 — Phase 95 execution started
 
@@ -197,6 +197,7 @@ Recent decisions affecting current work:
 - [Phase 95]: 95-03: a country counts as single-zone when all its zone.tab zones share one UTC-offset history (DE = Berlin + Busingen); tz-lookup Etc/ answers rejected
 - [Phase 95]: 95-09: New partner chip shown once per row (Status column); Partner column carries only the Service record chip
 - [Phase 95]: 95-09: GNet tabs are route links (nav + aria-current), not an ARIA tablist; GnetTabs links Vehicle types ahead of plan 95-10
+- [Phase 95]: 95-10: a DELETE answering 404 on a vehicle mapping is treated as removed (the row is already gone)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -385,8 +386,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14T22:06:39.979Z
-Stopped at: Completed 95-09-PLAN.md
+Last session: 2026-12-14T22:14:24.742Z
+Stopped at: Completed 95-10-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -476,6 +477,7 @@ Resume file: None
 | Phase 95 P06 | 10min | 2 tasks | 9 files |
 | Phase 95 P03 | 3 min | 2 tasks | 5 files |
 | Phase 95 P09 | 5 min | 3 tasks | 9 files |
+| Phase 95 P10 | 12 min | 3 tasks | 5 files |
 
 ## Operator Next Steps
 
