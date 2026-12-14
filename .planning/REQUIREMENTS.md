@@ -106,20 +106,49 @@ Deferred. Tracked but not in this roadmap.
 | CX-3 Evidence from the certified GNet ID | Warning | Pass | CERT-01 |
 | LV-1 Real trip with a partner on another platform | Blocking | Not run | CERT-03 |
 
-**External dependencies:** FI-8 and LV-1 cannot be graded until GNet sets up the second test sender and opens the pilot (requested by email to support@grdd.net on 2026-12-14).
+**External dependencies:** FI-8 and LV-1 cannot be graded until GNet sets up the second test sender and opens the pilot (requested by email to support@grdd.net on 2026-12-14). Both are graded in Phase 102.
 
 ## Traceability
 
-Which phases cover which requirements. Filled in during roadmap creation.
+Which phases cover which requirements. Filled in 2026-12-14 during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| RECV-01 | Phase 95 | Pending |
+| RECV-02 | Phase 95 | Pending |
+| RECV-03 | Phase 95 | Pending |
+| RECV-04 | Phase 96 | Pending |
+| RECV-05 | Phase 96 | Pending |
+| RECV-06 | Phase 96 | Pending |
+| RECV-07 | Phase 96 | Pending |
+| NOTE-01 | Phase 96 | Pending |
+| NOTE-02 | Phase 96 | Pending |
+| MAP-01 | Phase 95 | Pending |
+| MAP-02 | Phase 95 | Pending |
+| STAT-01 | Phase 97 | Pending |
+| STAT-02 | Phase 97 | Pending |
+| STAT-03 | Phase 97 | Pending |
+| STAT-04 | Phase 98 | Pending |
+| STAT-05 | Phase 98 | Pending |
+| STAT-06 | Phase 98 | Pending |
+| STAT-07 | Phase 98 | Pending |
+| STAT-08 | Phase 101 | Pending |
+| STAT-09 | Phase 97 | Pending |
+| STAT-10 | Phase 97 | Pending |
+| CHG-01 | Phase 99 | Pending |
+| CHG-02 | Phase 99 | Pending |
+| CHG-03 | Phase 99 | Pending |
+| CERT-01 | Phase 100 | Pending |
+| CERT-02 | Phase 100 | Pending |
+| CERT-03 | Phase 102 | Pending |
+
+FI-8 and LV-1 are graded by GNet only in Phase 102 (CERT-03); MAP-02 builds the partner-account capability earlier, in Phase 95, and proves it with two simulated senders.
 
 **Coverage:**
 - v1 requirements: 27 total
-- Mapped to phases: 0
-- Unmapped: 27 ⚠️
+- Mapped to phases: 27 (Phase 95: 5, Phase 96: 6, Phase 97: 5, Phase 98: 4, Phase 99: 3, Phase 100: 2, Phase 101: 1, Phase 102: 1)
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-14*
-*Last updated: 2026-12-14 after initial definition*
+*Last updated: 2026-12-14 after roadmap creation (traceability filled, 27/27 mapped)*
