@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { getAdminUserMock, rpcMock, stopsState } = vi.hoisted(() => ({
+const { getAdminUserMock, rpcMock, stopsState, gnetInfoMock } = vi.hoisted(() => ({
   getAdminUserMock: vi.fn(),
   rpcMock: vi.fn(),
+  // Phase 95 plan 11: lib/gnet-booking-info is mocked; the default passes rows through untouched.
+  gnetInfoMock: vi.fn(),
   // The booking_stops table as the service client sees it: rows to return and an optional read error.
   stopsState: {
     rows: [] as Array<Record<string, unknown>>,
@@ -35,6 +37,10 @@ vi.mock('@/lib/supabase', () => ({
   })),
 }))
 
+vi.mock('@/lib/gnet-booking-info', () => ({
+  attachGnetInfo: gnetInfoMock,
+}))
+
 import { GET } from '@/app/api/admin/bookings/dispatch/route'
 
 function req(qs: string) {
@@ -47,6 +53,7 @@ function page(rows: unknown[], total: number) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  gnetInfoMock.mockImplementation(async (rows: unknown[]) => rows)
   getAdminUserMock.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
   stopsState.rows = []
   stopsState.error = null
@@ -278,5 +285,35 @@ describe('GET /api/admin/bookings/dispatch - stops (Phase 91, STOP-04)', () => {
     expect(res.headers.get('Cache-Control')).toContain('no-store')
     expect(JSON.stringify(spy.mock.calls)).not.toContain('Karlovy Vary')
     spy.mockRestore()
+  })
+})
+
+describe('GET /api/admin/bookings/dispatch - GNet enrichment (Phase 95 plan 11)', () => {
+  it('passes the stops-attached rows through attachGnetInfo and returns its result', async () => {
+    const rows = [{ id: 'g1', booking_source: 'gnet' }, { id: 's1', booking_source: 'online' }]
+    rpcMock.mockResolvedValueOnce(page(rows, 2))
+    const enriched = [
+      { id: 'g1', booking_source: 'gnet', stops: [], gnet: { requested_vehicle_type: 'SUV' } },
+      { id: 's1', booking_source: 'online', stops: [] },
+    ]
+    gnetInfoMock.mockResolvedValueOnce(enriched)
+
+    const res = await GET(req('startDate=2027-10-31&endDate=2027-10-31'))
+
+    expect(res.status).toBe(200)
+    expect(gnetInfoMock).toHaveBeenCalledTimes(1)
+    // attachStops ran first: every row handed to attachGnetInfo already carries stops.
+    expect(gnetInfoMock.mock.calls[0][0]).toEqual([
+      { id: 'g1', booking_source: 'gnet', stops: [] },
+      { id: 's1', booking_source: 'online', stops: [] },
+    ])
+    expect(await res.json()).toEqual({ bookings: enriched, truncated: false })
+  })
+
+  it('still answers 401 without enriching for an unauthenticated request', async () => {
+    getAdminUserMock.mockResolvedValue({ user: null, error: '401' })
+    const res = await GET(req('startDate=2027-10-31&endDate=2027-10-31'))
+    expect(res.status).toBe(401)
+    expect(gnetInfoMock).not.toHaveBeenCalled()
   })
 })
