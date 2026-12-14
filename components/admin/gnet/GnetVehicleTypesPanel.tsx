@@ -1,8 +1,10 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Pencil, RefreshCw } from 'lucide-react'
+import { Modal } from '@/components/admin/Modal'
 import { BadgeShell } from '@/components/admin/StatusBadge'
+import GnetVehicleTypeForm from '@/components/admin/gnet/GnetVehicleTypeForm'
 import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
 import type { GnetVehicleTypeRow } from '@/lib/gnet-admin-schemas'
 
@@ -20,6 +22,9 @@ const EMPTY_HEADING = 'No vehicle types mapped'
 const EMPTY_BODY = 'Every reservation is refused until a GNet type is mapped. Add the first mapping.'
 const LOAD_ERROR = 'Could not load vehicle types. Refresh to retry.'
 
+/** Which modal is open: adding a new mapping, or editing one row. */
+type FormState = { mode: 'add' } | { mode: 'edit'; mapping: GnetVehicleTypeRow } | null
+
 /** Alphabetical by GNet type (the API already does this; local inserts and edits re-sort here). */
 export function sortVehicleTypes(rows: GnetVehicleTypeRow[]): GnetVehicleTypeRow[] {
   return [...rows].sort((a, b) => (a.gnet_type < b.gnet_type ? -1 : a.gnet_type > b.gnet_type ? 1 : 0))
@@ -30,6 +35,7 @@ export default function GnetVehicleTypesPanel() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [hovered, setHovered] = useState<string | null>(null)
+  const [form, setForm] = useState<FormState>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -52,6 +58,17 @@ export default function GnetVehicleTypesPanel() {
 
   const rows = useMemo(() => sortVehicleTypes(types), [types])
 
+  // Insert or replace a row locally after a save: no refetch.
+  const handleSaved = useCallback((saved: GnetVehicleTypeRow) => {
+    setTypes((prev) =>
+      prev.some((t) => t.gnet_type === saved.gnet_type)
+        ? prev.map((t) => (t.gnet_type === saved.gnet_type ? saved : t))
+        : [...prev, saved],
+    )
+  }, [])
+
+  const closeForm = useCallback(() => setForm(null), [])
+
   return (
     <div>
       <div
@@ -65,7 +82,7 @@ export default function GnetVehicleTypesPanel() {
         }}
       >
         <p style={{ ...bodyText, color: 'var(--admin-text-muted)', maxWidth: '640px', margin: 0 }}>{HELPER}</p>
-        <button type="button" style={primaryButton}>
+        <button type="button" style={primaryButton} onClick={() => setForm({ mode: 'add' })}>
           Add mapping
         </button>
       </div>
@@ -141,12 +158,28 @@ export default function GnetVehicleTypesPanel() {
                   type={t}
                   hovered={hovered === t.gnet_type}
                   onHover={(on) => setHovered(on ? t.gnet_type : null)}
+                  onEdit={() => setForm({ mode: 'edit', mapping: t })}
                 />
               ))
             )}
           </tbody>
         </table>
       </div>
+
+      <Modal
+        isOpen={form !== null}
+        onClose={closeForm}
+        title={form?.mode === 'edit' ? 'Edit mapping' : 'Add mapping'}
+      >
+        {form && (
+          <GnetVehicleTypeForm
+            key={form.mode === 'edit' ? form.mapping.gnet_type : 'add'}
+            mapping={form.mode === 'edit' ? form.mapping : null}
+            onSaved={handleSaved}
+            onClose={closeForm}
+          />
+        )}
+      </Modal>
     </div>
   )
 }
@@ -155,11 +188,14 @@ function VehicleTypeRow({
   type,
   hovered,
   onHover,
+  onEdit,
 }: {
   type: GnetVehicleTypeRow
   hovered: boolean
   onHover: (on: boolean) => void
+  onEdit: () => void
 }) {
+  const [editHover, setEditHover] = useState(false)
   const note = type.note && type.note.trim() !== '' ? type.note : null
   return (
     <tr
@@ -199,7 +235,18 @@ function VehicleTypeRow({
         </span>
       </td>
       <td style={{ ...cellStyle, height: 'auto', minHeight: '48px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }} />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+          <button
+            type="button"
+            onClick={onEdit}
+            onMouseEnter={() => setEditHover(true)}
+            onMouseLeave={() => setEditHover(false)}
+            aria-label={`Edit mapping ${type.gnet_type}`}
+            style={{ ...iconButton, color: editHover ? 'var(--admin-text)' : 'var(--admin-text-muted)' }}
+          >
+            <Pencil size={16} aria-hidden="true" />
+          </button>
+        </div>
       </td>
     </tr>
   )
@@ -262,6 +309,17 @@ const emptyCellStyle: React.CSSProperties = {
   textAlign: 'center',
   ...bodyText,
   color: 'var(--admin-text-muted)',
+}
+
+const iconButton: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: '44px',
+  height: '44px',
+  background: 'transparent',
+  border: 'none',
+  cursor: 'pointer',
 }
 
 const primaryButton: React.CSSProperties = {
