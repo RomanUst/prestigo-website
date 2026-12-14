@@ -170,7 +170,33 @@ Detail sections for the active milestone v6.0 (Phases 95-102). Parser note: the 
   4. Operator edits the GNet-type → class mapping in the admin without a deploy; each booking shows both the type GNet asked for and the class dispatched; a type with no mapping is refused with a clear reason (robot FI-6 and FI-27 Pass).
   5. Operator adds a partner account in the admin and the next NEW carrying that `accountNumber` lands on it; NEWs with two different account numbers land on two different partner records (the FI-8 capability — the robot grades it in Phase 102 once GNet opens the second test sender).
 
-**Plans**: TBD
+**Plans**: 14 plans
+
+Plans:
+**Wave 1**
+- [ ] 95-01-PLAN.md — Migrations 104/105: partners, vehicle-type table + seed, gnet_bookings snapshot, backfill, gnet_intake_new / gnet_find_booking / gnet_apply_price RPCs
+- [ ] 95-02-PLAN.md — Migrations 106/107: passengers, address parts, notes, stop parts, fleet directory, exchange log, test flag
+- [ ] 95-04-PLAN.md — Admin APIs for GNet partners and vehicle types
+- [ ] 95-05-PLAN.md — Confirm gate: no CONFIRMED without a price (D-16) + inline message
+- [ ] 95-06-PLAN.md — Booking enrichment + detail panel: Requested/Dispatched, partner, price marker
+- [ ] 95-14-PLAN.md — [BLOCKING] Install @photostructure/tz-lookup 11.8.0 (exact pin) and the airport-timezone generator input before 95-03 (orchestrator)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 95-03-PLAN.md — Offline pickup timezone (coordinates, airport code, country, Prague fallback) and local past check
+- [ ] 95-07-PLAN.md — [BLOCKING] Apply migrations 104-107 to production and run the smokes (orchestrator)
+- [ ] 95-09-PLAN.md — GNet admin section + Partners tab
+- [ ] 95-10-PLAN.md — Vehicle types tab
+- [ ] 95-11-PLAN.md — GNet flags in the bookings list and dispatch board
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 95-08-PLAN.md — Deferred distance and price via the outbox (gnet.price job, bounded Google client)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 95-12-PLAN.md — Farm In NEW rewrite: replay-first, table mapping, local past check, one RPC, new-partner email
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 95-13-PLAN.md — QUOTE budget, non-blocking UPDATE, locked CANCEL lookup, retire constant map, latency script
+
 **UI hint**: yes
 **Security-relevant**: yes — commit with `security:` prefix. The public Farm In webhook changes how it deduplicates, validates and attributes partner input; partner accounts decide whose trip an incoming NEW is.
 **Database change set (migrations 104+)**: This phase ships the whole data model of the milestone so later phases only add writers, readers and screens: passengers (several per booking), structured address parts for pickup, drop-off and stops, per-field notes, a vehicles directory linked to driver assignments, partner accounts, the vehicle-type mapping, a test flag, the exchange log, and a pickup timezone. Later phases add a migration only if planning finds a gap.

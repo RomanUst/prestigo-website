@@ -71,7 +71,7 @@ Task IDs are assigned by the planner; rows are keyed by requirement until plans 
 
 ## Wave 0 Requirements
 
-- [ ] `node_modules` in the worktree (`npm ci`, run by the orchestrator) and `npm install @photostructure/tz-lookup`
+- [ ] `node_modules` in the worktree (`npm ci`, run by the orchestrator) and `npm install --save-exact @photostructure/tz-lookup@11.8.0` plus `airport-timezone` (`--no-save`), run by the orchestrator in plan 95-14's blocking checkpoint
 - [ ] `tests/gnet-pickup-timezone.test.ts` — RECV-03
 - [ ] `tests/gnet-price-deliver.test.ts` — RECV-02
 - [ ] `tests/gnet-intake-migration.test.ts` — RECV-01

@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v6.0",
+  "milestone": "v6.0 — GNet Farm In Certification",
   "phases": [
     {
       "number": "54",
@@ -207,12 +207,52 @@
       "number": "94",
       "name": "Driver Cabinet",
       "status": "complete"
+    },
+    {
+      "number": "95",
+      "name": "Reliable Intake & Partner Mapping",
+      "status": "pending"
+    },
+    {
+      "number": "96",
+      "name": "Reservation Content — Passengers, Addresses, Stops & Notes",
+      "status": "pending"
+    },
+    {
+      "number": "97",
+      "name": "Reliable Status Delivery",
+      "status": "pending"
+    },
+    {
+      "number": "98",
+      "name": "Chauffeur, Vehicle & Closing Charges",
+      "status": "pending"
+    },
+    {
+      "number": "99",
+      "name": "Partner Updates & Cancellations",
+      "status": "pending"
+    },
+    {
+      "number": "100",
+      "name": "Certification Tooling & Evidence",
+      "status": "pending"
+    },
+    {
+      "number": "101",
+      "name": "Driver GPS to GNet",
+      "status": "pending"
+    },
+    {
+      "number": "102",
+      "name": "Certification Run & Pilot",
+      "status": "pending"
     }
   ],
   "next": {
-    "command": "/gsd:discuss-phase",
-    "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "command": "/gsd:progress --next",
+    "label": "Advance to the next step (plan phase 95)",
+    "reason": "Phase 95 of 8 — needs a plan"
   },
-  "updated_at": "2026-12-14T09:39:26.488Z"
+  "updated_at": "2026-12-14T12:59:22.755Z"
 }
