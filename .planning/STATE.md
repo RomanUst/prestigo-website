@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 95
 current_phase_name: Reliable Intake & Partner Mapping
 status: executing
-stopped_at: Completed 95-14-PLAN.md
-last_updated: "2026-12-14T20:53:32.234Z"
+stopped_at: Completed 95-01-PLAN.md
+last_updated: "2026-12-14T21:00:48.376Z"
 last_activity: 2026-12-14
 last_activity_desc: Phase 95 execution started
-state_head: ab1aac720555a0a209e1261dd1536b5d82300dad
+state_head: d3a77256984029a7f5155a9dd7f5f23291820568
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 14
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 95 (Reliable Intake & Partner Mapping) — EXECUTING
-Plan: 2 of 14
+Plan: 3 of 14
 Status: Ready to execute
 Last activity: 2026-12-14 — Phase 95 execution started
 
@@ -189,6 +189,8 @@ Recent decisions affecting current work:
 - [Phase 76]: 76-07: docker compose up -d needed sudo during recovery even though stop did not (env_file is 0600 root-only, read only by up) - Rule 3 auto-fix, no code/plan change, documented in outage-test.md.
 - [Phase 76]: D-09 restore drill executed and owner-approved: production Chatwoot+EspoCRM recovered from B2 onto a disposable Hetzner host, integrity-verified, host torn down and confirmed gone (INFRA-02 recovery half met)
 - [Phase 76]: EspoCRM login retries during Task 3 were confirmed an operator typo, not a restore defect, via byte-identical password hash/salt comparison against production before the owner retried
+- [Phase 95]: [95-01] Partner record is the primary noun: every GNet booking points at exactly one gnet_partners row (account or service record); notes account text is display only
+- [Phase 95]: [95-01] gnet_bookings.price_calc_state has no default so old-route rows stay NULL; RPC writes pending, backfill sets done
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -377,8 +379,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14T20:53:32.170Z
-Stopped at: Completed 95-14-PLAN.md
+Last session: 2026-12-14T21:00:48.318Z
+Stopped at: Completed 95-01-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -461,6 +463,7 @@ Resume file: None
 | Phase 76 P07 | 20min | 1 tasks | 2 files |
 | Phase 76 P09 | 49min | 4 tasks | 3 files |
 | Phase 95 P14 | 5min | 2 tasks | 2 files |
+| Phase 95 P01 | ~15min | 2 tasks | 4 files |
 
 ## Operator Next Steps
 

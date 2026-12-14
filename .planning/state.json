@@ -211,7 +211,7 @@
     {
       "number": "95",
       "name": "Reliable Intake & Partner Mapping",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "96",
@@ -254,5 +254,5 @@
     "label": "Advance to the next step",
     "reason": "Phase 95 of 8 · 0% · executing"
   },
-  "updated_at": "2026-12-14T20:53:30.597Z"
+  "updated_at": "2026-12-14T21:00:46.085Z"
 }
