@@ -27,6 +27,7 @@ import { deliverErasure, type ErasureStripe } from '@/lib/erasure'
 import { deliverNoShowAlert, type NoShowAlertDeps } from '@/lib/noshow-alert'
 import { deliverCustomTourAlert, type CustomTourAlertDeps } from '@/lib/custom-tour-alert'
 import { deliverContactInquiryToChatwoot, type ContactInquiryChatwootDeps } from '@/lib/contact-inquiry-chatwoot'
+import { deliverGnetPrice, type GnetPriceDeps } from '@/lib/gnet-price-deliver'
 import type { ErasureStore } from '@/lib/erasure-store'
 import {
   buildLeadFromBooking,
@@ -72,6 +73,8 @@ export interface DispatchDeps {
   /** Phase 93 (plan 93-30): custom-tour alert store and operations conversation; undefined = Supabase / env. */
   customTourAlert?: CustomTourAlertDeps
   contactInquiry?: ContactInquiryChatwootDeps
+  /** Phase 95 (plan 95-08): GNet price job store, distance and pricing; undefined = Supabase / Google / admin rates. */
+  gnetPrice?: GnetPriceDeps
 }
 
 const LEASE_SECONDS = 120
@@ -105,6 +108,7 @@ function resolveDeps(deps: Partial<DispatchDeps>): DispatchDeps {
     noShowAlert: deps.noShowAlert,
     customTourAlert: deps.customTourAlert,
     contactInquiry: deps.contactInquiry,
+    gnetPrice: deps.gnetPrice,
   }
 }
 
@@ -233,6 +237,16 @@ async function handleClaimed(row: OutboxRow, d: DispatchDeps): Promise<DispatchR
     if (!d.chatwootConfig || !d.chatwoot) return breaker(row, 'chatwoot_unconfigured', d)
     try {
       return await deliverContactInquiryToChatwoot(row, d, d.contactInquiry)
+    } catch (err) {
+      return handleFailure(row, err, d)
+    }
+  }
+
+  // Phase 95 (D-15): GNet starting price (Google distance + pricing engine). Supabase and Google only, so it
+  // sits BEFORE the CRM gate: a missing CRM configuration must never hold a price back.
+  if (row.event_type === 'gnet.price') {
+    try {
+      return await deliverGnetPrice(row, d, d.gnetPrice)
     } catch (err) {
       return handleFailure(row, err, d)
     }

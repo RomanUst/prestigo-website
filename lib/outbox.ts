@@ -23,6 +23,7 @@ export type OutboxEventType =
   | 'alert.no_show'
   | 'alert.custom_tour'
   | 'alert.contact_inquiry'
+  | 'gnet.price'
 export type OutboxLeadStatus = 'new' | 'in_process' | 'converted' | 'dead'
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -45,6 +46,10 @@ const ALERT_NO_SHOW_KEY = new RegExp(`^alert\\.no_show:(${UUID}):(r\\d{9,12})$`)
 const ALERT_CUSTOM_TOUR_KEY = new RegExp(`^alert\\.custom_tour:(${UUID})$`)
 // 'alert.contact_inquiry:<inquiryId>': a contact-form inquiry -> a Chatwoot conversation. One row per inquiry.
 const ALERT_CONTACT_INQUIRY_KEY = new RegExp(`^alert\\.contact_inquiry:(${UUID})$`)
+
+// Phase 95 (plan 95-08, D-15): 'gnet.price:<bookingId>' is the first price job (enqueued by the gnet_intake_new
+// RPC); 'gnet.price:<bookingId>:u<epoch seconds>' is a re-price row of its own.
+const GNET_PRICE_KEY = new RegExp(`^gnet\\.price:(${UUID})(?::(u\\d{9,12}))?$`)
 
 const MAX_DELAY_SECONDS = 604_800 // QStash free plan max delay: 7 days
 
@@ -82,7 +87,16 @@ export function parseOutboxKey(key: string): ParsedOutboxKey | null {
   if (m) return { eventType: 'alert.custom_tour', aggregateId: m[1], leadStatus: null }
   m = ALERT_CONTACT_INQUIRY_KEY.exec(key)
   if (m) return { eventType: 'alert.contact_inquiry', aggregateId: m[1], leadStatus: null }
+  m = GNET_PRICE_KEY.exec(key)
+  if (m) return { eventType: 'gnet.price', aggregateId: m[1], leadStatus: null, tag: m[2] ?? null }
   return null
+}
+
+/** The single builder of the GNet price outbox key (the parser above is its only reader). */
+export function gnetPriceKey(bookingId: string, repriceAtMs?: number): string {
+  return repriceAtMs === undefined
+    ? `gnet.price:${bookingId}`
+    : `gnet.price:${bookingId}:u${Math.floor(repriceAtMs / 1000)}`
 }
 
 /** The single builder of the custom-tour alert outbox key (the parser above is its only reader). */
