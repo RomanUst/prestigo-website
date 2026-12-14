@@ -62,12 +62,21 @@ async function upstashSet(key: string, value: string, ttl: number): Promise<bool
   }
 }
 
-async function fetchNewToken(): Promise<string> {
-  const uid = process.env.GNET_UID?.replace(/\\n$/, '').trim()
-  const pw  = process.env.GNET_PW?.replace(/\\n$/, '').trim()
-  if (!uid || !pw) {
-    throw new GnetTokenError('MISSING_CREDENTIALS', 'GNET_UID and GNET_PW must be set')
-  }
+// A real token carries digits and dashes; a bare word is GNet's refusal ("Unauthorized").
+const WORD_RE = /^[A-Za-z ]+$/
+
+/** Short, secret-free description of an auth answer for error messages. */
+function brief(value: unknown): string {
+  const text = typeof value === 'string' ? value : ''
+  return /^[A-Za-z .,]{1,80}$/.test(text) ? `"${text}"` : 'no usable text'
+}
+
+/**
+ * getToken2 on the Platform API (API Gateway account). Returns the token, or a
+ * description of why there is none — getToken2 answers 200 with the bare text
+ * "Unauthorized" when the company has no Gateway account.
+ */
+async function fetchGatewayToken(uid: string, pw: string): Promise<{ token: string } | { reason: string }> {
   const url = process.env.GNET_AUTH_URL?.replace(/\\n$/, '').trim() ?? 'https://api.grdd.net/Platform.svc/getToken2'
   let res: Response
   try {
@@ -80,14 +89,12 @@ async function fetchNewToken(): Promise<string> {
   } catch (err) {
     throw new GnetTokenError('NETWORK_ERROR', 'GNet auth fetch failed', err)
   }
-  if (!res.ok) {
-    throw new GnetTokenError('AUTH_FAILED', `GNet auth returned ${res.status}`)
-  }
+  if (!res.ok) return { reason: `getToken2 returned ${res.status}` }
   let body: unknown
   try {
     body = await res.json()
-  } catch (err) {
-    throw new GnetTokenError('PARSE_ERROR', 'GNet auth response was not JSON', err)
+  } catch {
+    return { reason: 'getToken2 response was not JSON' }
   }
   // GRDD's getToken2 returns the token as a bare JSON string (not { token: "..." }).
   // Accept both shapes for forward-compat.
@@ -97,10 +104,56 @@ async function fetchNewToken(): Promise<string> {
   } else if (body && typeof body === 'object' && 'token' in body) {
     token = (body as { token?: unknown }).token
   }
-  if (typeof token !== 'string' || token.length === 0) {
-    throw new GnetTokenError('PARSE_ERROR', 'GNet auth response missing token')
+  if (typeof token !== 'string' || token.length === 0) return { reason: 'getToken2 response missing token' }
+  if (WORD_RE.test(token)) return { reason: `getToken2 answered ${brief(token)}` }
+  return { token }
+}
+
+/**
+ * Core login (docs.grdd.dev/connect-api/get-token): the GNet username and password give
+ * a `legacy` token, which is the one sent in the `token` header. Used when the Gateway
+ * login gives no token.
+ */
+async function fetchCoreLegacyToken(uid: string, pw: string): Promise<{ token: string } | { reason: string }> {
+  const url = process.env.GNET_CORE_TOKEN_URL?.replace(/\\n$/, '').trim() ?? 'https://core.grdd.net/api/token'
+  let status = 0
+  let body: { success?: unknown; legacy?: unknown; message?: unknown; mfaRequired?: unknown } | null = null
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, pw }),
+      cache: 'no-store',
+    })
+    status = res.status
+    body = await res.json()
+  } catch {
+    return { reason: status ? `core login returned ${status}, not JSON` : 'core login fetch failed' }
   }
-  return token
+  if (body?.mfaRequired) return { reason: 'core login asks for an email code' }
+  if (status < 200 || status >= 300 || body?.success !== true) {
+    return { reason: `core login returned ${status} ${brief(body?.message)}` }
+  }
+  if (typeof body.legacy !== 'string' || body.legacy.length === 0) {
+    return { reason: 'core login gave no legacy token' }
+  }
+  return { token: body.legacy }
+}
+
+async function fetchNewToken(): Promise<string> {
+  const uid = process.env.GNET_UID?.replace(/\\n$/, '').trim()
+  const pw  = process.env.GNET_PW?.replace(/\\n$/, '').trim()
+  if (!uid || !pw) {
+    throw new GnetTokenError('MISSING_CREDENTIALS', 'GNET_UID and GNET_PW must be set')
+  }
+  const gateway = await fetchGatewayToken(uid, pw)
+  if ('token' in gateway) return gateway.token
+  const core = await fetchCoreLegacyToken(uid, pw)
+  if ('token' in core) {
+    console.info('[gnet-token] using core legacy token', { gateway: gateway.reason })
+    return core.token
+  }
+  throw new GnetTokenError('AUTH_FAILED', `GNet login failed: ${gateway.reason}; ${core.reason}`)
 }
 
 /**
