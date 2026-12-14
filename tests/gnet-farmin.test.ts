@@ -178,6 +178,7 @@ beforeEach(() => {
   mockFetch.mockReset()
   stubNoZones()
   stubGoogleDistance(150) // PRG → Dresden ~150 km
+  serveReplay()
 })
 
 describe('GET /api/gnet/farmin (FARMIN-02)', () => {
@@ -333,9 +334,10 @@ describe('POST /api/gnet/farmin QUOTE pricing', () => {
     expect(Object.keys(body).sort()).toEqual(['reservationId', 'success', 'totalAmount', 'transactionId'])
   })
 
-  it('QUOTE does not write to DB', async () => {
+  it('QUOTE does not write to DB (it only reads the vehicle map)', async () => {
     await POST(makeReq(validQuotePayload, { authorization: validAuth }))
-    expect(mockSupabaseFrom).not.toHaveBeenCalled()
+    const tables = mockSupabaseFrom.mock.calls.map((c) => c[0])
+    expect(tables.every((t) => t === 'gnet_vehicle_types')).toBe(true)
   })
 })
 
@@ -357,6 +359,7 @@ describe('POST /api/gnet/farmin business failures (FARMIN-08)', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.success).toBe(false)
+    expect(body.message).toBe('Vehicle type HELICOPTER is not offered')
   })
 
   it('dropoff without lat/lon is looked up by its address (GNet does not require coordinates)', async () => {
@@ -386,11 +389,37 @@ describe('POST /api/gnet/farmin business failures (FARMIN-08)', () => {
 })
 
 /**
- * Supabase table doubles for the NEW path. gnet_bookings serves the replay lookup:
- *   .from('gnet_bookings').select(...).eq('transaction_id', tx).maybeSingle()
- * A hit carries the embedded booking reference the way PostgREST returns it.
+ * The rows of gnet_vehicle_types the way migration 104 seeds them (day-one behaviour).
+ * Tests that need a different table pass `types`.
  */
-function serveReplay(opts: { hit?: { bookingId: string; reference: string } | null; error?: boolean } = {}) {
+const SEED_TYPES = [
+  { gnet_type: 'SEDAN', vehicle_class: 'business', is_exact: true },
+  { gnet_type: 'SEDAN_LUX', vehicle_class: 'first_class', is_exact: true },
+  { gnet_type: 'VAN_MINI_LUXURY', vehicle_class: 'business_van', is_exact: true },
+  { gnet_type: 'SEDAN_CORP', vehicle_class: 'business', is_exact: false },
+  { gnet_type: 'SEDAN_HYBRID', vehicle_class: 'business', is_exact: false },
+  { gnet_type: 'SEDAN_ECONOMY', vehicle_class: 'business', is_exact: false },
+  { gnet_type: 'VAN_MINI', vehicle_class: 'business_van', is_exact: false },
+  { gnet_type: 'VAN_MINI_ECONOMY', vehicle_class: 'business_van', is_exact: false },
+  { gnet_type: 'VAN_CORP', vehicle_class: 'business_van', is_exact: false },
+  { gnet_type: 'SUV', vehicle_class: 'business_van', is_exact: false },
+  { gnet_type: 'SUV_LUX', vehicle_class: 'business_van', is_exact: false },
+  { gnet_type: 'SUV_CORP', vehicle_class: 'business_van', is_exact: false },
+]
+
+/**
+ * Supabase table doubles for the webhook:
+ *   gnet_bookings      .select(...).eq('transaction_id', tx).maybeSingle()   the replay lookup
+ *   gnet_vehicle_types .select(...).eq('gnet_type', key).maybeSingle()       the admin-managed vehicle map
+ * A replay hit carries the embedded booking reference the way PostgREST returns it.
+ */
+function serveReplay(opts: {
+  hit?: { bookingId: string; reference: string } | null
+  error?: boolean
+  types?: Array<{ gnet_type: string; vehicle_class: string; is_exact: boolean }>
+  typesError?: boolean
+} = {}) {
+  const types = opts.types ?? SEED_TYPES
   mockSupabaseFrom.mockImplementation((table: string) => {
     if (table === 'gnet_bookings') {
       return {
@@ -402,6 +431,18 @@ function serveReplay(opts: { hit?: { bookingId: string; reference: string } | nu
                 data: opts.hit ? { booking_id: opts.hit.bookingId, bookings: { booking_reference: opts.hit.reference } } : null,
                 error: null,
               }
+            },
+          }),
+        }),
+      }
+    }
+    if (table === 'gnet_vehicle_types') {
+      return {
+        select: () => ({
+          eq: (_col: string, value: string) => ({
+            maybeSingle: async () => {
+              if (opts.typesError) return { data: null, error: { code: 'XX000' } }
+              return { data: types.find((t) => t.gnet_type === value) ?? null, error: null }
             },
           }),
         }),
@@ -609,6 +650,108 @@ describe('POST /api/gnet/farmin NEW intake: replay (RECV-01)', () => {
     }, authed))
     expect(await res.json()).toEqual({ success: false, message: 'Cannot resolve dropoff coordinates' })
     expect(mockRpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/gnet/farmin vehicle type from the admin table (MAP-01)', () => {
+  const withType = (preferredVehicleType: string) => ({ ...validBookingPayload, preferredVehicleType })
+
+  it('vehicle: a type without a row is refused "Vehicle type {TYPE} is not offered" and nothing is stored', async () => {
+    rpcCreated()
+    const res = await POST(makeReq(withType('LIMO'), authed))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: false, message: 'Vehicle type LIMO is not offered' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('vehicle: the refusal names the upper-cased type; a malformed type gets the generic reason', async () => {
+    rpcCreated()
+    expect((await (await POST(makeReq(withType('limo'), authed))).json()).message).toBe('Vehicle type LIMO is not offered')
+    expect((await (await POST(makeReq(withType('SUV LUX'), authed))).json()).message).toBe('Vehicle type is not offered')
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('vehicle: a database error is answered Internal error (vehicle type)', async () => {
+    serveReplay({ typesError: true })
+    rpcCreated()
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Internal error (vehicle type)' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('vehicle: the replay lookup and the type lookup start together', async () => {
+    rpcCreated()
+    let releaseReplay: (v: unknown) => void = () => {}
+    let releaseType: (v: unknown) => void = () => {}
+    const replayGate = new Promise((r) => { releaseReplay = r })
+    const typeGate = new Promise((r) => { releaseType = r })
+    mockSupabaseFrom.mockImplementation((table: string) => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: () =>
+            table === 'gnet_bookings'
+              ? replayGate.then(() => ({ data: null, error: null }))
+              : typeGate.then(() => ({ data: { gnet_type: 'SEDAN', vehicle_class: 'business', is_exact: true }, error: null })),
+        }),
+      }),
+    }))
+    const pending = POST(makeReq(validBookingPayload, authed))
+    await vi.waitFor(() => {
+      const tables = mockSupabaseFrom.mock.calls.map((c) => c[0])
+      expect(tables).toContain('gnet_bookings')
+      expect(tables).toContain('gnet_vehicle_types')
+    })
+    releaseReplay(null)
+    releaseType(null)
+    expect((await (await pending).json()).success).toBe(true)
+  })
+
+  it('vehicle: a replay hit wins even when the type has no mapping any more', async () => {
+    serveReplay({ hit: { bookingId: 'b1', reference: 'PRG-20260101-EXIST1' }, types: [] })
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body).toMatchObject({ success: true, reservationId: 'PRG-20260101-EXIST1' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('vehicle: a substitution passes its snapshot to the rpc and keeps the notes line', async () => {
+    rpcCreated()
+    await POST(makeReq(withType('SUV'), authed))
+    const args = mockRpc.mock.calls[0][1] as { p_requested_type: string; p_mapped_class: string; p_mapping_exact: boolean; p_booking: { special_requests: string } }
+    expect(args.p_requested_type).toBe('SUV')
+    expect(args.p_mapped_class).toBe('business_van')
+    expect(args.p_mapping_exact).toBe(false)
+    expect(args.p_booking.special_requests).toContain('Requested vehicle type: SUV')
+  })
+
+  it('vehicle: an exact type has no substitution line, case and spaces in the request are normalised', async () => {
+    rpcCreated()
+    await POST(makeReq(withType(' sedan_lux '), authed))
+    const args = mockRpc.mock.calls[0][1] as { p_requested_type: string; p_mapped_class: string; p_mapping_exact: boolean; p_booking: { special_requests: string | null } }
+    expect(args.p_requested_type).toBe('SEDAN_LUX')
+    expect(args.p_mapped_class).toBe('first_class')
+    expect(args.p_mapping_exact).toBe(true)
+    expect(args.p_booking.special_requests).toBeNull()
+  })
+
+  it('vehicle: a mapping the office changes applies to the very next request (no cache)', async () => {
+    rpcCreated()
+    serveReplay({ types: [{ gnet_type: 'LIMO', vehicle_class: 'first_class', is_exact: false }] })
+    expect((await (await POST(makeReq({ ...validBookingPayload, transactionId: 'tx-a', affiliateReservation: { requesterResNo: 'GR-A' }, preferredVehicleType: 'LIMO' }, authed))).json()).success).toBe(true)
+    serveReplay({ types: [] })
+    expect((await (await POST(makeReq({ ...validBookingPayload, transactionId: 'tx-b', affiliateReservation: { requesterResNo: 'GR-B' }, preferredVehicleType: 'LIMO' }, authed))).json()).message).toBe('Vehicle type LIMO is not offered')
+  })
+
+  it('vehicle: the route no longer imports the constant map', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    expect(source).not.toContain('gnet-vehicle-map')
+    expect(source).toContain('lookupGnetVehicleType(')
+    expect(source).toContain('is not offered')
+  })
+
+  it('vehicle: QUOTE prices from the table row (SEDAN_LUX is first_class, 2.55 per km)', async () => {
+    stubGoogleDistance(150)
+    const body = await (await POST(makeReq({ ...validQuotePayload, preferredVehicleType: 'SEDAN_LUX' }, authed))).json()
+    expect(body.totalAmount).toBe('423.00')
   })
 })
 
