@@ -1,7 +1,7 @@
 'use client'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { StatusBadge } from './StatusBadge'
+import { StatusBadge, BadgeShell } from './StatusBadge'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -16,7 +16,7 @@ import { DriverAssignmentSection } from '@/components/admin/DriverAssignmentSect
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { formatMinor } from '@/lib/payments/money'
 import type { BookingStatus } from '@/lib/booking-status'
-import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking } from './bookingTypes'
+import { STATUS_LABELS, patchBooking, tourDisplay, gnetDisplay, type AdminBooking } from './bookingTypes'
 import type { BookingMovesApi } from './useBookingMoves'
 
 // Phase 90 plan 01: the single booking detail panel (RESEARCH Pattern 1, step A). Everything the expanded
@@ -279,6 +279,34 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         gridTemplateColumns: '1fr 1fr',
         gap: '12px',
       }}>
+        {booking.booking_source === 'gnet' && (() => {
+          const g = gnetDisplay(booking)
+          const mutedLabel = { fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' } as const
+          return (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <DetailField
+                label="Vehicle"
+                value={
+                  <div
+                    data-testid={`gnet-vehicle-line-${booking.id}`}
+                    style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', overflowWrap: 'anywhere' }}
+                  >
+                    {g.requestedType && (
+                      <>
+                        <span><span style={mutedLabel}>Requested:</span> <span style={{ fontFamily: 'monospace' }}>{g.requestedType}</span></span>
+                        <span aria-hidden="true">→</span>
+                      </>
+                    )}
+                    <span><span style={mutedLabel}>Dispatched:</span> {g.dispatchedLabel}</span>
+                    {g.substitution && (
+                      <span data-testid={`gnet-substitution-${booking.id}`}><BadgeShell family="amber" label="Substitution" /></span>
+                    )}
+                  </div>
+                }
+              />
+            </div>
+          )
+        })()}
         <DetailField label="Origin" value={booking.origin_address} />
         <DetailField label="Destination" value={booking.destination_address} />
         {tour && <DetailField label="Trip" value={tour.title} />}

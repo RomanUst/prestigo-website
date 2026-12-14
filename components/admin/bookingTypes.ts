@@ -1,6 +1,8 @@
 // Pure booking types and helpers shared by the bookings list, the detail panel,
 // the move hook and (Phase 90) the board and calendar views. No React import.
 import { BOOKING_STATUS_LABELS } from '@/lib/booking-status'
+import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
+import type { AdminBookingGnet } from '@/lib/gnet-booking-info'
 
 // Phase 91 (STOP-04): one stop of a booking as the admin list and dispatch routes return it (lib/booking-stops.ts),
 // ordered by position. address is null when the client's address was erased.
@@ -113,6 +115,8 @@ export interface AdminBooking {
   tour_extra_hours?: number | null
   // Migration 096: the client-visible description of a tour that came from a quote line (itinerary, what is included).
   tour_description?: string | null
+  // Phase 95 (MAP-01/02): the GNet intake snapshot, attached by the list API to booking_source 'gnet' rows only.
+  gnet?: AdminBookingGnet | null
 }
 
 // Phase 93 (TRIP-04): how a day-trip booking reads in the admin list, panel and board. Null for every other trip type.
@@ -144,6 +148,25 @@ export const vehicleClassMap: Record<string, string> = {
   business: 'Business',
   first_class: 'First Class',
   business_van: 'Business Van',
+}
+
+// Phase 95 (MAP-01, D-08, D-09): how a GNet booking's vehicle reads. "Requested" is the partner's snapshot and never
+// changes; "Dispatched" follows the live vehicle_class, so an operator class change recomputes the chip on the next
+// render. A booking with no recorded requested type shows the dispatched class only, never a chip.
+export function gnetDisplay(
+  booking: Pick<AdminBooking, 'vehicle_class' | 'gnet'>,
+): { requestedType: string | null; dispatchedLabel: string; substitution: boolean; partnerInReview: boolean } {
+  const gnet = booking.gnet ?? null
+  const requestedType = gnet?.requested_vehicle_type?.trim() ? gnet.requested_vehicle_type : null
+  const substitution =
+    requestedType !== null &&
+    !(gnet?.mapping_exact === true && booking.vehicle_class === gnet.mapped_vehicle_class)
+  return {
+    requestedType,
+    dispatchedLabel: VEHICLE_CLASS_LABELS[booking.vehicle_class] ?? booking.vehicle_class,
+    substitution,
+    partnerInReview: gnet?.partner?.review_state === 'to_review',
+  }
 }
 
 // D-02: one label source for every admin surface. Indexed by arbitrary row.status strings, so
