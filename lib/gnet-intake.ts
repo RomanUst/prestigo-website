@@ -13,7 +13,7 @@ import type { createSupabaseServiceClient } from '@/lib/supabase'
 type ServiceClient = ReturnType<typeof createSupabaseServiceClient>
 
 export type ReplayLookup =
-  | { ok: true; hit: { bookingId: string; bookingReference: string } | null }
+  | { ok: true; hit: { bookingId: string; bookingReference: string; status: string | null } | null }
   | { ok: false }
 
 /**
@@ -24,7 +24,7 @@ export async function lookupReplay(supabase: ServiceClient, transactionId: strin
   try {
     const { data, error } = await supabase
       .from('gnet_bookings')
-      .select('booking_id, bookings(booking_reference)')
+      .select('booking_id, bookings(booking_reference, status)')
       .eq('transaction_id', transactionId)
       .maybeSingle()
     if (error) {
@@ -41,7 +41,11 @@ export async function lookupReplay(supabase: ServiceClient, transactionId: strin
       console.error('[gnet-farmin] replay lookup returned an unreadable row')
       return { ok: false }
     }
-    return { ok: true, hit: { bookingId: row.booking_id, bookingReference: reference } }
+    const status = (parent as { status?: unknown } | null | undefined)?.status
+    return {
+      ok: true,
+      hit: { bookingId: row.booking_id, bookingReference: reference, status: typeof status === 'string' ? status : null },
+    }
   } catch {
     console.error('[gnet-farmin] replay lookup threw')
     return { ok: false }
@@ -71,7 +75,7 @@ export interface IntakeInput {
 
 export type IntakeResult =
   | { status: 'created'; bookingId: string; bookingReference: string; partnerId: string | null; partnerCreated: boolean }
-  | { status: 'duplicate'; bookingId: string; bookingReference: string }
+  | { status: 'duplicate'; bookingId: string; bookingReference: string; bookingStatus: string | null }
   | { status: 'res_no_conflict' }
   | { status: 'error' }
 
@@ -102,6 +106,7 @@ export async function runIntake(supabase: ServiceClient, input: IntakeInput): Pr
       status?: unknown
       booking_id?: unknown
       booking_reference?: unknown
+      booking_status?: unknown
       partner_id?: unknown
       partner_created?: unknown
     } | null
@@ -114,7 +119,13 @@ export async function runIntake(supabase: ServiceClient, input: IntakeInput): Pr
       result.booking_reference !== ''
     ) {
       if (status === 'duplicate') {
-        return { status: 'duplicate', bookingId: result.booking_id, bookingReference: result.booking_reference }
+        return {
+          status: 'duplicate',
+          bookingId: result.booking_id,
+          bookingReference: result.booking_reference,
+          // Present from migration 108 on; null when the function predates it.
+          bookingStatus: typeof result.booking_status === 'string' ? result.booking_status : null,
+        }
       }
       return {
         status: 'created',
@@ -138,6 +149,12 @@ export function intakeSuccess(reservationId: string, transactionId: string): Res
     { success: true, reservationId, totalAmount: '', transactionId },
     { status: 200 },
   )
+}
+
+/** A booking in one of these states is over: a repeated NEW is not answered as if it were still booked (WR-03). */
+const CLOSED_BOOKING_STATUSES = new Set(['cancelled', 'completed', 'no_show'])
+export function isClosedBookingStatus(status: string | null | undefined): boolean {
+  return typeof status === 'string' && CLOSED_BOOKING_STATUSES.has(status)
 }
 
 export type CancelLookup = { ok: true; bookingId: string | null } | { ok: false }

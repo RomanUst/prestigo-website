@@ -133,10 +133,48 @@ describe('105_gnet_intake.sql - gnet_intake_new', () => {
     expect(intake).toMatch(/ON CONFLICT \(account_number\) WHERE account_number IS NOT NULL DO NOTHING/)
   })
 
-  it('returns res_no_conflict only for gnet_bookings_gnet_res_no_key and re-raises anything else', () => {
+  it('returns res_no_conflict only for the reservation-number constraint and re-raises anything else', () => {
     expect(intake).toMatch(/EXCEPTION\s+WHEN unique_violation THEN/)
     expect(intake).toMatch(/GET STACKED DIAGNOSTICS\s+v_constraint = CONSTRAINT_NAME/)
-    expect(intake).toMatch(/IF v_constraint = 'gnet_bookings_gnet_res_no_key' THEN\s+RETURN jsonb_build_object\('status', 'res_no_conflict'\);\s+END IF;\s+RAISE;/)
+    expect(intake).toMatch(/IF v_constraint IN \('gnet_bookings_partner_res_no_key', 'gnet_bookings_gnet_res_no_key'\) THEN\s+RETURN jsonb_build_object\('status', 'res_no_conflict'\);\s+END IF;\s+RAISE;/)
+  })
+})
+
+// Review follow-up (WR-03, WR-06): migration 108 redefines gnet_intake_new and the reservation-number rule.
+describe('108_gnet_intake_review_fixes.sql', () => {
+  const m108 = tryLoad('108_gnet_intake_review_fixes.sql')
+
+  it('makes the reservation number unique per partner, keeping the table-wide rule for rows without a partner', () => {
+    expect(m108).toMatch(/DROP CONSTRAINT IF EXISTS gnet_bookings_gnet_res_no_key/)
+    expect(m108).toMatch(/ADD CONSTRAINT gnet_bookings_partner_res_no_key UNIQUE NULLS NOT DISTINCT \(partner_id, gnet_res_no\)/)
+  })
+
+  it('the replay answer carries the stored booking status', () => {
+    expect(intake).toMatch(/SELECT g\.booking_id, b\.booking_reference, b\.status\s+INTO v_booking_id, v_ref, v_status/)
+    expect(intake).toMatch(/'status', 'duplicate',\s+'booking_id', v_booking_id,\s+'booking_reference', v_ref,\s+'booking_status', v_status/)
+  })
+
+  it('redefines the function with the same signature and repeats the REVOKE and GRANT', () => {
+    expect(m108).toMatch(/CREATE OR REPLACE FUNCTION public\.gnet_intake_new\(/)
+    expect(m108).toMatch(/SECURITY DEFINER\s+SET search_path = ''/)
+    expect(m108).toContain(`REVOKE EXECUTE ON FUNCTION public.gnet_intake_new(${INTAKE_SIG}) FROM PUBLIC, anon, authenticated;`)
+    expect(m108).toContain(`GRANT EXECUTE ON FUNCTION public.gnet_intake_new(${INTAKE_SIG}) TO service_role;`)
+  })
+
+  it('differs from the 105 definition only in the status read, the replay answer and the constraint names', () => {
+    const body105 = m105.slice(m105.indexOf('CREATE OR REPLACE FUNCTION public.gnet_intake_new('), m105.indexOf('CREATE OR REPLACE FUNCTION public.gnet_find_booking'))
+    const body108 = m108.slice(m108.indexOf('CREATE OR REPLACE FUNCTION public.gnet_intake_new('))
+    const normalise = (t: string) =>
+      t
+        .replace(/\s+v_status\s+text;/, '')
+        .replace('b.booking_reference, b.status', 'b.booking_reference')
+        .replace('v_booking_id, v_ref, v_status', 'v_booking_id, v_ref')
+        .replace(/,\s+'booking_status', v_status/, '')
+        .replace("IN ('gnet_bookings_partner_res_no_key', 'gnet_bookings_gnet_res_no_key')", "= 'gnet_bookings_gnet_res_no_key'")
+        .replace(/\s+/g, ' ')
+        .trim()
+    expect(body108.length).toBeGreaterThan(1000)
+    expect(normalise(body108)).toBe(normalise(body105))
   })
 })
 

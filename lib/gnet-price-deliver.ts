@@ -24,7 +24,10 @@ import type { VehicleClass } from '@/types/booking'
  * Logs carry the key (ids only), outcome and code; never an address, name or coordinate.
  */
 
-/** The fifth failed attempt gives up (the global 30-attempt cap is far too patient for a price lookup). */
+/**
+ * The fifth failed attempt gives up, whatever failed: Google, the pricing config, a database call or an exception
+ * (the global 30-attempt cap is far too patient for a price lookup).
+ */
 export const GNET_PRICE_MAX_ATTEMPTS = 5
 
 /** One Google Routes call is cut off after this long. */
@@ -54,6 +57,8 @@ export interface GnetPriceStore {
   ): Promise<'applied' | 'skipped'>
   /** Marks gnet_bookings.price_calc_state 'failed' (the calculation gave up). */
   markFailed(bookingId: string): Promise<void>
+  /** Marks gnet_bookings.price_calc_state 'done' (a price is on the booking; nothing left to calculate). */
+  markDone(bookingId: string): Promise<void>
 }
 
 export interface GnetPriceDeps {
@@ -139,6 +144,16 @@ export function createGnetPriceStore(): GnetPriceStore {
         throw new OutboxStoreError('db_error')
       }
     },
+
+    async markDone(bookingId) {
+      try {
+        const db = createSupabaseServiceClient()
+        const { error } = await db.from('gnet_bookings').update({ price_calc_state: 'done' }).eq('booking_id', bookingId)
+        if (error) throw new Error('write')
+      } catch {
+        throw new OutboxStoreError('db_error')
+      }
+    },
   }
 }
 
@@ -161,8 +176,10 @@ async function giveUp(
   store: GnetPriceStore,
   code: string,
 ): Promise<DispatchResult> {
-  await d.store.complete(row.idempotency_key, 'failed', code)
+  // The booking is marked first: once the outbox row is terminal nothing runs again, so a failed mark after it
+  // would leave the state "pending" for good. If the mark throws, the row is still open and the job is retried.
   await store.markFailed(row.aggregate_id)
+  await d.store.complete(row.idempotency_key, 'failed', code)
   return { outcome: 'failed', code }
 }
 
@@ -177,18 +194,44 @@ async function retryOrGiveUp(
   return retryLater(row, code, d)
 }
 
+/**
+ * Every failure of this job respects the five-attempt cap, not only the ones the body handles itself: anything
+ * thrown (a database call, the pricing engine) on the last attempt gives up and marks the booking, instead of
+ * falling to the generic retry with its 30 attempts.
+ */
 async function run(row: OutboxRow, d: DispatchDeps, deps: GnetPriceDeps): Promise<DispatchResult> {
   const store = deps.store ?? createGnetPriceStore()
+  try {
+    return await price(row, d, deps, store)
+  } catch (err) {
+    if (row.attempts >= GNET_PRICE_MAX_ATTEMPTS) return giveUp(row, d, store, 'price_unavailable')
+    throw err
+  }
+}
+
+async function price(
+  row: OutboxRow,
+  d: DispatchDeps,
+  deps: GnetPriceDeps,
+  store: GnetPriceStore,
+): Promise<DispatchResult> {
   const distanceKmFn = deps.distanceKm ?? googleRoutesDistanceKm
   const pricing = deps.pricing ?? getPricingConfig
 
   const ctx = await store.load(row.aggregate_id)
   if (!ctx) return skip(row, d, 'booking_gone')
   if (CLOSED_STATUSES.has(ctx.status)) return skip(row, d, 'booking_closed')
-  if (ctx.agreedAmountEur !== null && ctx.agreedAmountEur > 0) return skip(row, d, 'agreed_price')
+  // A booking that already carries its price has nothing left to calculate: the state says so, not "pending".
+  if (ctx.agreedAmountEur !== null && ctx.agreedAmountEur > 0) {
+    await store.markDone(row.aggregate_id)
+    return skip(row, d, 'agreed_price')
+  }
   // The first job prices once; a u-tag re-price row is an explicit request to price again.
   const isReprice = (parseOutboxKey(row.idempotency_key)?.tag ?? null) !== null
-  if (!isReprice && ctx.amountEur !== null) return skip(row, d, 'already_priced')
+  if (!isReprice && ctx.amountEur !== null) {
+    await store.markDone(row.aggregate_id)
+    return skip(row, d, 'already_priced')
+  }
 
   const isHourly = ctx.tripType === 'hourly'
   const origin = resolveWaypoint(ctx.pickup)

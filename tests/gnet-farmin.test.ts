@@ -427,7 +427,7 @@ const SEED_TYPES = [
  * A replay hit carries the embedded booking reference the way PostgREST returns it.
  */
 function serveReplay(opts: {
-  hit?: { bookingId: string; reference: string } | null
+  hit?: { bookingId: string; reference: string; status?: string } | null
   error?: boolean
   types?: Array<{ gnet_type: string; vehicle_class: string; is_exact: boolean }>
   typesError?: boolean
@@ -441,7 +441,9 @@ function serveReplay(opts: {
             maybeSingle: async () => {
               if (opts.error) return { data: null, error: { code: 'XX000' } }
               return {
-                data: opts.hit ? { booking_id: opts.hit.bookingId, bookings: { booking_reference: opts.hit.reference } } : null,
+                data: opts.hit
+                  ? { booking_id: opts.hit.bookingId, bookings: { booking_reference: opts.hit.reference, status: opts.hit.status ?? 'pending' } }
+                  : null,
                 error: null,
               }
             },
@@ -559,11 +561,77 @@ describe('POST /api/gnet/farmin NEW intake: replay (RECV-01)', () => {
     expect(mockRpc).not.toHaveBeenCalled()
   })
 
-  it('replay: a failing lookup is a business failure, not a booking', async () => {
+  it('replay: a failing lookup is a retryable 503 (WR-04), not a booking and not a final refusal', async () => {
     serveReplay({ error: true })
-    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
-    expect(body).toEqual({ success: false, message: 'Internal error (lookup)' })
+    const res = await POST(makeReq(validBookingPayload, authed))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ success: false, message: 'Internal error (lookup)' })
     expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  for (const status of ['cancelled', 'completed', 'no_show']) {
+    it(`replay (WR-03): a NEW repeated onto a ${status} booking is refused, never answered success`, async () => {
+      serveReplay({ hit: { bookingId: 'b1', reference: 'PRG-20260101-EXIST1', status } })
+      const res = await POST(makeReq(validBookingPayload, authed))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ success: false, message: 'Reservation is cancelled or already finished' })
+      expect(mockRpc).not.toHaveBeenCalled()
+    })
+  }
+
+  it('replay (WR-03): a confirmed booking is still answered with its reservation number', async () => {
+    serveReplay({ hit: { bookingId: 'b1', reference: 'PRG-20260101-EXIST1', status: 'confirmed' } })
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body.success).toBe(true)
+    expect(body.reservationId).toBe('PRG-20260101-EXIST1')
+  })
+
+  it('replay (WR-03): a duplicate from the intake function for a closed booking is refused too', async () => {
+    serveReplay()
+    mockRpc.mockResolvedValue({
+      data: { status: 'duplicate', booking_id: 'b1', booking_reference: 'PRG-20260101-EXIST1', booking_status: 'cancelled' },
+      error: null,
+    })
+    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Reservation is cancelled or already finished' })
+  })
+
+  it('schema (WR-05): an over-long address, landmark or run type is refused as an invalid payload', async () => {
+    serveReplay()
+    rpcCreated()
+    const withPickup = (extra: Record<string, unknown>) => ({
+      ...validBookingPayload,
+      locations: { ...validBookingPayload.locations, pickup: { ...validBookingPayload.locations.pickup, ...extra } },
+    })
+    for (const payload of [
+      withPickup({ address: 'a'.repeat(501) }),
+      withPickup({ landmark: 'l'.repeat(501) }),
+      withPickup({ city: 'c'.repeat(201) }),
+      { ...validBookingPayload, runType: 'r'.repeat(51) },
+      { ...validBookingPayload, reservationType: 'q'.repeat(51) },
+    ]) {
+      const body = await (await POST(makeReq(payload, authed))).json()
+      expect(body).toEqual({ success: false, message: 'Invalid payload schema' })
+    }
+    expect(mockRpc).not.toHaveBeenCalled()
+    const ok = await (await POST(makeReq(withPickup({ address: 'a'.repeat(500) }), authed))).json()
+    expect(ok.success).toBe(true)
+  })
+
+  it('addresses (WR-05): a blank address falls back to the landmark, then to the placeholder, and is trimmed', async () => {
+    serveReplay()
+    rpcCreated()
+    await POST(makeReq({
+      ...validBookingPayload,
+      locations: {
+        ...validBookingPayload.locations,
+        pickup: { ...validBookingPayload.locations.pickup, address: '   ', landmark: '  Terminal 2  ' },
+        dropOff: { ...validBookingPayload.locations.dropOff, address: '' , landmark: undefined },
+      },
+    }, authed))
+    const args = mockRpc.mock.calls[0][1] as { p_booking: Record<string, unknown> }
+    expect(args.p_booking.origin_address).toBe('Terminal 2')
+    expect(args.p_booking.destination_address).toBe('Unknown dropoff')
   })
 
   it('replay: the route never removes a booking and never inserts into bookings or gnet_bookings itself', () => {
@@ -575,12 +643,12 @@ describe('POST /api/gnet/farmin NEW intake: replay (RECV-01)', () => {
     expect(source).toContain('lookupReplay(')
   })
 
-  it('replay: rpc error → 200 success:false Internal error (intake)', async () => {
+  it('replay: rpc error → retryable 503 success:false Internal error (intake) (WR-04)', async () => {
     serveReplay()
     mockRpc.mockResolvedValue({ data: null, error: { code: '23505', message: 'boom with a passenger name' } })
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await POST(makeReq(validBookingPayload, authed))
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(503)
     expect(await res.json()).toEqual({ success: false, message: 'Internal error (intake)' })
     expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
     const logged = spy.mock.calls.map((c) => c.join(' ')).join('\n')
@@ -687,7 +755,9 @@ describe('POST /api/gnet/farmin vehicle type from the admin table (MAP-01)', () 
   it('vehicle: a database error is answered Internal error (vehicle type)', async () => {
     serveReplay({ typesError: true })
     rpcCreated()
-    const body = await (await POST(makeReq(validBookingPayload, authed))).json()
+    const res = await POST(makeReq(validBookingPayload, authed))
+    expect(res.status).toBe(503)
+    const body = await res.json()
     expect(body).toEqual({ success: false, message: 'Internal error (vehicle type)' })
     expect(mockRpc).not.toHaveBeenCalled()
   })
@@ -1569,7 +1639,9 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15)', () => {
 
   it('update (CR-01): a failed lookup of the stored booking is refused, never taken as "no booking"', async () => {
     const world = serveUpdate({ lookups: ['error'] })
-    const body = await (await POST(makeReq(updatePayload, authed))).json()
+    const res = await POST(makeReq(updatePayload, authed))
+    expect(res.status).toBe(503)
+    const body = await res.json()
     expect(body).toEqual({ success: false, message: 'Internal error (update)' })
     expect(mockRpc).not.toHaveBeenCalled()
     expect(world.bookingUpdates).toHaveLength(0)
@@ -1654,7 +1726,9 @@ describe('POST /api/gnet/farmin cancel through the intake lock (RECV-01, Pitfall
 
   it('cancel: a failing lookup is "Internal error (cancel)", never "No matching reservation"', async () => {
     mockRpc.mockResolvedValue({ data: null, error: { code: 'XX000' } })
-    const body = await (await POST(makeReq(cancelPayload, authed))).json()
+    const res = await POST(makeReq(cancelPayload, authed))
+    expect(res.status).toBe(503)
+    const body = await res.json()
     expect(body).toEqual({ success: false, message: 'Internal error (cancel)' })
   })
 

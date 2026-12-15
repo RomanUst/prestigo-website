@@ -11,7 +11,7 @@ import { lookupGnetVehicleType } from '@/lib/gnet-vehicle-types'
 import { GNET_TYPE_RE } from '@/lib/gnet-admin-schemas'
 import { generateBookingReference } from '@/lib/booking-reference'
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { lookupReplay, runIntake, intakeSuccess, findBookingForCancel } from '@/lib/gnet-intake'
+import { lookupReplay, runIntake, intakeSuccess, findBookingForCancel, isClosedBookingStatus } from '@/lib/gnet-intake'
 import { dispatchAfterResponse, enqueueOutboxEvent, gnetPriceKey } from '@/lib/outbox'
 import { isPickupInPast, resolvePickupTimezone } from '@/lib/gnet-pickup-timezone'
 import { getPricingConfig } from '@/lib/pricing-config'
@@ -29,19 +29,22 @@ const MAX_BODY_BYTES = 50_000
 const UNPRICED = ''
 
 // ── Zod schemas (actual GNet payload format) ───────────────────────────────
+// WR-05: partner free text is bounded before it reaches the booking, the admin, the driver screen and Google.
+// The limits mirror the CHECKs of booking_location_parts (migration 106).
+const line = (max: number) => z.string().max(max).optional()
 const GnetLocationSchema = z
   .object({
-    address:  z.string().optional(),
-    lat:      z.string().optional(),
-    lon:      z.string().optional(),
-    locationType: z.string().optional(),
-    country:  z.string().optional(),
-    city:     z.string().optional(),
-    state:    z.string().optional(),
-    zipCode:  z.string().optional(),
-    landmark: z.string().optional(),
-    time:     z.string().optional(),
-    specialInstructions: z.string().optional(),
+    address:  line(500),
+    lat:      line(32),
+    lon:      line(32),
+    locationType: line(40),
+    country:  line(100),
+    city:     line(200),
+    state:    line(200),
+    zipCode:  line(40),
+    landmark: line(500),
+    time:     line(40),
+    specialInstructions: line(2000),
     flightInfo: z
       .object({
         airlineCode:  z.string().optional(),
@@ -71,7 +74,7 @@ export const GnetPayloadSchema = z
       dropOff: GnetLocationSchema,
       stops:   z.array(GnetLocationSchema).max(20).optional(),
     }),
-    runType:           z.string().optional(),
+    runType:           z.string().max(50).optional(),
     totalTripDuration: z.union([z.string(), z.number()]).optional(),
     notes: z
       .array(z.object({ context: z.string().optional(), message: z.string().optional() }).passthrough())
@@ -79,7 +82,7 @@ export const GnetPayloadSchema = z
       .optional(),
     passengerCount: z.union([z.string(), z.number()]).optional(),
     passengers:     z.array(GnetPassengerSchema).optional(),
-    reservationType: z.string().optional(),
+    reservationType: z.string().max(50).optional(),
     luggageCount:        z.union([z.string(), z.number()]).optional(),
     specialInstructions: z.string().optional(),
     namesignInstructions: z.string().optional(),
@@ -124,8 +127,16 @@ function verifyBasicAuth(authHeader: string | null): boolean {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 function businessFailure(message: string): Response {
-  // GNet retries on non-2xx — business failures are 200 with success:false.
+  // GNet retries on non-2xx — business failures are 200 with success:false (infrastructure failures: infraFailure).
   return Response.json({ success: false, message }, { status: 200 })
+}
+
+/**
+ * WR-04: our own infrastructure failed (a read or write did not go through). That is not a business decision,
+ * so it is not a final refusal: 503 lets GNet retry, and NEW, UPDATE and CANCEL are all safe to repeat.
+ */
+function infraFailure(message: string): Response {
+  return Response.json({ success: false, message }, { status: 503 })
 }
 
 function parsePickupDateTime(isoStr: string): { date: string; time: string } | null {
@@ -282,7 +293,7 @@ export async function POST(req: Request): Promise<Response> {
     // The lookup waits on the intake's advisory lock, so a CANCEL racing the NEW that is still committing
     // finds that booking (RECV-01).
     const found = await findBookingForCancel(supabase, parsed.data.transactionId)
-    if (!found.ok) return businessFailure('Internal error (cancel)')
+    if (!found.ok) return infraFailure('Internal error (cancel)')
     if (!found.bookingId) {
       // Nothing to cancel on our side — say so explicitly (GNet: success:false + reason).
       return businessFailure('No matching reservation')
@@ -314,8 +325,12 @@ export async function POST(req: Request): Promise<Response> {
       }
     }
 
-    if (cancelErr || !cancelled) {
-      console.error('[gnet-farmin] cancel failed', cancelErr)
+    if (cancelErr) {
+      console.error(`[gnet-farmin] cancel failed code=${cancelErr.code ?? 'unknown'}`)
+      return infraFailure('Internal error (cancel)')
+    }
+    if (!cancelled) {
+      console.error('[gnet-farmin] cancel matched no row')
       return businessFailure('Internal error (cancel)')
     }
 
@@ -347,8 +362,12 @@ export async function POST(req: Request): Promise<Response> {
       lookupReplay(supabase, transactionId),
       lookupGnetVehicleType(supabase, requestedType),
     ])
-    if (!replay.ok) return businessFailure('Internal error (lookup)')
-    if (replay.hit) return intakeSuccess(replay.hit.bookingReference, transactionId)
+    if (!replay.ok) return infraFailure('Internal error (lookup)')
+    if (replay.hit) {
+      // WR-03: a reservation we hold as cancelled or finished is not "booked"; say so instead of success.
+      if (isClosedBookingStatus(replay.hit.status)) return businessFailure('Reservation is cancelled or already finished')
+      return intakeSuccess(replay.hit.bookingReference, transactionId)
+    }
     typeLookup = lookup
   } else {
     typeLookup = await lookupGnetVehicleType(supabase, requestedType)
@@ -356,7 +375,7 @@ export async function POST(req: Request): Promise<Response> {
 
   // 6. Vehicle type mapping: the admin-managed table decides what is offered (MAP-01, D-07).
   if (!typeLookup.ok) {
-    if (typeLookup.reason === 'db_error') return businessFailure('Internal error (vehicle type)')
+    if (typeLookup.reason === 'db_error') return infraFailure('Internal error (vehicle type)')
     return businessFailure(
       GNET_TYPE_RE.test(requestedType) ? `Vehicle type ${requestedType} is not offered` : 'Vehicle type is not offered',
     )
@@ -427,10 +446,12 @@ export async function POST(req: Request): Promise<Response> {
 
   const gnetResNo = parsed.data.affiliateReservation?.requesterResNo || transactionId
 
+  // An empty or blank address falls back to the landmark, then to the placeholder (WR-05).
+  const text = (v: string | undefined) => (v ?? '').trim()
   const originAddress =
-    parsed.data.locations.pickup.address ?? parsed.data.locations.pickup.landmark ?? 'Unknown pickup'
+    text(parsed.data.locations.pickup.address) || text(parsed.data.locations.pickup.landmark) || 'Unknown pickup'
   const destinationAddress =
-    parsed.data.locations.dropOff.address ?? parsed.data.locations.dropOff.landmark ?? 'Unknown dropoff'
+    text(parsed.data.locations.dropOff.address) || text(parsed.data.locations.dropOff.landmark) || 'Unknown dropoff'
 
   const notes = buildNotes(parsed.data, mappingExact)
   const flightNumber = buildFlightNumber(parsed.data)
@@ -484,7 +505,7 @@ export async function POST(req: Request): Promise<Response> {
 
     if (updateErr) {
       console.error(`[gnet-farmin] update failed code=${updateErr.code ?? 'unknown'}`)
-      return businessFailure('Internal error (update)')
+      return infraFailure('Internal error (update)')
     }
     if (!updatedBooking) {
       // Cancelled or finished trips are not reopened by a partner update.
@@ -507,7 +528,7 @@ export async function POST(req: Request): Promise<Response> {
         .eq('status', 'pending')
       if (clearErr) {
         console.error(`[gnet-farmin] update price reset failed code=${clearErr.code ?? 'unknown'}`)
-        return businessFailure('Internal error (update)')
+        return infraFailure('Internal error (update)')
       }
     }
 
@@ -528,7 +549,7 @@ export async function POST(req: Request): Promise<Response> {
       .eq('booking_id', stored.booking_id)
     if (snapshotErr) {
       console.error(`[gnet-farmin] update snapshot failed code=${snapshotErr.code ?? 'unknown'}`)
-      return businessFailure('Internal error (update)')
+      return infraFailure('Internal error (update)')
     }
 
     if (needsPrice) {
@@ -565,7 +586,7 @@ export async function POST(req: Request): Promise<Response> {
 
   if (isUpdate) {
     const stored = await readStored()
-    if (!stored.ok) return businessFailure('Internal error (update)')
+    if (!stored.ok) return infraFailure('Internal error (update)')
     if (stored.row) return applyUpdate(stored.row)
     // No stored booking: fall through to the intake below.
   }
@@ -607,13 +628,16 @@ export async function POST(req: Request): Promise<Response> {
   })
 
   if (intake.status === 'res_no_conflict') return businessFailure('This reservation number is already in use')
-  if (intake.status === 'error') return businessFailure('Internal error (intake)')
+  if (intake.status === 'error') return infraFailure('Internal error (intake)')
   if (intake.status === 'duplicate') {
-    if (!isUpdate) return intakeSuccess(intake.bookingReference, transactionId)
+    if (!isUpdate) {
+      if (isClosedBookingStatus(intake.bookingStatus)) return businessFailure('Reservation is cancelled or already finished')
+      return intakeSuccess(intake.bookingReference, transactionId)
+    }
     // An UPDATE that met its own NEW under the intake lock has not been applied yet: apply it now, never answer
     // success for a change that was not written (CR-01).
     const stored = await readStored()
-    if (!stored.ok || !stored.row) return businessFailure('Internal error (update)')
+    if (!stored.ok || !stored.row) return infraFailure('Internal error (update)')
     return applyUpdate(stored.row)
   }
 

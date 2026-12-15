@@ -84,6 +84,7 @@ function storeOf(ctx: GnetPriceContext | null, applied: 'applied' | 'skipped' = 
     load: vi.fn(async () => ctx),
     applyPrice: vi.fn(async () => applied),
     markFailed: vi.fn(async () => undefined),
+    markDone: vi.fn(async () => undefined),
   } satisfies GnetPriceStore
 }
 
@@ -321,6 +322,7 @@ describe('deliverGnetPrice - skips', () => {
     expect(result).toEqual({ outcome: 'skipped', code: 'agreed_price' })
     expect(distanceKm).not.toHaveBeenCalled()
     expect(store.applyPrice).not.toHaveBeenCalled()
+    expect(store.markDone).toHaveBeenCalledWith(BOOKING_ID)
   })
 
   it('skips already_priced for the first job when amount_eur is set', async () => {
@@ -332,6 +334,61 @@ describe('deliverGnetPrice - skips', () => {
     })
     expect(result).toEqual({ outcome: 'skipped', code: 'already_priced' })
     expect(store.applyPrice).not.toHaveBeenCalled()
+    expect(store.markDone).toHaveBeenCalledWith(BOOKING_ID)
+  })
+
+  it('a closed booking is skipped without touching the price state', async () => {
+    const store = storeOf(context({ status: 'cancelled' }))
+    await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm: async () => 20, pricing: async () => RATES })
+    expect(store.markDone).not.toHaveBeenCalled()
+    expect(store.markFailed).not.toHaveBeenCalled()
+  })
+})
+
+describe('deliverGnetPrice - every failure respects the five-attempt cap (WR-07)', () => {
+  it('a thrown database error before the last attempt is rethrown for the normal retry', async () => {
+    const store = storeOf(context())
+    store.load.mockRejectedValue(new Error('db down'))
+    const d = outboxDeps()
+    await expect(
+      deliverGnetPrice(row({ attempts: 2 }), d, { store, distanceKm: async () => 20, pricing: async () => RATES }),
+    ).rejects.toThrow('db down')
+    expect(store.markFailed).not.toHaveBeenCalled()
+    expect(d.store.complete).not.toHaveBeenCalled()
+  })
+
+  it('a thrown error on the fifth attempt gives up and marks the booking failed', async () => {
+    const store = storeOf(context())
+    store.applyPrice.mockRejectedValue(new Error('rpc failed'))
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(row({ attempts: GNET_PRICE_MAX_ATTEMPTS }), d, {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => RATES,
+    })
+    expect(result).toEqual({ outcome: 'failed', code: 'price_unavailable' })
+    expect(store.markFailed).toHaveBeenCalledWith(BOOKING_ID)
+    expect(d.store.complete).toHaveBeenCalledWith(KEY, 'failed', 'price_unavailable')
+  })
+
+  it('giving up marks the booking before the outbox row becomes terminal', async () => {
+    const store = storeOf(context({ pickup: {} }))
+    const d = outboxDeps()
+    const order: string[] = []
+    store.markFailed.mockImplementation(async () => { order.push('mark') })
+    d.store.complete.mockImplementation(async () => { order.push('complete'); return true })
+    await deliverGnetPrice(row(), d, { store, distanceKm: async () => 20, pricing: async () => RATES })
+    expect(order).toEqual(['mark', 'complete'])
+  })
+
+  it('a failed mark leaves the outbox row open, so the job runs again', async () => {
+    const store = storeOf(context({ pickup: {} }))
+    store.markFailed.mockRejectedValue(new Error('write failed'))
+    const d = outboxDeps()
+    await expect(
+      deliverGnetPrice(row({ attempts: 1 }), d, { store, distanceKm: async () => 20, pricing: async () => RATES }),
+    ).rejects.toThrow('write failed')
+    expect(d.store.complete).not.toHaveBeenCalled()
   })
 
   it('a u-tag re-price proceeds even when amount_eur is set', async () => {
