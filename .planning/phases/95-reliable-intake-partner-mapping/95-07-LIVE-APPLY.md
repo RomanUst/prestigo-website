@@ -89,3 +89,14 @@ Checked after all smoke and diagnostic runs:
 - gnet_exchange_log rows: 0
 - fleet_vehicles rows: 0
 - gnet_partners: 3, gnet_bookings: 25 (same as right after the apply)
+
+## Migration 108 (review follow-up, 2026-12-15)
+
+Applied `108_gnet_intake_review_fixes` to `rideprestigo` after the owner's go-ahead (WR-03, WR-06).
+
+- Before: unique constraints `gnet_bookings_gnet_res_no_key (gnet_res_no)` and `gnet_bookings_transaction_id_key`; 25 rows, `partner_id` null 0, duplicate `(partner_id, gnet_res_no)` pairs 0.
+- After: `gnet_bookings_partner_res_no_key UNIQUE NULLS NOT DISTINCT (partner_id, gnet_res_no)` plus the transaction id constraint; one `gnet_intake_new`; EXECUTE anon false, authenticated false, service_role true.
+- Rolled-back smoke `SMOKE_OK_108`: created; replay answers `duplicate` with `booking_status` pending, then cancelled; another partner with the same reservation number is created; the same partner with the same number gets `res_no_conflict` and leaves no booking.
+- Cleanup: 0 smoke bookings, 0 smoke partners, 25 rows as before.
+
+Next migration number: 109.
