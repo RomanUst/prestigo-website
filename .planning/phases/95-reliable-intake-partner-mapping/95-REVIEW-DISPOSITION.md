@@ -15,9 +15,9 @@ The review is advisory and did not block execution.
 
 | Finding | Severity | Where | Disposition | Note |
 |---------|----------|-------|-------------|------|
-| CR-01 | critical | app/api/gnet/farmin/route.ts:443-447, :569 | open | UPDATE answered success without being applied (lookup error discarded; `duplicate` treated as success) |
-| WR-01 | warning | farmin route :451-516; booking-status-service.ts:133; GnetBookingBits.tsx:17-21 | open | UPDATE leaves the old trip's price in place |
-| WR-02 | warning | farmin route :217 (:208, :352) | open | QUOTE budget floor of 400 ms; earlier reads unbounded |
+| CR-01 | critical | app/api/gnet/farmin/route.ts:443-447, :569 | fixed (2ee3a1a6) | UPDATE answered success without being applied. Lookup error is now refused; an UPDATE that gets `duplicate` is applied through `applyUpdate` |
+| WR-01 | warning | farmin route :451-516; booking-status-service.ts:133; GnetBookingBits.tsx:17-21 | partly fixed (2ee3a1a6) | UPDATE leaves the old trip's price in place. Fixed for a still-pending booking (amounts cleared, snapshot before the job, failed snapshot refuses). Still open: a booking already confirmed keeps its old amount with no on-screen marker while it is re-priced (UI, Phase 99 UPDATE rework) |
+| WR-02 | warning | farmin route :217 (:208, :352) | fixed (2ee3a1a6) | QUOTE budget floor of 400 ms removed: under 400 ms left the refusal is immediate. The reads before it still have no timeout of their own |
 | WR-03 | warning | farmin route :343-349; gnet-intake.ts:23-49; migration 105:60-73 | open | Replayed NEW answers success for a cancelled or finished booking; RPC part needs migration 108+ |
 | WR-04 | warning | farmin route :283, :317, :348, :357, :477, :568 | open | Infrastructure failures answered as final 200 refusals; confirm GNet 5xx behaviour first |
 | WR-05 | warning | farmin route :32-52, :428-431; request-guards.ts:94-106 | open | Location free text has no length cap; body cap is header-only |
