@@ -176,7 +176,7 @@ function buildFlightNumber(data: GnetPayload): string | null {
 }
 
 // QUOTE is the one action that waits for Google, and only inside a fixed window (D-17): GNet gives a Farm In
-// request 3 seconds, so Google gets whatever is left of 2.2 s, never less than 0.4 s.
+// request 3 seconds, so Google gets whatever is left of 2.2 s; with less than 0.4 s left it is not asked at all.
 const QUOTE_WINDOW_MS = 2200
 const QUOTE_MIN_WAIT_MS = 400
 
@@ -214,8 +214,10 @@ async function quoteTrip(args: {
   let distanceKm: number | null = null
   if (!isHourly) {
     if (!destCoords) return { ok: false, message: 'Price not available right now' }
-    const budgetMs = Math.max(QUOTE_MIN_WAIT_MS, QUOTE_WINDOW_MS - (Date.now() - startedAt))
-    distanceKm = await googleRoutesDistanceKm(originCoords, destCoords, { signal: AbortSignal.timeout(budgetMs) })
+    // D-17: when the window is (nearly) spent, answer the refusal at once instead of waiting on Google (WR-02).
+    const remainingMs = QUOTE_WINDOW_MS - (Date.now() - startedAt)
+    if (remainingMs < QUOTE_MIN_WAIT_MS) return { ok: false, message: 'Price not available right now' }
+    distanceKm = await googleRoutesDistanceKm(originCoords, destCoords, { signal: AbortSignal.timeout(remainingMs) })
     if (distanceKm === null) return { ok: false, message: 'Price not available right now' }
   }
 
@@ -436,95 +438,135 @@ export async function POST(req: Request): Promise<Response> {
   const luggage = Number.isFinite(luggageRaw) ? Math.min(20, Math.max(0, Math.trunc(luggageRaw))) : 0
 
   // 10a. UPDATE branch — affiliateReservation.action === 'UPDATE'. Never waits on Google (RECV-02, D-15): the flat
-  // fields change as sent, no amount or distance is written, and a booking without an agreed price is re-priced in
-  // the background by the gnet.price job. With no stored booking the UPDATE is taken as a NEW. The full UPDATE
-  // rework (time, vehicle and route changes with the office) belongs to Phase 99.
-  if (isUpdate) {
-    const { data: existingGnet } = await supabase
+  // fields change as sent and a booking without an agreed price is re-priced in the background by the gnet.price
+  // job. With no stored booking the UPDATE is taken as a NEW. The full UPDATE rework (time, vehicle and route
+  // changes with the office) belongs to Phase 99.
+  type StoredGnet = { booking_id: string; agreed_amount_eur?: unknown }
+
+  // A failed read is NOT "no stored booking": the caller must refuse, never fall through to the intake (CR-01).
+  const readStored = async (): Promise<{ ok: true; row: StoredGnet | null } | { ok: false }> => {
+    const { data, error } = await supabase
       .from('gnet_bookings')
       .select('booking_id, agreed_amount_eur')
       .eq('transaction_id', transactionId)
       .maybeSingle()
+    if (error) {
+      console.error(`[gnet-farmin] update lookup failed code=${error.code ?? 'unknown'}`)
+      return { ok: false }
+    }
+    return { ok: true, row: (data as StoredGnet | null) ?? null }
+  }
 
-    if (existingGnet) {
-      const stored = existingGnet as { booking_id: string; agreed_amount_eur?: unknown }
-      const { data: updatedBooking, error: updateErr } = await supabase
+  const applyUpdate = async (stored: StoredGnet): Promise<Response> => {
+    const { data: updatedBooking, error: updateErr } = await supabase
+      .from('bookings')
+      .update({
+        pickup_date:         dt.date,
+        pickup_time:         dt.time,
+        vehicle_class:       vehicleClass,
+        trip_type:           tripType,
+        hours:               isHourly ? hours : null,
+        luggage,
+        flight_number:       flightNumber,
+        special_requests:    notes,
+        origin_address:      originAddress,
+        destination_address: destinationAddress,
+        passengers:          passengerCount,
+        client_first_name:   firstPassenger?.firstName ?? 'GNet',
+        client_last_name:    firstPassenger?.lastName ?? 'Partner',
+        client_email:        firstPassenger?.email || 'noreply@gnet.local',
+        client_phone:        firstPassenger?.phoneNumber || 'unknown',
+      })
+      .eq('id', stored.booking_id)
+      .not('status', 'in', '(cancelled,completed,no_show)')
+      .select('booking_reference, status')
+      .maybeSingle()
+
+    if (updateErr) {
+      console.error(`[gnet-farmin] update failed code=${updateErr.code ?? 'unknown'}`)
+      return businessFailure('Internal error (update)')
+    }
+    if (!updatedBooking) {
+      // Cancelled or finished trips are not reopened by a partner update.
+      return businessFailure('Reservation is cancelled or already finished')
+    }
+
+    // A price already agreed with the partner survives the update untouched; only an un-agreed booking is
+    // re-priced, after the reply.
+    const agreed = Number(stored.agreed_amount_eur)
+    const needsPrice = !(Number.isFinite(agreed) && agreed > 0)
+
+    // The stored figure belongs to the trip as it was before this update. While the booking is still waiting
+    // for the office it is cleared, so the admin shows "no price" and the D-16 gate refuses CONFIRMED until the
+    // new figure (or an agreed price) is there (WR-01). A booking the office already confirmed keeps its amount.
+    if (needsPrice && (updatedBooking as { status?: unknown }).status === 'pending') {
+      const { error: clearErr } = await supabase
         .from('bookings')
-        .update({
-          pickup_date:         dt.date,
-          pickup_time:         dt.time,
-          vehicle_class:       vehicleClass,
-          trip_type:           tripType,
-          hours:               isHourly ? hours : null,
-          luggage,
-          flight_number:       flightNumber,
-          special_requests:    notes,
-          origin_address:      originAddress,
-          destination_address: destinationAddress,
-          passengers:          passengerCount,
-          client_first_name:   firstPassenger?.firstName ?? 'GNet',
-          client_last_name:    firstPassenger?.lastName ?? 'Partner',
-          client_email:        firstPassenger?.email || 'noreply@gnet.local',
-          client_phone:        firstPassenger?.phoneNumber || 'unknown',
-        })
+        .update({ amount_eur: null, amount_czk: 0, distance_km: null })
         .eq('id', stored.booking_id)
-        .not('status', 'in', '(cancelled,completed,no_show)')
-        .select('booking_reference')
-        .maybeSingle()
-
-      if (updateErr) {
-        console.error(`[gnet-farmin] update failed code=${updateErr.code ?? 'unknown'}`)
+        .eq('status', 'pending')
+      if (clearErr) {
+        console.error(`[gnet-farmin] update price reset failed code=${clearErr.code ?? 'unknown'}`)
         return businessFailure('Internal error (update)')
       }
-      if (!updatedBooking) {
-        // Cancelled or finished trips are not reopened by a partner update.
-        return businessFailure('Reservation is cancelled or already finished')
-      }
-
-      // A price already agreed with the partner survives the update untouched; only an un-agreed booking is
-      // re-priced, after the reply.
-      const agreed = Number(stored.agreed_amount_eur)
-      const needsPrice = !(Number.isFinite(agreed) && agreed > 0)
-      let priceKey: string | null = null
-      if (needsPrice) {
-        const key = gnetPriceKey(stored.booking_id, Date.now())
-        const queued = await enqueueOutboxEvent({
-          eventType: 'gnet.price',
-          aggregateType: 'booking',
-          aggregateId: stored.booking_id,
-          idempotencyKey: key,
-        })
-        if (queued) priceKey = key
-        else console.warn('[gnet-farmin] re-price job not queued')
-      }
-
-      // Refresh the audit payload and the snapshot (what the partner asked for, how it was mapped, the pickup zone).
-      const { error: snapshotErr } = await supabase
-        .from('gnet_bookings')
-        .update({
-          raw_payload:            parsed.data,
-          requested_vehicle_type: requestedType,
-          mapped_vehicle_class:   vehicleClass,
-          mapping_exact:          mappingExact,
-          pickup_tz:              pickupTz.tz,
-          pickup_tz_source:       pickupTz.source,
-          ...(priceKey ? { price_calc_state: 'pending' } : {}),
-        })
-        .eq('booking_id', stored.booking_id)
-      if (snapshotErr) console.error(`[gnet-farmin] update snapshot failed code=${snapshotErr.code ?? 'unknown'}`)
-
-      if (priceKey) dispatchAfterResponse(priceKey)
-
-      return Response.json(
-        {
-          success:       true,
-          reservationId: updatedBooking.booking_reference,
-          totalAmount:   UNPRICED,
-          transactionId,
-        },
-        { status: 200 },
-      )
     }
+
+    // Refresh the audit payload and the snapshot (what the partner asked for, how it was mapped, the pickup zone)
+    // BEFORE the job is queued: the job reads its locations from raw_payload, so a failed snapshot write must
+    // refuse the update instead of letting the job price the old route (WR-01).
+    const { error: snapshotErr } = await supabase
+      .from('gnet_bookings')
+      .update({
+        raw_payload:            parsed.data,
+        requested_vehicle_type: requestedType,
+        mapped_vehicle_class:   vehicleClass,
+        mapping_exact:          mappingExact,
+        pickup_tz:              pickupTz.tz,
+        pickup_tz_source:       pickupTz.source,
+        ...(needsPrice ? { price_calc_state: 'pending' } : {}),
+      })
+      .eq('booking_id', stored.booking_id)
+    if (snapshotErr) {
+      console.error(`[gnet-farmin] update snapshot failed code=${snapshotErr.code ?? 'unknown'}`)
+      return businessFailure('Internal error (update)')
+    }
+
+    if (needsPrice) {
+      const key = gnetPriceKey(stored.booking_id, Date.now())
+      const queued = await enqueueOutboxEvent({
+        eventType: 'gnet.price',
+        aggregateType: 'booking',
+        aggregateId: stored.booking_id,
+        idempotencyKey: key,
+      })
+      if (queued) {
+        dispatchAfterResponse(key)
+      } else {
+        // No job will price this booking: say so instead of leaving it "pending" for ever. The update stands.
+        console.warn('[gnet-farmin] re-price job not queued')
+        const { error: markErr } = await supabase
+          .from('gnet_bookings')
+          .update({ price_calc_state: 'failed' })
+          .eq('booking_id', stored.booking_id)
+        if (markErr) console.error(`[gnet-farmin] price state not marked code=${markErr.code ?? 'unknown'}`)
+      }
+    }
+
+    return Response.json(
+      {
+        success:       true,
+        reservationId: updatedBooking.booking_reference,
+        totalAmount:   UNPRICED,
+        transactionId,
+      },
+      { status: 200 },
+    )
+  }
+
+  if (isUpdate) {
+    const stored = await readStored()
+    if (!stored.ok) return businessFailure('Internal error (update)')
+    if (stored.row) return applyUpdate(stored.row)
     // No stored booking: fall through to the intake below.
   }
 
@@ -566,7 +608,14 @@ export async function POST(req: Request): Promise<Response> {
 
   if (intake.status === 'res_no_conflict') return businessFailure('This reservation number is already in use')
   if (intake.status === 'error') return businessFailure('Internal error (intake)')
-  if (intake.status === 'duplicate') return intakeSuccess(intake.bookingReference, transactionId)
+  if (intake.status === 'duplicate') {
+    if (!isUpdate) return intakeSuccess(intake.bookingReference, transactionId)
+    // An UPDATE that met its own NEW under the intake lock has not been applied yet: apply it now, never answer
+    // success for a change that was not written (CR-01).
+    const stored = await readStored()
+    if (!stored.ok || !stored.row) return businessFailure('Internal error (update)')
+    return applyUpdate(stored.row)
+  }
 
   // The price is calculated after the answer; the row is already stored as pending (RECV-02).
   dispatchAfterResponse(gnetPriceKey(intake.bookingId))

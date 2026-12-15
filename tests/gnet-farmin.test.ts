@@ -1207,7 +1207,7 @@ describe('POST /api/gnet/farmin quote budget (RECV-02, D-17)', () => {
     expect(budgets).toHaveLength(1)
   })
 
-  it('quote budget: the wait is max(400 ms, 2200 ms minus the time already spent), never more than 2200 ms', async () => {
+  it('quote budget: the wait is 2200 ms minus the time already spent, never more than 2200 ms', async () => {
     const { budgets } = controlTimeout()
     stubGoogleDistance(150)
     await POST(makeReq(validQuotePayload, authed))
@@ -1216,12 +1216,36 @@ describe('POST /api/gnet/farmin quote budget (RECV-02, D-17)', () => {
     expect(budgets[0]).toBeLessThanOrEqual(2200)
   })
 
-  it('quote budget: when the request has already used most of the window the wait is the 400 ms floor', async () => {
+  it('quote budget: with less than 400 ms of the window left Google is not asked and the refusal is immediate (WR-02)', async () => {
     const { budgets } = controlTimeout()
     stubGoogleDistance(150)
     const realNow = Date.now()
     let calls = 0
     vi.spyOn(Date, 'now').mockImplementation(() => (calls++ === 0 ? realNow : realNow + 1900))
+    const res = await POST(makeReq(validQuotePayload, authed))
+    expect(await res.json()).toEqual({ success: false, message: 'Price not available right now' })
+    expect(budgets).toEqual([])
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('quote budget: a request that has overrun the whole window is refused at once, never given extra time (WR-02)', async () => {
+    const { budgets } = controlTimeout()
+    stubGoogleDistance(150)
+    const realNow = Date.now()
+    let calls = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => (calls++ === 0 ? realNow : realNow + 2700))
+    const res = await POST(makeReq(validQuotePayload, authed))
+    expect(await res.json()).toEqual({ success: false, message: 'Price not available right now' })
+    expect(budgets).toEqual([])
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('quote budget: exactly 400 ms left is still enough to ask Google', async () => {
+    const { budgets } = controlTimeout()
+    stubGoogleDistance(150)
+    const realNow = Date.now()
+    let calls = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => (calls++ === 0 ? realNow : realNow + 1800))
     await POST(makeReq(validQuotePayload, authed))
     expect(budgets).toEqual([400])
   })
@@ -1301,7 +1325,13 @@ describe('POST /api/gnet/farmin quote budget (RECV-02, D-17)', () => {
 // ── Plan 95-13: UPDATE without Google, CANCEL through the intake lock ──────────────────────────────────────────
 type UpdateWorld = {
   gnetRow?: { booking_id: string; agreed_amount_eur: number | null } | null
+  /** Answers of successive gnet_bookings lookups; overrides gnetRow. 'error' is a failed read. */
+  lookups?: Array<{ booking_id: string; agreed_amount_eur: number | null } | null | 'error'>
   bookingUpdate?: 'applied' | 'refused' | 'error'
+  /** Status the updated booking is in (default 'pending'). */
+  bookingStatus?: string
+  clearError?: boolean
+  snapshotError?: boolean
 }
 
 /** Table doubles for an UPDATE: stored gnet row, bookings update chain, gnet_bookings update, vehicle map. */
@@ -1310,14 +1340,24 @@ function serveUpdate(world: UpdateWorld = {}) {
   const bookingUpdates: Array<Record<string, unknown>> = []
   const gnetUpdates: Array<Record<string, unknown>> = []
   const notFilters: unknown[][] = []
+  const clearFilters: unknown[][] = []
+  const order: string[] = []
+  mockEnqueueOutbox.mockImplementation(async () => { order.push('enqueue'); return true })
+  let lookupNo = 0
   mockSupabaseFrom.mockImplementation((table: string) => {
     if (table === 'gnet_bookings') {
-      const lookup = async () => ({ data: row, error: null })
+      const lookup = async () => {
+        const answer = world.lookups ? world.lookups[Math.min(lookupNo++, world.lookups.length - 1)] : row
+        if (answer === 'error') return { data: null, error: { code: 'XX000' } }
+        return { data: answer, error: null }
+      }
       return {
         select: () => ({ eq: () => ({ single: lookup, maybeSingle: lookup }) }),
         update: (payload: Record<string, unknown>) => {
           gnetUpdates.push(payload)
-          return { eq: async () => ({ error: null }) }
+          const isSnapshot = 'raw_payload' in payload
+          if (isSnapshot) order.push('snapshot')
+          return { eq: async () => ({ error: isSnapshot && world.snapshotError ? { code: 'XX000' } : null }) }
         },
       }
     }
@@ -1336,6 +1376,11 @@ function serveUpdate(world: UpdateWorld = {}) {
           bookingUpdates.push(payload)
           return {
             eq: () => ({
+              // The price reset: .eq('id', …).eq('status', 'pending')
+              eq: async (...args: unknown[]) => {
+                clearFilters.push(args)
+                return { error: world.clearError ? { code: 'XX000' } : null }
+              },
               not: (...args: unknown[]) => {
                 notFilters.push(args)
                 return {
@@ -1343,7 +1388,10 @@ function serveUpdate(world: UpdateWorld = {}) {
                     maybeSingle: async () => {
                       if (world.bookingUpdate === 'error') return { data: null, error: { code: 'XX000' } }
                       if (world.bookingUpdate === 'refused') return { data: null, error: null }
-                      return { data: { booking_reference: 'PRG-UPD-1' }, error: null }
+                      return {
+                        data: { booking_reference: 'PRG-UPD-1', status: world.bookingStatus ?? 'pending' },
+                        error: null,
+                      }
                     },
                   }),
                 }
@@ -1355,7 +1403,7 @@ function serveUpdate(world: UpdateWorld = {}) {
     }
     return {}
   })
-  return { bookingUpdates, gnetUpdates, notFilters }
+  return { bookingUpdates, gnetUpdates, notFilters, clearFilters, order }
 }
 
 const updatePayload = {
@@ -1378,7 +1426,10 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15)', () => {
     expect(mockFetch).not.toHaveBeenCalled()
     expect(mockGetPricingConfig).not.toHaveBeenCalled()
 
-    expect(world.bookingUpdates).toHaveLength(1)
+    // Two writes: the flat fields, then the price reset of a still-pending booking (WR-01).
+    expect(world.bookingUpdates).toHaveLength(2)
+    expect(world.bookingUpdates[1]).toEqual({ amount_eur: null, amount_czk: 0, distance_km: null })
+    expect(world.clearFilters).toEqual([['status', 'pending']])
     const upd = world.bookingUpdates[0]
     expect(upd).toMatchObject({
       pickup_date: '2099-05-10',
@@ -1465,12 +1516,97 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15)', () => {
     expect(mockEnqueueOutbox).not.toHaveBeenCalled()
   })
 
-  it('update: a failed enqueue never refuses the update and dispatches nothing', async () => {
-    serveUpdate()
+  it('update: a failed enqueue never refuses the update, dispatches nothing and marks the price state failed', async () => {
+    const world = serveUpdate()
     mockEnqueueOutbox.mockResolvedValue(false)
     const body = await (await POST(makeReq(updatePayload, authed))).json()
     expect(body.success).toBe(true)
     expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+    expect(world.gnetUpdates).toHaveLength(2)
+    expect(world.gnetUpdates[1]).toEqual({ price_calc_state: 'failed' })
+  })
+
+  it('update (WR-01): an already confirmed booking keeps its amount, is still re-priced in the background', async () => {
+    const world = serveUpdate({ bookingStatus: 'confirmed' })
+    const body = await (await POST(makeReq(updatePayload, authed))).json()
+    expect(body.success).toBe(true)
+    expect(world.bookingUpdates).toHaveLength(1)
+    expect(world.clearFilters).toEqual([])
+    expect(world.gnetUpdates[0]).toMatchObject({ price_calc_state: 'pending' })
+    expect(mockEnqueueOutbox).toHaveBeenCalledTimes(1)
+  })
+
+  it('update (WR-01): an agreed price is never reset', async () => {
+    const world = serveUpdate({ gnetRow: { booking_id: 'b-upd-1', agreed_amount_eur: 180 } })
+    await POST(makeReq(updatePayload, authed))
+    expect(world.bookingUpdates).toHaveLength(1)
+    expect(world.clearFilters).toEqual([])
+  })
+
+  it('update (WR-01): a failed price reset refuses the update and queues nothing', async () => {
+    const world = serveUpdate({ clearError: true })
+    const body = await (await POST(makeReq(updatePayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Internal error (update)' })
+    expect(world.gnetUpdates).toHaveLength(0)
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+  })
+
+  it('update (WR-01): the snapshot is written before the job is queued, and a failed snapshot refuses the update', async () => {
+    const ok = serveUpdate()
+    await POST(makeReq(updatePayload, authed))
+    expect(ok.order).toEqual(['snapshot', 'enqueue'])
+
+    mockEnqueueOutbox.mockClear()
+    mockDispatchAfterResponse.mockClear()
+    const failing = serveUpdate({ snapshotError: true })
+    const body = await (await POST(makeReq(updatePayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Internal error (update)' })
+    expect(failing.order).toEqual(['snapshot'])
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+  })
+
+  it('update (CR-01): a failed lookup of the stored booking is refused, never taken as "no booking"', async () => {
+    const world = serveUpdate({ lookups: ['error'] })
+    const body = await (await POST(makeReq(updatePayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Internal error (update)' })
+    expect(mockRpc).not.toHaveBeenCalled()
+    expect(world.bookingUpdates).toHaveLength(0)
+  })
+
+  it('update (CR-01): an UPDATE that meets its own NEW under the intake lock is applied, not just answered', async () => {
+    const world = serveUpdate({ lookups: [null, { booking_id: 'b-upd-1', agreed_amount_eur: null }] })
+    mockRpc.mockResolvedValue({
+      data: { status: 'duplicate', booking_id: 'b-upd-1', booking_reference: 'PRG-UPD-1' },
+      error: null,
+    })
+    const body = await (await POST(makeReq(updatePayload, authed))).json()
+    expect(body).toEqual({ success: true, reservationId: 'PRG-UPD-1', totalAmount: '', transactionId: 'tx-upd-1' })
+    expect(world.bookingUpdates[0]).toMatchObject({ pickup_date: '2099-05-10', pickup_time: '14:30', luggage: 3 })
+    expect(world.gnetUpdates[0]).toHaveProperty('raw_payload')
+    expect(mockEnqueueOutbox).toHaveBeenCalledTimes(1)
+  })
+
+  it('update (CR-01): a duplicate whose stored row cannot be read is refused, never answered success', async () => {
+    const world = serveUpdate({ lookups: [null, 'error'] })
+    mockRpc.mockResolvedValue({
+      data: { status: 'duplicate', booking_id: 'b-upd-1', booking_reference: 'PRG-UPD-1' },
+      error: null,
+    })
+    const body = await (await POST(makeReq(updatePayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Internal error (update)' })
+    expect(world.bookingUpdates).toHaveLength(0)
+  })
+
+  it('new: a duplicate answer for a NEW is still the plain replay success', async () => {
+    serveUpdate({ gnetRow: null })
+    mockRpc.mockResolvedValue({
+      data: { status: 'duplicate', booking_id: 'b-new-1', booking_reference: 'PRG-NEW-1' },
+      error: null,
+    })
+    const body = await (await POST(makeReq({ ...validBookingPayload, transactionId: 'tx-dup-new' }, authed))).json()
+    expect(body).toEqual({ success: true, reservationId: 'PRG-NEW-1', totalAmount: '', transactionId: 'tx-dup-new' })
   })
 
   it('update: no stored booking falls through to the NEW intake, still without Google', async () => {
