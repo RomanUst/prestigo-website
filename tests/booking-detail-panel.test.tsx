@@ -849,4 +849,98 @@ describe('BookingPanelProvider', () => {
       expect(within(screen.getByTestId('booking-panel')).getByText('Change from On Location...')).toBeDefined()
     })
   })
+  describe('GNet booking surfaces (Phase 95)', () => {
+    const gnetSnap = (over: Record<string, unknown> = {}) => ({
+      requested_vehicle_type: 'SEDAN',
+      mapped_vehicle_class: 'business',
+      mapping_exact: true,
+      price_calc_state: 'done',
+      partner: { id: 'p1', name: 'Acme Travel', account_number: 'A-100', review_state: 'to_review', is_service_record: false },
+      ...over,
+    }) as unknown as AdminBooking['gnet']
+
+    it('shows Vehicle, Partner with the New partner flag, and the review link for a GNet booking', () => {
+      render(<BookingDetailPanel booking={makeBooking({ booking_source: 'gnet', gnet: gnetSnap() })} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.getByTestId('gnet-vehicle-line-b1').textContent).toContain('SEDAN')
+      expect(screen.getByText('Partner')).toBeDefined()
+      expect(screen.getByText('Acme Travel')).toBeDefined()
+      expect(screen.getByTestId('gnet-new-partner-b1')).toBeDefined()
+      expect(screen.getByText('Review in GNet partners').closest('a')?.getAttribute('href')).toBe('/admin/gnet/partners')
+    })
+
+    it('omits the Partner row and shows no GNet rows for a site booking', () => {
+      render(<BookingDetailPanel booking={makeBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.queryByTestId('gnet-vehicle-line-b1')).toBeNull()
+      expect(screen.queryByText('Partner')).toBeNull()
+    })
+
+    it('omits the Partner row when the GNet booking has no partner object', () => {
+      render(<BookingDetailPanel booking={makeBooking({ booking_source: 'gnet', gnet: gnetSnap({ partner: null }) })} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.queryByText('Partner')).toBeNull()
+    })
+
+    it('shows the price marker and helper in the detail when no price exists', () => {
+      render(
+        <BookingDetailPanel
+          booking={makeBooking({ booking_source: 'gnet', amount_eur: null, amount_czk: 0, gnet: gnetSnap({ price_calc_state: 'failed' }) })}
+          moves={fakeMoves()}
+          onPatched={vi.fn()}
+        />,
+      )
+      expect(screen.getAllByTestId('gnet-price-marker-b1').length).toBeGreaterThanOrEqual(1)
+      expect(screen.getAllByText('Price not calculated').length).toBeGreaterThanOrEqual(1)
+      expect(screen.getByText(/The distance service did not answer/)).toBeDefined()
+    })
+
+    it('keeps Requested unchanged and recomputes Dispatched and the chip after an operator class change, without a dialog or a GNet call', () => {
+      const { rerender } = render(
+        <BookingDetailPanel booking={makeBooking({ booking_source: 'gnet', gnet: gnetSnap() })} moves={fakeMoves()} onPatched={vi.fn()} />,
+      )
+      expect(screen.queryByTestId('gnet-substitution-b1')).toBeNull()
+
+      rerender(
+        <BookingDetailPanel booking={makeBooking({ booking_source: 'gnet', vehicle_class: 'first_class', gnet: gnetSnap() })} moves={fakeMoves()} onPatched={vi.fn()} />,
+      )
+      const line = screen.getByTestId('gnet-vehicle-line-b1').textContent ?? ''
+      expect(line).toContain('SEDAN')
+      expect(line).toContain('First Class')
+      expect(screen.getByTestId('gnet-substitution-b1')).toBeDefined()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      const urls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(c => String(c[0]))
+      expect(urls.some(u => u.includes('gnet'))).toBe(false)
+    })
+
+    it('renders the stored pickup time and no timezone text for a GNet booking with a non-Prague pickup zone', () => {
+      const booking = makeBooking({
+        booking_source: 'gnet',
+        pickup_date: '2026-12-20',
+        pickup_time: '14:30',
+        landing_date: '2026-12-20',
+        landing_time: '14:30',
+        gnet: gnetSnap(),
+      }) as AdminBooking & { pickup_tz?: string }
+      booking.pickup_tz = 'America/New_York'
+      const { container } = render(<BookingDetailPanel booking={booking} moves={fakeMoves()} onPatched={vi.fn()} />)
+      const text = container.textContent ?? ''
+      expect(text).toContain('14:30')
+      expect(text).not.toMatch(/local time/i)
+      expect(text).not.toMatch(/\bUTC\b/)
+      expect(text).not.toMatch(/\bGMT\b/)
+      expect(text).not.toMatch(/\([+\-\u2212]\d+ ?h\)/)
+      expect(text).not.toMatch(/America\/|Europe\/London/)
+    })
+
+    it('wraps long partner text instead of overflowing', () => {
+      const longName = 'N'.repeat(300)
+      render(
+        <BookingDetailPanel
+          booking={makeBooking({ booking_source: 'gnet', gnet: gnetSnap({ partner: { id: 'p1', name: longName, account_number: 'A-1', review_state: 'reviewed', is_service_record: false } }) })}
+          moves={fakeMoves()}
+          onPatched={vi.fn()}
+        />,
+      )
+      const el = screen.getByText(longName)
+      expect(el.style.overflowWrap).toBe('anywhere')
+    })
+  })
 })

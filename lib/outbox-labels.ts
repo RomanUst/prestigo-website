@@ -31,6 +31,8 @@ export function outboxEventLabel(eventType: string): string {
       return 'Custom tour alert'
     case 'alert.contact_inquiry':
       return 'Contact form to Chatwoot'
+    case 'gnet.price':
+      return 'GNet price'
     default:
       return eventType
   }
@@ -58,6 +60,12 @@ export function outboxErrorHint(code: string | null): string | null {
   }
   if (code === 'cw_unprocessable') {
     return 'Chatwoot refused the change (for example a malformed value). Fix the field in Chatwoot or EspoCRM by hand.'
+  }
+  if (code === 'price_unavailable') {
+    return 'Distance service did not answer after 5 tries; enter the partner price in the booking.'
+  }
+  if (code === 'no_waypoint') {
+    return 'The partner sent no usable pickup or drop-off place, so no distance could be measured; enter the partner price in the booking.'
   }
   if (code === 'unsupported_event') {
     return 'This event type is not handled. Ask for a code fix.'

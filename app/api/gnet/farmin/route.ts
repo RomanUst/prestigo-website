@@ -4,15 +4,20 @@
 // Distance comes from Google Routes API.
 
 import { timingSafeEqual } from 'crypto'
+import { after } from 'next/server'
 import { z } from 'zod'
 import { enforceMaxBody } from '@/lib/request-guards'
-import { mapGnetVehicle, GNET_EXACT_VEHICLE_CODES } from '@/lib/gnet-vehicle-map'
+import { lookupGnetVehicleType } from '@/lib/gnet-vehicle-types'
+import { GNET_TYPE_RE } from '@/lib/gnet-admin-schemas'
 import { generateBookingReference } from '@/lib/booking-reference'
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { eurToCzk } from '@/lib/currency'
+import { lookupReplay, runIntake, intakeSuccess, findBookingForCancel, isClosedBookingStatus } from '@/lib/gnet-intake'
+import { dispatchAfterResponse, enqueueOutboxEvent, gnetPriceKey } from '@/lib/outbox'
+import { isPickupInPast, resolvePickupTimezone } from '@/lib/gnet-pickup-timezone'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal } from '@/lib/server-pricing'
-import { readEnv } from '@/lib/env'
+import { googleRoutesDistanceKm, resolveWaypoint, type Waypoint } from '@/lib/gnet-geo'
+import { isAirportLocation } from '@/lib/gnet-location'
 import type { VehicleClass } from '@/types/booking'
 
 export const runtime = 'nodejs'
@@ -20,28 +25,26 @@ export const dynamic = 'force-dynamic'
 
 const MAX_BODY_BYTES = 50_000
 
-// GNet's unpriced success reply keeps the totalAmount key with an empty string.
+// GNet's unpriced success reply keeps the totalAmount key with an empty string (UPDATE reply).
 const UNPRICED = ''
 
-// Prague Václav Havel Airport (PRG) — used when pickup or dropoff is an airport
-// without lat/lon in the GNet payload (typical for IATA-only entries).
-const PRG_LAT = 50.1008
-const PRG_LNG = 14.26
-
 // ── Zod schemas (actual GNet payload format) ───────────────────────────────
+// WR-05: partner free text is bounded before it reaches the booking, the admin, the driver screen and Google.
+// The limits mirror the CHECKs of booking_location_parts (migration 106).
+const line = (max: number) => z.string().max(max).optional()
 const GnetLocationSchema = z
   .object({
-    address:  z.string().optional(),
-    lat:      z.string().optional(),
-    lon:      z.string().optional(),
-    locationType: z.string().optional(),
-    country:  z.string().optional(),
-    city:     z.string().optional(),
-    state:    z.string().optional(),
-    zipCode:  z.string().optional(),
-    landmark: z.string().optional(),
-    time:     z.string().optional(),
-    specialInstructions: z.string().optional(),
+    address:  line(500),
+    lat:      line(32),
+    lon:      line(32),
+    locationType: line(40),
+    country:  line(100),
+    city:     line(200),
+    state:    line(200),
+    zipCode:  line(40),
+    landmark: line(500),
+    time:     line(40),
+    specialInstructions: line(2000),
     flightInfo: z
       .object({
         airlineCode:  z.string().optional(),
@@ -71,7 +74,7 @@ export const GnetPayloadSchema = z
       dropOff: GnetLocationSchema,
       stops:   z.array(GnetLocationSchema).max(20).optional(),
     }),
-    runType:           z.string().optional(),
+    runType:           z.string().max(50).optional(),
     totalTripDuration: z.union([z.string(), z.number()]).optional(),
     notes: z
       .array(z.object({ context: z.string().optional(), message: z.string().optional() }).passthrough())
@@ -79,23 +82,24 @@ export const GnetPayloadSchema = z
       .optional(),
     passengerCount: z.union([z.string(), z.number()]).optional(),
     passengers:     z.array(GnetPassengerSchema).optional(),
-    reservationType: z.string().optional(),
+    reservationType: z.string().max(50).optional(),
     luggageCount:        z.union([z.string(), z.number()]).optional(),
     specialInstructions: z.string().optional(),
     namesignInstructions: z.string().optional(),
     account: z
       .object({
-        accountName:   z.string().optional(),
-        accountNumber: z.string().optional(),
-        callerName:    z.string().optional(),
+        // T-95-37: one line only and bounded, because these values reach the partner record and an operator email.
+        accountName:   z.string().max(200).regex(NO_CRLF).optional(),
+        accountNumber: z.string().max(100).regex(NO_CRLF).optional(),
+        callerName:    z.string().max(200).regex(NO_CRLF).optional(),
       })
       .passthrough()
       .optional(),
     affiliateReservation: z
       .object({
-        requesterResNo: z.string().optional(),
+        requesterResNo: z.string().max(200).optional(),
         providerResNo:  z.string().optional(),
-        requesterId:    z.string().optional(),
+        requesterId:    z.string().max(200).optional(),
         providerId:     z.string().optional(),
         status:         z.string().optional(),
         action:         z.string().optional(),
@@ -123,8 +127,16 @@ function verifyBasicAuth(authHeader: string | null): boolean {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 function businessFailure(message: string): Response {
-  // GNet retries on non-2xx — business failures are 200 with success:false.
+  // GNet retries on non-2xx — business failures are 200 with success:false (infrastructure failures: infraFailure).
   return Response.json({ success: false, message }, { status: 200 })
+}
+
+/**
+ * WR-04: our own infrastructure failed (a read or write did not go through). That is not a business decision,
+ * so it is not a final refusal: 503 lets GNet retry, and NEW, UPDATE and CANCEL are all safe to repeat.
+ */
+function infraFailure(message: string): Response {
+  return Response.json({ success: false, message }, { status: 503 })
 }
 
 function parsePickupDateTime(isoStr: string): { date: string; time: string } | null {
@@ -133,28 +145,17 @@ function parsePickupDateTime(isoStr: string): { date: string; time: string } | n
   return { date: match[1], time: match[2] }
 }
 
-/** Current Prague wall-clock time as 'YYYY-MM-DDTHH:MM' — GNet pickup times are local. */
-function pragueNow(): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Prague',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date())
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
-  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
-}
-
 const NOTES_MAX = 1000
 
 /**
  * Everything the partner wrote for the trip, in one text for the booking's notes:
  * the account it is billed to, trip notes, name sign, pickup and drop-off notes.
  */
-function buildNotes(data: GnetPayload): string | null {
+function buildNotes(data: GnetPayload, isExact: boolean): string | null {
   const clean = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
   const account = clean(data.account?.accountName) || clean(data.account?.accountNumber)
   const accountNumber = clean(data.account?.accountNumber)
-  const requested = data.preferredVehicleType.toUpperCase()
+  const requested = data.preferredVehicleType.trim().toUpperCase()
   const stops = (data.locations.stops ?? []).map((stop, i) => {
     const where = clean(stop.address) || clean(stop.landmark)
     const note = clean(stop.specialInstructions)
@@ -167,7 +168,7 @@ function buildNotes(data: GnetPayload): string | null {
   })
   const lines = [
     account ? `GNet account: ${account}${accountNumber && accountNumber !== account ? ` (${accountNumber})` : ''}` : '',
-    GNET_EXACT_VEHICLE_CODES.has(requested) ? '' : `Requested vehicle type: ${requested}`,
+    isExact ? '' : `Requested vehicle type: ${requested}`,
     clean(data.specialInstructions) ? `Trip notes: ${clean(data.specialInstructions)}` : '',
     clean(data.namesignInstructions) ? `Name sign: ${clean(data.namesignInstructions)}` : '',
     clean(data.locations.pickup.specialInstructions) ? `Pickup notes: ${clean(data.locations.pickup.specialInstructions)}` : '',
@@ -185,77 +186,58 @@ function buildFlightNumber(data: GnetPayload): string | null {
   return flight ? flight.slice(0, 20) : null
 }
 
-type Waypoint = { lat: number; lng: number } | { address: string }
+// QUOTE is the one action that waits for Google, and only inside a fixed window (D-17): GNet gives a Farm In
+// request 3 seconds, so Google gets whatever is left of 2.2 s; with less than 0.4 s left it is not asked at all.
+const QUOTE_WINDOW_MS = 2200
+const QUOTE_MIN_WAIT_MS = 400
+
+type PriceResult =
+  | { ok: true; price: number }
+  | { ok: false; message: string }
 
 /**
- * Where a location is, for the distance lookup: its coordinates when the payload has them,
- * otherwise its address (GNet does not require lat/lon), which Google resolves itself.
+ * Distance via Google Routes (bounded by the time budget) plus the admin pricing engine, same as
+ * /api/calculate-price. Used by QUOTE only: a NEW and an UPDATE never call this (RECV-02). GNet bookings
+ * are NOT subject to coverage zone restrictions; zone gating only applies to public website quotes.
+ * An hourly hire is priced by time, so it needs no route. Never answers with a guessed price.
  */
-function resolveCoords(
-  loc: { lat?: string; lon?: string; locationType?: string; address?: string; city?: string; country?: string },
-): Waypoint | null {
-  if (loc.lat && loc.lon) {
-    const lat = parseFloat(loc.lat)
-    const lng = parseFloat(loc.lon)
-    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng }
-  }
-  const address = (loc.address ?? '').trim()
-  if (loc.locationType?.toLowerCase() === 'airport') {
-    // Airports arrive as an IATA code. PRG (or nothing) is our own airport; any other
-    // code is looked up by name.
-    if (!address || address.toUpperCase() === 'PRG') return { lat: PRG_LAT, lng: PRG_LNG }
-    return { address: /^[A-Za-z]{3}$/.test(address) ? `${address.toUpperCase()} airport` : address }
-  }
-  if (address) return { address }
-  return null
-}
+async function quoteTrip(args: {
+  data: GnetPayload
+  vehicleClass: VehicleClass
+  dt: { date: string; time: string }
+  hours: number
+  tripType: 'transfer' | 'hourly'
+  isHourly: boolean
+  originCoords: Waypoint
+  destCoords: Waypoint | null
+  startedAt: number
+}): Promise<PriceResult> {
+  const { data, vehicleClass, dt, hours, tripType, isHourly, originCoords, destCoords, startedAt } = args
 
-function toRoutesWaypoint(w: Waypoint): Record<string, unknown> {
-  return 'address' in w
-    ? { address: w.address }
-    : { location: { latLng: { latitude: w.lat, longitude: w.lng } } }
-}
-
-async function googleRoutesDistanceKm(
-  origin: Waypoint,
-  destination: Waypoint,
-): Promise<number | null> {
-  const apiKey = readEnv('GOOGLE_MAPS_API_KEY')
-  if (!apiKey) {
-    console.error('[gnet-farmin] GOOGLE_MAPS_API_KEY not configured')
-    return null
-  }
+  let rates
   try {
-    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': apiKey,
-        'X-Goog-FieldMask': 'routes.distanceMeters',
-        'Referer': 'https://rideprestigo.com',
-      },
-      body: JSON.stringify({
-        origin:      toRoutesWaypoint(origin),
-        destination: toRoutesWaypoint(destination),
-        travelMode:  'DRIVE',
-      }),
-    })
-    if (!res.ok) {
-      const errBody = await res.text()
-      console.error('[gnet-farmin] Google Routes error:', res.status, errBody)
-      return null
-    }
-    const data = await res.json()
-    const meters = data?.routes?.[0]?.distanceMeters
-    if (!Number.isFinite(meters) || meters <= 0) {
-      console.error('[gnet-farmin] No distanceMeters in Google Routes response')
-      return null
-    }
-    return meters / 1000
-  } catch (err) {
-    console.error('[gnet-farmin] Google Routes fetch failed:', err)
-    return null
+    rates = await getPricingConfig()
+  } catch {
+    console.error('[gnet-farmin] getPricingConfig failed')
+    return { ok: false, message: 'Pricing config unavailable' }
   }
+
+  let distanceKm: number | null = null
+  if (!isHourly) {
+    if (!destCoords) return { ok: false, message: 'Price not available right now' }
+    // D-17: when the window is (nearly) spent, answer the refusal at once instead of waiting on Google (WR-02).
+    const remainingMs = QUOTE_WINDOW_MS - (Date.now() - startedAt)
+    if (remainingMs < QUOTE_MIN_WAIT_MS) return { ok: false, message: 'Price not available right now' }
+    distanceKm = await googleRoutesDistanceKm(originCoords, destCoords, { signal: AbortSignal.timeout(remainingMs) })
+    if (distanceKm === null) return { ok: false, message: 'Price not available right now' }
+  }
+
+  const isAirport = isAirportLocation(data.locations.pickup) || isAirportLocation(data.locations.dropOff)
+  const price = computeOutboundLegTotal(
+    vehicleClass, distanceKm, hours, 0, tripType, dt.date, dt.time, isAirport, rates,
+  )
+  if (!Number.isFinite(price) || price <= 0) return { ok: false, message: 'Price not available right now' }
+  return { ok: true, price }
 }
 
 // ── Handlers ───────────────────────────────────────────────────────────────
@@ -268,6 +250,8 @@ export function GET(req: Request): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const startedAt = Date.now()
+
   // 1. Body-size guard
   const tooBig = enforceMaxBody(req, MAX_BODY_BYTES)
   if (tooBig) return tooBig
@@ -288,7 +272,8 @@ export async function POST(req: Request): Promise<Response> {
   // 4. Zod validation
   const parsed = GnetPayloadSchema.safeParse(raw)
   if (!parsed.success) {
-    console.error('[gnet-farmin] zod validation failed', parsed.error.flatten())
+    // Issue paths only: the rejected values are partner data and never reach the log.
+    console.error('[gnet-farmin] zod validation failed', parsed.error.issues.map((i) => i.path.join('.')))
     return businessFailure('Invalid payload schema')
   }
 
@@ -305,16 +290,15 @@ export async function POST(req: Request): Promise<Response> {
   const action = parsed.data.affiliateReservation?.action?.toUpperCase()
   if (action === 'CANCEL') {
     const supabase = createSupabaseServiceClient()
-    const { data: existingGnet } = await supabase
-      .from('gnet_bookings')
-      .select('booking_id')
-      .eq('transaction_id', parsed.data.transactionId)
-      .single()
-
-    if (!existingGnet) {
+    // The lookup waits on the intake's advisory lock, so a CANCEL racing the NEW that is still committing
+    // finds that booking (RECV-01).
+    const found = await findBookingForCancel(supabase, parsed.data.transactionId)
+    if (!found.ok) return infraFailure('Internal error (cancel)')
+    if (!found.bookingId) {
       // Nothing to cancel on our side — say so explicitly (GNet: success:false + reason).
       return businessFailure('No matching reservation')
     }
+    const existingGnet = { booking_id: found.bookingId }
 
     // A partner CANCEL never rewrites a finished trip: completed and no_show are terminal (D-09).
     const { data: cancelled, error: cancelErr } = await supabase
@@ -341,8 +325,12 @@ export async function POST(req: Request): Promise<Response> {
       }
     }
 
-    if (cancelErr || !cancelled) {
-      console.error('[gnet-farmin] cancel failed', cancelErr)
+    if (cancelErr) {
+      console.error(`[gnet-farmin] cancel failed code=${cancelErr.code ?? 'unknown'}`)
+      return infraFailure('Internal error (cancel)')
+    }
+    if (!cancelled) {
+      console.error('[gnet-farmin] cancel matched no row')
       return businessFailure('Internal error (cancel)')
     }
 
@@ -356,11 +344,44 @@ export async function POST(req: Request): Promise<Response> {
     )
   }
 
-  // 6. Vehicle type mapping
-  const vehicleClass: VehicleClass | null = mapGnetVehicle(parsed.data.preferredVehicleType)
-  if (!vehicleClass) {
-    return businessFailure('Unknown vehicle type')
+  // 5c. What kind of request is this? A QUOTE is priced and never stored, an UPDATE changes a stored
+  // reservation, everything else is a NEW. Only QUOTE talks to Google, and only inside its time budget (RECV-02).
+  const isQuote  = parsed.data.reservationType?.toUpperCase() === 'QUOTE'
+  const isUpdate = !isQuote && action === 'UPDATE'
+  const isNew    = !isQuote && !isUpdate
+  const transactionId = parsed.data.transactionId
+  const supabase = createSupabaseServiceClient()
+
+  // 5d. Replay first (RECV-01): a NEW that was already accepted gets its original reservation number back,
+  // even when its pickup has passed in the meantime or its vehicle mapping has been removed. The replay
+  // lookup and the vehicle type lookup start together (two reads, one wait); the replay result is judged first.
+  const requestedType = parsed.data.preferredVehicleType.trim().toUpperCase()
+  let typeLookup: Awaited<ReturnType<typeof lookupGnetVehicleType>>
+  if (isNew) {
+    const [replay, lookup] = await Promise.all([
+      lookupReplay(supabase, transactionId),
+      lookupGnetVehicleType(supabase, requestedType),
+    ])
+    if (!replay.ok) return infraFailure('Internal error (lookup)')
+    if (replay.hit) {
+      // WR-03: a reservation we hold as cancelled or finished is not "booked"; say so instead of success.
+      if (isClosedBookingStatus(replay.hit.status)) return businessFailure('Reservation is cancelled or already finished')
+      return intakeSuccess(replay.hit.bookingReference, transactionId)
+    }
+    typeLookup = lookup
+  } else {
+    typeLookup = await lookupGnetVehicleType(supabase, requestedType)
   }
+
+  // 6. Vehicle type mapping: the admin-managed table decides what is offered (MAP-01, D-07).
+  if (!typeLookup.ok) {
+    if (typeLookup.reason === 'db_error') return infraFailure('Internal error (vehicle type)')
+    return businessFailure(
+      GNET_TYPE_RE.test(requestedType) ? `Vehicle type ${requestedType} is not offered` : 'Vehicle type is not offered',
+    )
+  }
+  const vehicleClass: VehicleClass = typeLookup.vehicleClass
+  const mappingExact = typeLookup.isExact
 
   // 7. Parse pickup date/time
   const pickupTimeRaw = parsed.data.locations.pickup.time
@@ -372,8 +393,11 @@ export async function POST(req: Request): Promise<Response> {
     return businessFailure('Invalid pickup time format')
   }
 
-  // 7b. A pickup time that has already passed is refused (GNet certification check).
-  if (`${dt.date}T${dt.time}` < pragueNow()) {
+  // 7b. A pickup time that has already passed is refused (GNet certification check). "Passed" is judged on
+  // the wall clock at the pickup location (D-12); a location whose zone cannot be told is judged in Prague
+  // (D-13). The partner's date and time are stored exactly as sent, never converted (D-11).
+  const pickupTz = resolvePickupTimezone(parsed.data.locations.pickup)
+  if (isPickupInPast(dt.date, dt.time, pickupTz.tz)) {
     return businessFailure('Pickup time is in the past')
   }
 
@@ -385,266 +409,258 @@ export async function POST(req: Request): Promise<Response> {
     : 0
   const tripType: 'transfer' | 'hourly' = isHourly ? 'hourly' : 'transfer'
 
-  // 8. Resolve pickup + dropoff coords
-  const originCoords = resolveCoords(parsed.data.locations.pickup)
-  const destCoords   = resolveCoords(parsed.data.locations.dropOff)
+  // 8. The location must at least say where it is. Pure checks: no Google here.
+  const originCoords = resolveWaypoint(parsed.data.locations.pickup)
+  const destCoords   = resolveWaypoint(parsed.data.locations.dropOff)
   if (!originCoords) return businessFailure('Cannot resolve pickup coordinates')
   if (!destCoords && !isHourly) return businessFailure('Cannot resolve dropoff coordinates')
 
-  // 9. Distance via Google Routes API
-  // Note: GNet bookings are NOT subject to coverage zone restrictions —
-  // we always quote a price for any pickup/dropoff pair. Zone gating only
-  // applies to public website quotes (/api/calculate-price).
-  // An hourly hire is priced by time, so it needs no route.
-  const distanceKm = isHourly || !destCoords ? null : await googleRoutesDistanceKm(originCoords, destCoords)
-  if (distanceKm === null && !isHourly) {
-    return businessFailure('Distance calculation failed')
-  }
-  const distanceRounded = distanceKm === null ? null : Math.round(distanceKm * 10) / 10
-
-  // 10. Load admin-configured pricing
-  let rates
-  try {
-    rates = await getPricingConfig()
-  } catch (err) {
-    console.error('[gnet-farmin] getPricingConfig failed:', err)
-    return businessFailure('Pricing config unavailable')
-  }
-
-  // 11. Compute price using the same engine as /api/calculate-price
-  const isAirport =
-    parsed.data.locations.pickup.locationType === 'airport' ||
-    parsed.data.locations.dropOff.locationType === 'airport'
-  const price = computeOutboundLegTotal(
-    vehicleClass,
-    distanceKm,
-    hours,
-    0,
-    tripType,
-    dt.date,
-    dt.time,
-    isAirport,
-    rates,
-  )
-
-  // 12. QUOTE branch — no DB writes
-  if (parsed.data.reservationType?.toUpperCase() === 'QUOTE') {
+  // 9. QUOTE branch — priced with Google (inside the time budget) and the admin pricing, no DB writes.
+  if (isQuote) {
+    const priced = await quoteTrip({
+      data: parsed.data, vehicleClass, dt, hours, tripType, isHourly, originCoords, destCoords, startedAt,
+    })
+    if (!priced.ok) return businessFailure(priced.message)
     return Response.json(
       {
         success:       true,
         reservationId: generateBookingReference(),
-        totalAmount:   price.toFixed(2),
-        transactionId: parsed.data.transactionId,
+        totalAmount:   priced.price.toFixed(2),
+        transactionId,
       },
       { status: 200 },
     )
   }
 
-  // 13. BOOKING / UPDATE branch
-  // The computed price is stored as the office's starting figure only. It is NOT returned
-  // to GNet here: the price is agreed first and goes out with the CONFIRMED status push
-  // (lib/gnet-push.ts). Only an explicit QUOTE request above is answered with a price.
-  const supabase = createSupabaseServiceClient()
-  const amountEur = price
-  const amountCzk = eurToCzk(price)
-
+  // 10. BOOKING / UPDATE branch
+  // The price is NOT part of the NEW answer: gnet_intake_new stores the booking unpriced and the
+  // gnet.price job computes the starting figure after the reply. It goes out to GNet only with the
+  // CONFIRMED status push (lib/gnet-push.ts). Only an explicit QUOTE request is answered with a price.
   const firstPassenger = parsed.data.passengers?.[0]
-  const passengerCount =
+  const passengerRaw =
     typeof parsed.data.passengerCount === 'string'
-      ? parseInt(parsed.data.passengerCount, 10) || 1
-      : (parsed.data.passengerCount ?? 1)
+      ? parseInt(parsed.data.passengerCount, 10)
+      : parsed.data.passengerCount
+  // The database column is an integer: a fraction, a negative or a huge figure must not reach it.
+  const passengerCount = Number.isFinite(passengerRaw) ? Math.min(99, Math.max(1, Math.trunc(passengerRaw as number))) : 1
 
-  const gnetResNo =
-    parsed.data.affiliateReservation?.requesterResNo ??
-    parsed.data.transactionId
+  const gnetResNo = parsed.data.affiliateReservation?.requesterResNo || transactionId
 
+  // An empty or blank address falls back to the landmark, then to the placeholder (WR-05).
+  const text = (v: string | undefined) => (v ?? '').trim()
   const originAddress =
-    parsed.data.locations.pickup.address ?? parsed.data.locations.pickup.landmark ?? 'Unknown pickup'
+    text(parsed.data.locations.pickup.address) || text(parsed.data.locations.pickup.landmark) || 'Unknown pickup'
   const destinationAddress =
-    parsed.data.locations.dropOff.address ?? parsed.data.locations.dropOff.landmark ?? 'Unknown dropoff'
+    text(parsed.data.locations.dropOff.address) || text(parsed.data.locations.dropOff.landmark) || 'Unknown dropoff'
 
-  const notes = buildNotes(parsed.data)
+  const notes = buildNotes(parsed.data, mappingExact)
   const flightNumber = buildFlightNumber(parsed.data)
   const luggageRaw = Number(parsed.data.luggageCount)
   const luggage = Number.isFinite(luggageRaw) ? Math.min(20, Math.max(0, Math.trunc(luggageRaw))) : 0
 
-  // 13a. UPDATE branch — affiliateReservation.action === 'UPDATE'.
-  // Find existing booking by transaction_id, recompute price from the new
-  // payload, and update the editable fields. If we don't have it on file,
-  // fall through to insert as a new booking (treat UPDATE as upsert).
-  if (action === 'UPDATE') {
-    const { data: existingGnet } = await supabase
+  // 10a. UPDATE branch — affiliateReservation.action === 'UPDATE'. Never waits on Google (RECV-02, D-15): the flat
+  // fields change as sent and a booking without an agreed price is re-priced in the background by the gnet.price
+  // job. With no stored booking the UPDATE is taken as a NEW. The full UPDATE rework (time, vehicle and route
+  // changes with the office) belongs to Phase 99.
+  type StoredGnet = { booking_id: string; agreed_amount_eur?: unknown }
+
+  // A failed read is NOT "no stored booking": the caller must refuse, never fall through to the intake (CR-01).
+  const readStored = async (): Promise<{ ok: true; row: StoredGnet | null } | { ok: false }> => {
+    const { data, error } = await supabase
       .from('gnet_bookings')
       .select('booking_id, agreed_amount_eur')
-      .eq('transaction_id', parsed.data.transactionId)
-      .single()
-
-    if (existingGnet) {
-      // A price already agreed with the partner survives the update; only an
-      // un-agreed booking gets the freshly computed starting figure.
-      const agreed = Number((existingGnet as { agreed_amount_eur?: unknown }).agreed_amount_eur)
-      const keepPrice = Number.isFinite(agreed) && agreed > 0
-      const { data: updatedBooking, error: updateErr } = await supabase
-        .from('bookings')
-        .update({
-          pickup_date:         dt.date,
-          pickup_time:         dt.time,
-          vehicle_class:       vehicleClass,
-          distance_km:         distanceRounded,
-          trip_type:           tripType,
-          hours:               isHourly ? hours : null,
-          ...(keepPrice ? {} : { amount_eur: amountEur, amount_czk: amountCzk }),
-          luggage,
-          flight_number:       flightNumber,
-          special_requests:    notes,
-          origin_address:      originAddress,
-          destination_address: destinationAddress,
-          passengers:          passengerCount,
-          client_first_name:   firstPassenger?.firstName ?? 'GNet',
-          client_last_name:    firstPassenger?.lastName ?? 'Partner',
-          client_email:        firstPassenger?.email || 'noreply@gnet.local',
-          client_phone:        firstPassenger?.phoneNumber || 'unknown',
-        })
-        .eq('id', existingGnet.booking_id)
-        .not('status', 'in', '(cancelled,completed,no_show)')
-        .select('booking_reference')
-        .maybeSingle()
-
-      if (updateErr) {
-        console.error('[gnet-farmin] update failed', updateErr)
-        return businessFailure('Internal error (update)')
-      }
-      if (!updatedBooking) {
-        // Cancelled or finished trips are not reopened by a partner update.
-        return businessFailure('Reservation is cancelled or already finished')
-      }
-
-      // Refresh raw_payload audit on gnet_bookings.
-      await supabase
-        .from('gnet_bookings')
-        .update({ raw_payload: parsed.data })
-        .eq('booking_id', existingGnet.booking_id)
-
-      return Response.json(
-        {
-          success:       true,
-          reservationId: updatedBooking.booking_reference,
-          totalAmount:   UNPRICED,
-          transactionId: parsed.data.transactionId,
-        },
-        { status: 200 },
-      )
+      .eq('transaction_id', transactionId)
+      .maybeSingle()
+    if (error) {
+      console.error(`[gnet-farmin] update lookup failed code=${error.code ?? 'unknown'}`)
+      return { ok: false }
     }
-    // No existing record — fall through to BOOKING insert below.
+    return { ok: true, row: (data as StoredGnet | null) ?? null }
   }
 
-  const bookingReference = generateBookingReference()
+  const applyUpdate = async (stored: StoredGnet): Promise<Response> => {
+    const { data: updatedBooking, error: updateErr } = await supabase
+      .from('bookings')
+      .update({
+        pickup_date:         dt.date,
+        pickup_time:         dt.time,
+        vehicle_class:       vehicleClass,
+        trip_type:           tripType,
+        hours:               isHourly ? hours : null,
+        luggage,
+        flight_number:       flightNumber,
+        special_requests:    notes,
+        origin_address:      originAddress,
+        destination_address: destinationAddress,
+        passengers:          passengerCount,
+        client_first_name:   firstPassenger?.firstName ?? 'GNet',
+        client_last_name:    firstPassenger?.lastName ?? 'Partner',
+        client_email:        firstPassenger?.email || 'noreply@gnet.local',
+        client_phone:        firstPassenger?.phoneNumber || 'unknown',
+      })
+      .eq('id', stored.booking_id)
+      .not('status', 'in', '(cancelled,completed,no_show)')
+      .select('booking_reference, status')
+      .maybeSingle()
 
-  const bookingsRow = {
-    booking_reference:   bookingReference,
-    booking_type:        'confirmed',
-    status:              'pending',
-    leg:                 'outbound',
-    trip_type:           tripType,
-    hours:               isHourly ? hours : null,
-    booking_source:      'gnet',
-    passengers:          passengerCount,
-    luggage,
-    flight_number:       flightNumber,
-    special_requests:    notes,
-    pickup_date:         dt.date,
-    pickup_time:         dt.time,
-    vehicle_class:       vehicleClass,
-    distance_km:         distanceRounded,
-    amount_eur:          amountEur,
-    amount_czk:          amountCzk,
-    origin_address:      originAddress,
-    destination_address: destinationAddress,
-    client_first_name:   firstPassenger?.firstName ?? 'GNet',
-    client_last_name:    firstPassenger?.lastName ?? 'Partner',
-    client_email:        firstPassenger?.email || 'noreply@gnet.local',
-    client_phone:        firstPassenger?.phoneNumber || 'unknown',
-  }
+    if (updateErr) {
+      console.error(`[gnet-farmin] update failed code=${updateErr.code ?? 'unknown'}`)
+      return infraFailure('Internal error (update)')
+    }
+    if (!updatedBooking) {
+      // Cancelled or finished trips are not reopened by a partner update.
+      return businessFailure('Reservation is cancelled or already finished')
+    }
 
-  const { data: insertedBooking, error: bookingErr } = await supabase
-    .from('bookings')
-    .insert([bookingsRow])
-    .select('id, booking_reference')
-    .single()
+    // A price already agreed with the partner survives the update untouched; only an un-agreed booking is
+    // re-priced, after the reply.
+    const agreed = Number(stored.agreed_amount_eur)
+    const needsPrice = !(Number.isFinite(agreed) && agreed > 0)
 
-  if (bookingErr || !insertedBooking) {
-    console.error('[gnet-farmin] bookings insert failed', bookingErr)
-    return businessFailure('Internal error (booking insert)')
-  }
+    // The stored figure belongs to the trip as it was before this update. While the booking is still waiting
+    // for the office it is cleared, so the admin shows "no price" and the D-16 gate refuses CONFIRMED until the
+    // new figure (or an agreed price) is there (WR-01). A booking the office already confirmed keeps its amount.
+    if (needsPrice && (updatedBooking as { status?: unknown }).status === 'pending') {
+      const { error: clearErr } = await supabase
+        .from('bookings')
+        .update({ amount_eur: null, amount_czk: 0, distance_km: null })
+        .eq('id', stored.booking_id)
+        .eq('status', 'pending')
+      if (clearErr) {
+        console.error(`[gnet-farmin] update price reset failed code=${clearErr.code ?? 'unknown'}`)
+        return infraFailure('Internal error (update)')
+      }
+    }
 
-  const gnetRow = {
-    booking_id:     insertedBooking.id,
-    gnet_res_no:    gnetResNo,
-    transaction_id: parsed.data.transactionId,
-    raw_payload:    parsed.data,
-  }
+    // Refresh the audit payload and the snapshot (what the partner asked for, how it was mapped, the pickup zone)
+    // BEFORE the job is queued: the job reads its locations from raw_payload, so a failed snapshot write must
+    // refuse the update instead of letting the job price the old route (WR-01).
+    const { error: snapshotErr } = await supabase
+      .from('gnet_bookings')
+      .update({
+        raw_payload:            parsed.data,
+        requested_vehicle_type: requestedType,
+        mapped_vehicle_class:   vehicleClass,
+        mapping_exact:          mappingExact,
+        pickup_tz:              pickupTz.tz,
+        pickup_tz_source:       pickupTz.source,
+        ...(needsPrice ? { price_calc_state: 'pending' } : {}),
+      })
+      .eq('booking_id', stored.booking_id)
+    if (snapshotErr) {
+      console.error(`[gnet-farmin] update snapshot failed code=${snapshotErr.code ?? 'unknown'}`)
+      return infraFailure('Internal error (update)')
+    }
 
-  const { data: upsertData, error: upsertErr } = await supabase
-    .from('gnet_bookings')
-    .upsert([gnetRow], { onConflict: 'transaction_id', ignoreDuplicates: true })
-    .select('id, booking_id')
+    if (needsPrice) {
+      const key = gnetPriceKey(stored.booking_id, Date.now())
+      const queued = await enqueueOutboxEvent({
+        eventType: 'gnet.price',
+        aggregateType: 'booking',
+        aggregateId: stored.booking_id,
+        idempotencyKey: key,
+      })
+      if (queued) {
+        dispatchAfterResponse(key)
+      } else {
+        // No job will price this booking: say so instead of leaving it "pending" for ever. The update stands.
+        console.warn('[gnet-farmin] re-price job not queued')
+        const { error: markErr } = await supabase
+          .from('gnet_bookings')
+          .update({ price_calc_state: 'failed' })
+          .eq('booking_id', stored.booking_id)
+        if (markErr) console.error(`[gnet-farmin] price state not marked code=${markErr.code ?? 'unknown'}`)
+      }
+    }
 
-  if (upsertErr) {
-    console.error('[gnet-farmin] gnet_bookings upsert failed', upsertErr)
-    await supabase.from('bookings').delete().eq('id', insertedBooking.id)
-    return businessFailure('Internal error (gnet upsert)')
-  }
-
-  if (!upsertData) {
-    console.error('[gnet-farmin] gnet_bookings upsert returned null')
-    await supabase.from('bookings').delete().eq('id', insertedBooking.id)
-    return businessFailure('Internal error (upsert null response)')
-  }
-
-  if (upsertData.length > 0) {
     return Response.json(
       {
         success:       true,
-        reservationId: insertedBooking.booking_reference,
+        reservationId: updatedBooking.booking_reference,
         totalAmount:   UNPRICED,
-        transactionId: parsed.data.transactionId,
+        transactionId,
       },
       { status: 200 },
     )
   }
 
-  // Duplicate transaction_id — return existing reservation reference
-  const { data: existingGnet, error: existingErr } = await supabase
-    .from('gnet_bookings')
-    .select('id, booking_id')
-    .eq('transaction_id', parsed.data.transactionId)
-    .single()
-
-  if (existingErr || !existingGnet) {
-    await supabase.from('bookings').delete().eq('id', insertedBooking.id)
-    return businessFailure('Internal error (duplicate lookup)')
+  if (isUpdate) {
+    const stored = await readStored()
+    if (!stored.ok) return infraFailure('Internal error (update)')
+    if (stored.row) return applyUpdate(stored.row)
+    // No stored booking: fall through to the intake below.
   }
 
-  const { data: existingBooking, error: refErr } = await supabase
-    .from('bookings')
-    .select('booking_reference')
-    .eq('id', existingGnet.booking_id)
-    .single()
+  // 11. NEW (and an UPDATE for a reservation we do not have): one transaction through gnet_intake_new.
+  // Nothing is written by the route itself, so nothing needs to be rolled back by hand (RECV-01).
+  const accountNumber = (parsed.data.account?.accountNumber ?? '').trim()
+  const accountName   = (parsed.data.account?.accountName ?? '').trim()
 
-  if (refErr || !existingBooking) {
-    await supabase.from('bookings').delete().eq('id', insertedBooking.id)
-    return businessFailure('Internal error (booking reference lookup)')
-  }
-
-  await supabase.from('bookings').delete().eq('id', insertedBooking.id)
-
-  return Response.json(
-    {
-      success:       true,
-      reservationId: existingBooking.booking_reference,
-      totalAmount:   UNPRICED,
-      transactionId: parsed.data.transactionId,
+  const intake = await runIntake(supabase, {
+    transactionId,
+    gnetResNo,
+    bookingReference: generateBookingReference(),
+    booking: {
+      trip_type:           tripType,
+      hours:               isHourly ? hours : null,
+      passengers:          passengerCount,
+      luggage,
+      flight_number:       flightNumber,
+      special_requests:    notes,
+      pickup_date:         dt.date,
+      pickup_time:         dt.time,
+      origin_address:      originAddress,
+      destination_address: destinationAddress,
+      client_first_name:   firstPassenger?.firstName ?? 'GNet',
+      client_last_name:    firstPassenger?.lastName ?? 'Partner',
+      client_email:        firstPassenger?.email || 'noreply@gnet.local',
+      client_phone:        firstPassenger?.phoneNumber || 'unknown',
     },
-    { status: 200 },
-  )
+    rawPayload:     parsed.data,
+    accountNumber,
+    accountName,
+    requesterId:    parsed.data.affiliateReservation?.requesterId ?? null,
+    requestedType,
+    mappedClass:    vehicleClass,
+    mappingExact,
+    pickupTz:       pickupTz.tz,
+    pickupTzSource: pickupTz.source,
+  })
+
+  if (intake.status === 'res_no_conflict') return businessFailure('This reservation number is already in use')
+  if (intake.status === 'error') return infraFailure('Internal error (intake)')
+  if (intake.status === 'duplicate') {
+    if (!isUpdate) {
+      if (isClosedBookingStatus(intake.bookingStatus)) return businessFailure('Reservation is cancelled or already finished')
+      return intakeSuccess(intake.bookingReference, transactionId)
+    }
+    // An UPDATE that met its own NEW under the intake lock has not been applied yet: apply it now, never answer
+    // success for a change that was not written (CR-01).
+    const stored = await readStored()
+    if (!stored.ok || !stored.row) return infraFailure('Internal error (update)')
+    return applyUpdate(stored.row)
+  }
+
+  // The price is calculated after the answer; the row is already stored as pending (RECV-02).
+  dispatchAfterResponse(gnetPriceKey(intake.bookingId))
+
+  // A first reservation from a new account tells the office once (D-03). It runs after the reply; the email
+  // module is imported only then, so Resend and the large email module stay off the answer's path.
+  if (intake.partnerCreated && accountNumber) {
+    const alert = { accountNumber, accountName: accountName || null, bookingReference: intake.bookingReference }
+    try {
+      after(async () => {
+        try {
+          const { sendGnetNewPartnerAlert } = await import('@/lib/email')
+          await sendGnetNewPartnerAlert(alert)
+        } catch {
+          console.error('[gnet-farmin] new partner alert failed')
+        }
+      })
+    } catch {
+      // No request scope: the partner is flagged "New partner" in the admin anyway.
+      console.warn('[gnet-farmin] after() unavailable, new partner alert skipped')
+    }
+  }
+  return intakeSuccess(intake.bookingReference, transactionId)
 }

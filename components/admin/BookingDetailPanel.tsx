@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
+import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker } from './gnet/GnetBookingBits'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -279,6 +280,19 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         gridTemplateColumns: '1fr 1fr',
         gap: '12px',
       }}>
+        {booking.booking_source === 'gnet' && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField label="Vehicle" value={<GnetVehicleLine booking={booking} />} />
+          </div>
+        )}
+        {booking.booking_source === 'gnet' && booking.gnet?.partner && (
+          <DetailField label="Partner" value={<GnetPartnerValue booking={booking} />} />
+        )}
+        {booking.booking_source === 'gnet' && booking.amount_eur === null && booking.amount_czk === 0 && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField label="Price" value={<GnetPriceMarker booking={booking} withHelper />} />
+          </div>
+        )}
         <DetailField label="Origin" value={booking.origin_address} />
         <DetailField label="Destination" value={booking.destination_address} />
         {tour && <DetailField label="Trip" value={tour.title} />}

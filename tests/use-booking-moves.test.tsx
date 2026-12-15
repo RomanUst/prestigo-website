@@ -2,7 +2,7 @@
 import { useEffect } from 'react'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react'
-import { useBookingMoves, type BookingMovesApi } from '@/components/admin/useBookingMoves'
+import { useBookingMoves, PRICE_REQUIRED_MESSAGE, type BookingMovesApi } from '@/components/admin/useBookingMoves'
 import { statusConflictMessage } from '@/components/admin/statusConflict'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 
@@ -254,6 +254,48 @@ describe('requestMove: moves without a money effect', () => {
     expect(h.onPatched).not.toHaveBeenCalled()
     expect(screen.queryByRole('status')).toBeNull()
     expect(h.anyOpen()).toBe(false)
+  })
+})
+
+describe('requestMove: D-16 price_required', () => {
+  const GNET_PENDING = booking({ id: 'b-6', booking_reference: 'GN-6', status: 'pending', booking_source: 'gnet' })
+
+  it('shows the locked sentence inline, keeps the row, never reloads or alerts; the next attempt clears it', async () => {
+    const fetchMock = stubFetchNow({ ok: false, status: 422, body: { error: 'price_required' } })
+    const h = setup()
+    expect(PRICE_REQUIRED_MESSAGE).toBe(
+      'Add the partner price before confirming this booking. Open the booking and enter it under Partner price.',
+    )
+
+    act(() => h.api().requestMove(GNET_PENDING, 'confirmed', 'board'))
+    await waitFor(() => expect(h.api().conflictFor('b-6')).toBe(PRICE_REQUIRED_MESSAGE))
+    expect(patchBodies(fetchMock)).toEqual([{ id: 'b-6', status: 'confirmed', expected_status: 'pending' }])
+    expect(h.onPatched).not.toHaveBeenCalled()
+    expect(h.onStale).not.toHaveBeenCalled()
+    expect(alertSpy).not.toHaveBeenCalled()
+    expect(screen.queryByRole('status')).toBeNull()
+
+    // the next attempt clears the message before it asks again (the server now accepts)
+    stubFetchNow()
+    act(() => h.api().requestMove(GNET_PENDING, 'confirmed', 'board'))
+    await waitFor(() => expect(h.onPatched).toHaveBeenCalledWith('b-6', { status: 'confirmed' }))
+    expect(h.api().conflictFor('b-6')).toBeNull()
+  })
+
+  it('the panel select surface shows the same sentence', async () => {
+    stubFetchNow({ ok: false, status: 422, body: { error: 'price_required' } })
+    const h = setup()
+    act(() => h.api().requestStatusChange(GNET_PENDING, 'confirmed'))
+    await waitFor(() => expect(h.api().conflictFor('b-6')).toBe(PRICE_REQUIRED_MESSAGE))
+    expect(alertSpy).not.toHaveBeenCalled()
+  })
+
+  it('other 422 errors still alert', async () => {
+    stubFetchNow({ ok: false, status: 422, body: { error: "Cannot transition from 'completed' to 'pending'" } })
+    const h = setup()
+    act(() => h.api().requestMove(GNET_PENDING, 'confirmed', 'board'))
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(1))
+    expect(h.api().conflictFor('b-6')).toBeNull()
   })
 })
 

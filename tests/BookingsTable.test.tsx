@@ -1936,3 +1936,156 @@ describe('BookingsTable Phase 89 plan 16: Fee decision badge, Cash chip, cancel 
     expect(screen.queryByRole('radiogroup')).toBeNull()
   })
 })
+
+// Phase 95 plan 11 (MAP-01, MAP-02, D-02, D-03, D-08, D-15): the GNet flags in the bookings list.
+describe('Phase 95-11 — GNet vehicle line, New partner chip and price marker in the list', () => {
+  type GnetFixture = PartialBooking & {
+    amount_eur?: number | null
+    gnet?: {
+      requested_vehicle_type: string | null
+      mapped_vehicle_class: string | null
+      mapping_exact: boolean | null
+      price_calc_state: 'pending' | 'done' | 'failed' | null
+      partner: {
+        id: string
+        name: string
+        account_number: string | null
+        review_state: 'to_review' | 'reviewed'
+        is_service_record: boolean
+      } | null
+    } | null
+  }
+
+  function gnetRow(overrides: Partial<GnetFixture> = {}): GnetFixture {
+    return {
+      ...makeBooking({
+        id: 'g95',
+        booking_reference: 'PRE-G95',
+        booking_source: 'gnet',
+        status: 'pending',
+        vehicle_class: 'business_van',
+        amount_czk: 3000,
+        pickup_time: '14:30',
+        payment_intent_id: null,
+      }),
+      amount_eur: 120,
+      gnet: {
+        requested_vehicle_type: 'SUV',
+        mapped_vehicle_class: 'business_van',
+        mapping_exact: false,
+        price_calc_state: 'done',
+        partner: {
+          id: 'p1', name: 'Acme Ride', account_number: 'ACC-1', review_state: 'reviewed', is_service_record: false,
+        },
+      },
+      ...overrides,
+    }
+  }
+
+  async function renderList(rows: GnetFixture[], width = 1024) {
+    Object.defineProperty(window, 'innerWidth', { value: width, writable: true })
+    window.dispatchEvent(new Event('resize'))
+    stubFetchWithBookings(rows)
+    const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
+    return renderWithPanel(<BookingsTable />)
+  }
+
+  const desktop = () => within(screen.getByTestId('desktop-table'))
+
+  it('desktop: a substituted GNet row shows the dispatched class, then "Requested: SUV" and the Substitution chip', async () => {
+    await renderList([gnetRow()])
+    const line = await desktop().findByTestId('gnet-vehicle-line-g95')
+    expect(line.textContent).toContain('Requested: SUV')
+    expect(desktop().getByTestId('gnet-substitution-g95')).toBeDefined()
+    const cell = line.closest('td') as HTMLElement
+    expect(cell.textContent).toContain('Business Van')
+  })
+
+  it('desktop: an exact mapping shows the Requested line but no Substitution chip', async () => {
+    await renderList([gnetRow({ gnet: { ...gnetRow().gnet!, mapping_exact: true } })])
+    const line = await desktop().findByTestId('gnet-vehicle-line-g95')
+    expect(line.textContent).toContain('Requested: SUV')
+    expect(desktop().queryByTestId('gnet-substitution-g95')).toBeNull()
+  })
+
+  it('desktop: no Requested line when the booking recorded no requested type', async () => {
+    await renderList([gnetRow({ gnet: { ...gnetRow().gnet!, requested_vehicle_type: null } })])
+    await desktop().findByTestId('gnet-badge-g95')
+    expect(desktop().queryByTestId('gnet-vehicle-line-g95')).toBeNull()
+    expect(desktop().queryByTestId('gnet-substitution-g95')).toBeNull()
+  })
+
+  it('desktop: a partner in review gets the New partner chip next to the GNet chip; a reviewed one does not', async () => {
+    const inReview = gnetRow()
+    inReview.gnet = { ...inReview.gnet!, partner: { ...inReview.gnet!.partner!, review_state: 'to_review' } }
+    await renderList([inReview])
+    await desktop().findByTestId('gnet-badge-g95')
+    expect(desktop().getByTestId('gnet-new-partner-g95').textContent).toBe('New partner')
+  })
+
+  it('desktop: a reviewed partner shows no New partner chip', async () => {
+    await renderList([gnetRow()])
+    await desktop().findByTestId('gnet-badge-g95')
+    expect(desktop().queryByTestId('gnet-new-partner-g95')).toBeNull()
+  })
+
+  it('desktop: no price (amount_eur null, amount_czk 0, failed) shows "Price not calculated" and no "0 CZK"', async () => {
+    const row = gnetRow({ amount_eur: null, amount_czk: 0 })
+    row.gnet = { ...row.gnet!, price_calc_state: 'failed' }
+    await renderList([row])
+    const marker = await desktop().findByTestId('gnet-price-marker-g95')
+    expect(marker.textContent).toBe('Price not calculated')
+    const tr = marker.closest('tr') as HTMLElement
+    expect(tr.textContent).not.toContain('0 CZK')
+  })
+
+  it('desktop: a fresh pending calculation shows "Calculating..."', async () => {
+    const row = gnetRow({ amount_eur: null, amount_czk: 0, created_at: new Date().toISOString() })
+    row.gnet = { ...row.gnet!, price_calc_state: 'pending' }
+    await renderList([row])
+    const marker = await desktop().findByTestId('gnet-price-marker-g95')
+    expect(marker.textContent).toBe('Calculating...')
+  })
+
+  it('desktop: a priced GNet row keeps the CZK amount and shows no marker', async () => {
+    await renderList([gnetRow({ amount_eur: 150, amount_czk: 3750 })])
+    const badge = await desktop().findByTestId('gnet-badge-g95')
+    const tr = badge.closest('tr') as HTMLElement
+    expect(tr.textContent).toContain('3750 CZK')
+    expect(desktop().queryByTestId('gnet-price-marker-g95')).toBeNull()
+  })
+
+  it('desktop: a site booking renders no GNet test ids and still shows its amount', async () => {
+    await renderList([makeBooking({ id: 'site1', booking_reference: 'PRE-SITE1', amount_czk: 0 }) as GnetFixture])
+    await desktop().findByText('PRE-SITE1')
+    expect(document.querySelector('[data-testid^="gnet-"]')).toBeNull()
+    expect(desktop().getByText('0 CZK')).toBeDefined()
+  })
+
+  it('desktop: a GNet pickup renders the stored time and no timezone text (D-11)', async () => {
+    await renderList([gnetRow()])
+    const badge = await desktop().findByTestId('gnet-badge-g95')
+    const tr = badge.closest('tr') as HTMLElement
+    expect(tr.textContent).toContain('14:30')
+    expect(tr.textContent).not.toMatch(/local time|\bUTC\b|\bGMT\b|Europe\/|America\//)
+    expect(tr.innerHTML).not.toMatch(/local time|\bUTC\b|\bGMT\b|Europe\/|America\//)
+  })
+
+  it('mobile: the card shows the Requested line, Substitution, New partner and the price marker', async () => {
+    const row = gnetRow({ amount_eur: null, amount_czk: 0 })
+    row.gnet = {
+      ...row.gnet!,
+      price_calc_state: 'failed',
+      partner: { ...row.gnet!.partner!, review_state: 'to_review' },
+    }
+    await renderList([row], 375)
+    const cards = within(await screen.findByTestId('mobile-cards'))
+    await waitFor(() => expect(cards.getByTestId('gnet-badge-mobile-g95')).toBeDefined())
+    expect(cards.getByTestId('gnet-vehicle-line-g95').textContent).toContain('Requested: SUV')
+    expect(cards.getByTestId('gnet-substitution-g95')).toBeDefined()
+    expect(cards.getByTestId('gnet-new-partner-g95')).toBeDefined()
+    expect(cards.getByTestId('gnet-price-marker-g95').textContent).toBe('Price not calculated')
+    expect(screen.getByTestId('mobile-cards').textContent).not.toContain('0 CZK')
+    expect(screen.getByTestId('mobile-cards').textContent).toContain('14:30')
+  })
+})

@@ -140,6 +140,7 @@ const NAV = [
   ['Custom tours', '/admin/custom-tours'],
   ['Accounts', '/admin/accounts'],
   ['Drivers', '/admin/drivers'],
+  ['GNet', '/admin/gnet'],
   ['Promos', '/admin/promo-codes'],
   ['Settings', '/admin/settings'],
   ['Stats', '/admin/stats'],
@@ -169,7 +170,7 @@ describe('AdminSidebar nav, icons and active state (D-09)', () => {
     window.history.pushState({}, '', '/')
   })
 
-  it('renders all 14 items in order with hrefs, an svg icon and the label', () => {
+  it('renders all 15 items in order with hrefs, an svg icon and the label', () => {
     render(<AdminSidebar />)
     const links = screen.getAllByRole('link')
     expect(links.map((l) => l.getAttribute('href'))).toEqual(NAV.map(([, href]) => href))

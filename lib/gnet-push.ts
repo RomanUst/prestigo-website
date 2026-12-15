@@ -9,7 +9,7 @@ import {
 
 type SvcClient = ReturnType<typeof createSupabaseServiceClient>
 
-// Fleet per lib/gnet-vehicle-map.ts.
+// Fleet model per own vehicle class; which GNet types map to which class lives in the gnet_vehicle_types table.
 const MODEL_BY_CLASS: Record<string, string> = {
   business: 'E-Class',
   first_class: 'S-Class',

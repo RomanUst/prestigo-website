@@ -2,14 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
-status: planning
-last_updated: "2026-12-14T09:44:25.000Z"
+current_phase: 95
+current_phase_name: Reliable Intake & Partner Mapping
+status: executing
+stopped_at: Completed 95-13-PLAN.md
+last_updated: "2026-12-14T22:59:51.948Z"
 last_activity: 2026-12-14
+last_activity_desc: Phase 95 execution started
+state_head: d432d8d08ed21453c209763ad3fbf78872506e91
 progress:
   total_phases: 8
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  total_plans: 14
+  completed_plans: 14
   percent: 0
 ---
 
@@ -20,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 95 — Reliable Intake & Partner Mapping (milestone v6.0 GNet Farm In Certification)
+**Current focus:** Phase 95 — Reliable Intake & Partner Mapping
 
 ## Current Position
 
-Phase: 95 of 102 (Reliable Intake & Partner Mapping) — not started
-Plan: —
-Status: Roadmap created, ready to plan Phase 95
-Last activity: 2026-12-14 — v6.0 roadmap created (8 phases, 27/27 requirements mapped)
+Phase: 95 (Reliable Intake & Partner Mapping) — EXECUTING
+Plan: 14 of 14
+Status: Ready to execute
+Last activity: 2026-12-14 — Phase 95 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -184,6 +189,20 @@ Recent decisions affecting current work:
 - [Phase 76]: 76-07: docker compose up -d needed sudo during recovery even though stop did not (env_file is 0600 root-only, read only by up) - Rule 3 auto-fix, no code/plan change, documented in outage-test.md.
 - [Phase 76]: D-09 restore drill executed and owner-approved: production Chatwoot+EspoCRM recovered from B2 onto a disposable Hetzner host, integrity-verified, host torn down and confirmed gone (INFRA-02 recovery half met)
 - [Phase 76]: EspoCRM login retries during Task 3 were confirmed an operator typo, not a restore defect, via byte-identical password hash/salt comparison against production before the owner retried
+- [Phase 95]: [95-01] Partner record is the primary noun: every GNet booking points at exactly one gnet_partners row (account or service record); notes account text is display only
+- [Phase 95]: [95-01] gnet_bookings.price_calc_state has no default so old-route rows stay NULL; RPC writes pending, backfill sets done
+- [Phase 95]: 95-04: partner list sorted to_review-first in TS; whitespace-only optional contact fields stored as NULL; partner note multi-line, single-line fields NO_CRLF
+- [Phase 95]: 95-05: price_required gate lives in advanceBookingStatus (single writer); gnet_bookings read only when amount_eur is not > 0; failed read fails closed as db_error
+- [Phase 95]: 95-06: GNet price marker is a full-width Price row in the detail panel (no amount cell exists); marker flips from Calculating to Price not calculated via one-shot timer
+- [Phase 95]: 95-03: a country counts as single-zone when all its zone.tab zones share one UTC-offset history (DE = Berlin + Busingen); tz-lookup Etc/ answers rejected
+- [Phase 95]: 95-09: New partner chip shown once per row (Status column); Partner column carries only the Service record chip
+- [Phase 95]: 95-09: GNet tabs are route links (nav + aria-current), not an ARIA tablist; GnetTabs links Vehicle types ahead of plan 95-10
+- [Phase 95]: 95-10: a DELETE answering 404 on a vehicle mapping is treated as removed (the row is already gone)
+- [Phase 95]: 95-11: Amount column in the bookings list is a static 160 wide; GNet price marker and Substitution flag reuse gnetHasNoPrice/gnetDisplay across list and board
+- [Phase 95]: 95-08: gnet.price branch sits at the top of handleClaimed (no CRM/Chatwoot config can touch a price job); failed calculation sets price_calc_state failed itself and never calls gnet_apply_price with <=0
+- [Phase 95]: 95-08: googleRoutesDistanceKm races fetch against its abort signal and defaults to an 8 s signal, so no caller can hang; price job gives up at attempt 5 with price_unavailable and no operator email
+- [Phase 95]: 95-12: NEW price job scheduled with a direct dispatchAfterResponse; UPDATE calls Google only when a stored booking exists; passengers clamped to an integer 1-99 before gnet_intake_new
+- [Phase 95]: 95-13: QUOTE waits for Google only inside max(400 ms, 2200 ms minus spent); UPDATE never calls Google and re-prices un-agreed bookings via gnet.price u-key; CANCEL uses gnet_find_booking
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -372,9 +391,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14
-Stopped at: Milestone v6.0 roadmap created (Phases 95-102)
-Resume file: None — next is /gsd-discuss-phase 95
+Last session: 2026-12-14T22:59:51.900Z
+Stopped at: Completed 95-13-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -455,6 +474,19 @@ Resume file: None — next is /gsd-discuss-phase 95
 | Phase 76 P06 | ~40min (continuation) | 3 tasks | 5 files |
 | Phase 76 P07 | 20min | 1 tasks | 2 files |
 | Phase 76 P09 | 49min | 4 tasks | 3 files |
+| Phase 95 P14 | 5min | 2 tasks | 2 files |
+| Phase 95 P01 | ~15min | 2 tasks | 4 files |
+| Phase 95 P02 | 12min | 2 tasks | 4 files |
+| Phase 95 P04 | 25min | 3 tasks | 7 files |
+| Phase 95 P05 | 10min | 2 tasks | 5 files |
+| Phase 95 P06 | 10min | 2 tasks | 9 files |
+| Phase 95 P03 | 3 min | 2 tasks | 5 files |
+| Phase 95 P09 | 5 min | 3 tasks | 9 files |
+| Phase 95 P10 | 12 min | 3 tasks | 5 files |
+| Phase 95 P11 | 25 min | 2 tasks | 7 files |
+| Phase 95 P08 | 25 min | 3 tasks | 8 files |
+| Phase 95 P12 | 20 min | 3 tasks | 8 files |
+| Phase 95 P13 | 40min | 3 tasks | 8 files |
 
 ## Operator Next Steps
 

@@ -1,0 +1,282 @@
+import type { OutboxRow } from '@/lib/outbox-store'
+import { OutboxStoreError } from '@/lib/outbox-store'
+import { retryLater, skip, type DispatchResult } from '@/lib/dispatch-outcomes'
+import type { DispatchDeps } from '@/lib/lead-sync'
+import { parseOutboxKey } from '@/lib/outbox'
+import { createSupabaseServiceClient } from '@/lib/supabase'
+import { getPricingConfig } from '@/lib/pricing-config'
+import { computeOutboundLegTotal, type PricingConfig } from '@/lib/server-pricing'
+import { eurToCzk } from '@/lib/currency'
+import { isAirportLocation, type GnetLocationLike } from '@/lib/gnet-location'
+import { googleRoutesDistanceKm, resolveWaypoint } from '@/lib/gnet-geo'
+import type { VehicleClass } from '@/types/booking'
+
+/**
+ * gnet.price handler (Phase 95, plan 95-08, RECV-02, D-15, D-16). Runs ONLY inside the QStash-invoked outbox
+ * dispatcher (reachable from lib/lead-sync.ts, never from a request path). The Farm In intake RPC enqueues the
+ * row in the same transaction as the booking; this handler computes the Google distance and the starting price
+ * AFTER the NEW answer went out, so the answer never depends on Google.
+ *
+ * The write goes through the gnet_apply_price RPC (compare-and-set): a price the office agreed by hand and a
+ * booking that is cancelled, completed or no-show are never overwritten (D-15, D-16). No operator email is sent
+ * for a failed calculation; the booking shows the unpriced marker instead (D-15).
+ *
+ * Logs carry the key (ids only), outcome and code; never an address, name or coordinate.
+ */
+
+/**
+ * The fifth failed attempt gives up, whatever failed: Google, the pricing config, a database call or an exception
+ * (the global 30-attempt cap is far too patient for a price lookup).
+ */
+export const GNET_PRICE_MAX_ATTEMPTS = 5
+
+/** One Google Routes call is cut off after this long. */
+const DEFAULT_TIMEOUT_MS = 8000
+
+export interface GnetPriceContext {
+  status: string
+  /** bookings.amount_eur; null while no price has been written. */
+  amountEur: number | null
+  /** gnet_bookings.agreed_amount_eur; set when the office agreed a price by hand. */
+  agreedAmountEur: number | null
+  vehicleClass: VehicleClass
+  tripType: 'transfer' | 'hourly'
+  hours: number | null
+  pickupDate: string
+  pickupTime: string
+  pickup: GnetLocationLike
+  dropOff: GnetLocationLike | null
+}
+
+export interface GnetPriceStore {
+  /** null when the booking no longer exists. Throws OutboxStoreError('db_error') on a database error. */
+  load(bookingId: string): Promise<GnetPriceContext | null>
+  applyPrice(
+    bookingId: string,
+    price: { distanceKm: number | null; amountEur: number; amountCzk: number },
+  ): Promise<'applied' | 'skipped'>
+  /** Marks gnet_bookings.price_calc_state 'failed' (the calculation gave up). */
+  markFailed(bookingId: string): Promise<void>
+  /** Marks gnet_bookings.price_calc_state 'done' (a price is on the booking; nothing left to calculate). */
+  markDone(bookingId: string): Promise<void>
+}
+
+export interface GnetPriceDeps {
+  store?: GnetPriceStore
+  distanceKm?: typeof googleRoutesDistanceKm
+  pricing?: () => Promise<PricingConfig>
+  timeoutMs?: number
+}
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function asLocation(value: unknown): GnetLocationLike | null {
+  return value && typeof value === 'object' ? (value as GnetLocationLike) : null
+}
+
+/** Supabase-backed store. The service client is created inside each method, never at module level. */
+export function createGnetPriceStore(): GnetPriceStore {
+  return {
+    async load(bookingId) {
+      try {
+        const db = createSupabaseServiceClient()
+        const { data: booking, error } = await db
+          .from('bookings')
+          .select('status,amount_eur,vehicle_class,trip_type,hours,pickup_date,pickup_time')
+          .eq('id', bookingId)
+          .maybeSingle()
+        if (error) throw new Error('read')
+        if (!booking) return null
+
+        const { data: gnet, error: gnetErr } = await db
+          .from('gnet_bookings')
+          .select('agreed_amount_eur,raw_payload')
+          .eq('booking_id', bookingId)
+          .maybeSingle()
+        if (gnetErr) throw new Error('read')
+
+        const locations = (gnet?.raw_payload as { locations?: { pickup?: unknown; dropOff?: unknown } } | null)
+          ?.locations
+        const pickup = asLocation(locations?.pickup)
+        const agreed = Number(gnet?.agreed_amount_eur)
+
+        return {
+          status: str(booking.status),
+          amountEur: typeof booking.amount_eur === 'number' ? booking.amount_eur : null,
+          agreedAmountEur: Number.isFinite(agreed) && gnet?.agreed_amount_eur !== null ? agreed : null,
+          vehicleClass: booking.vehicle_class as VehicleClass,
+          tripType: booking.trip_type === 'hourly' ? 'hourly' : 'transfer',
+          hours: typeof booking.hours === 'number' ? booking.hours : null,
+          pickupDate: str(booking.pickup_date),
+          pickupTime: str(booking.pickup_time),
+          pickup: pickup ?? {},
+          dropOff: asLocation(locations?.dropOff),
+        }
+      } catch {
+        throw new OutboxStoreError('db_error')
+      }
+    },
+
+    async applyPrice(bookingId, price) {
+      try {
+        const db = createSupabaseServiceClient()
+        const { data, error } = await db.rpc('gnet_apply_price', {
+          p_booking_id: bookingId,
+          p_distance_km: price.distanceKm,
+          p_amount_eur: price.amountEur,
+          p_amount_czk: price.amountCzk,
+        })
+        if (error) throw new Error('rpc')
+        return data === 'applied' ? 'applied' : 'skipped'
+      } catch {
+        throw new OutboxStoreError('db_error')
+      }
+    },
+
+    async markFailed(bookingId) {
+      try {
+        const db = createSupabaseServiceClient()
+        const { error } = await db.from('gnet_bookings').update({ price_calc_state: 'failed' }).eq('booking_id', bookingId)
+        if (error) throw new Error('write')
+      } catch {
+        throw new OutboxStoreError('db_error')
+      }
+    },
+
+    async markDone(bookingId) {
+      try {
+        const db = createSupabaseServiceClient()
+        const { error } = await db.from('gnet_bookings').update({ price_calc_state: 'done' }).eq('booking_id', bookingId)
+        if (error) throw new Error('write')
+      } catch {
+        throw new OutboxStoreError('db_error')
+      }
+    },
+  }
+}
+
+export async function deliverGnetPrice(
+  row: OutboxRow,
+  d: DispatchDeps,
+  deps: GnetPriceDeps = {},
+): Promise<DispatchResult> {
+  const result = await run(row, d, deps)
+  console.log(`[gnet-price] key=${row.idempotency_key} outcome=${result.outcome} code=${result.code ?? '-'}`)
+  return result
+}
+
+const CLOSED_STATUSES = new Set(['cancelled', 'completed', 'no_show'])
+
+/** Retrying cannot help: end the row visibly and mark the booking's price as failed. No email (D-15). */
+async function giveUp(
+  row: OutboxRow,
+  d: DispatchDeps,
+  store: GnetPriceStore,
+  code: string,
+): Promise<DispatchResult> {
+  // The booking is marked first: once the outbox row is terminal nothing runs again, so a failed mark after it
+  // would leave the state "pending" for good. If the mark throws, the row is still open and the job is retried.
+  await store.markFailed(row.aggregate_id)
+  await d.store.complete(row.idempotency_key, 'failed', code)
+  return { outcome: 'failed', code }
+}
+
+/** A transient failure: retry with the outbox backoff until the fifth attempt, then give up. */
+async function retryOrGiveUp(
+  row: OutboxRow,
+  d: DispatchDeps,
+  store: GnetPriceStore,
+  code: string,
+): Promise<DispatchResult> {
+  if (row.attempts >= GNET_PRICE_MAX_ATTEMPTS) return giveUp(row, d, store, 'price_unavailable')
+  return retryLater(row, code, d)
+}
+
+/**
+ * Every failure of this job respects the five-attempt cap, not only the ones the body handles itself: anything
+ * thrown (a database call, the pricing engine) on the last attempt gives up and marks the booking, instead of
+ * falling to the generic retry with its 30 attempts.
+ */
+async function run(row: OutboxRow, d: DispatchDeps, deps: GnetPriceDeps): Promise<DispatchResult> {
+  const store = deps.store ?? createGnetPriceStore()
+  try {
+    return await price(row, d, deps, store)
+  } catch (err) {
+    if (row.attempts >= GNET_PRICE_MAX_ATTEMPTS) return giveUp(row, d, store, 'price_unavailable')
+    throw err
+  }
+}
+
+async function price(
+  row: OutboxRow,
+  d: DispatchDeps,
+  deps: GnetPriceDeps,
+  store: GnetPriceStore,
+): Promise<DispatchResult> {
+  const distanceKmFn = deps.distanceKm ?? googleRoutesDistanceKm
+  const pricing = deps.pricing ?? getPricingConfig
+
+  const ctx = await store.load(row.aggregate_id)
+  if (!ctx) return skip(row, d, 'booking_gone')
+  if (CLOSED_STATUSES.has(ctx.status)) return skip(row, d, 'booking_closed')
+  // A booking that already carries its price has nothing left to calculate: the state says so, not "pending".
+  if (ctx.agreedAmountEur !== null && ctx.agreedAmountEur > 0) {
+    await store.markDone(row.aggregate_id)
+    return skip(row, d, 'agreed_price')
+  }
+  // The first job prices once; a u-tag re-price row is an explicit request to price again.
+  const isReprice = (parseOutboxKey(row.idempotency_key)?.tag ?? null) !== null
+  if (!isReprice && ctx.amountEur !== null) {
+    await store.markDone(row.aggregate_id)
+    return skip(row, d, 'already_priced')
+  }
+
+  const isHourly = ctx.tripType === 'hourly'
+  const origin = resolveWaypoint(ctx.pickup)
+  const destination = ctx.dropOff ? resolveWaypoint(ctx.dropOff) : null
+  if (!origin || (!isHourly && !destination)) return giveUp(row, d, store, 'no_waypoint')
+
+  let distanceKm: number | null = null
+  if (!isHourly && destination) {
+    distanceKm = await distanceKmFn(origin, destination, {
+      signal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    })
+    if (distanceKm === null) return retryOrGiveUp(row, d, store, 'google_failed')
+  }
+
+  let rates: PricingConfig
+  try {
+    rates = await pricing()
+  } catch {
+    return retryOrGiveUp(row, d, store, 'pricing_config')
+  }
+
+  const isAirport = isAirportLocation(ctx.pickup) || (ctx.dropOff !== null && isAirportLocation(ctx.dropOff))
+  const price = computeOutboundLegTotal(
+    ctx.vehicleClass,
+    distanceKm,
+    isHourly ? (ctx.hours ?? 0) : 0,
+    0,
+    ctx.tripType,
+    ctx.pickupDate,
+    ctx.pickupTime,
+    isAirport,
+    rates,
+  )
+  const amountEur = Math.round(price)
+  const amountCzk = eurToCzk(price)
+  // gnet_apply_price refuses a zero or negative amount; never call it with one.
+  if (!Number.isFinite(amountEur) || amountEur <= 0 || amountCzk <= 0) return giveUp(row, d, store, 'price_unavailable')
+
+  const applied = await store.applyPrice(row.aggregate_id, {
+    distanceKm: distanceKm === null ? null : Math.round(distanceKm * 10) / 10,
+    amountEur,
+    amountCzk,
+  })
+  if (applied === 'skipped') return skip(row, d, 'agreed_price')
+
+  await d.store.complete(row.idempotency_key, 'sent', null)
+  return { outcome: 'sent' }
+}

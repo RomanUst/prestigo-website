@@ -14,7 +14,7 @@ import {
 } from '@/components/admin/dispatch/boardModel'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
-import { FlagRow, type CardFlag } from '@/components/admin/dispatch/BoardCard'
+import { FlagRow, flagsOf, type CardFlag } from '@/components/admin/dispatch/BoardCard'
 
 interface BoardOpts {
   truncated?: boolean
@@ -751,5 +751,88 @@ describe('DispatchBoard - phone layout', () => {
     await renderBoard([makeBooking({ id: 'm2', booking_reference: 'PRE-M2', status: 'en_route' })])
     expect(dnd.draggables.get('m2')?.disabled).toBe(false)
     expect(screen.queryByLabelText('Column')).toBeNull()
+  })
+})
+
+// Phase 95 plan 11 (MAP-01, D-08, D-14, D-15): the board card carries the Substitution flag and the price marker.
+describe('DispatchBoard - GNet flags (Phase 95 plan 11)', () => {
+  const card = (reference: string) => {
+    const found = screen.getAllByTestId('board-card').find(el => el.getAttribute('data-reference') === reference)
+    if (!found) throw new Error(`no card ${reference}`)
+    return found
+  }
+  const gnetInfo = (over: Partial<NonNullable<AdminBooking['gnet']>> = {}): NonNullable<AdminBooking['gnet']> => ({
+    requested_vehicle_type: 'SUV',
+    mapped_vehicle_class: 'business_van',
+    mapping_exact: false,
+    price_calc_state: 'done',
+    partner: { id: 'p1', name: 'Acme', account_number: 'A-1', review_state: 'to_review', is_service_record: false },
+    ...over,
+  })
+  const gnetBooking = (over: Partial<AdminBooking> = {}) =>
+    makeBooking({ id: 'g1', booking_reference: 'PRE-GN', status: 'assigned', booking_source: 'gnet', vehicle_class: 'business_van', gnet: gnetInfo(), ...over })
+
+  it('flagsOf appends Substitution after GNet when the class is a substitution', () => {
+    expect(flagsOf(gnetBooking()).map(f => f.key)).toEqual(['gnet', 'gnet-substitution'])
+  })
+
+  it('flagsOf has no Substitution flag for an exact mapping, a missing type or a site booking', () => {
+    expect(flagsOf(gnetBooking({ gnet: gnetInfo({ mapping_exact: true }) })).map(f => f.key)).toEqual(['gnet'])
+    expect(flagsOf(gnetBooking({ gnet: gnetInfo({ requested_vehicle_type: null }) })).map(f => f.key)).toEqual(['gnet'])
+    expect(flagsOf(makeBooking({ id: 's1' })).map(f => f.key)).toEqual([])
+  })
+
+  it('renders the Substitution chip on the card and no New partner chip or Requested line', async () => {
+    await renderBoard([gnetBooking()])
+    const c = card('PRE-GN')
+    expect(within(c).getByTestId('board-gnet-g1')).toBeDefined()
+    expect(within(c).getByText('Substitution')).toBeDefined()
+    expect(within(c).queryByText('New partner')).toBeNull()
+    expect(c.textContent).not.toContain('Requested')
+  })
+
+  it('shows the price marker in board-amount instead of 0 CZK for an unpriced GNet booking', async () => {
+    await renderBoard([gnetBooking({ amount_eur: null, amount_czk: 0, gnet: gnetInfo({ price_calc_state: 'failed' }) })])
+    const amount = within(card('PRE-GN')).getByTestId('board-amount')
+    expect(amount.textContent).toBe('Price not calculated')
+    expect(card('PRE-GN').textContent).not.toContain('0 CZK')
+  })
+
+  it('shows the normal amount for a priced GNet booking', async () => {
+    await renderBoard([gnetBooking({ amount_eur: 150, amount_czk: 3750 })])
+    expect(within(card('PRE-GN')).getByTestId('board-amount').textContent).toBe(`${new Intl.NumberFormat('cs-CZ').format(3750)} CZK`)
+  })
+
+  it('keeps the +N collapse working and the marker visible when five flags apply', async () => {
+    await renderBoard([
+      gnetBooking({
+        status: 'on_location',
+        no_show_requested_at: '2027-10-31T07:00:00Z',
+        payment_mode: 'cash_guarantee',
+        payment_state: 'card_saved',
+        amount_eur: null,
+        amount_czk: 0,
+        gnet: gnetInfo({ price_calc_state: 'failed' }),
+      }),
+    ])
+    const c = card('PRE-GN')
+    const more = within(c).getByTestId('board-flag-more')
+    expect(more.textContent).toBe('+1')
+    expect(more.getAttribute('title')).toBe('Substitution')
+    expect(within(c).getByTestId('board-amount').textContent).toBe('Price not calculated')
+  })
+
+  it('leaves the pickup time of a GNet card at the stored wall clock with no zone text (D-14)', async () => {
+    await renderBoard([gnetBooking({ pickup_utc: '2027-10-31T08:00:00Z', pickup_time: '10:00' })])
+    const c = card('PRE-GN')
+    expect(c.textContent).toContain('09:00')
+    expect(c.textContent).not.toMatch(/local time|\bUTC\b|\bGMT\b|Europe\/|America\//)
+  })
+
+  it('driver line keeps the dispatched class only', async () => {
+    await renderBoard([gnetBooking()])
+    const line = within(card('PRE-GN')).getByTestId('board-driver-line')
+    expect(line.textContent).toContain('Business Van')
+    expect(line.textContent).not.toContain('SUV')
   })
 })

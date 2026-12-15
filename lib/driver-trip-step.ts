@@ -228,6 +228,8 @@ export async function driverTripStep(input: {
       case 'not_found':
         return INVALID_TOKEN
       case 'invalid_transition':
+      // A driver step never targets 'confirmed', so the D-16 price gate cannot fire here.
+      case 'price_required':
         return conflict(booking.status)
       case 'db_error':
         return {
