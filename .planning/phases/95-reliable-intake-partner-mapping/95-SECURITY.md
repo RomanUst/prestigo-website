@@ -16,9 +16,9 @@ created: "2026-12-15"
 
 Scope of this audit: the 48 threats registered in the 14 plans of Phase 95 (T-95-01 to T-95-47 plus T-95-SC).
 Depth: ASVS level 1 (pattern presence in code, pinned tests, live database privileges). No search for new threats.
-Code audited: worktree `Prestigo-wt-phase95`, branch `docs/95-context`, HEAD `55dba2e3` **plus uncommitted edits** in
-`app/api/gnet/farmin/route.ts` and `tests/gnet-farmin.test.ts` that were present at audit time. The new webhook code
-is not deployed; migrations 104–107 are live in production.
+Code audited: worktree `Prestigo-wt-phase95`, branch `docs/95-context`, at commit `2ee3a1a6` (the review fix for
+CR-01, WR-01 and WR-02 landed while the audit ran; the webhook checks and the test run are against that state).
+The new webhook code is not deployed; migrations 104–107 are live in production.
 
 ---
 
@@ -123,8 +123,7 @@ Not registered threats; listed so they are not lost. All come from `95-REVIEW-DI
   `Content-Length` header. Security-adjacent (resource use); candidate for a threat entry in Phase 96.
 - WR-03: a replayed NEW answers success for a cancelled or finished booking (needs migration 108+).
 - WR-04, WR-06, WR-07: availability/behaviour items, see the disposition file.
-- The audited webhook file had uncommitted edits. Re-run this audit if those edits change auth, validation or the
-  intake path before the phase is merged.
+- Re-run this audit if the webhook's auth, validation or intake path changes again before the phase is merged.
 
 ---
 
