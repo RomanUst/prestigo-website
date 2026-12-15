@@ -5,7 +5,7 @@ recorded: 2026-12-15
 critical: 1
 warning: 7
 info: 11
-open: 19
+open: 11
 ---
 
 # Phase 95 review disposition

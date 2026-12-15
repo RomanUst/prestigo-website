@@ -3,7 +3,7 @@ status: testing
 phase: 95-reliable-intake-partner-mapping
 source: [95-VERIFICATION.md]
 started: 2026-12-14T23:21:17Z
-updated: 2026-12-14T23:21:17Z
+updated: 2026-12-15T20:30:00Z
 ---
 
 ## Current Test
@@ -34,14 +34,23 @@ result: [pending]
 
 ### 5. Owner disposition of review findings CR-01, WR-01 and WR-02
 expected: Each of the three has a recorded disposition in 95-REVIEW-DISPOSITION.md (fixed or accepted with a reason) before the branch is merged to main.
+result: pass
+notes: CR-01 and WR-02 fixed (2ee3a1a6). WR-01 fixed for pending bookings; the remainder (a confirmed booking keeps its old amount with no marker during a re-price) is recorded for Phase 99. Re-verified 2026-12-15 (95-VERIFICATION.md).
+
+### 6. GNet reaction to a 503 (WR-04)
+expected: When our infrastructure fails the webhook answers 503. GNet retries the request, or at least records no final refusal, and the Integration Robot does not penalise it. Confirm from the robot log or GNet support; otherwise re-decide against the former 200 refusal.
+result: [pending]
+
+### 7. Two simultaneous NEWs with one transaction id
+expected: After the deploy, the same NEW (test transaction id) sent twice at the same moment returns the same reservationId in both replies and leaves one booking; a CANCEL for it then finds that booking.
 result: [pending]
 
 ## Summary
 
-total: 5
-passed: 0
+total: 7
+passed: 1
 issues: 0
-pending: 5
+pending: 6
 skipped: 0
 blocked: 0
 
