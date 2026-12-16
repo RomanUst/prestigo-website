@@ -4,16 +4,16 @@ milestone: v6.0
 milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
-status: planning
+status: executing
 stopped_at: Phase 96 UI-SPEC approved
-last_updated: "2026-12-16T19:15:03.674Z"
+last_updated: "2026-12-16T21:41:40.554Z"
 last_activity: 2026-12-16
 last_activity_desc: Phase 95 complete, transitioned to Phase 96
-state_head: b4e1febbc403586823e1746847bbf014884cc265
+state_head: f569e6b35b3c080e1ad8b4638d91b075fd9ca470
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 14
+  total_plans: 32
   completed_plans: 14
   percent: 13
 ---
@@ -29,9 +29,9 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 
 ## Current Position
 
-Phase: 96 — Reservation Content — Passengers, Addresses, Stops & Notes
+Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — READY TO EXECUTE
 Plan: Not started
-Status: Ready to plan
+Status: Ready to execute
 Last activity: 2026-12-16 — Phase 95 complete, transitioned to Phase 96
 
 Progress: [█░░░░░░░░░] 13%

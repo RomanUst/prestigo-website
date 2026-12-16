@@ -216,7 +216,37 @@ Plans:
   4. An hourly reservation shows its booked duration to dispatch and to the driver (supports FI-9).
   5. Trip, pickup, drop-off and each stop note appear each in its own field; the driver note is visible to the driver in the cabinet and on the trip sheet, and the affiliate note only to the office (FI-7).
 
-**Plans**: TBD
+**Plans**: 18 plans
+
+Plans:
+
+**Wave 1**
+- [ ] 96-01-PLAN.md — Migration 109: gnet_write_content, note visibility and context, booked_minutes, intake calls the writer, erasure extended, smoke
+- [ ] 96-02-PLAN.md — Farm In schema moved to lib and widened; pure reservation-content mapper (passengers, parts, stops, notes, minutes)
+- [ ] 96-03-PLAN.md — Display rules: 1-hour phone window, honest placeholders, seat limit, booked duration, airport line, note captions
+- [ ] 96-04-PLAN.md — Distance and starting price through stops (gnet.price job, Google Routes intermediates)
+- [ ] 96-05-PLAN.md — Driver emails carry only date, time, route, fee and reference (D-06, all five emails)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 96-06-PLAN.md — [BLOCKING] Apply migration 109 to production and run the smoke (orchestrator)
+- [ ] 96-07-PLAN.md — Farm In NEW/UPDATE write reservation content; QUOTE through stops; TypeScript/SQL contract test
+- [ ] 96-08-PLAN.md — Server loaders: gated driver view (phones from pickup - 1 h, driver-visible notes only), office view, stop parts
+- [ ] 96-09-PLAN.md — D-11 backfill statement generator (same mapper, guarded SQL, no secrets)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 96-10-PLAN.md — Admin booking view: every passenger, name sign, seat marker, honest placeholders, booked duration
+- [ ] 96-11-PLAN.md — Driver trip sheet and cabinet: every passenger, phones only from one hour before pickup
+- [ ] 96-12-PLAN.md — Legacy driver accept page through the gated loader; cabinet lists without placeholders
+- [ ] 96-13-PLAN.md — Office calendar: passengers, name sign, duration and each note on labelled lines (D-07)
+- [ ] 96-14-PLAN.md — [BLOCKING] Re-parse unfinished GNet bookings live (D-11, orchestrator) and post-deploy checklist
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 96-15-PLAN.md — Dispatch board and bookings list: lead passenger +N, Over seat limit flag
+- [ ] 96-16-PLAN.md — Partner notes block with per-note Show to driver switch and audited PATCH route
+- [ ] 96-17-PLAN.md — Driver: partner notes, stops in order without waiting text, hourly duration, airport line
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 96-18-PLAN.md — Admin address parts disclosure, airport line and partner stops without waiting columns
 **UI hint**: yes
 **Security-relevant**: no — but partner-supplied text is untrusted: render it as plain text only, as the driver note already is.
 **Planning notes**: Today only the first passenger is stored (`client_*` columns), addresses are one text line, stops and the three note kinds are folded into one `special_requests` text capped at 1000 characters. Stops should reuse `booking_stops` (v5.0 migration 089) rather than a second table; partner trips take no per-stop waiting fee (they skip every money path).
