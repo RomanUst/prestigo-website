@@ -12,7 +12,7 @@ number: 4
 name: New admin pages in a browser
 expected: |
   /admin/gnet/partners and /admin/gnet/vehicle-types render in both themes and their actions work; list, detail and dispatch board show the new GNet fields without clipping (375 px and 1280 px).
-awaiting: an admin session in the browser
+awaiting: fresh GNet bookings from the robot run, then the uncovered chips and the board
 
 ## Tests
 
@@ -32,7 +32,8 @@ notes: Checked on production after the deploy - 25 gnet_bookings, 0 without part
 
 ### 4. New admin pages in a browser
 expected: /admin/gnet/partners and /admin/gnet/vehicle-types render in both themes and their add, edit, mark-reviewed and remove actions work; the bookings list, a GNet booking detail and the dispatch board show the requested type, the Substitution flag, the New partner chip and the price marker without clipping (375 px and 1280 px).
-result: [pending]
+result: partial
+notes: Checked on production 2026-12-16 in the owner's Chrome session. Passed - both GNet pages render in light and dark; on vehicle types a test mapping ZZZ_UAT95_TEST was added, changed to Exact and removed (remove dialog shows the consequence text, Keep mapping first); the partner edit form opens with the account number locked; the bookings list shows the GNet chip, "Requested: <type>" and the Substitution flag at 1280 px with no clipping; the booking detail shows Requested, Dispatched, Substitution and Partner; no console errors. Not covered - the New partner chip, mark-reviewed and the "Price not calculated" marker (production has no partner to review and no unpriced GNet booking); the dispatch board (no bookings today); 375 px (Chrome would not go below 666 px; at 666 px the card layout has no horizontal overflow). These need the robot run (test 2) to create fresh bookings, then a second look.
 
 ### 5. Owner disposition of review findings CR-01, WR-01 and WR-02
 expected: Each of the three has a recorded disposition in 95-REVIEW-DISPOSITION.md (fixed or accepted with a reason) before the branch is merged to main.
