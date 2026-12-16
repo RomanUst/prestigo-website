@@ -303,6 +303,8 @@ Recent decisions affecting current work:
 
 ### Roadmap Evolution
 
+- 2026-12-16: Backlog 999.13 (invoices), 999.14 (client email when the driver accepts), 999.15 (name sign on a tablet) added from the Phase 96 discussion; Phase 98 planning notes extended (vehicle separate from driver, stop time as a closing line)
+
 - Phase 94 added (2026-11-03): Driver Cabinet — driver login, ride list, offers, profile; after Phase 93 (deferred from Phase 87 discussion)
 - Milestone v6.0 roadmap created (2026-12-14): Phases 95-102 (GNet Farm In Certification); Phases 78 and 79 stay parked in the Backlog
 
