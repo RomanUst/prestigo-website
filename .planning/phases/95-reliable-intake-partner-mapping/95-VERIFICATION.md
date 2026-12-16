@@ -1,8 +1,8 @@
 ---
 phase: 95-reliable-intake-partner-mapping
 verified: 2026-12-15T20:12:36Z
-status: human_needed
-score: 4/5 must-haves verified
+status: passed
+score: 5/5 must-haves verified
 covered_files:
   - .planning/phases/95-reliable-intake-partner-mapping/95-01-PLAN.md
   - .planning/phases/95-reliable-intake-partner-mapping/95-01-SUMMARY.md
@@ -110,7 +110,19 @@ covered_files:
   - tests/use-booking-moves.test.tsx
 covered_digest: "v2:sha256:45ffe63854053fa4edb93a83bca98c27175ff486ba921500d9fb429c91d14121"
 behavior_unverified: 1
-overrides_applied: 0
+overrides_applied: 1
+overrides:
+  - item: "Human verification items 3 (GNet reaction to a 503), 6 (two simultaneous NEWs) and the uncovered parts of item 5 (New partner chip, price marker, 375 px)"
+    decision: "Deferred, phase closed"
+    by: owner
+    date: 2026-12-16
+    reason: "Production UAT passed for latency, the robot's full lifecycle and both refusal cases, the backfill and the admin pages; the remaining items need an unseen partner account, GNet support or the owner's credentials and are carried in 95-UAT.md under Deferred"
+human_verification_results:
+  verified: 2026-12-16
+  latency: "pass - GET 0.16 s, POST probes 0.34 / 0.18 / 0.37 s, all HTTP 200 (warm function; first call after idle 1.27 s)"
+  robot: "pass - Full lifecycle Completed, 8/8 steps, price 76.00 EUR; Past pickup and Unsupported vehicle type refused (owner-reported green, no booking created)"
+  backfill: "pass - 0 of 25 gnet_bookings without partner; nothing to re-run"
+  browser: "pass for the covered parts - both GNet admin pages in both themes, mapping add / edit / remove, list, detail and dispatch board"
 re_verification:
   previous_status: human_needed
   previous_score: 4/5

@@ -1,18 +1,14 @@
 ---
-status: testing
+status: complete
 phase: 95-reliable-intake-partner-mapping
 source: [95-VERIFICATION.md]
 started: 2026-12-14T23:21:17Z
-updated: 2026-12-16T16:40:00Z
+updated: 2026-12-16T17:30:00Z
 ---
 
 ## Current Test
 
-number: 4
-name: New admin pages in a browser
-expected: |
-  /admin/gnet/partners and /admin/gnet/vehicle-types render in both themes and their actions work; list, detail and dispatch board show the new GNet fields without clipping (375 px and 1280 px).
-awaiting: fresh GNet bookings from the robot run, then the uncovered chips and the board
+[testing complete]
 
 ## Tests
 
@@ -33,8 +29,8 @@ notes: Checked on production after the deploy - 25 gnet_bookings, 0 without part
 
 ### 4. New admin pages in a browser
 expected: /admin/gnet/partners and /admin/gnet/vehicle-types render in both themes and their add, edit, mark-reviewed and remove actions work; the bookings list, a GNet booking detail and the dispatch board show the requested type, the Substitution flag, the New partner chip and the price marker without clipping (375 px and 1280 px).
-result: partial
-notes: Checked on production 2026-12-16 in the owner's Chrome session. Passed - both GNet pages render in light and dark; on vehicle types a test mapping ZZZ_UAT95_TEST was added, changed to Exact and removed (remove dialog shows the consequence text, Keep mapping first); the partner edit form opens with the account number locked; the bookings list shows the GNet chip, "Requested: <type>" and the Substitution flag at 1280 px with no clipping; the booking detail shows Requested, Dispatched, Substitution and Partner; no console errors. Not covered - the New partner chip, mark-reviewed and the "Price not calculated" marker (production has no partner to review and no unpriced GNet booking); the dispatch board (no bookings today); 375 px (Chrome would not go below 666 px; at 666 px the card layout has no horizontal overflow). These need the robot run (test 2) to create fresh bookings, then a second look.
+result: pass
+notes: Covered parts pass; the uncovered parts are deferred by the owner on 2026-12-16 (see Deferred). During the robot run the dispatch board was also checked - the GNet booking card shows the GNet and Substitution chips with no clipping and moves through every column. Checked on production 2026-12-16 in the owner's Chrome session. Passed - both GNet pages render in light and dark; on vehicle types a test mapping ZZZ_UAT95_TEST was added, changed to Exact and removed (remove dialog shows the consequence text, Keep mapping first); the partner edit form opens with the account number locked; the bookings list shows the GNet chip, "Requested: <type>" and the Substitution flag at 1280 px with no clipping; the booking detail shows Requested, Dispatched, Substitution and Partner; no console errors. Not covered - the New partner chip, mark-reviewed and the "Price not calculated" marker (production has no partner to review and no unpriced GNet booking); the dispatch board (no bookings today); 375 px (Chrome would not go below 666 px; at 666 px the card layout has no horizontal overflow). These need the robot run (test 2) to create fresh bookings, then a second look.
 
 ### 5. Owner disposition of review findings CR-01, WR-01 and WR-02
 expected: Each of the three has a recorded disposition in 95-REVIEW-DISPOSITION.md (fixed or accepted with a reason) before the branch is merged to main.
@@ -43,19 +39,32 @@ notes: CR-01 and WR-02 fixed (2ee3a1a6). WR-01 fixed for pending bookings; the r
 
 ### 6. GNet reaction to a 503 (WR-04)
 expected: When our infrastructure fails the webhook answers 503. GNet retries the request, or at least records no final refusal, and the Integration Robot does not penalise it. Confirm from the robot log or GNet support; otherwise re-decide against the former 200 refusal.
-result: [pending]
+result: skipped
+reason: Deferred by the owner on 2026-12-16 when closing the phase. No 503 occurred in the robot runs; the question goes to GNet support before certification (Phase 102).
 
 ### 7. Two simultaneous NEWs with one transaction id
 expected: After the deploy, the same NEW (test transaction id) sent twice at the same moment returns the same reservationId in both replies and leaves one booking; a CANCEL for it then finds that booking.
-result: [pending]
+result: skipped
+reason: Deferred by the owner on 2026-12-16 when closing the phase. Needs the webhook credentials, which only the owner holds; the script is ready. Covered meanwhile by the unit tests, the single-session live smokes and the UNIQUE on transaction_id.
 
 ## Summary
 
 total: 7
-passed: 4
+passed: 5
 issues: 0
-pending: 3
-skipped: 0
+pending: 0
+skipped: 2
 blocked: 0
+
+## Deferred
+
+Owner decision 2026-12-16: the phase is closed with these items carried forward, none blocks the goal.
+
+- Cold start of the full authenticated path was not timed on its own (the warm run and the robot's lifecycle run both passed).
+- New partner chip, mark-reviewed and the new-partner email: need a NEW from an unseen account; the robot uses the known account gnettest.
+- "Price not calculated" marker and the 375 px layout were not seen in a browser.
+- FI-30 (lost NEW acknowledgement) is not in the robot's Farm In case list; tests and smokes only.
+- GNet's reaction to a 503 (WR-04): ask GNet support before certification.
+- Two simultaneous NEWs on production (test 7).
 
 ## Gaps

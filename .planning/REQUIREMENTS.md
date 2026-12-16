@@ -11,8 +11,8 @@
 ### Receiving reservations (RECV)
 
 - [x] **RECV-01**: A NEW that carries a transaction ID we already hold returns the existing reservation number and creates no second booking (no insert-then-delete), and a CANCEL sent after a lost reply reaches that booking. *(FI-30, FI-2)*
-- [ ] **RECV-02**: The Farm In endpoint answers GNet within 3 seconds, including the first request after a deploy; the answer does not depend on an external call that can stall it. *(FI-1)*
-- [ ] **RECV-03**: The pickup time is stored and shown everywhere (admin, driver, emails) as the local wall-clock time of the pickup location, with no conversion; "pickup in the past" is judged in the pickup location's timezone, not Prague's. *(FI-3, FI-26)*
+- [x] **RECV-02**: The Farm In endpoint answers GNet within 3 seconds, including the first request after a deploy; the answer does not depend on an external call that can stall it. *(FI-1)*
+- [x] **RECV-03**: The pickup time is stored and shown everywhere (admin, driver, emails) as the local wall-clock time of the pickup location, with no conversion; "pickup in the past" is judged in the pickup location's timezone, not Prague's. *(FI-3, FI-26)*
 - [ ] **RECV-04**: Every passenger of the reservation is stored — first name, last name and each phone number — together with the passenger count and the name sign, and dispatch can see all of them. *(FI-5)*
 - [ ] **RECV-05**: Pickup, drop-off and every stop keep their address parts in their own fields (line, city, state, postcode, country); airport legs keep the airport code, airline and flight number. *(FI-4)*
 - [ ] **RECV-06**: Intermediate stops are stored in order, shown to dispatch and to the driver, and counted in the distance and the price. *(FI-4)*
@@ -26,7 +26,7 @@
 ### Vehicle and account mapping (MAP)
 
 - [x] **MAP-01**: The mapping from GNet vehicle types to our classes is managed from the admin without a deploy; a booking shows both the requested type and the class dispatched; a type with no mapping is refused with a clear reason. *(FI-6, FI-27)*
-- [ ] **MAP-02**: `account.accountNumber` selects a partner account record; two senders land on two different records; a new partner can be added from the admin without code changes. *(FI-8)*
+- [x] **MAP-02**: `account.accountNumber` selects a partner account record; two senders land on two different records; a new partner can be added from the admin without code changes. *(FI-8)*
 
 ### Status updates (STAT)
 
@@ -115,8 +115,8 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | RECV-01 | Phase 95 | Complete |
-| RECV-02 | Phase 95 | Pending |
-| RECV-03 | Phase 95 | Pending |
+| RECV-02 | Phase 95 | Complete |
+| RECV-03 | Phase 95 | Complete |
 | RECV-04 | Phase 96 | Pending |
 | RECV-05 | Phase 96 | Pending |
 | RECV-06 | Phase 96 | Pending |
@@ -124,7 +124,7 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | NOTE-01 | Phase 96 | Pending |
 | NOTE-02 | Phase 96 | Pending |
 | MAP-01 | Phase 95 | Complete |
-| MAP-02 | Phase 95 | Pending |
+| MAP-02 | Phase 95 | Complete |
 | STAT-01 | Phase 97 | Pending |
 | STAT-02 | Phase 97 | Pending |
 | STAT-03 | Phase 97 | Pending |
