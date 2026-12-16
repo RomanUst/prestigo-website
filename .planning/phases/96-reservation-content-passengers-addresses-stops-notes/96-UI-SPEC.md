@@ -1,7 +1,8 @@
 ---
 phase: 96
 slug: reservation-content-passengers-addresses-stops-notes
-status: draft
+status: approved
+reviewed_at: 2026-12-16
 shadcn_initialized: false
 preset: none
 created: 2026-12-16
@@ -334,40 +335,76 @@ Every new surface renders the stored pickup exactly as stored. The unlock time `
 
 ## UI Considerations
 
-Applicable state considerations resolved: 26 covered, 4 backstop, 0 unresolved
+Engine: `ui-consideration-probe` over 14 surfaces (kinds confirmed by the orchestrator, post-verification). 81 applicable: 63 resolved explicit, 6 resolved backstop, 12 dismissed, 0 unresolved, 0 unclassified.
 
-| Category | Element(s) | Status | Resolution / Reason |
-|----------|------------|--------|---------------------|
-| empty | admin passengers block | ✅ covered | A GNet booking with no passenger rows keeps the count cell and shows the lead through `clientNameDisplay` and `clientPhoneDisplay` (`Name not given`, `Phone not given`); the block is not rendered empty. |
-| empty | admin partner notes | ✅ covered | The block renders only when a note exists; a legacy booking with only `special_requests` keeps the existing `Notes` cell; no empty-state text. |
-| empty | driver notes and name sign | ✅ covered | Absent notes render no rows and an absent name sign renders no line (D-02). |
-| empty | driver phone data | ✅ covered | When no passenger has a number the block shows `No phone number was given. Contact the office.` and no call or SMS button (D-04). |
-| empty | address parts | ✅ covered | A booking with no parts shows no disclosure; a missing single part shows `-` muted. |
-| loading | admin switch | ✅ covered | While the PATCH runs the switch is disabled and a second toggle is ignored. |
-| loading | driver numbers before the window | ✅ covered | The hint line `Phone appears at {HH:MM}, one hour before pickup.` replaces the numbers; the 30-second refresh brings them in; no spinner. |
-| error | admin switch | ✅ covered | A failed PATCH reverts the control and shows `Could not change visibility. Try again.` under that row only. |
-| error | driver content loader | ✅ covered | Fails closed: the lead name stays, no phone, and `Passenger details could not be loaded. Contact the office.` shows. |
-| error | notes switch for affiliate or name sign | ✅ covered | These two have no control, so the server refusal can never be reached from the UI. |
-| populated | admin passengers | ✅ covered | Three passengers with two numbers each render three name lines with six numbers, the count line and the name-sign box (FI-5 evidence). |
-| populated | admin address parts and airport line | ✅ covered | Pickup, drop-off and each stop show their five parts under `Address parts`; an airport leg shows `Airport` and `PRG · LH 1234` outside the disclosure (FI-4 evidence). |
-| populated | admin notes per kind | ✅ covered | Trip, pickup, drop-off, each stop, driver and affiliate notes each render in their own row with the stated defaults (D-09). |
-| populated | hourly duration | ✅ covered | `totalTripDuration` 150 renders `2 h 30 min` to dispatch and to the driver, and the helper `Priced as 3 h.` shows in the admin only. |
-| populated | driver phone gate | ✅ covered | Numbers and `tel:`/`sms:` links are absent from the markup before `pickup − 1 h` and present inside the window; a null pickup shows none. |
-| populated | stops in order | ✅ covered | Stops render by stored position to dispatch and driver; the waiting columns and total are absent for a GNet booking. |
-| partial | passenger data | ✅ covered | A missing name, phone or email shows `Name not given`, `Phone not given`, `Email not given`; the placeholders `GNet`, `Partner`, `unknown`, `noreply@gnet.local` never render. |
-| partial | passenger count vs named rows | ✅ covered | More people than named rows shows `{N} passengers, {M} named.`; the `+N` on the board uses the larger of the two. |
-| partial | unrecognised note | ✅ covered | Shown to the office with the context as sent, switch off; to the driver only after the office switches it on, and then without the context text. |
-| partial | airport leg | ✅ covered | Missing airline or flight number is skipped with its separator; a code-only line reads `PRG`; airline code `00` reads `FBO`. |
-| zero-one-many | passengers | ✅ covered | `1 passenger` and `{N} passengers`; one passenger shows no `+N`; admin collapses past 6 rows behind `Show {n} more`; the driver always sees every passenger. |
-| zero-one-many | phone numbers per passenger | ✅ covered | One row per number, each with its own call and SMS pair. |
-| zero-one-many | stops | ✅ covered | Zero stops render no stop rows; up to the 20 the schema allows stack in order with no cap. |
-| overflow | board flags | ✅ covered | `Over seat limit` joins the existing 3-shown plus `+N` collapse, whose `title` names the hidden flags. |
-| long-text | notes, name sign, names, address parts | ✅ covered | All wrap (`overflowWrap: 'anywhere'`, `pre-wrap` for bodies); the name sign is never truncated; the driver card name uses the existing ellipsis. |
-| long-text | hostile or markup text | ✅ covered | Rendered as React text, escaped in emails, plain text in the calendar; no `dangerouslySetInnerHTML`. |
-| overflow | driver sheet at 320 to 375px with several passengers, two numbers each and a long name sign | 🧪 backstop | Needs a narrow-viewport component test that the number rows and 48px button pairs wrap instead of overflowing. |
-| long-text | `Over seat limit` chip on a board card at the narrowest column | 🧪 backstop | Needs a visual check that the chip is not clipped next to `GNet` and `Substitution` before the collapse. |
-| populated | over-capacity recompute after an operator class change | 🧪 backstop | Needs an interaction test: change the class on a GNet booking, confirm the chip appears or clears at once with no stored flag. |
-| populated | phone appearance across the 1-hour boundary | 🧪 backstop | Needs a fake-clock test that the numbers are absent at `pickup − 61 min` and present at `pickup − 59 min` on both the trip sheet and the legacy accept page. |
+Empty-state and error copy is in `## Copywriting Contract`; rows below reference it and do not restate it. Surface ids are those of the Layout and Interaction Contract (A2 to A6, B, C1 to C5, D, E, F, G).
+
+| Category | Surface | Status | Resolution / Reason |
+|----------|---------|--------|---------------------|
+| empty | A2 admin passengers | ✅ explicit | A GNet booking with no passenger rows keeps the count cell and shows the lead through `clientNameDisplay` and `clientPhoneDisplay` (`Name not given`, `Phone not given`); the block is never rendered empty. |
+| empty | A3 address parts | ✅ explicit | A booking with no parts renders no `Address parts` disclosure; a missing single part shows `-` muted. |
+| empty | A4 admin stops | ✅ explicit | Zero stops render no stop rows and no `Stops are in the order the partner sent.` line. |
+| empty | A6 partner notes | ✅ explicit | The block renders only when at least one note exists; a legacy booking with only `special_requests` keeps the existing `Notes` cell; no empty-state text. |
+| empty | B board card and list | ✅ explicit | A missing or placeholder lead name renders `Name not given`; `GNet`, `Partner`, `unknown` never render. |
+| empty | C4 driver passengers | ✅ explicit | When no passenger has a number the block shows `No phone number was given. Contact the office.` and no call or SMS button; an absent name sign renders no box. |
+| empty | C5 driver stops and notes | ✅ explicit | No driver-visible notes render no note rows and no empty-state text; zero stops render no `Stop {n}` rows. |
+| empty | D legacy accept page | ✅ explicit | No number at all shows `No phone number was given. Contact the office.`; no driver-visible note renders no note row. |
+| empty | F office calendar | ✅ explicit | Each labelled line is written only when it has content. |
+| loading | A6 notes switch | ✅ explicit | While the PATCH runs the switch is disabled and a second toggle is ignored. |
+| loading | C4 driver passengers | ✅ explicit | Before `pickup − 1 h` the hint `Phone appears at {HH:MM}, one hour before pickup.` stands in for the numbers; the existing 30-second refresh brings them in; no spinner. |
+| loading | D legacy accept page | ✅ explicit | The same hint line as C4 before the window; no spinner. |
+| loading | A2, A3, A4 admin blocks | ➖ dismissed | They render from the booking row the panel already holds; no separate fetch, so no in-flight state exists. |
+| loading | B board card and list | ➖ dismissed | The board and list loading states are existing behaviour and are not changed by this phase. |
+| loading | C5 driver stops and notes | ➖ dismissed | They arrive in the same server render as C4; there is no separate client fetch. |
+| loading | F office calendar | ➖ dismissed | A plain-text event written by the existing sync; it has no in-flight view. |
+| error | A6 notes switch | ✅ explicit | A failed PATCH reverts the control, re-enables it and shows `Could not change visibility. Try again.` under that row only; the affiliate note and the name sign have no control, so the server refusal cannot be reached from the UI. |
+| error | C4 driver passengers | ✅ explicit | The loader fails closed: the lead name stays, no number is rendered and `Passenger details could not be loaded. Contact the office.` shows. |
+| error | C5 driver stops and notes | ✅ explicit | On the same loader error no partner note row is rendered (fail closed with C4). |
+| error | D legacy accept page | 🧪 backstop | The accept page uses the same loader; needs a test that a loader error renders no number and no note on that page. |
+| error | A2, A3, A4 admin blocks | ➖ dismissed | No fetch of their own; a failed booking load is the panel's existing error state, unchanged. |
+| error | B board card and list | ➖ dismissed | Existing board and list error handling, not changed by this phase. |
+| error | F office calendar | ➖ dismissed | A failed calendar write is handled by the existing sync retry; there is no UI. |
+| populated | A2 admin passengers | ✅ explicit | Three passengers with two numbers each render three name lines with six numbers, the count line and the name-sign box (FI-5 evidence). |
+| populated | A3 address parts | ✅ explicit | Pickup, drop-off and each stop show their five parts under `Address parts`; an airport leg shows `Airport` and `PRG · LH 1234` outside the disclosure (FI-4 evidence). |
+| populated | A4 admin stops | ✅ explicit | Stops render by stored position, never re-sorted; the waiting columns and total are absent for a GNet booking. |
+| populated | A6 partner notes | ✅ explicit | Trip, pickup, drop-off, each stop, driver and affiliate notes each render in their own row in the fixed order with the D-09 defaults. |
+| populated | B board card and list | 🧪 backstop | Needs an interaction test: change the class on a GNet booking and confirm the `Over seat limit` chip appears or clears at once in the panel and on the board, with no stored flag. |
+| populated | C4 driver passengers | 🧪 backstop | Needs a fake-clock test that numbers and `tel:`/`sms:` links are absent from the markup at `pickup − 61 min` and present at `pickup − 59 min`; a null pickup shows none. |
+| populated | C5 driver stops and notes | ✅ explicit | One `DetailRow` per driver-visible note in the fixed order with its place caption; stops in stored order; an hourly booking shows `Hourly trip · 2 h 30 min`. |
+| populated | D legacy accept page | 🧪 backstop | The same fake-clock boundary test as C4, run against the accept page. |
+| populated | F office calendar | ✅ explicit | The labelled lines appear in the order given in the Copywriting section, including the affiliate note in full. |
+| partial | A2 admin passengers | ✅ explicit | A missing name, phone or email shows `Name not given`, `Phone not given`, `Email not given`; more people than named rows shows `{N} passengers, {M} named.` |
+| partial | A3 address parts | ✅ explicit | A missing part shows `-` muted; a missing airline or flight number is skipped with its separator; a code-only line reads `PRG`; airline code `00` reads `FBO`. |
+| partial | A4 admin stops | ✅ explicit | A stop with no parts shows its address row without a disclosure. |
+| partial | A6 partner notes | ✅ explicit | An unrecognised note is shown as `Other note ({CONTEXT})` with the switch off. |
+| partial | B board card and list | ✅ explicit | `+N` uses the larger of the passenger count and the named rows. |
+| partial | C4 driver passengers | ✅ explicit | A passenger with no number inside the window shows `Phone not given` and no buttons; a missing name shows `Name not given`. |
+| partial | C5 driver stops and notes | ✅ explicit | An unrecognised note reaches the driver only after the office switches it on, and then without the context text. |
+| partial | D legacy accept page | ✅ explicit | The same placeholders as C4 in the page's own label style. |
+| partial | F office calendar | ✅ explicit | `Name not given` / `Phone not given` stand in on a passenger line with missing data. |
+| overflow | A2 admin passengers | ✅ explicit | Past 6 passengers the first 6 show and `Show {n} more` reveals the rest; at 375px rows stack and wrap, nothing scrolls sideways. |
+| overflow | A3, A4, A5, A6 admin blocks | ✅ explicit | At 375px the panel is one column; parts, stop rows, the duration text and note rows wrap; up to 20 stops stack with no cap. |
+| overflow | B board card and list | ✅ explicit | `Over seat limit` joins the existing 3-shown plus `+N` collapse, whose `title` names the hidden flags; the list gets no new chip. |
+| overflow | C1 driver passenger card | ✅ explicit | One line with the existing ellipsis; never a phone number. |
+| overflow | C2 hourly and airport lines | ✅ explicit | Each is one short line that wraps; the airport line is not clamped away when the sheet is collapsed. |
+| overflow | C4 driver passengers | 🧪 backstop | Needs a 320 to 375px component test, with several passengers, two numbers each and a long name sign, that the number rows and 48px button pairs wrap instead of overflowing. |
+| overflow | C5, D driver rows | ✅ explicit | Note bodies wrap in `valueStyle` with `pre-wrap`; the accept page keeps its two-column grid and wraps values. |
+| overflow | E driver emails | ✅ explicit | Only rows are removed and one line added; the existing column structure wraps as today. |
+| overflow | F office calendar | ➖ dismissed | Plain text in a calendar description; wrapping belongs to the calendar client. |
+| overflow | G cabinet lists | ✅ explicit | No layout change; `firstNameOf` only swaps the placeholder for `Name not given`. |
+| zero-one-many | A2 admin passengers | ✅ explicit | `1 passenger` and `{N} passengers`; one passenger shows no `+N`; six or fewer show no control; one row per phone number. |
+| zero-one-many | A3, A4 parts and stops | ✅ explicit | Zero stops render no rows; one disclosure per leg and per stop, up to the 20 stops the schema allows. |
+| zero-one-many | A6 partner notes | ✅ explicit | Zero notes: no block; one or many: one row per note with a hairline between rows. |
+| zero-one-many | B board card and list | ✅ explicit | One passenger: the name alone; several: the name and ` +{N}`. |
+| zero-one-many | C4 driver passengers | ✅ explicit | The driver always sees every passenger (no collapse); one row per number, each with its own call and SMS pair; the hint line shows once, not per passenger. |
+| zero-one-many | C5, D driver rows | ✅ explicit | One row per stop and per driver-visible note; none when there are none. |
+| zero-one-many | F office calendar | ✅ explicit | `Passengers ({N}):` followed by one line per passenger. |
+| long-text | A2, A3, A6 admin blocks | ✅ explicit | Names, parts and note bodies wrap (`overflowWrap: 'anywhere'`, `pre-wrap` for bodies and the name sign); the name sign is never truncated. |
+| long-text | A5 duration | ✅ explicit | The value is the bounded `formatBookedDuration` form (`2 h 30 min`); the helper is one short sentence. |
+| long-text | B board card and list | 🧪 backstop | Needs a visual check that `Over seat limit` is not clipped next to `GNet` and `Substitution` at the narrowest board column. |
+| long-text | C1, C2 driver lines | ✅ explicit | The card name uses the existing ellipsis; the hourly and airport lines wrap. |
+| long-text | C4, C5, D driver blocks | ✅ explicit | The name sign wraps and is never truncated; note bodies and numbers wrap. |
+| long-text | E, F, G text surfaces | ✅ explicit | Hostile or markup text is rendered as React text, escaped with `escapeHtml` in emails and plain text in the calendar; no `dangerouslySetInnerHTML`. |
 
 ---
 
@@ -417,12 +454,12 @@ Locked items come from CONTEXT.md. Items marked **Assumption** were not answered
 
 ## Checker Sign-Off
 
-- [ ] Dimension 1 Copywriting: PASS
-- [ ] Dimension 2 Visuals: PASS
-- [ ] Dimension 3 Color: PASS
-- [ ] Dimension 4 Typography: PASS
-- [ ] Dimension 5 Spacing: PASS
-- [ ] Dimension 6 Registry Safety: PASS
-- [ ] Dimension 7 Inventory Provenance: PASS
+- [x] Dimension 1 Copywriting: PASS
+- [x] Dimension 2 Visuals: PASS
+- [x] Dimension 3 Color: PASS
+- [x] Dimension 4 Typography: PASS
+- [x] Dimension 5 Spacing: PASS
+- [x] Dimension 6 Registry Safety: PASS
+- [x] Dimension 7 Inventory Provenance: PASS
 
-**Approval:** pending
+**Approval:** approved 2026-12-16 (gsd-ui-checker, 7/7 PASS)
