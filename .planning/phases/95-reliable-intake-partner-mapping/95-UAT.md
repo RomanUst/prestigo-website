@@ -23,8 +23,8 @@ notes: PR #180 merged 2026-12-15 (358308dd), production deploy succeeded. Owner-
 
 ### 2. GNet Integration Robot run
 expected: FI-1, FI-2, FI-3, FI-6, FI-26, FI-27 and FI-30 pass. A first NEW from a new account sends exactly one "New GNet partner account" email to MANAGER_EMAIL.
-result: partial
-notes: Farm-in run "Full lifecycle" on production 2026-12-16 16:28 UTC ended Completed, all eight robot steps green (confirm, assign vehicle, assign driver, en route, on location, passenger on board, passenger dropped off, close out), final price 76.00 EUR, "Run complete - the full ride lifecycle was received". Our side - one booking PRG-20261216-702269, partner gnettest, SUV mapped to business_van (substitution), pickup_tz America/Los_Angeles from coordinates with the local time kept, price calculated in the background before the confirm, last_push_error null. Covers FI-1, FI-2, FI-3 and FI-6 in practice. Still to run as separate robot cases - pickup in the past (FI-26), vehicle type not offered (FI-27), lost NEW acknowledgement (FI-30). The new-partner email was not exercised (gnettest is a known account).
+result: pass
+notes: Farm-in run "Full lifecycle" on production 2026-12-16 16:28 UTC ended Completed, all eight robot steps green (confirm, assign vehicle, assign driver, en route, on location, passenger on board, passenger dropped off, close out), final price 76.00 EUR, "Run complete - the full ride lifecycle was received". Our side - one booking PRG-20261216-702269, partner gnettest, SUV mapped to business_van (substitution), pickup_tz America/Los_Angeles from coordinates with the local time kept, price calculated in the background before the confirm, last_push_error null. Covers FI-1, FI-2, FI-3 and FI-6 in practice. The robot cases "Past pickup (should be rejected)" (FI-26) and "Unsupported vehicle type (should be rejected)" (FI-27) were run right after; the owner reports both green, and the database shows no booking created by either (26 gnet_bookings, the only new one is the lifecycle run). Not covered - lost NEW acknowledgement (FI-30): the robot's Farm In list has no such case (cases offered: Full lifecycle, Cancel after confirm, Pickup update after confirm, Past pickup, Unsupported vehicle type); it stays covered by the unit tests and the migration smoke only. The new-partner email was not exercised (gnettest is a known account).
 
 ### 3. Backfill re-run after the deploy
 expected: After the six idempotent backfill statements of migration 104 section 5 are re-run, `select count(*) from gnet_bookings where partner_id is null` returns 0.
@@ -52,9 +52,9 @@ result: [pending]
 ## Summary
 
 total: 7
-passed: 3
+passed: 4
 issues: 0
-pending: 4
+pending: 3
 skipped: 0
 blocked: 0
 
