@@ -5,11 +5,11 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: planning
-stopped_at: Phase 95 complete, ready to plan Phase 96
-last_updated: "2026-12-16T16:57:42.470Z"
+stopped_at: Phase 96 context gathered
+last_updated: "2026-12-16T18:45:51.238Z"
 last_activity: 2026-12-16
 last_activity_desc: Phase 95 complete, transitioned to Phase 96
-state_head: 34f525104ebe50d78a3b152fa8a315dbdbd545c5
+state_head: 876c59988419ae601b78b03e21b37f213a38e2bd
 progress:
   total_phases: 8
   completed_phases: 1
@@ -391,9 +391,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14T22:59:51.900Z
-Stopped at: Phase 95 complete, ready to plan Phase 96
-Resume file: None
+Last session: 2026-12-16T18:45:51.106Z
+Stopped at: Phase 96 context gathered
+Resume file: .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-CONTEXT.md
 
 ## Performance Metrics
 
