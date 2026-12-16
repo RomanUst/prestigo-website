@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
-current_phase: 95
-current_phase_name: Reliable Intake & Partner Mapping
-status: executing
-stopped_at: Completed 95-13-PLAN.md
-last_updated: "2026-12-14T22:59:51.948Z"
-last_activity: 2026-12-14
-last_activity_desc: Phase 95 execution started
-state_head: d432d8d08ed21453c209763ad3fbf78872506e91
+current_phase: 96
+current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
+status: planning
+stopped_at: Phase 95 complete, ready to plan Phase 96
+last_updated: "2026-12-16T16:57:42.470Z"
+last_activity: 2026-12-16
+last_activity_desc: Phase 95 complete, transitioned to Phase 96
+state_head: 34f525104ebe50d78a3b152fa8a315dbdbd545c5
 progress:
   total_phases: 8
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 14
   completed_plans: 14
-  percent: 0
+  percent: 13
 ---
 
 # Project State
@@ -29,12 +29,12 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 
 ## Current Position
 
-Phase: 95 (Reliable Intake & Partner Mapping) — EXECUTING
-Plan: 14 of 14
-Status: Ready to execute
-Last activity: 2026-12-14 — Phase 95 execution started
+Phase: 96 — Reservation Content — Passengers, Addresses, Stops & Notes
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-16 — Phase 95 complete, transitioned to Phase 96
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [█░░░░░░░░░] 13%
 
 ## Accumulated Context
 
@@ -392,7 +392,7 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 ## Session Continuity
 
 Last session: 2026-12-14T22:59:51.900Z
-Stopped at: Completed 95-13-PLAN.md
+Stopped at: Phase 95 complete, ready to plan Phase 96
 Resume file: None
 
 ## Performance Metrics

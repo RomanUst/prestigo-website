@@ -19,7 +19,7 @@
 
 **Phase Numbering:** Integer phases continue from v5.0 (last phase 94). Decimal phases (e.g. 97.1) are urgent insertions. Next DB migration is 104. Phases 78 and 79 stay parked in the Backlog.
 
-- [ ] **Phase 95: Reliable Intake & Partner Mapping** - A reservation is accepted exactly once, answered inside 3 seconds, kept at the pickup's local time and tied to the right vehicle class and partner account, all managed from the admin; ships the milestone's database change set
+- [x] **Phase 95: Reliable Intake & Partner Mapping** - A reservation is accepted exactly once, answered inside 3 seconds, kept at the pickup's local time and tied to the right vehicle class and partner account, all managed from the admin; ships the milestone's database change set (completed 2026-12-16)
 - [ ] **Phase 96: Reservation Content — Passengers, Addresses, Stops & Notes** - Dispatch and the driver see every passenger, structured addresses, ordered stops, the hourly duration and each partner note in its own field
 - [ ] **Phase 97: Reliable Status Delivery** - Every dispatch step reaches GNet once, in order, with the agreed price on confirm; dispatch can reject a reservation; failed pushes are visible, retried and re-sendable
 - [ ] **Phase 98: Chauffeur, Vehicle & Closing Charges** - ASSIGNED carries the chauffeur, the vehicle comes from a fleet directory, CLOSE carries charge lines that add up, and a change of driver or vehicle reaches GNet
@@ -170,7 +170,7 @@ Detail sections for the active milestone v6.0 (Phases 95-102). Parser note: the 
   4. Operator edits the GNet-type → class mapping in the admin without a deploy; each booking shows both the type GNet asked for and the class dispatched; a type with no mapping is refused with a clear reason (robot FI-6 and FI-27 Pass).
   5. Operator adds a partner account in the admin and the next NEW carrying that `accountNumber` lands on it; NEWs with two different account numbers land on two different partner records (the FI-8 capability — the robot grades it in Phase 102 once GNet opens the second test sender).
 
-**Plans**: 14/14 plans executed
+**Plans**: 14/14 plans complete
 
 Plans:
 **Wave 1**
