@@ -1,0 +1,295 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createFakeReservationDb, type FakeReservationDb } from './helpers/fake-reservation-db'
+
+// Phase 96 plan 96-08 (RECV-04, NOTE-02): the driver loader is the one place that decides whether a driver gets
+// passenger phone numbers and which notes. These tests pin the 1-hour gate with a fake clock, the fail-closed
+// behaviour and the note allow-list. The fake database never applies the visible_to_driver / scope filters, so the
+// in-code filters are what is under test.
+
+const { dbHolder } = vi.hoisted(() => ({ dbHolder: { db: null as unknown } }))
+
+vi.mock('@/lib/supabase', () => ({
+  createSupabaseServiceClient: vi.fn(() => (dbHolder.db as FakeReservationDb).client),
+}))
+
+import { loadDriverReservationContent } from '@/lib/reservation-content'
+
+const MIN = 60 * 1000
+// 2027-03-10 10:00 UTC = 11:00 in Prague (CET), so pickup minus one hour is 10:00 Prague.
+const PICKUP_ISO = '2027-03-10T10:00:00Z'
+const P = Date.parse(PICKUP_ISO)
+
+const PHONES = ['+420 111 111 111', '+420 222 222 222', '+420 333 333 333', '+420 444 444 444', '+420 555 555 555', '+420 666 666 666']
+
+function gnetBooking(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'b1',
+    booking_source: 'gnet',
+    pickup_utc: PICKUP_ISO,
+    pickup_date: '2027-03-10',
+    pickup_time: '11:00',
+    passengers: 3,
+    booked_minutes: 150,
+    client_first_name: 'GNet',
+    client_last_name: 'Partner',
+    client_phone: 'unknown',
+    special_requests: 'OFFICE ONLY LINE: account A-100, requested SUV',
+    ...overrides,
+  }
+}
+
+const passengerRows = [
+  { booking_id: 'b1', position: 1, first_name: 'Eva', middle_name: null, last_name: 'Stone', phone: PHONES[0], phones: [PHONES[0], PHONES[1]] },
+  { booking_id: 'b1', position: 2, first_name: 'Adam', middle_name: 'J', last_name: 'Stone', phone: PHONES[2], phones: [PHONES[2], PHONES[3]] },
+  { booking_id: 'b1', position: 3, first_name: 'Mia', middle_name: null, last_name: 'Stone', phone: PHONES[4], phones: [PHONES[4], PHONES[5]] },
+]
+
+function setDb(tables: Parameters<typeof createFakeReservationDb>[0]) {
+  const db = createFakeReservationDb(tables)
+  dbHolder.db = db
+  return db
+}
+
+function gnetDb(bookingOverrides: Record<string, unknown> = {}) {
+  return setDb({
+    bookings: { rows: [gnetBooking(bookingOverrides)] },
+    booking_passengers: { rows: passengerRows },
+    booking_notes: { rows: [] },
+    booking_location_parts: { rows: [] },
+  })
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('phone gate (D-05, T-96-22)', () => {
+  it('61 minutes before pickup: no phones key at all, no stored digit in the serialized view', async () => {
+    gnetDb()
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 61 * MIN })
+    expect(view.ok).toBe(true)
+    if (!view.ok) return
+    expect(view.passengers).toHaveLength(3)
+    for (const passenger of view.passengers) {
+      expect(Object.prototype.hasOwnProperty.call(passenger, 'phones')).toBe(false)
+    }
+    expect(view.hasPhones).toBe(true)
+    expect(view.phonesUnlockAt).toBe('10:00')
+    const json = JSON.stringify(view)
+    for (const phone of PHONES) {
+      expect(json).not.toContain(phone)
+      expect(json).not.toContain(phone.replace(/\s/g, ''))
+    }
+    expect(json).not.toContain('"phones":')
+  })
+
+  it('60 minutes before pickup: the numbers are present and the unlock time is gone', async () => {
+    gnetDb()
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 60 * MIN })
+    expect(view.ok).toBe(true)
+    if (!view.ok) return
+    expect(view.passengers[0].phones).toEqual([PHONES[0], PHONES[1]])
+    expect(view.passengers[1].phones).toEqual([PHONES[2], PHONES[3]])
+    expect(view.passengers[2].phones).toEqual([PHONES[4], PHONES[5]])
+    expect(view.hasPhones).toBe(true)
+    expect(view.phonesUnlockAt).toBeNull()
+  })
+
+  it('59 minutes before pickup: the numbers are present', async () => {
+    gnetDb()
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 59 * MIN })
+    expect(view.ok).toBe(true)
+    if (!view.ok) return
+    expect(view.passengers.every((p) => Array.isArray(p.phones) && p.phones.length === 2)).toBe(true)
+    expect(view.phonesUnlockAt).toBeNull()
+  })
+
+  it('an unknown pickup instant stays closed at any time', async () => {
+    gnetDb({ pickup_utc: null, pickup_date: 'not-a-date', pickup_time: '??' })
+    for (const nowMs of [0, P, P + 10 * 60 * MIN, Number.MAX_SAFE_INTEGER]) {
+      const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs })
+      expect(view.ok).toBe(true)
+      if (!view.ok) continue
+      expect(view.passengers.every((p) => !('phones' in p))).toBe(true)
+      expect(view.hasPhones).toBe(true)
+      expect(view.phonesUnlockAt).toBeNull()
+      for (const phone of PHONES) expect(JSON.stringify(view)).not.toContain(phone)
+    }
+  })
+
+  it('names, name sign, count, booked minutes stay visible while the numbers are closed', async () => {
+    setDb({
+      bookings: { rows: [gnetBooking()] },
+      booking_passengers: { rows: passengerRows },
+      booking_notes: { rows: [{ booking_id: 'b1', scope: 'name_sign', stop_position: null, body: 'STONE FAMILY', visible_to_driver: true }] },
+      booking_location_parts: { rows: [] },
+    })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 24 * 60 * MIN })
+    expect(view.ok).toBe(true)
+    if (!view.ok) return
+    expect(view.passengers.map((p) => p.name)).toEqual(['Eva Stone', 'Adam J Stone', 'Mia Stone'])
+    expect(view.nameSign).toBe('STONE FAMILY')
+    expect(view.passengerCount).toBe(3)
+    expect(view.bookedMinutes).toBe(150)
+    expect(view.isPartner).toBe(true)
+  })
+
+  it('the pickup comes from the booking row: wall clock fallback when pickup_utc is missing', async () => {
+    gnetDb({ pickup_utc: null, pickup_date: '2027-03-10', pickup_time: '11:00' })
+    const closed = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 61 * MIN })
+    const open = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 60 * MIN })
+    expect(closed.ok && closed.passengers.every((p) => !('phones' in p))).toBe(true)
+    expect(open.ok && open.passengers.every((p) => 'phones' in p)).toBe(true)
+  })
+})
+
+describe('driver notes (NOTE-02, D-09, D-10, T-96-23)', () => {
+  const noteRows = [
+    { booking_id: 'b1', scope: 'trip', stop_position: null, body: 'Trip text', visible_to_driver: true, context: 'TRIP' },
+    { booking_id: 'b1', scope: 'driver', stop_position: null, body: 'Driver text', visible_to_driver: true, context: null },
+    { booking_id: 'b1', scope: 'other', stop_position: null, body: 'Other text switched off', visible_to_driver: false, context: 'WEIRD' },
+    { booking_id: 'b1', scope: 'affiliate', stop_position: null, body: 'Affiliate text', visible_to_driver: false, context: null },
+    // A malformed row the database CHECK forbids; the code filter must still drop it.
+    { booking_id: 'b1', scope: 'affiliate', stop_position: null, body: 'Affiliate malformed visible', visible_to_driver: true, context: null },
+    { booking_id: 'b1', scope: 'name_sign', stop_position: null, body: 'WELCOME STONE', visible_to_driver: true, context: null },
+  ]
+
+  function withNotes() {
+    return setDb({
+      bookings: { rows: [gnetBooking()] },
+      booking_passengers: { rows: passengerRows },
+      booking_notes: { rows: noteRows },
+      booking_location_parts: { rows: [] },
+    })
+  }
+
+  it('keeps trip and driver only, each with exactly scope, stopPosition and body', async () => {
+    withNotes()
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    expect(view.ok).toBe(true)
+    if (!view.ok) return
+    expect(view.notes).toEqual([
+      { scope: 'trip', stopPosition: null, body: 'Trip text' },
+      { scope: 'driver', stopPosition: null, body: 'Driver text' },
+    ])
+    for (const note of view.notes) expect(Object.keys(note).sort()).toEqual(['body', 'scope', 'stopPosition'])
+    expect(view.nameSign).toBe('WELCOME STONE')
+    const json = JSON.stringify(view)
+    expect(json).not.toContain('Affiliate')
+    expect(json).not.toContain('switched off')
+    expect(json).not.toContain('WEIRD')
+    expect(json).not.toContain('visibleToDriver')
+    expect(json).not.toContain('context')
+  })
+
+  it('builds the query with the visible and affiliate filters', async () => {
+    const db = withNotes()
+    await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    const q = db.queriesFor('booking_notes')[0]
+    expect(q.eq).toContainEqual(['visible_to_driver', true])
+    expect(q.neq).toContainEqual(['scope', 'affiliate'])
+    expect(q.select).not.toContain('context')
+  })
+
+  it('a stop note carries its position and a switched-on other note reaches the driver as other', async () => {
+    setDb({
+      bookings: { rows: [gnetBooking()] },
+      booking_passengers: { rows: passengerRows },
+      booking_notes: {
+        rows: [
+          { booking_id: 'b1', scope: 'other', stop_position: null, body: 'Office switched me on', visible_to_driver: true, context: 'WEIRD' },
+          { booking_id: 'b1', scope: 'stop', stop_position: 2, body: 'Second stop', visible_to_driver: true, context: null },
+          { booking_id: 'b1', scope: 'stop', stop_position: 1, body: 'First stop', visible_to_driver: true, context: null },
+        ],
+      },
+      booking_location_parts: { rows: [] },
+    })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    expect(view.ok).toBe(true)
+    if (!view.ok) return
+    expect(view.notes).toEqual([
+      { scope: 'stop', stopPosition: 1, body: 'First stop' },
+      { scope: 'stop', stopPosition: 2, body: 'Second stop' },
+      { scope: 'other', stopPosition: null, body: 'Office switched me on' },
+    ])
+    expect(JSON.stringify(view)).not.toContain('WEIRD')
+  })
+})
+
+describe('GNet office lines (T-96-24)', () => {
+  it('never selects special_requests text for a GNet booking and never reads gnet_bookings', async () => {
+    const db = gnetDb()
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    expect(view.ok).toBe(true)
+    for (const q of db.queries) {
+      expect(q.table).not.toBe('gnet_bookings')
+      expect(q.select ?? '').not.toContain('special_requests')
+      expect(q.select ?? '').not.toContain('raw_payload')
+    }
+    expect(JSON.stringify(view)).not.toContain('OFFICE ONLY LINE')
+  })
+})
+
+describe('airport legs and failures', () => {
+  it('builds the airport line per leg from the parts', async () => {
+    setDb({
+      bookings: { rows: [gnetBooking()] },
+      booking_passengers: { rows: passengerRows },
+      booking_notes: { rows: [] },
+      booking_location_parts: {
+        rows: [
+          { booking_id: 'b1', role: 'pickup', airport_iata: 'PRG', airline_code: 'LH', flight_number: '1234' },
+          { booking_id: 'b1', role: 'dropoff', airport_iata: null, airline_code: null, flight_number: null },
+        ],
+      },
+    })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    expect(view.ok && view.airport).toEqual({ pickup: 'PRG · LH 1234', dropoff: null })
+  })
+
+  it.each(['bookings', 'booking_passengers', 'booking_notes', 'booking_location_parts'])(
+    'a read error on %s returns { ok: false } and logs the booking id only',
+    async (failing) => {
+      const secret = 'Eva Stone +420 111 111 111 OFFICE ONLY LINE'
+      const tables: Parameters<typeof createFakeReservationDb>[0] = {
+        bookings: { rows: [gnetBooking()] },
+        booking_passengers: { rows: passengerRows },
+        booking_notes: { rows: [] },
+        booking_location_parts: { rows: [] },
+      }
+      tables[failing] = { error: { message: secret } }
+      setDb(tables)
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+      expect(view).toEqual({ ok: false })
+      const logged = spy.mock.calls.map((c) => c.map(String).join(' ')).join('\n')
+      expect(logged).toContain('b1')
+      expect(logged).not.toContain('Eva')
+      expect(logged).not.toContain('+420')
+      expect(logged).not.toContain('OFFICE ONLY')
+    },
+  )
+
+  it('a missing booking returns { ok: false }', async () => {
+    setDb({ bookings: { rows: [] } })
+    expect(await loadDriverReservationContent({ bookingId: 'nope', nowMs: P })).toEqual({ ok: false })
+  })
+
+  it('a thrown client error returns { ok: false }', async () => {
+    dbHolder.db = {
+      client: {
+        from() {
+          throw new Error('boom Eva +420 111 111 111')
+        },
+      },
+    }
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })).toEqual({ ok: false })
+    expect(spy.mock.calls.map((c) => c.map(String).join(' ')).join('\n')).not.toContain('+420')
+  })
+})
