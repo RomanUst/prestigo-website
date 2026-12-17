@@ -61,7 +61,7 @@ export async function POST(
   // 5b. Verify booking exists and get trip details for email (blocking — required for email)
   const { data: booking, error: bookingError } = await supabase
     .from('bookings')
-    .select('id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, client_first_name, status, booking_source, amount_eur, amount_czk, driver_price_czk, landing_date, landing_time, pickup_offset_min, vehicle_class, trip_type, tour_title')
+    .select('id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, status, booking_source, amount_eur, amount_czk, driver_price_czk, landing_date, landing_time, pickup_offset_min, vehicle_class, trip_type, tour_title')
     .eq('id', bookingId)
     .single()
 
@@ -196,7 +196,6 @@ export async function POST(
             pickupTime: booking.pickup_time,
             originAddress: booking.origin_address,
             destinationAddress: (booking.destination_address as string | null) ?? null,
-            passengerFirstName: booking.client_first_name,
             vehicleClass: (booking.vehicle_class as string | null) ?? '',
             driverPriceCzk: (booking.driver_price_czk as number | null) ?? null,
             tourTitle: booking.trip_type === 'tour' ? ((booking.tour_title as string | null) ?? '') : null,

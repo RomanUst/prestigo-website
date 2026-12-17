@@ -2360,7 +2360,8 @@ function driverTripDetailsRows(data: DriverTripDetails): string {
 // DRIVER CABINET OFFER EMAIL (Phase 94-09, D-18, DCAB-11)
 // ═══════════════════════════════════════════════════════════════════════════
 // Sent instead of the token-link assignment email when the assigned driver has a cabinet. One button into the Offers
-// tab (no token, no query string), no client contact data, no booking reference, driver fee only (no EUR, D-11).
+// tab (no token, no query string), no client name or contact data (96-05: not even the first name), no booking
+// reference, driver fee only (no EUR, D-11).
 
 export interface DriverCabinetOfferEmailData {
   to: string
@@ -2368,7 +2369,6 @@ export interface DriverCabinetOfferEmailData {
   pickupTime: string
   originAddress: string
   destinationAddress: string | null
-  passengerFirstName: string
   vehicleClass: string
   driverPriceCzk: number | null
   /** Set only for a tour (trip_type 'tour'): the To row reads 'Day trip: <title>' (v5.0 audit W1). */
@@ -2400,7 +2400,6 @@ export function driverCabinetOfferSubject(data: Pick<DriverCabinetOfferEmailData
 export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): string {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com'
   const cabinetUrl = `${siteUrl}/driver/offers`
-  const firstName = data.passengerFirstName.trim()
   // The fee only for a positive integer, formatCZK alone (no EUR conversion, D-11).
   const fee =
     typeof data.driverPriceCzk === 'number' && Number.isInteger(data.driverPriceCzk) && data.driverPriceCzk > 0
@@ -2415,7 +2414,6 @@ export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): 
     driverTripRow('Pickup Date', `${escapeHtml(formatPickupDate(data.pickupDate))} at ${escapeHtml(data.pickupTime)}`),
     driverTripRow('From', escapeHtml(data.originAddress)),
     driverTripRow('To', escapeHtml(destination)),
-    ...(firstName !== '' ? [driverTripRow('Passenger', escapeHtml(firstName))] : []),
     ...(data.vehicleClass ? [driverTripRow('Vehicle', escapeHtml(formatVehicleLabel(data.vehicleClass)))] : []),
     ...(fee ? [driverTripRow('Your Fee', escapeHtml(fee), 600)] : []),
   ]
@@ -2449,6 +2447,7 @@ export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): 
         <table style="width: 100%; border-collapse: collapse;">
           ${rows.join('\n          ')}
         </table>
+        ${driverAppLineHtml()}
       </div>
 
       <!-- CTA -->
