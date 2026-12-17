@@ -14,13 +14,23 @@ import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
 export const PHONE_LEAD_MS = 60 * 60 * 1000
 
 /**
- * True exactly when the pickup instant is known and now is at or past pickup minus one hour.
- * Fails closed: a missing or non-finite pickup never opens the window (T-96-08).
+ * How long the numbers stay visible after the booked end of the trip (pickup + booked duration), for a trip whose
+ * status is never closed (WR-02). Open question Q2: D-05 says "until the trip ends", which the system knows only by
+ * status; a different cap is this one constant.
  */
-export function isPhoneWindowOpen(pickupMs: number | null, nowMs: number): boolean {
+export const PHONE_TRAIL_MS = 12 * 60 * 60 * 1000
+
+/**
+ * True exactly when the pickup instant is known and now is from pickup minus one hour until pickup + booked duration
+ * + PHONE_TRAIL_MS (D-05: "until the trip ends"). bookedMinutes is the booked duration of an hourly hire; a missing,
+ * negative or non-finite value counts as 0. The status of the booking closes the window earlier (the driver loader
+ * checks it). Fails closed: a missing or non-finite pickup never opens the window (T-96-08).
+ */
+export function isPhoneWindowOpen(pickupMs: number | null, nowMs: number, bookedMinutes: number = 0): boolean {
   if (typeof pickupMs !== 'number' || !Number.isFinite(pickupMs)) return false
   if (!Number.isFinite(nowMs)) return false
-  return nowMs >= pickupMs - PHONE_LEAD_MS
+  const booked = typeof bookedMinutes === 'number' && Number.isFinite(bookedMinutes) && bookedMinutes > 0 ? bookedMinutes : 0
+  return nowMs >= pickupMs - PHONE_LEAD_MS && nowMs <= pickupMs + booked * 60_000 + PHONE_TRAIL_MS
 }
 
 /** Prague wall clock HH:MM of pickup minus one hour; null when the pickup is unknown. */
@@ -120,6 +130,16 @@ export function leadPassengerLabel(input: {
   const count = Number.isFinite(input.passengerCount) ? input.passengerCount : 0
   const extra = Math.max(input.passengers.length, count) - 1
   return extra > 0 ? `${lead} +${extra}` : lead
+}
+
+/**
+ * The passenger count a driver sees (WR-05, D-03): the larger of the stated count and the listed passenger rows, so
+ * five listed passengers with a stated count of 1 read 5, consistent with leadPassengerLabel. 0 when neither is usable.
+ */
+export function effectivePassengerCount(stated: number | null | undefined, rows: number | null | undefined): number {
+  const s = typeof stated === 'number' && Number.isFinite(stated) && stated > 0 ? stated : 0
+  const r = typeof rows === 'number' && Number.isFinite(rows) && rows > 0 ? rows : 0
+  return Math.max(s, r)
 }
 
 export function passengerCountLabel(n: number): string {

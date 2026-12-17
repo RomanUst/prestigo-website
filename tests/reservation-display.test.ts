@@ -2,6 +2,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   PHONE_LEAD_MS,
+  PHONE_TRAIL_MS,
+  effectivePassengerCount,
   isPhoneWindowOpen,
   phoneUnlockLabel,
   phoneHintText,
@@ -63,6 +65,37 @@ describe('isPhoneWindowOpen (D-05 gate)', () => {
   it('fails closed on a non-finite pickup or now', () => {
     expect(isPhoneWindowOpen(Number.NaN, pickup)).toBe(false)
     expect(isPhoneWindowOpen(pickup, Number.NaN)).toBe(false)
+  })
+})
+
+describe('isPhoneWindowOpen end of the window (WR-02, D-05)', () => {
+  const pickup = Date.parse('2099-05-10T12:00:00Z')
+  const HOUR = 60 * MIN
+
+  it('PHONE_TRAIL_MS is 12 hours', () => {
+    expect(PHONE_TRAIL_MS).toBe(12 * HOUR)
+  })
+
+  it('a transfer (no booked minutes) is open until pickup + 12 h and closed one minute later', () => {
+    expect(isPhoneWindowOpen(pickup, pickup + 12 * HOUR)).toBe(true)
+    expect(isPhoneWindowOpen(pickup, pickup + 12 * HOUR + MIN)).toBe(false)
+  })
+
+  it('an hourly hire adds its booked minutes to the end', () => {
+    expect(isPhoneWindowOpen(pickup, pickup + 14 * HOUR + 59 * MIN, 180)).toBe(true)
+    expect(isPhoneWindowOpen(pickup, pickup + 15 * HOUR, 180)).toBe(true)
+    expect(isPhoneWindowOpen(pickup, pickup + 15 * HOUR + MIN, 180)).toBe(false)
+  })
+
+  it('a negative or non-finite booked duration counts as 0', () => {
+    expect(isPhoneWindowOpen(pickup, pickup + 12 * HOUR + MIN, -60)).toBe(false)
+    expect(isPhoneWindowOpen(pickup, pickup + 12 * HOUR + MIN, Number.NaN)).toBe(false)
+    expect(isPhoneWindowOpen(pickup, pickup + 12 * HOUR, Number.NaN)).toBe(true)
+  })
+
+  it('the start of the window is unchanged', () => {
+    expect(isPhoneWindowOpen(pickup, pickup - 61 * MIN, 180)).toBe(false)
+    expect(isPhoneWindowOpen(pickup, pickup - 60 * MIN, 180)).toBe(true)
   })
 })
 
@@ -180,6 +213,28 @@ describe('lead passenger and counts', () => {
     expect(passengerCountLabel(3)).toBe('3 passengers')
     expect(countMismatchLabel(5, 3)).toBe('5 passengers, 3 named.')
     expect(countMismatchLabel(3, 3)).toBeNull()
+  })
+})
+
+describe('effectivePassengerCount (WR-05, D-03)', () => {
+  it('is the larger of the stated count and the listed rows', () => {
+    expect(effectivePassengerCount(1, 5)).toBe(5)
+    expect(effectivePassengerCount(3, 2)).toBe(3)
+    expect(effectivePassengerCount(2, 2)).toBe(2)
+  })
+
+  it('is 0 when neither is usable', () => {
+    expect(effectivePassengerCount(null, 0)).toBe(0)
+    expect(effectivePassengerCount(undefined, 0)).toBe(0)
+    expect(effectivePassengerCount(Number.NaN, Number.NaN)).toBe(0)
+    expect(effectivePassengerCount(0, 0)).toBe(0)
+    expect(effectivePassengerCount(-2, -1)).toBe(0)
+  })
+
+  it('ignores an unusable stated count when rows exist, and the reverse', () => {
+    expect(effectivePassengerCount(null, 4)).toBe(4)
+    expect(effectivePassengerCount(Number.NaN, 4)).toBe(4)
+    expect(effectivePassengerCount(3, Number.NaN)).toBe(3)
   })
 })
 

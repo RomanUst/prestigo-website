@@ -492,13 +492,22 @@ describe('TripScreenForToken options', () => {
 
   it('the cabinet ride reads passenger data only through the gated loader: no phone column, a reservation prop, a lead label (96-11)', async () => {
     const Loader = await loader()
-    const el = (await Loader({ token: tok(1), backHref: '/driver/rides', showDriverFee: true })) as {
+    // The window now ends at pickup + booked duration + 12 h (WR-02), so the clock is pinned inside it: 20 minutes
+    // before the 2026-11-27 10:30 Prague pickup.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.parse('2026-11-27T09:10:00Z'))
+    let el: {
       props: { trip: { passengerName: string; reservation: { ok: boolean; passengers: Array<{ name: string | null; phones?: string[] }> } } }
+    }
+    try {
+      el = (await Loader({ token: tok(1), backHref: '/driver/rides', showDriverFee: true })) as typeof el
+    } finally {
+      vi.useRealTimers()
     }
     expect(selects[0]).not.toMatch(/client_phone/)
     expect(el.props.trip.passengerName).toBe('Alice Smith')
     expect(el.props.trip.reservation.ok).toBe(true)
-    // pickup 2026-11-27 is long past, so the window is open and the lead's stored number is on the view
+    // the clock is inside the window, so the lead's stored number is on the view
     expect(el.props.trip.reservation.passengers).toEqual([{ name: 'Alice Smith', phones: ['+420123456789'] }])
     expect('passengerPhone' in el.props.trip).toBe(false)
   })

@@ -149,6 +149,97 @@ describe('phone gate (D-05, T-96-22)', () => {
   })
 })
 
+describe('end of the phone window inside the loader (WR-02, D-05, T-96-61)', () => {
+  const HOUR = 60 * MIN
+
+  it.each(['completed', 'cancelled', 'no_show'])('a %s booking inside the hour before pickup gets no phones key', async (status) => {
+    gnetDb({ status })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 30 * MIN })
+    expect(view.ok).toBe(true)
+    if (!view.ok) return
+    expect(view.passengers.every((p) => !('phones' in p))).toBe(true)
+    expect(view.phonesUnlockAt).toBeNull()
+    for (const phone of PHONES) expect(JSON.stringify(view)).not.toContain(phone)
+  })
+
+  it('an active status keeps the numbers open', async () => {
+    gnetDb({ status: 'on_board' })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P + 30 * MIN })
+    expect(view.ok && view.passengers.every((p) => Array.isArray(p.phones))).toBe(true)
+  })
+
+  it('a transfer: numbers at pickup + 12 h, none at pickup + 12 h + 1 min', async () => {
+    gnetDb({ booked_minutes: null, hours: null })
+    const atEnd = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P + 12 * HOUR })
+    const past = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P + 12 * HOUR + MIN })
+    expect(atEnd.ok && atEnd.passengers.every((p) => Array.isArray(p.phones))).toBe(true)
+    expect(past.ok && past.passengers.every((p) => !('phones' in p))).toBe(true)
+    expect(past.ok && past.phonesUnlockAt).toBeNull()
+  })
+
+  it('an hourly hire with booked_minutes 180: numbers at pickup + 14 h 59 min, none at pickup + 15 h + 1 min', async () => {
+    gnetDb({ booked_minutes: 180, hours: 3 })
+    const inside = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P + 14 * HOUR + 59 * MIN })
+    const past = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P + 15 * HOUR + MIN })
+    expect(inside.ok && inside.passengers.every((p) => Array.isArray(p.phones))).toBe(true)
+    expect(past.ok && past.passengers.every((p) => !('phones' in p))).toBe(true)
+  })
+
+  it('booked_minutes null and hours 3 give the same bound', async () => {
+    gnetDb({ booked_minutes: null, hours: 3 })
+    const inside = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P + 15 * HOUR })
+    const past = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P + 15 * HOUR + MIN })
+    expect(inside.ok && inside.passengers.every((p) => Array.isArray(p.phones))).toBe(true)
+    expect(past.ok && past.passengers.every((p) => !('phones' in p))).toBe(true)
+  })
+
+  it('a finished window does not show the "Phone appears at" hint', async () => {
+    gnetDb({ status: 'completed' })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 3 * HOUR })
+    expect(view.ok && view.phonesUnlockAt).toBeNull()
+  })
+
+  it('the booking select adds status and hours but no client contact beyond the existing columns', async () => {
+    const db = gnetDb()
+    await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    const sel = db.queriesFor('bookings')[0].select ?? ''
+    expect(sel).toContain('status')
+    expect(sel).toContain('hours')
+    expect(sel).not.toContain('client_email')
+    expect(sel).not.toContain('special_requests')
+  })
+})
+
+describe('effective passenger count (WR-05, D-03)', () => {
+  it('five passenger rows with bookings.passengers 1 read 5', async () => {
+    const rows = [1, 2, 3, 4, 5].map((n) => ({
+      booking_id: 'b1', position: n, first_name: `P${n}`, middle_name: null, last_name: 'Stone', phone: null, phones: [],
+    }))
+    setDb({
+      bookings: { rows: [gnetBooking({ passengers: 1 })] },
+      booking_passengers: { rows },
+      booking_notes: { rows: [] },
+      booking_location_parts: { rows: [] },
+    })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    expect(view.ok && view.passengerCount).toBe(5)
+  })
+
+  it('a site booking with passengers 2 and no rows reads 2', async () => {
+    setDb({
+      bookings: { rows: [gnetBooking({ booking_source: 'website', passengers: 2, client_first_name: 'Anna', client_last_name: 'Novak', client_phone: '+420 700 000 000' })] },
+    })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    expect(view.ok && view.passengerCount).toBe(2)
+  })
+
+  it('a stated count above the rows wins', async () => {
+    gnetDb({ passengers: 6 })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    expect(view.ok && view.passengerCount).toBe(6)
+  })
+})
+
 describe('driver notes (NOTE-02, D-09, D-10, T-96-23)', () => {
   const noteRows = [
     { booking_id: 'b1', scope: 'trip', stop_position: null, body: 'Trip text', visible_to_driver: true, context: 'TRIP' },

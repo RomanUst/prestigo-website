@@ -1,9 +1,11 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
+import { isBookingStatus, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { formatWallClockHm, pickupInstantMs, wallClockInstantMs } from '@/lib/prague-date'
 import {
   airportLine,
   clientNameDisplay,
   clientPhoneDisplay,
+  effectivePassengerCount,
   isPhoneWindowOpen,
   passengerDisplayName,
   PHONE_LEAD_MS,
@@ -136,7 +138,7 @@ export async function loadDriverReservationContent(input: {
     const bookingRes = await supabase
       .from('bookings')
       .select(
-        'booking_source, pickup_utc, pickup_date, pickup_time, passengers, booked_minutes, client_first_name, client_last_name, client_phone',
+        'booking_source, status, hours, pickup_utc, pickup_date, pickup_time, passengers, booked_minutes, client_first_name, client_last_name, client_phone',
       )
       .eq('id', bookingId)
       .maybeSingle()
@@ -173,7 +175,18 @@ export async function loadDriverReservationContent(input: {
         }
       }
     }
-    const open = isPhoneWindowOpen(pickupMs, nowMs)
+
+    // WR-02 (D-05 "until the trip ends"): the window closes by itself here, whatever the caller checks. A finished trip
+    // (completed, cancelled, no_show) never gets numbers; the rest close at pickup + booked duration + PHONE_TRAIL_MS.
+    const status = typeof booking.status === 'string' ? booking.status : null
+    const finished = status !== null && isBookingStatus(status) && TERMINAL_BOOKING_STATUSES.has(status)
+    const bookedForWindow = intOrNull(booking.booked_minutes)
+    const hoursForWindow = intOrNull(booking.hours)
+    const windowMinutes =
+      bookedForWindow !== null && bookedForWindow > 0 ? bookedForWindow : hoursForWindow !== null && hoursForWindow > 0 ? hoursForWindow * 60 : 0
+    const open = !finished && isPhoneWindowOpen(pickupMs, nowMs, windowMinutes)
+    // The "Phone appears at" hint belongs to the time before the window opens only, never to a finished window.
+    const beforeWindow = !finished && typeof pickupMs === 'number' && nowMs < pickupMs - PHONE_LEAD_MS
 
     let passengerRows: Row[] = []
     let noteRows: Row[] = []
@@ -280,15 +293,15 @@ export async function loadDriverReservationContent(input: {
       })
     }
 
-    const bookedCount = intOrNull(booking.passengers)
-    const passengerCount = bookedCount !== null && bookedCount > 0 ? bookedCount : passengers.length
+    // WR-05 (D-03): never lower than the passengers listed.
+    const passengerCount = effectivePassengerCount(intOrNull(booking.passengers), passengerRows.length) || passengers.length
 
     return {
       ok: true,
       isPartner,
       passengers,
       hasPhones,
-      phonesUnlockAt: !open && hasPhones ? unlockHint(pickupMs, unlockZone) : null,
+      phonesUnlockAt: beforeWindow && hasPhones ? unlockHint(pickupMs, unlockZone) : null,
       nameSign,
       passengerCount,
       notes: driverNotes,
