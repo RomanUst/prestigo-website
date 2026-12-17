@@ -355,6 +355,79 @@ describe('POST /api/gnet/farmin QUOTE pricing', () => {
   })
 })
 
+describe('POST /api/gnet/farmin QUOTE through stops (RECV-06, Phase 95 D-17)', () => {
+  const withStops = (stops: unknown[], extra: Record<string, unknown> = {}) => ({
+    ...validQuotePayload,
+    ...extra,
+    locations: { ...validQuotePayload.locations, stops },
+  })
+  const googleBody = () => JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body) as {
+    intermediates?: Array<Record<string, unknown>>
+  }
+
+  it('quote stops: two resolvable stops reach the one Google call as intermediates, in payload order', async () => {
+    stubGoogleDistance(150)
+    const body = await (await POST(makeReq(withStops([
+      { address: 'Karlovy Vary, Czechia' },
+      { address: 'Marianske Lazne, Czechia', lat: '49.9646', lon: '12.7012' },
+    ]), authed))).json()
+    expect(body.success).toBe(true)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const sent = googleBody()
+    expect(sent.intermediates).toHaveLength(2)
+    expect(sent.intermediates![0]).toEqual({ address: 'Karlovy Vary, Czechia' })
+    expect(sent.intermediates![1]).toEqual({ location: { latLng: { latitude: 49.9646, longitude: 12.7012 } } })
+  })
+
+  it('quote stops: a QUOTE without stops sends no intermediates key', async () => {
+    stubGoogleDistance(150)
+    await POST(makeReq(validQuotePayload, authed))
+    expect(googleBody()).not.toHaveProperty('intermediates')
+  })
+
+  it('quote stops: a stop with no address, landmark or coordinates refuses the quote and Google is not asked', async () => {
+    stubGoogleDistance(150)
+    const res = await POST(makeReq(withStops([{ address: 'Karlovy Vary, Czechia' }, { specialInstructions: 'Wait here' }]), authed))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: false, message: 'Price not available right now' })
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('quote stops: 21 stops are an invalid payload, 20 are priced', async () => {
+    stubGoogleDistance(150)
+    const stop = (i: number) => ({ address: `Stop ${i}, Prague` })
+    const twenty = await (await POST(makeReq(withStops(Array.from({ length: 20 }, (_, i) => stop(i))), authed))).json()
+    expect(twenty.success).toBe(true)
+    expect(googleBody().intermediates).toHaveLength(20)
+    mockFetch.mockClear()
+    const twentyOne = await (await POST(makeReq(withStops(Array.from({ length: 21 }, (_, i) => stop(i))), authed))).json()
+    expect(twentyOne).toEqual({ success: false, message: 'Invalid payload schema' })
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('quote stops: an hourly QUOTE ignores its stops, even one that cannot be placed', async () => {
+    mockFetch.mockImplementation(() => { throw new Error('Google must not be called for an hourly QUOTE') })
+    const body = await (await POST(makeReq(withStops([{ specialInstructions: 'nowhere' }], {
+      runType: 'HOURLY',
+      totalTripDuration: 120,
+    }), authed))).json()
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(body.success).toBe(true)
+  })
+
+  it('quote stops: the quote still writes nothing', async () => {
+    stubGoogleDistance(150)
+    await POST(makeReq(withStops([{ address: 'Karlovy Vary, Czechia' }]), authed))
+    expect(mockRpc).not.toHaveBeenCalled()
+    expect(mockSupabaseFrom.mock.calls.every((c) => c[0] === 'gnet_vehicle_types')).toBe(true)
+  })
+
+  it('quote stops: the route passes intermediates to the shared Google client', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    expect(source).toMatch(/googleRoutesDistanceKm\([^\n]*intermediates/)
+  })
+})
+
 describe('POST /api/gnet/farmin business failures (FARMIN-08)', () => {
   it('Google Routes failure → 200 { success:false, message }', async () => {
     mockFetch.mockResolvedValue({ ok: false, text: async () => 'API error' } as unknown as Response)

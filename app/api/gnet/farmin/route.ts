@@ -87,7 +87,7 @@ type PriceResult =
  * Distance via Google Routes (bounded by the time budget) plus the admin pricing engine, same as
  * /api/calculate-price. Used by QUOTE only: a NEW and an UPDATE never call this (RECV-02). GNet bookings
  * are NOT subject to coverage zone restrictions; zone gating only applies to public website quotes.
- * An hourly hire is priced by time, so it needs no route. Never answers with a guessed price.
+ * An hourly hire is priced by time, so it needs no route (its stops do not matter). Never answers with a guessed price.
  */
 async function quoteTrip(args: {
   data: GnetPayload
@@ -113,10 +113,18 @@ async function quoteTrip(args: {
   let distanceKm: number | null = null
   if (!isHourly) {
     if (!destCoords) return { ok: false, message: 'Price not available right now' }
+    // The trip is priced through its stops, in the order sent (RECV-06). A stop that cannot be placed is never
+    // skipped or guessed around: the price would be for a different trip, so the answer is the honest refusal.
+    const intermediates: Waypoint[] = []
+    for (const stop of data.locations.stops ?? []) {
+      const point = resolveWaypoint(stop)
+      if (!point) return { ok: false, message: 'Price not available right now' }
+      intermediates.push(point)
+    }
     // D-17: when the window is (nearly) spent, answer the refusal at once instead of waiting on Google (WR-02).
     const remainingMs = QUOTE_WINDOW_MS - (Date.now() - startedAt)
     if (remainingMs < QUOTE_MIN_WAIT_MS) return { ok: false, message: 'Price not available right now' }
-    distanceKm = await googleRoutesDistanceKm(originCoords, destCoords, { signal: AbortSignal.timeout(remainingMs) })
+    distanceKm = await googleRoutesDistanceKm(originCoords, destCoords, { signal: AbortSignal.timeout(remainingMs), intermediates })
     if (distanceKm === null) return { ok: false, message: 'Price not available right now' }
   }
 
