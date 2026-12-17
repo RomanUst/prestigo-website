@@ -160,13 +160,18 @@ export default async function DriverResponsePage({ searchParams }: PageProps) {
   // phones and notes come only from loadDriverReservationContent, which owns the one-hour phone gate and the note filter.
   const { data: booking } = await supabase
     .from('bookings')
-    .select('pickup_date, pickup_time, origin_address, destination_address, amount_czk, status')
+    .select('pickup_date, pickup_time, origin_address, destination_address, amount_czk, status, driver_id')
     .eq('id', assignment.booking_id)
     .single()
 
   // The phone window ends when the trip ends (D-05): a missing or terminal (completed, cancelled, no_show) booking shows
-  // the same uniform view as an expired link, before any passenger data is loaded.
-  if (!booking || TERMINAL_STATUSES.has(booking.status)) {
+  // the same uniform view as an expired link, before any passenger data is loaded. So does a booking whose driver is
+  // no longer the assignment's driver (WR-03): a replaced driver must not read passengers, notes or numbers through an
+  // old link. A booking whose driver is still empty stays valid (an assignment made on a not yet confirmed booking
+  // leaves it empty).
+  const bookingDriverId = booking?.driver_id ?? null
+  const replaced = bookingDriverId !== null && bookingDriverId !== assignment.driver_id
+  if (!booking || TERMINAL_STATUSES.has(booking.status) || replaced) {
     return <InvalidTokenView />
   }
 

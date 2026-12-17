@@ -83,7 +83,7 @@ const BOOKING = 'b1'
 const PHONE_A = '+420 111 222 333'
 const PHONE_B = '+420 444 555 666'
 
-function seed(opts: { bookingStatus?: string; gnet?: boolean; clientPhone?: string; notes?: Row[]; passengers?: Row[] } = {}) {
+function seed(opts: { bookingStatus?: string; bookingDriverId?: string | null; gnet?: boolean; clientPhone?: string; notes?: Row[]; passengers?: Row[] } = {}) {
   const gnet = opts.gnet ?? true
   h.tables = {
     driver_assignments: [
@@ -103,6 +103,7 @@ function seed(opts: { bookingStatus?: string; gnet?: boolean; clientPhone?: stri
         id: BOOKING,
         booking_source: gnet ? 'gnet' : 'site',
         status: opts.bookingStatus ?? 'assigned',
+        driver_id: opts.bookingDriverId === undefined ? 'd1' : opts.bookingDriverId,
         pickup_utc: PICKUP_ISO,
         pickup_date: '2027-03-10',
         pickup_time: '11:00',
@@ -167,6 +168,7 @@ describe('accept page select (T-96-35)', () => {
     const own = bookingSelects[0].select ?? ''
     expect(own).not.toMatch(/client_phone|client_first_name|client_last_name|special_requests|client_email/)
     expect(own).toContain('status')
+    expect(own).toContain('driver_id')
     expect(own).toContain('amount_czk')
   })
 
@@ -197,6 +199,42 @@ describe('ended trips (D-05, T-96-53)', () => {
     const { container } = await renderPage()
     expect(container.textContent).toContain('This link has expired or has already been used.')
     expect(loaderSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('a replaced driver (WR-03, D-05, T-96-62)', () => {
+  it('assignment driver d1, booking driver d2: the invalid-link view, nothing of the trip, the loader is never called', async () => {
+    seed({ bookingDriverId: 'd2' })
+    // Inside the phone window: without the check the numbers would be shown.
+    vi.setSystemTime(P - 30 * MIN)
+    const { container } = await renderPage()
+    expect(container.textContent).toContain('This link has expired or has already been used.')
+    expect(container.textContent).not.toContain('111')
+    expect(container.textContent).not.toContain('444')
+    expect(container.textContent).not.toMatch(/Passenger|Phone|Price|Trip note|Eva|Pavel|Hotel Alcron/)
+    expect(loaderSpy).not.toHaveBeenCalled()
+  })
+
+  it('a replaced driver is refused before the driver name is read', async () => {
+    seed({ bookingDriverId: 'd2' })
+    await renderPage()
+    expect(h.selects.filter((s) => s.table === 'drivers')).toHaveLength(0)
+  })
+
+  it('a booking without a driver (driver_id null) still renders the trip', async () => {
+    seed({ bookingDriverId: null })
+    const { container } = await renderPage()
+    expect(container.textContent).not.toContain('This link has expired or has already been used.')
+    expect(loaderSpy).toHaveBeenCalledTimes(1)
+    expect(labelValuePairs(container).filter(([l]) => l === 'Passenger')).toHaveLength(2)
+  })
+
+  it('a booking whose driver is the assignment driver renders the trip', async () => {
+    seed({ bookingDriverId: 'd1' })
+    const { container } = await renderPage()
+    expect(container.textContent).not.toContain('This link has expired or has already been used.')
+    expect(loaderSpy).toHaveBeenCalledTimes(1)
+    expect(labelValuePairs(container).filter(([l]) => l === 'Phone').map(([, v]) => v)).toEqual([PHONE_A, PHONE_B])
   })
 })
 
