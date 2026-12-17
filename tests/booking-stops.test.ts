@@ -113,6 +113,7 @@ describe('loadStopsByBookingIds', () => {
       blocks: 2,
       feePerBlockEur: 12,
       feeEur: 24,
+      parts: null,
     })
     expect(map.get('b1')![1].feePerBlockEur).toBeNull()
   })
@@ -151,7 +152,84 @@ describe('loadStopsByBookingIds', () => {
       blocks: 2,
       feePerBlockEur: 12.5,
       feeEur: 25,
+      parts: null,
     })
+  })
+
+  it('maps the address part columns of a partner stop field by field (RECV-05)', async () => {
+    db.state.booking_stops.push({
+      id: 's1',
+      booking_id: 'b1',
+      position: 1,
+      address: 'Vienna Airport',
+      lat: 48.11,
+      lng: 16.57,
+      wait_minutes: 0,
+      free_minutes: 0,
+      blocks: 0,
+      fee_per_block_eur: null,
+      fee_eur: 0,
+      line: 'Terminal 3',
+      city: 'Vienna',
+      state: null,
+      postcode: null,
+      country: null,
+      airport_iata: 'VIE',
+      airline_code: 'OS',
+      flight_number: '12',
+      landmark: null,
+      note: 'must never be mapped',
+    })
+    const stop = (await loadStopsByBookingIds(['b1'])).get('b1')![0]
+    expect(stop.parts).toEqual({
+      line: 'Terminal 3',
+      city: 'Vienna',
+      state: null,
+      postcode: null,
+      country: null,
+      airportIata: 'VIE',
+      airlineCode: 'OS',
+      flightNumber: '12',
+      landmark: null,
+    })
+    expect(JSON.stringify(stop)).not.toContain('must never be mapped')
+  })
+
+  it('a stop row with every part column null maps to parts: null', async () => {
+    db.state.booking_stops.push({
+      id: 's1',
+      booking_id: 'b1',
+      position: 1,
+      address: 'A',
+      lat: 1,
+      lng: 1,
+      wait_minutes: 0,
+      free_minutes: 15,
+      blocks: 0,
+      fee_per_block_eur: null,
+      fee_eur: 0,
+      line: null,
+      city: null,
+      state: null,
+      postcode: null,
+      country: null,
+      airport_iata: null,
+      airline_code: null,
+      flight_number: null,
+      landmark: null,
+    })
+    const stop = (await loadStopsByBookingIds(['b1'])).get('b1')![0]
+    expect(stop.parts).toBeNull()
+  })
+
+  it('selects the nine part columns and never the stop note', async () => {
+    const select = vi.fn().mockReturnValue({ in: () => ({ order: () => Promise.resolve({ data: [], error: null }) }) })
+    dbHolder.client = { from: () => ({ select }) }
+    await loadStopsByBookingIds(['b1'])
+    const cols = String(select.mock.calls[0][0])
+    expect(cols).toContain('airport_iata')
+    expect(cols).toContain('flight_number')
+    expect(cols).not.toMatch(/\bnote\b/)
   })
 
   it('makes no query for an empty list', async () => {
