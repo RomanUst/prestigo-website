@@ -6,8 +6,8 @@ import { buildDriverCash, buildTripView } from '@/lib/driver-trip-step'
 import { getNoShowView } from '@/lib/no-show'
 import { getNoShowThresholds, isAirportPickup } from '@/lib/no-show-wait'
 import { loadStopsSafe } from '@/lib/booking-stops'
-import { loadDriverReservationContent } from '@/lib/reservation-content'
-import { clientNameDisplay, leadPassengerLabel } from '@/lib/reservation-display'
+import { loadDriverReservationContent, type DriverReservationView } from '@/lib/reservation-content'
+import { airportLine, clientNameDisplay, formatBookedDuration, leadPassengerLabel } from '@/lib/reservation-display'
 import { tourDisplay } from '@/components/admin/bookingTypes'
 import { freeWaitUntilMs } from '@/lib/airport-pickup'
 import { pickupInstantMs } from '@/lib/prague-date'
@@ -97,6 +97,12 @@ const TRIP_SELECT =
 // select is the Phase 87 string untouched, so the token page still matches neither amount_eur nor price.
 function tripSelect(showDriverFee: boolean): string {
   return showDriverFee ? TRIP_SELECT.replace('tour_description), ', 'tour_description, driver_price_czk), ') : TRIP_SELECT
+}
+
+function hourlyDuration(reservation: DriverReservationView, hours: number | null): string | null {
+  const stored = reservation.ok ? reservation.bookedMinutes : null
+  if (typeof stored === 'number' && stored > 0) return formatBookedDuration(stored)
+  return typeof hours === 'number' && hours > 0 ? formatBookedDuration(hours * 60) : null
 }
 
 function coords(lat: number | null, lng: number | null): { lat: number; lng: number } | null {
@@ -215,6 +221,12 @@ export default async function TripScreenForToken({
     waitMinutes: stop.waitMinutes,
     lat: stop.lat,
     lng: stop.lng,
+    // Phase 96 (RECV-05, D-15): the airport line of an airport stop, built from three explicit fields (never a spread).
+    airport: airportLine({
+      airportIata: stop.parts?.airportIata ?? null,
+      airlineCode: stop.parts?.airlineCode ?? null,
+      flightNumber: stop.parts?.flightNumber ?? null,
+    }),
   }))
   // Phase 96 (RECV-04, D-05, T-96-32/33): the passengers, the name sign and the phone numbers reach this screen only
   // through the one gated loader, after the view-state checks above (an ended or completed link never gets here). The
@@ -257,6 +269,11 @@ export default async function TripScreenForToken({
         vehicleInfo: driver?.vehicle_info ?? null,
         driverName: driver?.name?.trim() || null,
         flight: booking.flight_number ?? booking.flight_iata ?? null,
+        // Phase 96 (D-13): a partner stop never shows waiting allowance or fee text; decided on the booking source, so it
+        // also holds when the content loader failed.
+        isPartner: booking.booking_source === 'gnet',
+        // Phase 96 (D-14, RECV-07): the minutes the partner sent, else hours x 60; null duration reads just 'Hourly trip'.
+        hourly: booking.trip_type === 'hourly' ? { duration: hourlyDuration(reservation, booking.hours ?? null) } : null,
         distanceKm: booking.distance_km,
         landing,
         freeWaitUntil,

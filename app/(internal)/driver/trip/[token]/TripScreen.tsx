@@ -25,7 +25,7 @@ import NavigateChooser from './NavigateChooser'
 import TripCompleted from './TripCompleted'
 import TripMap from './TripMap'
 import NoShowBlock from './NoShowBlock'
-import TripDetails from './TripDetails'
+import TripDetails, { AirportLine } from './TripDetails'
 import DriverBackLink from '@/components/driver/DriverBackLink'
 import type { DriverReservationView } from '@/lib/reservation-content'
 import { LOAD_FAILED_TEXT, NAME_NOT_GIVEN, NO_PHONE_TEXT, PHONE_NOT_GIVEN, passengerCountLabel, phoneHintText } from '@/lib/reservation-display'
@@ -60,7 +60,19 @@ export interface TripScreenProps {
     /** Phase 91 (STOP-05): 'HH:MM' Prague, pickup + the live no-show wait; null when the pickup is unknown. */
     freeWaitUntil: string | null
     /** Phase 91 (STOP-04): the stops in order, with the wait at each; never a fee. */
-    stops: Array<{ position: number; address: string; waitMinutes: number; lat: number | null; lng: number | null }>
+    stops: Array<{
+      position: number
+      address: string
+      waitMinutes: number
+      lat: number | null
+      lng: number | null
+      /** Phase 96 (D-15): the airport line of an airport stop ('VIE'); absent or null for any other stop. */
+      airport?: string | null
+    }>
+    /** Phase 96 (D-13): a partner (GNet) booking; its stops never show waiting text. Absent = false. */
+    isPartner?: boolean
+    /** Phase 96 (D-14, RECV-07): an hourly booking; duration is the formatted booked time, null when unknown. */
+    hourly?: { duration: string | null } | null
     /** Phase 93 (TRIP-04): a day trip (trip_type 'tour'); absent for every other booking. The drop-off is the destination, the return is the pickup. */
     tour?: { title: string; hoursText: string | null; description?: string } | null
   }
@@ -132,6 +144,13 @@ interface StepResponseBody {
 
 const SWIPE_MIN_PX = 24
 
+/** True when the airport line ends in a flight number ('PRG · LH 1234', 'PRG · 1234'); 'PRG' or 'PRG · FBO' do not. */
+function airportLineHasFlight(line: string | null): boolean {
+  if (!line) return false
+  const last = line.trim().split(/\s+/).pop() ?? ''
+  return /^\d{1,5}$/.test(last)
+}
+
 export default function TripScreen({ token, view, trip, initialNote, noShow, cash, backHref, driverFee }: TripScreenProps) {
   const router = useRouter()
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -192,6 +211,10 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
   const helpChatBusyRef = useRef(false)
 
   const noShowActive = view.status === 'on_location'
+  // Phase 96 (D-15): the airport lines of the two legs come from the one gated loader; nothing when it failed.
+  const airport = trip.reservation.ok ? trip.reservation.airport : { pickup: null, dropoff: null }
+  // When an airport line already carries the flight number the separate Flight row would only repeat it.
+  const airportCarriesFlight = airportLineHasFlight(airport.pickup) || airportLineHasFlight(airport.dropoff)
   const noShowRequestedAt = noShowActive ? (noShow.requestedAt ?? noShowSentAt) : null
   const noShowAvailableMs = noShow.availableAt ? Date.parse(noShow.availableAt) : Number.NaN
 
@@ -712,6 +735,15 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
           </div>
         ) : null}
 
+        {trip.hourly && !trip.tour ? (
+          <p
+            data-testid="driver-hourly-line"
+            style={{ margin: 0, fontSize: 'var(--driver-fs-body)', fontWeight: 500, lineHeight: 1.5, color: 'var(--admin-text)', overflowWrap: 'anywhere' }}
+          >
+            {trip.hourly.duration ? `Hourly trip \u00b7 ${trip.hourly.duration}` : 'Hourly trip'}
+          </p>
+        ) : null}
+
         <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
           <AddressRow
             caption="Pickup"
@@ -726,6 +758,8 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
               })
             }
             clamp={!expanded}
+            airport={airport.pickup}
+            airportTestId="driver-airport-line-pickup"
             dot="filled"
             connector
           />
@@ -742,6 +776,8 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
               })
             }
             clamp={!expanded}
+            airport={airport.dropoff}
+            airportTestId="driver-airport-line-dropoff"
             dot="ring"
           />
         </ol>
@@ -757,12 +793,13 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
             driverName={trip.driverName}
             vehicleLabel={trip.vehicleLabel}
             vehicleInfo={trip.vehicleInfo}
-            flight={trip.flight}
+            flight={airportCarriesFlight ? null : trip.flight}
             partnerNotes={trip.reservation.ok ? trip.reservation.notes : []}
             pickupTime={trip.pickupTime}
             landing={trip.landing}
             freeWaitUntil={trip.freeWaitUntil}
             stops={trip.stops}
+            isPartner={trip.isPartner === true}
             isCash={cash !== undefined}
             driverFee={driverFee}
             draft={noteDraft}
@@ -1073,6 +1110,8 @@ function AddressRow({
   point,
   navigateLabel,
   clamp,
+  airport = null,
+  airportTestId,
   dot,
   connector = false,
   onNavigate,
@@ -1085,6 +1124,9 @@ function AddressRow({
   onNavigate: () => void
   /** Collapsed sheet: addresses stop at 2 lines (class in driver-trip.css); expanded shows them in full. */
   clamp: boolean
+  /** Phase 96 (D-15): the airport line of an airport leg; shown under the address, outside the clamp. */
+  airport?: string | null
+  airportTestId?: string
   dot: 'filled' | 'ring'
   connector?: boolean
 }) {
@@ -1143,6 +1185,11 @@ function AddressRow({
         >
           {address}
         </div>
+        {airport && airportTestId ? (
+          <div style={{ marginTop: 4 }}>
+            <AirportLine line={airport} testId={airportTestId} />
+          </div>
+        ) : null}
       </div>
       {canNavigate ? (
         <button

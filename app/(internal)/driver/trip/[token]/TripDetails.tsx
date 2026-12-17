@@ -33,7 +33,9 @@ export interface TripDetailsProps {
   /** Phase 91 (STOP-05): 'HH:MM' Prague, counted from the pickup. */
   freeWaitUntil: string | null
   /** Phase 91 (STOP-04): stops in order; waiting time only, never a fee. */
-  stops: ReadonlyArray<{ position: number; address: string; waitMinutes: number }>
+  stops: ReadonlyArray<{ position: number; address: string; waitMinutes: number; airport?: string | null }>
+  /** Phase 96 (D-13): a partner booking never shows the waiting line of a stop (the stop time is charged on actual time later). */
+  isPartner?: boolean
   /** Phase 89 (UI-SPEC 6.1): a cash_guarantee booking shows the neutral chip, never the amount. */
   isCash?: boolean
   /** Phase 94 (D-11): the driver's own fee label (cabinet only); the row shows only when it is a non-empty string. */
@@ -57,6 +59,16 @@ const valueStyle: CSSProperties = {
   lineHeight: 1.5,
   color: 'var(--admin-text)',
   overflowWrap: 'anywhere',
+}
+
+/** Phase 96 (D-15): 'Airport' caption and the airport line ('PRG · LH 1234'), one short line that wraps; never clamped. */
+export function AirportLine({ line, testId }: { line: string; testId: string }) {
+  return (
+    <div data-testid={testId} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+      <span style={captionStyle}>Airport</span>
+      <p style={valueStyle}>{line}</p>
+    </div>
+  )
 }
 
 function DetailRow({ caption, children }: { caption: string; children: React.ReactNode }) {
@@ -86,6 +98,7 @@ export default function TripDetails({
   landing,
   freeWaitUntil,
   stops,
+  isPartner = false,
   isCash = false,
   driverFee,
   draft,
@@ -181,9 +194,12 @@ export default function TripDetails({
       {stops.map((stop) => (
         <DetailRow key={stop.position} caption={`Stop ${stop.position}`}>
           <p style={valueStyle}>{stop.address}</p>
-          <p style={{ ...valueStyle, color: 'var(--admin-text-muted)' }}>
-            {stop.waitMinutes > 0 ? `wait ${stop.waitMinutes} min` : 'no waiting'}
-          </p>
+          {stop.airport ? <AirportLine line={stop.airport} testId={`driver-airport-line-stop-${stop.position}`} /> : null}
+          {isPartner ? null : (
+            <p style={{ ...valueStyle, color: 'var(--admin-text-muted)' }}>
+              {stop.waitMinutes > 0 ? `wait ${stop.waitMinutes} min` : 'no waiting'}
+            </p>
+          )}
         </DetailRow>
       ))}
       {partnerNotes.map((note, index) => (

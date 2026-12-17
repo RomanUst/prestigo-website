@@ -761,6 +761,63 @@ describe('TripSheetPage (app/(internal)/driver/trip/[token]/page.tsx)', () => {
       expect(screen.getByText('Trip note')).toBeInTheDocument()
       expect(screen.getByText('Child seat please')).toBeInTheDocument()
     })
+
+    it('partner stops show in stored order as Stop n with the address and no waiting text; a site booking keeps its waiting line', async () => {
+      loadStopsSafeMock.mockResolvedValue([stored(1, 'Karlovy Vary', { waitMinutes: 45 }), stored(2, 'Plzen', { waitMinutes: 0 })])
+      mockSupabaseSingle(makeAssignmentRow({ booking: gnetBooking }))
+      const partner = await renderPage()
+      open()
+      expect(screen.getByText('Stop 1')).toBeInTheDocument()
+      expect(screen.getByText('Stop 2')).toBeInTheDocument()
+      expect(partner.container.textContent ?? '').not.toMatch(/no waiting|wait \d+ min|waiting included|fee/i)
+      expect((partner.container.textContent ?? '').indexOf('Karlovy Vary')).toBeLessThan((partner.container.textContent ?? '').indexOf('Plzen'))
+      partner.unmount()
+
+      mockSupabaseSingle(makeAssignmentRow())
+      await renderPage()
+      open()
+      expect(screen.getByText('wait 45 min')).toBeInTheDocument()
+      expect(screen.getByText('no waiting')).toBeInTheDocument()
+    })
+
+    it('an hourly booking shows Hourly trip with the minutes the partner sent; hours x 60 is the fallback; a transfer shows none', async () => {
+      mockSupabaseSingle(makeAssignmentRow({ booking: { ...gnetBooking, trip_type: 'hourly', hours: 3, booked_minutes: 150 } }))
+      const first = await renderPage()
+      expect(screen.getByTestId('driver-hourly-line')).toHaveTextContent('Hourly trip \u00b7 2 h 30 min')
+      first.unmount()
+
+      mockSupabaseSingle(makeAssignmentRow({ booking: { ...gnetBooking, trip_type: 'hourly', hours: 3, booked_minutes: null } }))
+      const second = await renderPage()
+      expect(screen.getByTestId('driver-hourly-line')).toHaveTextContent('Hourly trip \u00b7 3 h')
+      second.unmount()
+
+      mockSupabaseSingle(makeAssignmentRow({ booking: { ...gnetBooking, trip_type: 'transfer', hours: null, booked_minutes: 150 } }))
+      await renderPage()
+      expect(screen.queryByTestId('driver-hourly-line')).not.toBeInTheDocument()
+    })
+
+    it('an airport leg shows its airport line under the address, collapsed too; the Flight row is then dropped; a stop with airport data shows its line', async () => {
+      loadStopsSafeMock.mockResolvedValue([stored(1, 'Vienna Airport', { parts: { airportIata: 'VIE', airlineCode: null, flightNumber: null } })])
+      mockSupabaseSingle(makeAssignmentRow({ booking: { ...gnetBooking, flight_number: 'LH 1234' } }), null, {
+        parts: [{ booking_id: 'booking-1', role: 'pickup', airport_iata: 'PRG', airline_code: 'LH', flight_number: '1234' }],
+      })
+      const { container } = await renderPage()
+      // collapsed: the line is already there
+      expect(screen.getByTestId('driver-airport-line-pickup')).toHaveTextContent('Airport')
+      expect(screen.getByTestId('driver-airport-line-pickup')).toHaveTextContent('PRG \u00b7 LH 1234')
+      open()
+      expect(screen.queryByText('Flight')).not.toBeInTheDocument()
+      expect(screen.getByTestId('driver-airport-line-stop-1')).toHaveTextContent('VIE')
+      expect(container.textContent ?? '').not.toMatch(/Notes from the client/)
+    })
+
+    it('a booking without an airport line keeps its Flight row', async () => {
+      mockSupabaseSingle(makeAssignmentRow({ booking: { ...gnetBooking, flight_number: 'OK 123' } }))
+      await renderPage()
+      open()
+      expect(screen.getByText('Flight')).toBeInTheDocument()
+      expect(screen.getByText('OK 123')).toBeInTheDocument()
+    })
   })
 
   it('orphaned assignment (joined booking missing) renders the same ended view', async () => {

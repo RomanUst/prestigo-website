@@ -1539,6 +1539,129 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     expect(screen.getByLabelText('Note for the office')).toBeInTheDocument()
   })
 
+  describe('Phase 96 (RECV-05, RECV-06, RECV-07, D-12..D-15): stops, hourly line, airport lines', () => {
+    const stops = [
+      { position: 1, address: 'Karlovy Vary', waitMinutes: 45, lat: null, lng: null },
+      { position: 2, address: 'Plzen', waitMinutes: 0, lat: null, lng: null },
+    ]
+
+    it('a partner booking shows Stop 1, Stop 2 in stored order with the address and no waiting or wait text', async () => {
+      const user = userEvent.setup()
+      const props = makeProps()
+      props.trip = { ...props.trip, stops, isPartner: true }
+      const { container } = render(<TripScreen {...props} />)
+      await user.click(handle())
+      expect(screen.getByText('Stop 1')).toBeInTheDocument()
+      expect(screen.getByText('Stop 2')).toBeInTheDocument()
+      const text = container.textContent ?? ''
+      expect(text).not.toMatch(/no waiting|wait \d+ min|waiting included|fee/i)
+      expect(text.indexOf('Karlovy Vary')).toBeLessThan(text.indexOf('Plzen'))
+    })
+
+    it('a site booking keeps wait 45 min / no waiting', async () => {
+      const user = userEvent.setup()
+      const props = makeProps()
+      props.trip = { ...props.trip, stops }
+      render(<TripScreen {...props} />)
+      await user.click(handle())
+      expect(screen.getByText('wait 45 min')).toBeInTheDocument()
+      expect(screen.getByText('no waiting')).toBeInTheDocument()
+    })
+
+    it('zero stops render no Stop rows', async () => {
+      const user = userEvent.setup()
+      render(<TripScreen {...makeProps()} />)
+      await user.click(handle())
+      expect(screen.queryByText(/^Stop \d+$/)).not.toBeInTheDocument()
+    })
+
+    it('an hourly booking shows the line under the pickup time, collapsed too; none for a transfer or a tour', async () => {
+      const props = makeProps()
+      props.trip = { ...props.trip, hourly: { duration: '2 h 30 min' } }
+      const first = render(<TripScreen {...props} />)
+      const line = screen.getByTestId('driver-hourly-line')
+      expect(line).toHaveTextContent('Hourly trip \u00b7 2 h 30 min')
+      expect(line).toHaveStyle({ fontWeight: 500, overflowWrap: 'anywhere' })
+      first.unmount()
+
+      const unknown = makeProps()
+      unknown.trip = { ...unknown.trip, hourly: { duration: null } }
+      const second = render(<TripScreen {...unknown} />)
+      expect(screen.getByTestId('driver-hourly-line')).toHaveTextContent(/^Hourly trip$/)
+      second.unmount()
+
+      const plain = render(<TripScreen {...makeProps()} />)
+      expect(screen.queryByTestId('driver-hourly-line')).not.toBeInTheDocument()
+      plain.unmount()
+
+      const tour = makeProps()
+      tour.trip = { ...tour.trip, hourly: { duration: '3 h' }, tour: { title: 'Day trip: Dresden', hoursText: null } }
+      render(<TripScreen {...tour} />)
+      expect(screen.queryByTestId('driver-hourly-line')).not.toBeInTheDocument()
+      expect(screen.getByTestId('driver-tour-line')).toBeInTheDocument()
+    })
+
+    it('an airport leg shows Airport and its line directly under that address, outside the clamp, also collapsed', async () => {
+      const user = userEvent.setup()
+      const props = makeProps()
+      props.trip = { ...props.trip, reservation: makeReservation({ airport: { pickup: 'PRG \u00b7 LH 1234', dropoff: null } }) }
+      render(<TripScreen {...props} />)
+      const line = screen.getByTestId('driver-airport-line-pickup')
+      expect(line).toHaveTextContent('Airport')
+      expect(line).toHaveTextContent('PRG \u00b7 LH 1234')
+      expect(line.className).not.toContain('driver-address-clamp')
+      expect(line.closest('.driver-address-clamp')).toBeNull()
+      expect(screen.getByText('Prague Airport')).toHaveClass('driver-address-clamp')
+      expect(screen.queryByTestId('driver-airport-line-dropoff')).not.toBeInTheDocument()
+      // directly under the pickup address row: the same list item
+      expect(line.closest('li')).toHaveTextContent('Prague Airport')
+      await user.click(handle())
+      expect(screen.getByTestId('driver-airport-line-pickup')).toBeInTheDocument()
+    })
+
+    it('when the airport line carries the flight the Flight row is not rendered; without it, or without a flight in the line, it stays', async () => {
+      const user = userEvent.setup()
+      const withLine = makeProps()
+      withLine.trip = { ...withLine.trip, flight: 'LH 1234', reservation: makeReservation({ airport: { pickup: 'PRG \u00b7 LH 1234', dropoff: null } }) }
+      const first = render(<TripScreen {...withLine} />)
+      await user.click(handle())
+      expect(screen.queryByText('Flight')).not.toBeInTheDocument()
+      first.unmount()
+
+      const codeOnly = makeProps()
+      codeOnly.trip = { ...codeOnly.trip, flight: 'LH 1234', reservation: makeReservation({ airport: { pickup: 'PRG', dropoff: null } }) }
+      const second = render(<TripScreen {...codeOnly} />)
+      await user.click(handle())
+      expect(screen.getByText('Flight')).toBeInTheDocument()
+      second.unmount()
+
+      const none = makeProps()
+      none.trip = { ...none.trip, flight: 'OK 123' }
+      render(<TripScreen {...none} />)
+      await user.click(handle())
+      expect(screen.getByText('Flight')).toBeInTheDocument()
+    })
+
+    it('a stop with an airport line shows it under the stop address', async () => {
+      const user = userEvent.setup()
+      const props = makeProps()
+      props.trip = { ...props.trip, isPartner: true, stops: [{ position: 1, address: 'Vienna', waitMinutes: 0, lat: null, lng: null, airport: 'VIE' }] }
+      render(<TripScreen {...props} />)
+      await user.click(handle())
+      const line = screen.getByTestId('driver-airport-line-stop-1')
+      expect(line).toHaveTextContent('Airport')
+      expect(line).toHaveTextContent('VIE')
+    })
+
+    it('a 300-character airport line wraps instead of scrolling sideways', async () => {
+      const long = 'PRG \u00b7 ' + 'X'.repeat(300)
+      const props = makeProps()
+      props.trip = { ...props.trip, reservation: makeReservation({ airport: { pickup: long, dropoff: null } }) }
+      render(<TripScreen {...props} />)
+      expect(screen.getByText(long)).toHaveStyle({ overflowWrap: 'anywhere' })
+    })
+  })
+
   it('addresses clamp to 2 lines only while the sheet is collapsed', async () => {
     const user = userEvent.setup()
     render(<TripScreen {...makeProps()} />)
