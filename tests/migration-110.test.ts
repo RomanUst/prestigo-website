@@ -173,3 +173,199 @@ describe('110 file hygiene', () => {
     expect(m110).not.toMatch(/GRANT [^;]* TO (PUBLIC|anon|authenticated)/)
   })
 })
+
+describe('110 gnet_apply_update (WR-06: one transaction)', () => {
+  const body = bodyIn(m110, 'gnet_apply_update')
+  const flat = norm(body)
+
+  it('exists as SECURITY DEFINER with an empty search_path and the five-argument signature', () => {
+    expect(body.length).toBeGreaterThan(500)
+    expect(flat).toContain(
+      'gnet_apply_update( p_booking_id uuid, p_booking jsonb, p_content jsonb, p_snapshot jsonb, p_needs_price boolean )',
+    )
+    expect(body).toContain('RETURNS jsonb')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+  })
+
+  it('takes the content advisory lock first', () => {
+    expect(body).toMatch(
+      /BEGIN\s+PERFORM pg_advisory_xact_lock\(hashtextextended\('gnet:content:' \|\| p_booking_id::text, 0\)\);/,
+    )
+  })
+
+  it('updates only an open booking and answers closed when none matched', () => {
+    expect(flat).toContain("AND b.status NOT IN ('cancelled', 'completed', 'no_show')")
+    expect(flat).toContain("RETURN jsonb_build_object('status', 'closed')")
+    expect(body.indexOf('IF NOT FOUND THEN')).toBeGreaterThan(body.indexOf('UPDATE public.bookings b'))
+  })
+
+  it('always clears special_requests and sets the fourteen flat columns', () => {
+    expect(flat).toContain('special_requests = NULL')
+    for (const col of [
+      'pickup_date', 'pickup_time', 'vehicle_class', 'trip_type', 'hours', 'luggage', 'flight_number',
+      'origin_address', 'destination_address', 'passengers', 'client_first_name', 'client_last_name',
+      'client_email', 'client_phone',
+    ]) {
+      expect(flat, col).toMatch(new RegExp(`\\b${col} = `))
+    }
+  })
+
+  it('casts numbers only after a jsonb_typeof check', () => {
+    expect(body).not.toMatch(/\(p_booking->>'[a-z_]+'\)::(integer|numeric)/)
+    expect(body).toMatch(/jsonb_typeof\(p_booking->'hours'\) = 'number'/)
+    expect(body).toMatch(/jsonb_typeof\(p_booking->'luggage'\) = 'number'/)
+    expect(body).toMatch(/jsonb_typeof\(p_booking->'passengers'\) = 'number'/)
+  })
+
+  it('runs the content write, the price reset and the snapshot in that order', () => {
+    const write = body.indexOf('PERFORM public.gnet_write_content(p_booking_id, p_content, true);')
+    const reset = body.indexOf('SET amount_eur = NULL, amount_czk = 0, distance_km = NULL')
+    const snap = body.indexOf('UPDATE public.gnet_bookings g')
+    expect(write).toBeGreaterThan(-1)
+    expect(reset).toBeGreaterThan(write)
+    expect(snap).toBeGreaterThan(reset)
+    expect(flat).toMatch(/IF COALESCE\(p_needs_price, false\) AND v_status = 'pending' THEN/)
+    expect(flat).toContain("price_calc_state = CASE WHEN COALESCE(p_needs_price, false) THEN 'pending' ELSE g.price_calc_state END")
+  })
+
+  it('takes snapshot values only from the right json types', () => {
+    expect(body).toMatch(/jsonb_typeof\(p_snapshot->'raw_payload'\) = 'object'/)
+    expect(body).toMatch(/jsonb_typeof\(p_snapshot->'mapping_exact'\) = 'boolean'/)
+  })
+
+  it('has no exception handler: any failure rolls the whole call back', () => {
+    expect(body).not.toMatch(/\bEXCEPTION\b/)
+  })
+
+  it('is executable by service_role only', () => {
+    expect(hasRevokeGrant(m110, 'gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean)', { grant: true })).toBe(true)
+  })
+})
+
+describe('110 admin_set_note_visibility (WR-10 and the stale-text guard)', () => {
+  const body = bodyIn(m110, 'admin_set_note_visibility')
+  const flat = norm(body)
+
+  it('exists as SECURITY DEFINER with an empty search_path and the six-argument signature', () => {
+    expect(body.length).toBeGreaterThan(500)
+    expect(flat).toContain(
+      'admin_set_note_visibility( p_booking_id uuid, p_scope text, p_stop_position integer, p_expected_body text, p_visible boolean, p_operator_id uuid )',
+    )
+    expect(body).toContain('RETURNS jsonb')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+  })
+
+  it('serialises with the writer through the same advisory lock', () => {
+    expect(body).toContain("pg_advisory_xact_lock(hashtextextended('gnet:content:' || p_booking_id::text, 0))")
+  })
+
+  it('refuses every scope outside the six switchable ones', () => {
+    expect(flat).toContain("p_scope NOT IN ('trip', 'pickup', 'dropoff', 'stop', 'driver', 'other')")
+    expect(body).not.toMatch(/IN \([^)]*'(affiliate|name_sign)'/)
+    expect(flat).toContain("RETURN jsonb_build_object('status', 'not_found')")
+  })
+
+  it('reads the note FOR UPDATE and compares the body the office saw', () => {
+    expect(body).toMatch(/FOR UPDATE;/)
+    expect(flat).toContain('COALESCE(bn.stop_position, 0) = COALESCE(p_stop_position, 0)')
+    expect(flat).toContain('IF v_body IS DISTINCT FROM p_expected_body THEN')
+    expect(flat).toContain("RETURN jsonb_build_object('status', 'changed')")
+  })
+
+  it('answers unchanged before writing and audits in the same function', () => {
+    const unchanged = body.indexOf("'status', 'unchanged'")
+    const upd = body.indexOf('UPDATE public.booking_notes')
+    const audit = body.indexOf('INSERT INTO public.booking_edit_audit_log')
+    expect(unchanged).toBeGreaterThan(-1)
+    expect(upd).toBeGreaterThan(unchanged)
+    expect(audit).toBeGreaterThan(upd)
+    expect(flat).toContain("'note_visibility:stop:' || p_stop_position::text")
+    expect(flat).toContain("'note_visibility:' || p_scope")
+    expect(flat).toContain("CASE WHEN v_old THEN 'on' ELSE 'off' END")
+    expect(flat).toContain("CASE WHEN p_visible THEN 'on' ELSE 'off' END")
+    expect(flat).toContain('p_operator_id')
+  })
+
+  it('has no exception handler: an audit failure rolls the flag change back', () => {
+    expect(body).not.toMatch(/\bEXCEPTION\b/)
+  })
+
+  it('is executable by service_role only', () => {
+    expect(
+      hasRevokeGrant(m110, 'admin_set_note_visibility(uuid, text, integer, text, boolean, uuid)', { grant: true }),
+    ).toBe(true)
+  })
+})
+
+describe('110 erasure_booking_ids (WR-07: passengers 2..n)', () => {
+  const body = bodyIn(m110, 'erasure_booking_ids')
+  const flat = norm(body)
+  const m075 = tryLoad('075_erasure.sql')
+  const body075 = bodyIn(m075, 'erasure_booking_ids')
+
+  it('keeps the 075 signature, language, volatility and posture', () => {
+    expect(latestFunctionBody('erasure_booking_ids')).toBe(body)
+    expect(flat).toContain('erasure_booking_ids(p_identity uuid, p_user uuid, p_emails text[])')
+    expect(body).toContain('RETURNS uuid[]')
+    expect(body).toContain('LANGUAGE sql')
+    expect(body).toContain('STABLE')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+  })
+
+  it('keeps the three 075 conditions verbatim', () => {
+    expect(body075.length).toBeGreaterThan(300)
+    for (const cond of [
+      'b.id IN (SELECT bi.booking_id FROM public.booking_identity bi WHERE bi.identity_id = p_identity)',
+      'public.identity_normalize_email(b.client_email) = ANY (p_emails)',
+      '(p_user IS NOT NULL AND b.user_id = p_user)',
+    ]) {
+      expect(norm(body075)).toContain(cond)
+      expect(flat).toContain(cond)
+    }
+    expect(flat).toContain('b.anonymised_at IS NULL')
+  })
+
+  it('adds a passenger match by normalised email', () => {
+    expect(flat).toContain(
+      'b.id IN ( SELECT bp.booking_id FROM public.booking_passengers bp WHERE public.identity_normalize_email(bp.email) = ANY (p_emails) )',
+    )
+  })
+
+  it('adds a passenger match by the identity non-shared phones, in phone and in phones[]', () => {
+    expect(body).toContain('public.identity_phones ip')
+    expect(body).toContain('public.phone_flags f')
+    expect(flat).toContain('(f.phone IS NULL OR f.shared = false)')
+    expect(flat).toContain('ip.identity_id = p_identity')
+    expect(flat).toContain('public.identity_normalize_phone(bp.phone) = ip.phone')
+    expect(flat).toContain('jsonb_array_elements_text(')
+    expect(flat).toContain("CASE WHEN jsonb_typeof(bp.phones) = 'array' THEN bp.phones ELSE '[]'::jsonb END")
+  })
+
+  it('repeats only the 075 revoke (internal helper, granted to nobody)', () => {
+    expect(hasRevokeGrant(m110, 'erasure_booking_ids(uuid, uuid, text[])', { grant: false })).toBe(true)
+  })
+})
+
+describe('110 every SECURITY DEFINER function is locked down', () => {
+  it('has four functions, each SECURITY DEFINER with search_path, and a REVOKE after each CREATE', () => {
+    const creates = [...m110.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((x) => x[1])
+    expect(creates).toEqual(['gnet_write_content', 'gnet_apply_update', 'admin_set_note_visibility', 'erasure_booking_ids'])
+    expect((m110.match(/SECURITY DEFINER/g) ?? []).length).toBe(4)
+    expect((m110.match(/SET search_path = ''/g) ?? []).length).toBe(4)
+    expect((m110.match(/REVOKE EXECUTE ON FUNCTION/g) ?? []).length).toBe(4)
+    expect((m110.match(/GRANT EXECUTE ON FUNCTION/g) ?? []).length).toBe(3)
+    // every CREATE is followed by its own REVOKE before the next CREATE
+    let from = 0
+    for (const name of creates) {
+      const at = m110.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`, from)
+      const revoke = m110.indexOf(`REVOKE EXECUTE ON FUNCTION public.${name}(`, at)
+      const next = m110.indexOf('CREATE OR REPLACE FUNCTION', at + 10)
+      expect(revoke, name).toBeGreaterThan(at)
+      if (next > -1) expect(revoke, name).toBeLessThan(next)
+      from = at + 10
+    }
+  })
+})

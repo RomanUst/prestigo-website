@@ -228,3 +228,225 @@ $$;
 -- The DROP + CREATE regained PUBLIC EXECUTE: revoke it, then grant to the service role only.
 REVOKE EXECUTE ON FUNCTION public.gnet_write_content(uuid, jsonb, boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_write_content(uuid, jsonb, boolean) TO service_role;
+
+-- == 2. gnet_apply_update: one transactional partner UPDATE (WR-06) ===================================================
+-- Until now the route made four separate calls (flat columns, content, stale-price reset, snapshot), so a failure in the
+-- middle left the booking half updated. This function runs all four in one transaction: any failure raises and rolls the
+-- whole call back (no exception handler on purpose), the route answers 503 and GNet retries the whole UPDATE. The
+-- pg_net request that the bookings_gcal_sync trigger queues is sent only when the transaction commits, so the office
+-- calendar reads the new passengers and notes.
+--
+-- p_booking keys are named as the bookings columns: pickup_date, pickup_time, vehicle_class, trip_type, hours (json
+-- number or null), luggage (number), flight_number (string or null), origin_address, destination_address, passengers
+-- (number), client_first_name, client_last_name, client_email, client_phone. special_requests is always set to NULL.
+-- p_content is the 96-01 content object. p_snapshot keys: raw_payload (object), requested_vehicle_type,
+-- mapped_vehicle_class, mapping_exact (boolean), pickup_tz, pickup_tz_source.
+-- Answers {status: closed} when no open booking matched (missing, cancelled, completed, no_show), else
+-- {status: updated, booking_reference, booking_status}.
+CREATE OR REPLACE FUNCTION public.gnet_apply_update(
+  p_booking_id  uuid,
+  p_booking     jsonb,
+  p_content     jsonb,
+  p_snapshot    jsonb,
+  p_needs_price boolean
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_ref    text;
+  v_status text;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('gnet:content:' || p_booking_id::text, 0));
+
+  UPDATE public.bookings b
+     SET pickup_date         = p_booking->>'pickup_date',
+         pickup_time         = p_booking->>'pickup_time',
+         vehicle_class       = p_booking->>'vehicle_class',
+         trip_type           = p_booking->>'trip_type',
+         hours               = CASE WHEN jsonb_typeof(p_booking->'hours') = 'number' THEN trunc((p_booking->'hours')::numeric)::integer END,
+         luggage             = CASE WHEN jsonb_typeof(p_booking->'luggage') = 'number' THEN trunc((p_booking->'luggage')::numeric)::integer END,
+         flight_number       = p_booking->>'flight_number',
+         special_requests    = NULL,
+         origin_address      = p_booking->>'origin_address',
+         destination_address = p_booking->>'destination_address',
+         passengers          = CASE WHEN jsonb_typeof(p_booking->'passengers') = 'number' THEN trunc((p_booking->'passengers')::numeric)::integer END,
+         client_first_name   = p_booking->>'client_first_name',
+         client_last_name    = p_booking->>'client_last_name',
+         client_email        = p_booking->>'client_email',
+         client_phone        = p_booking->>'client_phone'
+   WHERE b.id = p_booking_id
+     AND b.status NOT IN ('cancelled', 'completed', 'no_show')
+  RETURNING b.booking_reference, b.status INTO v_ref, v_status;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'closed');
+  END IF;
+
+  PERFORM public.gnet_write_content(p_booking_id, p_content, true);
+
+  -- The stored figure belongs to the trip as it was before this update: while the booking waits for the office it is
+  -- cleared. A booking the office already confirmed keeps its amount.
+  IF COALESCE(p_needs_price, false) AND v_status = 'pending' THEN
+    UPDATE public.bookings
+       SET amount_eur = NULL, amount_czk = 0, distance_km = NULL
+     WHERE id = p_booking_id
+       AND status = 'pending';
+  END IF;
+
+  UPDATE public.gnet_bookings g
+     SET raw_payload            = CASE WHEN jsonb_typeof(p_snapshot->'raw_payload') = 'object' THEN p_snapshot->'raw_payload' ELSE g.raw_payload END,
+         requested_vehicle_type = p_snapshot->>'requested_vehicle_type',
+         mapped_vehicle_class   = p_snapshot->>'mapped_vehicle_class',
+         mapping_exact          = CASE WHEN jsonb_typeof(p_snapshot->'mapping_exact') = 'boolean' THEN (p_snapshot->>'mapping_exact')::boolean ELSE g.mapping_exact END,
+         pickup_tz              = p_snapshot->>'pickup_tz',
+         pickup_tz_source       = p_snapshot->>'pickup_tz_source',
+         price_calc_state       = CASE WHEN COALESCE(p_needs_price, false) THEN 'pending' ELSE g.price_calc_state END
+   WHERE g.booking_id = p_booking_id;
+
+  RETURN jsonb_build_object(
+    'status', 'updated',
+    'booking_reference', v_ref,
+    'booking_status', v_status
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean) TO service_role;
+
+-- == 3. admin_set_note_visibility: the switch and its audit row in one transaction (WR-10) ============================
+-- The route used to update the note and then insert the audit row in two calls and only logged a failed audit insert.
+-- Here both happen in one function with no exception handler, so an audit failure raises and the flag change rolls back.
+-- The note is read FOR UPDATE under the same advisory lock the writer takes, so a concurrent partner UPDATE is
+-- serialised with it; p_expected_body is the text the office saw: when the stored text differs (the partner changed it
+-- meanwhile) nothing is written and the answer is 'changed' (CR-01 stale-text guard).
+-- The affiliate note and the name sign cannot be switched here (answer not_found).
+-- Answers: {status: not_found} | {status: changed} | {status: unchanged, visible_to_driver} |
+--          {status: updated, old_value: on|off, new_value: on|off}.
+-- The audit field is note_visibility:{scope} or note_visibility:stop:{n}, values 'on' / 'off' (read by the change history).
+CREATE OR REPLACE FUNCTION public.admin_set_note_visibility(
+  p_booking_id    uuid,
+  p_scope         text,
+  p_stop_position integer,
+  p_expected_body text,
+  p_visible       boolean,
+  p_operator_id   uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_id    uuid;
+  v_body  text;
+  v_old   boolean;
+  v_field text;
+BEGIN
+  IF p_booking_id IS NULL
+     OR p_visible IS NULL
+     OR p_scope IS NULL
+     OR p_scope NOT IN ('trip', 'pickup', 'dropoff', 'stop', 'driver', 'other')
+     OR ((p_scope = 'stop') <> (p_stop_position IS NOT NULL)) THEN
+    RETURN jsonb_build_object('status', 'not_found');
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('gnet:content:' || p_booking_id::text, 0));
+
+  SELECT bn.id, bn.body, bn.visible_to_driver
+    INTO v_id, v_body, v_old
+    FROM public.booking_notes bn
+   WHERE bn.booking_id = p_booking_id
+     AND bn.scope = p_scope
+     AND COALESCE(bn.stop_position, 0) = COALESCE(p_stop_position, 0)
+     FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'not_found');
+  END IF;
+
+  IF v_body IS DISTINCT FROM p_expected_body THEN
+    RETURN jsonb_build_object('status', 'changed');
+  END IF;
+
+  IF v_old = p_visible THEN
+    RETURN jsonb_build_object('status', 'unchanged', 'visible_to_driver', v_old);
+  END IF;
+
+  UPDATE public.booking_notes
+     SET visible_to_driver = p_visible
+   WHERE id = v_id;
+
+  v_field := CASE WHEN p_scope = 'stop' THEN 'note_visibility:stop:' || p_stop_position::text ELSE 'note_visibility:' || p_scope END;
+
+  INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id)
+  VALUES (
+    p_booking_id,
+    v_field,
+    CASE WHEN v_old THEN 'on' ELSE 'off' END,
+    CASE WHEN p_visible THEN 'on' ELSE 'off' END,
+    p_operator_id
+  );
+
+  RETURN jsonb_build_object(
+    'status', 'updated',
+    'old_value', CASE WHEN v_old THEN 'on' ELSE 'off' END,
+    'new_value', CASE WHEN p_visible THEN 'on' ELSE 'off' END
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.admin_set_note_visibility(uuid, text, integer, text, boolean, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_set_note_visibility(uuid, text, integer, text, boolean, uuid) TO service_role;
+
+-- == 4. erasure_booking_ids: passengers 2..n (WR-07) ==================================================================
+-- The 075 body with its three conditions kept whole, plus two branches inside the same parenthesis: a booking_passengers
+-- row whose normalised email is one of the person's emails, or whose phone (or any element of phones[]) is one of the
+-- identity's phones that phone_flags does not mark shared (the same rule erasure_confirm uses). A NULL identity matches
+-- no phone. The signature is unchanged, so erasure_scope (the preview count), erasure_confirm (the frozen scope) and
+-- erasure_anonymise_person (v_ids) all pick the passenger matches up without being re-created; erasure_anonymise_person
+-- already deletes every passenger, address part and note row of those bookings (109).
+-- OPEN QUESTION Q3 (information): a match on a non-lead passenger erases the personal data of the WHOLE booking (the lead
+-- passenger's name, contacts, addresses, notes and raw payload go too), because the person's data can also sit in the
+-- free-text notes, the name sign and the raw payload, which cannot be scrubbed per passenger reliably. The booking keeps
+-- its accounting data as today.
+CREATE OR REPLACE FUNCTION public.erasure_booking_ids(p_identity uuid, p_user uuid, p_emails text[])
+RETURNS uuid[]
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT COALESCE(array_agg(DISTINCT b.id), '{}'::uuid[])
+    FROM public.bookings b
+   WHERE b.anonymised_at IS NULL
+     AND (
+       b.id IN (SELECT bi.booking_id FROM public.booking_identity bi WHERE bi.identity_id = p_identity)
+       OR public.identity_normalize_email(b.client_email) = ANY (p_emails)
+       OR (p_user IS NOT NULL AND b.user_id = p_user)
+       OR b.id IN (
+         SELECT bp.booking_id FROM public.booking_passengers bp
+          WHERE public.identity_normalize_email(bp.email) = ANY (p_emails)
+       )
+       OR b.id IN (
+         SELECT bp.booking_id
+           FROM public.booking_passengers bp
+           JOIN public.identity_phones ip ON ip.identity_id = p_identity
+           LEFT JOIN public.phone_flags f ON f.phone = ip.phone
+          WHERE (f.phone IS NULL OR f.shared = false)
+            AND (
+              public.identity_normalize_phone(bp.phone) = ip.phone
+              OR ip.phone IN (
+                SELECT public.identity_normalize_phone(pe)
+                  FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(bp.phones) = 'array' THEN bp.phones ELSE '[]'::jsonb END) AS pe
+              )
+            )
+       )
+     );
+$$;
+
+-- Internal helper of the definer erasure functions: executable by nobody (the 075 posture).
+REVOKE EXECUTE ON FUNCTION public.erasure_booking_ids(uuid, uuid, text[]) FROM PUBLIC, anon, authenticated;
