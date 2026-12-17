@@ -63,6 +63,20 @@ type PartialBooking = {
   cancel_policy?: unknown
   payment_amount_minor?: number | null
   payment_currency?: string | null
+  // Phase 96 plan 15: the office view of a partner reservation, attached to GNet rows only
+  reservation?: {
+    passengers: Array<{
+      position: number
+      firstName: string | null
+      middleName: string | null
+      lastName: string | null
+      email: string | null
+      phones: string[]
+    }>
+    nameSign: string | null
+    locationParts: { pickup: null; dropoff: null }
+    notes: never[]
+  } | null
 }
 
 // Phase 89 plan 16: the cancel dialog asks who cancelled and preselects nothing. The fixture pickups are in the past,
@@ -2087,5 +2101,83 @@ describe('Phase 95-11 — GNet vehicle line, New partner chip and price marker i
     expect(cards.getByTestId('gnet-price-marker-g95').textContent).toBe('Price not calculated')
     expect(screen.getByTestId('mobile-cards').textContent).not.toContain('0 CZK')
     expect(screen.getByTestId('mobile-cards').textContent).toContain('14:30')
+  })
+})
+
+// Phase 96 plan 15 (RECV-04, D-04): the name cell and the mobile card name the lead passenger with +N, never a
+// placeholder, and the list carries no Over seat limit chip.
+describe('BookingsTable lead passenger (Phase 96 plan 15)', () => {
+  const person = (position: number, firstName: string | null, lastName: string | null) => ({
+    position,
+    firstName,
+    middleName: null,
+    lastName,
+    email: null,
+    phones: [],
+  })
+  const gnet = (overrides: Partial<PartialBooking> = {}) =>
+    makeBooking({
+      id: 'g96',
+      booking_reference: 'PRE-G96',
+      booking_source: 'gnet',
+      status: 'pending',
+      payment_intent_id: null,
+      client_first_name: 'GNet',
+      client_last_name: 'Partner',
+      passengers: 5,
+      reservation: {
+        passengers: [person(1, 'Anna', 'Novak'), person(2, null, null), person(3, null, null)],
+        nameSign: null,
+        locationParts: { pickup: null, dropoff: null },
+        notes: [],
+      },
+      ...overrides,
+    })
+
+  async function renderList(rows: PartialBooking[], width: number) {
+    Object.defineProperty(window, 'innerWidth', { value: width, writable: true })
+    window.dispatchEvent(new Event('resize'))
+    stubFetchWithBookings(rows)
+    const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
+    return renderWithPanel(<BookingsTable />)
+  }
+
+  it('desktop: the name cell reads the lead passenger and +N', async () => {
+    await renderList([gnet()], 1024)
+    const table = within(await screen.findByTestId('desktop-table'))
+    await waitFor(() => expect(table.getByText('Anna Novak +4')).toBeDefined())
+    expect(table.queryByText(/GNet Partner/)).toBeNull()
+  })
+
+  it('mobile: the card reads the lead passenger and +N', async () => {
+    await renderList([gnet()], 375)
+    const cards = within(await screen.findByTestId('mobile-cards'))
+    await waitFor(() => expect(cards.getByText('Anna Novak +4')).toBeDefined())
+  })
+
+  it('a placeholder GNet booking without content reads Name not given, on both layouts', async () => {
+    await renderList([gnet({ passengers: 1, reservation: null })], 1024)
+    const table = within(await screen.findByTestId('desktop-table'))
+    await waitFor(() => expect(table.getByText('Name not given')).toBeDefined())
+    expect(table.queryByText(/Partner/)).toBeNull()
+  })
+
+  it('a placeholder GNet booking without content reads Name not given on the mobile card', async () => {
+    await renderList([gnet({ passengers: 1, reservation: null })], 375)
+    const cards = within(await screen.findByTestId('mobile-cards'))
+    await waitFor(() => expect(cards.getByText('Name not given')).toBeDefined())
+  })
+
+  it('shows no Over seat limit chip in the list, even when the party exceeds the seats', async () => {
+    await renderList([gnet({ passengers: 9, vehicle_class: 'business' })], 1024)
+    const table = within(await screen.findByTestId('desktop-table'))
+    await waitFor(() => expect(table.getByText('Anna Novak +8')).toBeDefined())
+    expect(screen.queryByText('Over seat limit')).toBeNull()
+  })
+
+  it('leaves a site booking name unchanged, with no +N', async () => {
+    await renderList([makeBooking({ id: 's96', booking_reference: 'PRE-S96', passengers: 4 })], 1024)
+    const table = within(await screen.findByTestId('desktop-table'))
+    await waitFor(() => expect(table.getByText('Ivan Petrov')).toBeDefined())
   })
 })

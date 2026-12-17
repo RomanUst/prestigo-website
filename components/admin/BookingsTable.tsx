@@ -24,8 +24,29 @@ import {
   gnetDisplay,
   type AdminBooking,
 } from './bookingTypes'
+import { clientNameDisplay, leadPassengerLabel, passengerDisplayName } from '@/lib/reservation-display'
 
 type Booking = AdminBooking
+
+// Phase 96 (RECV-04, D-04): the lead passenger of a row, ' +{N}' when several people travel. Same computation as the
+// dispatch board card. A GNet booking names its first passenger row, else the client columns through clientNameDisplay
+// (so GNet / Partner never show); a site booking keeps its client name. Plain string, rendered as React text (T-96-42).
+// The list carries no seat-limit chip: the chip lives in the panel and on the board (Phase 95 rule, UI-SPEC B).
+function leadNameOf(b: Booking): string {
+  const fallback = clientNameDisplay({
+    firstName: b.client_first_name,
+    lastName: b.client_last_name,
+    bookingSource: b.booking_source,
+  }).text
+  if (b.booking_source !== 'gnet') return fallback
+  return leadPassengerLabel({
+    passengers: (b.reservation?.passengers ?? []).map(p => ({
+      name: passengerDisplayName({ firstName: p.firstName, middleName: p.middleName, lastName: p.lastName }),
+    })),
+    passengerCount: b.passengers,
+    fallbackName: fallback,
+  })
+}
 
 // Phase 95 plan 11 (MAP-01, D-08): second line of the Vehicle cell for a GNet booking, `Requested: {TYPE}` plus the
 // Substitution chip when it applies. Site bookings and GNet bookings with no recorded type render nothing. The partner
@@ -358,7 +379,7 @@ export default function BookingsTable({
       header: 'Client',
       size: 180,
       cell: ({ row }) => (
-        <span>{row.original.client_first_name} {row.original.client_last_name}</span>
+        <span>{leadNameOf(row.original)}</span>
       ),
     },
     {
@@ -856,7 +877,7 @@ export default function BookingsTable({
                     color: 'var(--offwhite)',
                     marginBottom: 4,
                   }}>
-                    {booking.client_first_name} {booking.client_last_name}
+                    {leadNameOf(booking)}
                   </div>
 
                   {/* Pickup + vehicle */}
