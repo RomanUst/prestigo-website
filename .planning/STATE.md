@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-17-PLAN.md
-last_updated: "2026-12-17T16:09:50.310Z"
+stopped_at: Completed 96-18-PLAN.md
+last_updated: "2026-12-17T16:13:35.570Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: 51a7f0cd1773718875a8c462fcb02cd799dd8fb8
+state_head: 5fcef8aef1c514aa4a27609050c73d3a7dbf1683
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 32
-  completed_plans: 31
+  completed_plans: 32
   percent: 13
 ---
 
@@ -30,8 +30,8 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — EXECUTING
-Plan: 16 of 18
-Status: Ready to execute
+Plan: 18 of 18
+Status: All plans executed - ready for phase verification
 Last activity: 2026-12-17 — Phase 96 execution started
 
 Progress: [█░░░░░░░░░] 13%
@@ -219,6 +219,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-16: notes PATCH writes no audit row when the switch value is unchanged; affiliate row never has a switch and is shown off
 - [Phase 96]: 96-17: driver partner notes and leg airport lines derive from trip.reservation; isPartner is its own prop on booking_source so stops stay free of waiting text on a loader failure
 - [Phase 96]: 96-17: Flight row hidden only when the airport line ends in a flight number (1-5 digit last token)
+- [Phase 96]: 96-18: address-parts chevron turns via scoped style on details[open] (inline style cannot see native open state); partner stops use their own TripRouteSection branch, site branch untouched
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -409,8 +410,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-17T16:09:50.209Z
-Stopped at: Completed 96-17-PLAN.md
+Last session: 2026-12-17T16:13:35.491Z
+Stopped at: Completed 96-18-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -520,6 +521,7 @@ Resume file: None
 | Phase 96 P15 | 6 min | 2 tasks | 4 files |
 | Phase 96 P16 | 8 min | 3 tasks | 8 files |
 | Phase 96 P17 | 25min | 2 tasks | 7 files |
+| Phase 96 P18 | 12min | 2 tasks | 6 files |
 
 ## Operator Next Steps
 
