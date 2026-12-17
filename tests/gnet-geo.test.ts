@@ -109,6 +109,61 @@ describe('googleRoutesDistanceKm', () => {
   })
 })
 
+describe('googleRoutesDistanceKm - intermediates (Phase 96, RECV-06)', () => {
+  const STOP_A = { lat: 50.2, lng: 14.3 }
+  const STOP_B = { address: 'Karlovo namesti 1 Praha' }
+
+  function bodyOf(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown> {
+    return JSON.parse((fetchMock.mock.calls as unknown as [string, { body: string }][])[0][1].body)
+  }
+
+  it('posts the stops as intermediates in the order given', async () => {
+    const fetchMock = vi.fn(async () => okResponse({ routes: [{ distanceMeters: 50000 }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const km = await googleRoutesDistanceKm(ORIGIN, DESTINATION, { intermediates: [STOP_A, STOP_B] })
+    expect(km).toBe(50)
+    expect(bodyOf(fetchMock).intermediates).toEqual([
+      { location: { latLng: { latitude: 50.2, longitude: 14.3 } } },
+      { address: STOP_B.address },
+    ])
+  })
+
+  it('keeps the order when the stops are swapped', async () => {
+    const fetchMock = vi.fn(async () => okResponse({ routes: [{ distanceMeters: 1000 }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await googleRoutesDistanceKm(ORIGIN, DESTINATION, { intermediates: [STOP_B, STOP_A] })
+    expect(bodyOf(fetchMock).intermediates).toEqual([
+      { address: STOP_B.address },
+      { location: { latLng: { latitude: 50.2, longitude: 14.3 } } },
+    ])
+  })
+
+  it('sends no intermediates key with no options, empty options or an empty list', async () => {
+    for (const opts of [undefined, {}, { intermediates: [] }]) {
+      const fetchMock = vi.fn(async () => okResponse({ routes: [{ distanceMeters: 1000 }] }))
+      vi.stubGlobal('fetch', fetchMock)
+      await googleRoutesDistanceKm(ORIGIN, DESTINATION, opts)
+      expect('intermediates' in bodyOf(fetchMock)).toBe(false)
+    }
+  })
+
+  it('keeps the field mask and the null-on-failure contract with stops', async () => {
+    const fetchMock = vi.fn(async () => okResponse({ error: 'x' }, { ok: false, status: 500 }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await googleRoutesDistanceKm(ORIGIN, DESTINATION, { intermediates: [STOP_A] })).toBeNull()
+    const headers = (fetchMock.mock.calls as unknown as [string, { headers: Record<string, string> }][])[0][1].headers
+    expect(headers['X-Goog-FieldMask']).toBe('routes.distanceMeters')
+  })
+
+  it('never logs a stop address or coordinate on an error', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error(`bad ${STOP_B.address}`))))
+    await googleRoutesDistanceKm(ORIGIN, DESTINATION, { intermediates: [STOP_A, STOP_B] })
+    const output = [...errorSpy.mock.calls, ...logSpy.mock.calls].map((c: unknown[]) => c.join(' ')).join('\n')
+    expect(output).not.toContain(STOP_B.address)
+    expect(output).not.toContain('50.2')
+  })
+})
+
 describe('resolveWaypoint', () => {
   it('resolves PRG airports in any casing to the PRG coordinates', () => {
     expect(resolveWaypoint({ locationType: 'AIRPORT', address: 'PRG' })).toEqual({ lat: PRG_LAT, lng: PRG_LNG })

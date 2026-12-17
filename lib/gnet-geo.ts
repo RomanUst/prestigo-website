@@ -52,11 +52,15 @@ function abortion(signal: AbortSignal): Promise<never> {
 /**
  * Driving distance in km, or null on a timeout, a network error, a non-OK status or a missing distance.
  * Always bounded by `opts.signal` (8 s when the caller passes none).
+ *
+ * `opts.intermediates` are the stops between origin and destination, routed in the order given (Phase 96,
+ * RECV-06). The key is left out of the request entirely when the list is empty, so a trip without stops sends
+ * exactly the request it always did. Route.distanceMeters covers all legs, so the returned distance is the total.
  */
 export async function googleRoutesDistanceKm(
   origin: Waypoint,
   destination: Waypoint,
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; intermediates?: Waypoint[] } = {},
 ): Promise<number | null> {
   const apiKey = readEnv('GOOGLE_MAPS_API_KEY')
   if (!apiKey) {
@@ -64,6 +68,7 @@ export async function googleRoutesDistanceKm(
     return null
   }
   const signal = opts.signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS)
+  const intermediates = opts.intermediates ?? []
   try {
     const work = (async (): Promise<number | null> => {
       const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
@@ -77,6 +82,7 @@ export async function googleRoutesDistanceKm(
         body: JSON.stringify({
           origin: toRoutesWaypoint(origin),
           destination: toRoutesWaypoint(destination),
+          ...(intermediates.length > 0 ? { intermediates: intermediates.map(toRoutesWaypoint) } : {}),
           travelMode: 'DRIVE',
         }),
         signal,
