@@ -4,6 +4,7 @@ import { WAIT_BLOCK_MIN, waitingTotalEur } from '@/lib/stops'
 import { formatEUR } from '@/lib/currency'
 import { DetailField } from './DetailField'
 import { MovePickupDialog } from './MovePickupDialog'
+import { GnetAddressParts, GnetAirportLine } from './gnet/GnetBookingBits'
 import type { AdminBooking } from './bookingTypes'
 
 // Phase 91 (STOP-04, STOP-05): the route of a booking in the one admin panel shared by the list, the board and the
@@ -48,6 +49,11 @@ export function TripRouteSection({
   if (stops.length === 0 && !hasLanding) return null
   const canMove = hasLanding && typeof booking.pickup_offset_min === 'number' && !FINAL_STATUSES.includes(booking.status)
 
+  // Phase 96 (RECV-06, D-12, D-13): a partner booking lists its stops by stored position with their address parts and
+  // airport line, and none of the waiting text: no fee exists at intake, so no minutes, no paid blocks, no total.
+  const isGnet = booking.booking_source === 'gnet'
+  const orderedStops = isGnet ? [...stops].sort((a, b) => a.position - b.position) : stops
+
   const offset = booking.pickup_offset_min
   const offsetText = typeof offset === 'number' ? (offset === 0 ? ' (at landing)' : ` (+${offset} min)`) : ''
 
@@ -87,7 +93,38 @@ export function TripRouteSection({
         </div>
       )}
 
-      {stops.length > 0 && (
+      {stops.length > 0 && isGnet && (
+        <>
+          <ol
+            data-testid="trip-route-stops"
+            style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}
+          >
+            {orderedStops.map((stop) => (
+              <li
+                key={stop.position}
+                data-testid={`trip-route-stop-${stop.position}`}
+                style={{ ...rowStyle, display: 'flex', flexDirection: 'column', gap: '4px', overflowWrap: 'anywhere' }}
+              >
+                {stop.address ? (
+                  <span>{`${stop.position}. ${stop.address}`}</span>
+                ) : (
+                  <span style={{ ...mutedStyle, fontStyle: 'italic' }}>{`${stop.position}. `}<span>Address removed</span></span>
+                )}
+                <GnetAirportLine bookingId={booking.id} leg={`stop-${stop.position}`} parts={stop.parts} />
+                <GnetAddressParts bookingId={booking.id} leg={`stop-${stop.position}`} parts={stop.parts} />
+              </li>
+            ))}
+          </ol>
+          <div
+            data-testid="trip-route-stops-order"
+            style={{ ...rowStyle, ...mutedStyle, marginTop: '8px', fontSize: 'var(--admin-fs-label)' }}
+          >
+            Stops are in the order the partner sent.
+          </div>
+        </>
+      )}
+
+      {stops.length > 0 && !isGnet && (
         <>
           <ol data-testid="trip-route-stops" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
             {stops.map((stop) => (
