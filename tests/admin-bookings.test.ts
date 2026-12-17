@@ -63,6 +63,13 @@ const { stubLoadStops, stubAttachStops } = vi.hoisted(() => ({
   stubAttachStops: vi.fn(),
 }))
 
+// Phase 96 (RECV-04): the office reservation content loader is replaced by a stub that passes the rows through.
+const { stubAttachReservation } = vi.hoisted(() => ({ stubAttachReservation: vi.fn() }))
+
+vi.mock('@/lib/reservation-content', () => ({
+  attachReservationContent: stubAttachReservation,
+}))
+
 vi.mock('@/lib/booking-stops', () => ({
   loadStopsByBookingIds: stubLoadStops,
   attachStops: stubAttachStops,
@@ -331,6 +338,7 @@ beforeEach(() => {
   // Phase 91: no stops by default; a test that needs stops overrides these.
   stubLoadStops.mockResolvedValue(new Map())
   stubAttachStops.mockImplementation(async (rows: Array<{ id: string }>) => rows.map((row) => ({ ...row, stops: [] })))
+  stubAttachReservation.mockImplementation(async (rows: unknown[]) => rows)
 
   // Default rpc: returns empty result set (used by GET handler via admin_search_bookings)
   supabaseServiceStub.rpc.mockResolvedValue({
@@ -2564,6 +2572,31 @@ describe('GET /api/admin/bookings — stops and landing (Phase 91, STOP-04)', ()
     expect(json.bookings[0].stops[0]).toMatchObject({ address: 'Karlovy Vary', waitMinutes: 45, blocks: 2, feeEur: 24 })
     expect(json.bookings[1].stops).toEqual([])
     expect(json).toMatchObject({ total: 2, page: 0, limit: 20 })
+  })
+
+  it('attaches the office reservation content to the stops-enriched rows (Phase 96, RECV-04)', async () => {
+    const rpcRows = [
+      { id: 'g1', booking_source: 'gnet' },
+      { id: 's1', booking_source: 'online' },
+    ]
+    supabaseServiceStub.rpc.mockResolvedValue({ data: [{ rows: rpcRows, total_count: 2 }], error: null })
+    const reservation = { passengers: [{ position: 1, firstName: 'Anna', middleName: null, lastName: 'Smith', email: null, phones: ['+420111'] }], nameSign: null, locationParts: { pickup: null, dropoff: null }, notes: [] }
+    stubAttachReservation.mockImplementation(async (rows: Array<{ id: string; booking_source?: string }>) =>
+      rows.map((row) => (row.booking_source === 'gnet' ? { ...row, reservation } : row)),
+    )
+
+    const res = await GET(makeRequest())
+    const json = await res.json()
+
+    expect(res.status).toBe(200)
+    // it runs last in the chain: it receives the output of attachStops (and attachGnetInfo, which passes site rows through)
+    expect(stubAttachReservation).toHaveBeenCalledTimes(1)
+    expect(stubAttachReservation.mock.calls[0][0]).toEqual([
+      { id: 'g1', booking_source: 'gnet', stops: [] },
+      { id: 's1', booking_source: 'online', stops: [] },
+    ])
+    expect(json.bookings[0].reservation).toEqual(reservation)
+    expect(json.bookings[1]).not.toHaveProperty('reservation')
   })
 
   it('answers the existing 500 DB read failed shape when the stops read fails, and logs no address', async () => {

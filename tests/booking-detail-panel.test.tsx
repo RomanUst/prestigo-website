@@ -930,6 +930,58 @@ describe('BookingPanelProvider', () => {
       expect(text).not.toMatch(/America\/|Europe\/London/)
     })
 
+    describe('passengers block (Phase 96, D-01)', () => {
+      const reservation = (over: Record<string, unknown> = {}) => ({
+        passengers: [
+          { position: 1, firstName: 'Anna', middleName: 'Maria', lastName: 'Smith', email: null, phones: ['+420 111 111 111', '+420 222 222 222'] },
+          { position: 2, firstName: 'Ben', middleName: null, lastName: 'Jones', email: null, phones: ['+44 7000 000001', '+44 7000 000002'] },
+          { position: 3, firstName: 'Cara', middleName: null, lastName: 'Lee', email: null, phones: ['+1 555 0100', '+1 555 0101'] },
+        ],
+        nameSign: null,
+        locationParts: { pickup: null, dropoff: null },
+        notes: [],
+        ...over,
+      }) as unknown as AdminBooking['reservation']
+
+      it('lists every passenger with every number on its own line, full width, with no tel: link', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 3, gnet: gnetSnap(), reservation: reservation() })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const block = screen.getByTestId('gnet-passengers-b1')
+        expect(block.closest('[style*="grid-column"]')).not.toBeNull()
+        expect(within(block).getAllByRole('listitem')).toHaveLength(3)
+        expect(within(block).getByText('Anna Maria Smith')).toBeDefined()
+        expect(within(block).getByText('Ben Jones')).toBeDefined()
+        for (const phone of ['+420 111 111 111', '+420 222 222 222', '+44 7000 000001', '+44 7000 000002', '+1 555 0100', '+1 555 0101']) {
+          expect(within(block).getByText(phone)).toBeDefined()
+        }
+        expect(block.querySelector('a[href^="tel:"]')).toBeNull()
+        expect(block.querySelector('a')).toBeNull()
+        // the block replaces the single count cell and the single Phone cell
+        expect(screen.queryByText('Phone')).toBeNull()
+      })
+
+      it('keeps the count cell and the Phone cell for a GNet booking without passenger rows, and for a site booking', () => {
+        const { rerender } = render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', gnet: gnetSnap(), reservation: reservation({ passengers: [] }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.queryByTestId('gnet-passengers-b1')).toBeNull()
+        expect(screen.getByText('Phone')).toBeDefined()
+        rerender(<BookingDetailPanel booking={makeBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
+        expect(screen.queryByTestId('gnet-passengers-b1')).toBeNull()
+        expect(screen.getByText('Phone')).toBeDefined()
+        expect(screen.getByText('+420111222333')).toBeDefined()
+      })
+    })
+
     it('wraps long partner text instead of overflowing', () => {
       const longName = 'N'.repeat(300)
       render(

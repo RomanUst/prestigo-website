@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { BadgeShell } from '../StatusBadge'
 import { gnetDisplay, type AdminBooking } from '../bookingTypes'
+import { NAME_NOT_GIVEN, PHONE_NOT_GIVEN, passengerDisplayName } from '@/lib/reservation-display'
 
 // Phase 95 (MAP-01, MAP-02, D-15): the GNet-only pieces of a booking, shared by the detail panel, the list and the
 // board. Presentational only. Partner-supplied text (type, account name, account number) is rendered as React text
@@ -46,6 +47,48 @@ export function GnetVehicleLine({ booking }: { booking: Pick<AdminBooking, 'id' 
           <BadgeShell family="amber" label="Substitution" />
         </span>
       )}
+    </div>
+  )
+}
+
+/**
+ * Phase 96 (RECV-04, D-01, FI-5 evidence): every passenger of a partner reservation, with first, middle and last name and
+ * every phone number on its own line. Plain text on purpose, no tel: link: the office reads and copies numbers, the call
+ * actions belong to the driver. Partner text is rendered as React text and wraps (T-96-29). Renders nothing without
+ * passenger rows (the panel then keeps its single count cell).
+ */
+export function GnetPassengersBlock({ booking }: { booking: Pick<AdminBooking, 'id' | 'reservation'> }) {
+  const passengers = booking.reservation?.passengers ?? []
+  if (passengers.length === 0) return null
+  return (
+    <div data-testid={`gnet-passengers-${booking.id}`} style={{ display: 'flex', flexDirection: 'column', gap: '16px', ...wrapText }}>
+      <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        {passengers.map((p) => {
+          const name = passengerDisplayName(p)
+          return (
+            <li
+              key={p.position}
+              data-testid={`gnet-passenger-${booking.id}-${p.position}`}
+              style={{ display: 'flex', flexDirection: 'column', gap: '4px', ...wrapText }}
+            >
+              {name ? (
+                <span style={{ color: 'var(--admin-text)', ...wrapText }}>{name}</span>
+              ) : (
+                <span style={{ color: 'var(--admin-text-muted)' }}>{NAME_NOT_GIVEN}</span>
+              )}
+              {p.phones.length > 0 ? (
+                p.phones.map((phone, i) => (
+                  <span key={`${i}-${phone}`} style={{ color: 'var(--admin-text)', fontVariantNumeric: 'tabular-nums', ...wrapText }}>
+                    {phone}
+                  </span>
+                ))
+              ) : (
+                <span style={{ color: 'var(--admin-text-muted)' }}>{PHONE_NOT_GIVEN}</span>
+              )}
+            </li>
+          )
+        })}
+      </ol>
     </div>
   )
 }

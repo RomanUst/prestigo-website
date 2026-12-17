@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
-import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker } from './gnet/GnetBookingBits'
+import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock } from './gnet/GnetBookingBits'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -97,6 +97,9 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
   const bookingId = booking.id
   const transitions = UI_TRANSITIONS[booking.status] ?? []
   const tour = tourDisplay(booking)
+  // Phase 96 (D-01): a partner reservation with passenger rows shows every passenger in one full-width block, in place
+  // of the single count cell and the single Phone cell. Without rows the existing cells stay.
+  const showPassengersBlock = booking.booking_source === 'gnet' && (booking.reservation?.passengers.length ?? 0) > 0
 
   const [notes, setNotes] = useState(booking.operator_notes ?? '')
   // The last value known to be stored: seeds from the booking, moves forward on a successful save.
@@ -298,7 +301,7 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         {tour && <DetailField label="Trip" value={tour.title} />}
         {tour && <DetailField label="Return to" value={booking.origin_address} />}
         <DetailField label="Email" value={booking.client_email} />
-        <DetailField label="Phone" value={booking.client_phone} />
+        {!showPassengersBlock && <DetailField label="Phone" value={booking.client_phone} />}
         {booking.trip_type === 'hourly' && booking.hours !== null && (
           <DetailField label="Duration" value={`${booking.hours} hours`} />
         )}
@@ -311,7 +314,13 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             />
           </div>
         )}
-        <DetailField label="Passengers" value={String(booking.passengers)} />
+        {showPassengersBlock ? (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField label="Passengers" value={<GnetPassengersBlock booking={booking} />} />
+          </div>
+        ) : (
+          <DetailField label="Passengers" value={String(booking.passengers)} />
+        )}
         <DetailField label="Luggage" value={String(booking.luggage)} />
         <DetailField
           label="Child seat"
