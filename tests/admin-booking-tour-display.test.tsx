@@ -236,7 +236,7 @@ describe('Driver trip screen: tour booking', () => {
         origin: { lat: 50.1, lng: 14.26 },
         destination: { lat: 51.05, lng: 13.74 },
         passengerName: 'Alice Smith',
-        passengerPhone: '+420123456789',
+        reservation: { ok: false },
         vehicleLabel: 'Business Class',
         vehicleInfo: null,
         driverName: 'John Driver',

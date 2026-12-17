@@ -1,9 +1,10 @@
 import fs from 'fs'
 import path from 'path'
 import { createElement } from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { TERMINAL_STATUSES, isTripLinkValid, tripLinkViewState } from '@/lib/trip-token'
+import { createFakeReservationDb, type FakeReservationDb } from './helpers/fake-reservation-db'
 
 // vi.hoisted ensures stubs are available inside vi.mock factories (hoisted
 // before imports) — mirrors tests/admin-assignment.test.ts conventions.
@@ -106,12 +107,28 @@ function makeAssignmentRow(overrides: {
   }
 }
 
-function mockSupabaseSingle(data: unknown, error: unknown = null) {
+// The assignment join is a stub; every other table is the reservation content the real loader reads (a recording fake).
+// `reservation` adds passengers / notes / parts rows keyed to the joined booking (default: none, so the loader falls
+// back to the lead client columns, exactly like a site booking).
+function mockSupabaseSingle(
+  data: unknown,
+  error: unknown = null,
+  reservation: { passengers?: Array<Record<string, unknown>>; notes?: Array<Record<string, unknown>> } = {},
+) {
   const singleFn = vi.fn().mockResolvedValue({ data, error })
   const eqFn = vi.fn().mockReturnValue({ single: singleFn })
   const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-  stubSupabaseFrom.mockReturnValue({ select: selectFn })
-  return { selectFn, eqFn, singleFn }
+  const booking = (data as { bookings?: Record<string, unknown> | null } | null)?.bookings ?? null
+  const reservationDb: FakeReservationDb = createFakeReservationDb({
+    bookings: { rows: booking ? [{ passengers: 1, booked_minutes: null, ...booking }] : [] },
+    booking_passengers: { rows: reservation.passengers ?? [] },
+    booking_notes: { rows: reservation.notes ?? [] },
+    booking_location_parts: { rows: [] },
+  })
+  stubSupabaseFrom.mockImplementation((table: string) =>
+    table === 'driver_assignments' ? { select: selectFn } : reservationDb.client.from(table),
+  )
+  return { selectFn, eqFn, singleFn, reservationDb }
 }
 
 describe('isTripLinkValid', () => {
@@ -322,12 +339,25 @@ describe('TripSheetPage (app/(internal)/driver/trip/[token]/page.tsx)', () => {
   it('performs no write: the page only selects from driver_assignments', async () => {
     const { selectFn } = mockSupabaseSingle(makeAssignmentRow())
     await renderPage()
-    expect(stubSupabaseFrom).toHaveBeenCalledTimes(1)
-    expect(stubSupabaseFrom).toHaveBeenCalledWith('driver_assignments')
+    // The assignment join is read once; the only other reads are the gated reservation loader's (bookings and the three
+    // deny-all content tables), all select-only through the fake builder.
+    const tables = stubSupabaseFrom.mock.calls.map((c) => c[0])
+    expect(tables.filter((t) => t === 'driver_assignments')).toHaveLength(1)
+    expect(new Set(tables)).toEqual(new Set(['driver_assignments', 'bookings']))
     expect(selectFn).toHaveBeenCalledTimes(1)
     // The mocked builder offers select() only: update/insert/rpc would have thrown. Source gate too.
     const src = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/page.tsx'), 'utf8')
     expect(src).not.toMatch(/\.(update|insert|upsert|delete|rpc)\(/)
+  })
+
+  it('the select string has no client phone column; passenger data comes only from the gated loader (T-96-32)', async () => {
+    const { selectFn } = mockSupabaseSingle(makeAssignmentRow())
+    await renderPage()
+    const cols = String(selectFn.mock.calls[0][0])
+    expect(cols).not.toMatch(/client_phone|\bphone\b/)
+    const src = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'), 'utf8')
+    expect(src).not.toMatch(/client_phone|passengerPhone/)
+    expect(src).toContain('loadDriverReservationContent(')
   })
 
   it('does not select the fare of the booking (Phase 89: only the cash payment columns are added, D-11)', async () => {
@@ -486,6 +516,120 @@ describe('TripSheetPage (app/(internal)/driver/trip/[token]/page.tsx)', () => {
       mockSupabaseSingle(makeAssignmentRow({ bookingStatus: 'completed' }))
       await renderPage()
       expect(loadStopsSafeMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Phase 96 (RECV-04, D-05): the gated passenger view on the rendered page', () => {
+    // 2027-06-10 14:30 in Prague (CEST, UTC+2) = 12:30Z; the phones unlock at 13:30 Prague = 11:30Z.
+    const PICKUP = { pickup_date: '2027-06-10', pickup_time: '14:30' }
+    const PICKUP_MS = Date.parse('2027-06-10T12:30:00Z')
+    const MIN = 60 * 1000
+    const NUMBERS = ['+420 701 111 111', '+420 702 222 222']
+    const partnerPassengers = [
+      { booking_id: 'booking-1', position: 1, first_name: 'Eva', middle_name: null, last_name: 'Stone', phone: NUMBERS[0], phones: [NUMBERS[0]] },
+      { booking_id: 'booking-1', position: 2, first_name: 'Adam', middle_name: null, last_name: 'Stone', phone: NUMBERS[1], phones: [NUMBERS[1]] },
+    ]
+    const nameSignNote = [{ booking_id: 'booking-1', scope: 'name_sign', stop_position: null, body: 'Mr  SMITH', visible_to_driver: true }]
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    function partnerRow() {
+      return makeAssignmentRow({ booking: { ...PICKUP, booking_source: 'gnet', passengers: 2, client_first_name: 'GNet', client_last_name: 'Partner', client_phone: 'unknown' } })
+    }
+
+    it('pickup - 61 min: no stored number anywhere in the props or the markup, no tel: or sms: link, the hint stands in', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(PICKUP_MS - 61 * MIN)
+      mockSupabaseSingle(partnerRow(), null, { passengers: partnerPassengers, notes: nameSignNote })
+      const element = (await TripSheetPage({ params: Promise.resolve({ token: validToken }) })) as { props: Record<string, unknown> }
+      const payload = JSON.stringify(element.props)
+      expect(payload).not.toMatch(/701|702|420/)
+      const { container } = render(createElement(DriverTripLayout, null, element as never))
+      fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+      expect(container.innerHTML).not.toMatch(/701|702|tel:|sms:/)
+      expect(container.querySelector('a[href^="tel:"], a[href^="sms:"]')).toBeNull()
+      expect(screen.getByTestId('driver-phone-hint')).toHaveTextContent('Phone appears at 13:30, one hour before pickup.')
+      // names, the name sign and the count are visible early
+      expect(screen.getByText('Eva Stone')).toBeInTheDocument()
+      expect(screen.getByText('Adam Stone')).toBeInTheDocument()
+      expect(screen.getByTestId('driver-name-sign').textContent).toBe('Mr  SMITH')
+      expect(screen.getByText('2 passengers')).toBeInTheDocument()
+      // the card shows the lead and +1, never a number
+      expect(screen.getByText('Eva Stone +1')).toBeInTheDocument()
+    })
+
+    it('pickup - 59 min: both numbers and a tel: and sms: link per number', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(PICKUP_MS - 59 * MIN)
+      mockSupabaseSingle(partnerRow(), null, { passengers: partnerPassengers, notes: nameSignNote })
+      const element = (await TripSheetPage({ params: Promise.resolve({ token: validToken }) })) as { props: Record<string, unknown> }
+      expect(JSON.stringify(element.props)).toContain('+420 701 111 111')
+      const { container } = render(createElement(DriverTripLayout, null, element as never))
+      fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+      expect(container.querySelector('a[href="tel:+420701111111"]')).not.toBeNull()
+      expect(container.querySelector('a[href="sms:+420701111111"]')).not.toBeNull()
+      expect(container.querySelector('a[href="tel:+420702222222"]')).not.toBeNull()
+      expect(container.querySelector('a[href="sms:+420702222222"]')).not.toBeNull()
+      expect(screen.getByRole('link', { name: 'Call Eva Stone, +420 701 111 111' })).toBeInTheDocument()
+      expect(screen.queryByTestId('driver-phone-hint')).not.toBeInTheDocument()
+    })
+
+    it('a site booking goes through one synthetic passenger with the same gate (D-05 applies to all bookings)', async () => {
+      const siteRow = makeAssignmentRow({ booking: { ...PICKUP, client_phone: '+420 703 333 333' } })
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(PICKUP_MS - 61 * MIN)
+      mockSupabaseSingle(siteRow)
+      const closed = (await TripSheetPage({ params: Promise.resolve({ token: validToken }) })) as { props: { trip: Record<string, unknown> } }
+      expect(JSON.stringify(closed.props)).not.toMatch(/703|420/)
+      expect(closed.props.trip.passengerName).toBe('Alice Smith')
+      vi.setSystemTime(PICKUP_MS - 59 * MIN)
+      mockSupabaseSingle(siteRow)
+      const open = (await TripSheetPage({ params: Promise.resolve({ token: validToken }) })) as { props: Record<string, unknown> }
+      expect(JSON.stringify(open.props)).toContain('+420 703 333 333')
+    })
+
+    it('a null pickup shows no number at any time (fail closed)', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(Date.parse('2030-01-01T00:00:00Z'))
+      mockSupabaseSingle(makeAssignmentRow({ booking: { pickup_date: '', pickup_time: '', pickup_utc: null, client_phone: '+420 704 444 444' } }))
+      const element = (await TripSheetPage({ params: Promise.resolve({ token: validToken }) })) as { props: Record<string, unknown> }
+      expect(JSON.stringify(element.props)).not.toMatch(/704|420 /)
+    })
+
+    it('a loader failure renders the lead name from the booking and no number (fail closed)', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { selectFn } = mockSupabaseSingle(makeAssignmentRow({ booking: { ...PICKUP } }))
+      // every table other than the assignment join now errors
+      stubSupabaseFrom.mockImplementation((table: string) =>
+        table === 'driver_assignments' ? { select: selectFn } : createFakeReservationDb({ [table]: { error: { message: 'boom' } } }).client.from(table),
+      )
+      const { container } = await renderPage()
+      fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+      expect(screen.getByRole('status')).toHaveTextContent('Passenger details could not be loaded. Contact the office.')
+      expect(screen.getAllByText('Alice Smith').length).toBeGreaterThanOrEqual(1)
+      expect(container.innerHTML).not.toMatch(/420123456789|tel:|sms:/)
+      vi.restoreAllMocks()
+    })
+
+    it('an ended, completed, reassigned, declined or invalid link never calls the loader (T-96-33)', async () => {
+      const cases = [
+        makeAssignmentRow({ bookingStatus: 'cancelled' }),
+        makeAssignmentRow({ bookingStatus: 'no_show' }),
+        makeAssignmentRow({ bookingStatus: 'completed' }),
+        makeAssignmentRow({ assignmentDriverId: driverId, bookingDriverId: otherDriverId }),
+        makeAssignmentRow({ assignmentStatus: 'declined' }),
+      ]
+      for (const row of cases) {
+        const { reservationDb } = mockSupabaseSingle(row)
+        await renderPage()
+        expect(reservationDb.queries).toEqual([])
+        expect(stubSupabaseFrom.mock.calls.every((c) => c[0] === 'driver_assignments')).toBe(true)
+      }
+      stubSupabaseFrom.mockReset()
+      await renderPage('not-a-uuid')
+      expect(stubSupabaseFrom).not.toHaveBeenCalled()
     })
   })
 

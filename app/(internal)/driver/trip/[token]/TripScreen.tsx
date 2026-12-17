@@ -27,6 +27,8 @@ import TripMap from './TripMap'
 import NoShowBlock from './NoShowBlock'
 import TripDetails from './TripDetails'
 import DriverBackLink from '@/components/driver/DriverBackLink'
+import type { DriverReservationView } from '@/lib/reservation-content'
+import { LOAD_FAILED_TEXT, NAME_NOT_GIVEN, NO_PHONE_TEXT, PHONE_NOT_GIVEN, passengerCountLabel, phoneHintText } from '@/lib/reservation-display'
 
 export interface TripScreenProps {
   token: string
@@ -44,8 +46,10 @@ export interface TripScreenProps {
     destinationAddress: string
     origin: { lat: number; lng: number } | null
     destination: { lat: number; lng: number } | null
+    /** The card label computed on the server: the lead passenger and ' +N', or 'Name not given'. Never a phone number. */
     passengerName: string
-    passengerPhone: string | null
+    /** Phase 96 (D-05): the one gated driver view; the `phones` key of a passenger does not exist before pickup - 60 min. */
+    reservation: DriverReservationView
     vehicleLabel: string
     vehicleInfo: string | null
     driverName: string | null
@@ -744,7 +748,7 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
         </ol>
 
         {expanded ? (
-          <PassengerRow name={trip.passengerName} phone={trip.passengerPhone} />
+          <PassengerList reservation={trip.reservation} leadName={trip.passengerName} />
         ) : null}
 
         {expanded ? (
@@ -904,54 +908,143 @@ function PassengerCard({ name }: { name: string }) {
   )
 }
 
-function PassengerRow({ name, phone }: { name: string; phone: string | null }) {
-  // tel:/sms: need digits and an optional leading +; spaces and punctuation from the booking form are dropped.
-  const dialable = phone ? phone.replace(/[^\d+]/g, '') : ''
+const captionStyle: CSSProperties = {
+  fontSize: 'var(--driver-fs-label)',
+  fontWeight: 500,
+  lineHeight: 1.4,
+  color: 'var(--admin-text-muted)',
+}
+
+const mutedBodyStyle: CSSProperties = {
+  margin: 0,
+  fontSize: 'var(--driver-fs-body)',
+  fontWeight: 400,
+  lineHeight: 1.5,
+  color: 'var(--admin-text-muted)',
+  overflowWrap: 'anywhere',
+}
+
+// Phase 96 (D-01, D-02, D-04, D-05): every passenger by name, the exact name sign, and one call / SMS pair per number.
+// A number exists in this markup only when the server loader put a `phones` array on the passenger (pickup - 60 min on);
+// before that the muted hint stands in for it. Partner text is React text only, never markup.
+function PassengerList({ reservation, leadName }: { reservation: DriverReservationView; leadName: string }) {
+  const passengers = reservation.ok ? reservation.passengers : []
+  const nameSign = reservation.ok ? reservation.nameSign : null
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0 }}>
-      <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <span
-          style={{
-            fontSize: 'var(--driver-fs-label)',
-            fontWeight: 500,
-            lineHeight: 1.4,
-            color: 'var(--admin-text-muted)',
-          }}
-        >
-          Passenger
-        </span>
-        <p
-          style={{
-            margin: 0,
-            fontSize: 'var(--driver-fs-body)',
-            fontWeight: 400,
-            lineHeight: 1.5,
-            overflowWrap: 'anywhere',
-          }}
-        >
-          {name}
-        </p>
-        {dialable ? (
-          <p
-            style={{
-              margin: 0,
-              fontSize: 'var(--driver-fs-body)',
-              fontWeight: 400,
-              lineHeight: 1.5,
-              color: 'var(--admin-text-muted)',
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
-            {phone?.trim()}
-          </p>
+    <div data-testid="driver-passengers" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8, rowGap: 4, minWidth: 0 }}>
+        <span style={captionStyle}>Passengers</span>
+        {reservation.ok ? (
+          <span style={{ ...captionStyle, fontWeight: 400 }}>{passengerCountLabel(reservation.passengerCount)}</span>
         ) : null}
       </div>
+
+      {nameSign ? (
+        <div
+          style={{
+            boxSizing: 'border-box',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            minWidth: 0,
+            padding: 16,
+            background: 'var(--admin-hover)',
+            border: '1px solid var(--admin-border-strong)',
+            borderRadius: 'var(--admin-radius-md)',
+          }}
+        >
+          <span style={captionStyle}>Name sign</span>
+          <p
+            data-testid="driver-name-sign"
+            style={{
+              margin: 0,
+              fontSize: 'var(--driver-fs-heading)',
+              fontWeight: 500,
+              lineHeight: 1.2,
+              color: 'var(--admin-text)',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+            }}
+          >
+            {nameSign}
+          </p>
+        </div>
+      ) : null}
+
+      {reservation.ok ? (
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+          {passengers.map((passenger, index) => {
+            const label = passenger.name ?? NAME_NOT_GIVEN
+            return (
+              <li key={index} style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                <p
+                  style={
+                    passenger.name
+                      ? { margin: 0, fontSize: 'var(--driver-fs-body)', fontWeight: 400, lineHeight: 1.5, overflowWrap: 'anywhere' }
+                      : mutedBodyStyle
+                  }
+                >
+                  {label}
+                </p>
+                {Array.isArray(passenger.phones) ? (
+                  passenger.phones.length > 0 ? (
+                    passenger.phones.map((phone, phoneIndex) => (
+                      <PhoneRow key={phoneIndex} phone={phone} name={passenger.name} />
+                    ))
+                  ) : (
+                    <p style={mutedBodyStyle}>{PHONE_NOT_GIVEN}</p>
+                  )
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      ) : (
+        <p style={{ margin: 0, fontSize: 'var(--driver-fs-body)', fontWeight: 400, lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+          {leadName}
+        </p>
+      )}
+
+      {!reservation.ok ? (
+        <p role="status" style={mutedBodyStyle}>
+          {LOAD_FAILED_TEXT}
+        </p>
+      ) : !reservation.hasPhones ? (
+        <p data-testid="driver-no-phone" style={mutedBodyStyle}>
+          {NO_PHONE_TEXT}
+        </p>
+      ) : reservation.phonesUnlockAt ? (
+        <p data-testid="driver-phone-hint" style={mutedBodyStyle}>
+          {phoneHintText(reservation.phonesUnlockAt)}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function PhoneRow({ phone, name }: { phone: string; name: string | null }) {
+  // tel:/sms: need digits and an optional leading +; spaces and punctuation from the booking form are dropped.
+  const dialable = phone.replace(/[^\d+]/g, '')
+  const shown = phone.trim()
+  const who = name ? `${name}, ${shown}` : shown
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, minWidth: 0 }}>
+      <p
+        style={{
+          ...mutedBodyStyle,
+          flex: 1,
+          minWidth: 0,
+          fontVariantNumeric: 'tabular-nums',
+        }}
+      >
+        {shown}
+      </p>
       {dialable ? (
         <>
-          <a href={`sms:${dialable}`} aria-label="Message passenger" data-driver-focus="" style={iconButtonStyle}>
+          <a href={`sms:${dialable}`} aria-label={`Message ${who}`} data-driver-focus="" style={iconButtonStyle}>
             <MessageSquare size={20} aria-hidden="true" />
           </a>
-          <a href={`tel:${dialable}`} aria-label="Call passenger" data-driver-focus="" style={iconButtonStyle}>
+          <a href={`tel:${dialable}`} aria-label={`Call ${who}`} data-driver-focus="" style={iconButtonStyle}>
             <Phone size={20} aria-hidden="true" />
           </a>
         </>
