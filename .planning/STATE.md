@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-03-PLAN.md
-last_updated: "2026-12-17T05:21:01.764Z"
+stopped_at: Completed 96-04-PLAN.md
+last_updated: "2026-12-17T05:23:22.310Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: 017ccff80b361c5e8ceab455bf7cf6159e82565b
+state_head: 1355e53c226f0c06971a5b95c1b40dab5eefc70b
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 32
-  completed_plans: 17
+  completed_plans: 18
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — EXECUTING
-Plan: 4 of 18
+Plan: 5 of 18
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 96 execution started
 
@@ -206,6 +206,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-01: content writer replaces passengers/parts/stops and upserts notes; visible_to_driver never touched on conflict; affiliate notes CHECK-locked hidden
 - [Phase 96]: 96-02: mapper always emits all five content keys (replace semantics); notes order trip,pickup,dropoff,stops,driver,affiliate,other,name_sign; passengerCount rule stays in the route
 - [Phase 96]: 96-03: NOTE_DISPLAY_ORDER is the seven spec scopes; name_sign sorts last (not a note row). DISPLAY_NOTE_SCOPES stays local, cross-checked by 96-07.
+- [Phase 96]: 96-04: stops resolve only for distance-priced trips; unresolvable stop gives up no_waypoint; no waiting fee at intake (D-13)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -396,8 +397,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-17T05:21:01.683Z
-Stopped at: Completed 96-03-PLAN.md
+Last session: 2026-12-17T05:23:22.222Z
+Stopped at: Completed 96-04-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -495,6 +496,7 @@ Resume file: None
 | Phase 96 P01 | 12min | 3 tasks | 4 files |
 | Phase 96 P02 | 15min | 3 tasks | 5 files |
 | Phase 96 P03 | 8 min | 2 tasks | 2 files |
+| Phase 96 P04 | 10min | 2 tasks | 4 files |
 
 ## Operator Next Steps
 
