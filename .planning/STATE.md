@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-09-PLAN.md
-last_updated: "2026-12-17T15:24:58.379Z"
+stopped_at: Completed 96-10-PLAN.md
+last_updated: "2026-12-17T15:36:27.962Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: 46faf1218f884ea25f5dc03a4d7746bcdeb351dc
+state_head: e1777f5a01630435c6b4eef9146670a01e965f28
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 32
-  completed_plans: 23
+  completed_plans: 25
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — EXECUTING
-Plan: 9 of 18
+Plan: 10 of 18
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 96 execution started
 
@@ -211,6 +211,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-07: special_requests is NULL on NEW and UPDATE (combined partner text retired); UPDATE content write failure answers 503 so GNet retries
 - [Phase 96]: 96-08: driver phones omitted (key absent) before pickup-60min and when pickup unknown; one driver loader is the only read path for reservation content
 - [Phase 96]: 96-09: backfill statements are SELECT gnet_write_content(...) WHERE guards; refresh mode and clear-legacy reuse the same file's planned ids (skipped bookings never cleared)
+- [Phase 96]: 96-10: GNet booking without passenger rows keeps the count cell plus a lead-name line through clientNameDisplay; Priced as helper gated to partner bookings; GNet PATCH has no refusing guard (test pins local-only behaviour)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -401,8 +402,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-17T15:24:58.280Z
-Stopped at: Completed 96-09-PLAN.md
+Last session: 2026-12-17T15:36:27.884Z
+Stopped at: Completed 96-10-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -505,6 +506,7 @@ Resume file: None
 | Phase 96 P07 | 25min | 3 tasks | 3 files |
 | Phase 96 P08 | 25min | 3 tasks | 6 files |
 | Phase 96 P09 | 20min | 2 tasks | 2 files |
+| Phase 96 P96-10 | 4 min | 3 tasks | 8 files |
 
 ## Operator Next Steps
 
