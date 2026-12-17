@@ -3,10 +3,11 @@ import { generateKeyPairSync } from 'crypto'
 
 // ── vi.hoisted stubs ─────────────────────────────────────────────────────────
 
-const { mockMaybeSingle, mockSelect, mockLoadStopsSafe } = vi.hoisted(() => ({
+const { mockMaybeSingle, mockSelect, mockLoadStopsSafe, mockLoadReservationContentSafe } = vi.hoisted(() => ({
   mockMaybeSingle: vi.fn(),
   mockSelect: vi.fn(),
   mockLoadStopsSafe: vi.fn(),
+  mockLoadReservationContentSafe: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase', () => ({
@@ -23,6 +24,9 @@ vi.mock('@/lib/supabase', () => ({
 // Phase 91-14: the stops of a booking come through one loader.
 vi.mock('@/lib/booking-stops', () => ({ loadStopsSafe: mockLoadStopsSafe }))
 
+// Phase 96-13: the office reservation content of a GNet booking comes through one safe loader.
+vi.mock('@/lib/reservation-content', () => ({ loadReservationContentSafe: mockLoadReservationContentSafe }))
+
 import {
   buildCalendarEvent,
   calendarEventId,
@@ -30,6 +34,7 @@ import {
   syncBookingToCalendar,
   type CalendarBooking,
 } from '@/lib/google-calendar'
+import type { OfficeReservationContent } from '@/lib/reservation-content'
 import { POST } from '@/app/api/webhooks/booking-calendar/route'
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -80,6 +85,8 @@ beforeEach(() => {
   mockSelect.mockReset()
   mockLoadStopsSafe.mockReset()
   mockLoadStopsSafe.mockResolvedValue([])
+  mockLoadReservationContentSafe.mockReset()
+  mockLoadReservationContentSafe.mockResolvedValue(null)
   responder = () => new Response('{}', { status: 200 })
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const call = { url, method: init?.method ?? 'GET', body: init?.body?.toString() }
@@ -378,5 +385,97 @@ describe('tour bookings in the operations calendar', () => {
     mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
     await syncBookingToCalendar(BOOKING_ID)
     expect(mockSelect).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ── Phase 96-13: GNet reservation content on labelled office lines (RECV-04, NOTE-01, D-07) ────────
+
+const GNET: CalendarBooking = { ...BOOKING, booking_source: 'gnet', special_requests: 'Combined: trip note | affiliate note' }
+
+const passenger = (position: number, firstName: string | null, lastName: string | null, phones: string[]) => ({
+  position,
+  firstName,
+  middleName: null,
+  lastName,
+  email: null,
+  phones,
+})
+
+const content = (over: Partial<OfficeReservationContent> = {}): OfficeReservationContent => ({
+  passengers: [],
+  nameSign: null,
+  locationParts: { pickup: null, dropoff: null },
+  notes: [],
+  ...over,
+})
+
+const note = (scope: string, body: string, extra: { stopPosition?: number | null; context?: string | null } = {}) => ({
+  scope,
+  stopPosition: extra.stopPosition ?? null,
+  body,
+  visibleToDriver: false,
+  context: extra.context ?? null,
+})
+
+describe('GNet reservation content in the office calendar (96-13)', () => {
+  it('lists every passenger with every phone and each note on its own labelled line, without the combined Client notes', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      passengers: 3,
+      reservation: content({
+        passengers: [
+          passenger(1, 'Ann', 'Lee', ['+100', '+101']),
+          passenger(2, 'Bob', 'Ray', ['+200', '+201']),
+          passenger(3, 'Cy', 'Day', ['+300', '+301']),
+        ],
+        notes: [note('trip', 'Bring a sign'), note('driver', 'Call on arrival'), note('affiliate', 'Agency ref 42')],
+      }),
+    })
+    const d = ev.description
+    expect(d).toContain('Passengers (3):')
+    expect(d).toContain('- Ann Lee, +100, +101')
+    expect(d).toContain('- Bob Ray, +200, +201')
+    expect(d).toContain('- Cy Day, +300, +301')
+    expect(d).toContain('Trip note: Bring a sign')
+    expect(d).toContain('Driver note: Call on arrival')
+    expect(d).toContain('Affiliate note: Agency ref 42')
+    expect(d).not.toContain('Client notes:')
+  })
+
+  it('reads the content through the safe loader for a gnet booking only and writes it into the event', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: GNET, error: null })
+    mockLoadReservationContentSafe.mockResolvedValue(
+      content({ passengers: [passenger(1, 'Ann', 'Lee', ['+100'])], notes: [note('trip', 'Bring a sign')] }),
+    )
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted' })
+    expect(mockLoadReservationContentSafe).toHaveBeenCalledWith(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Passengers (2):')
+    expect(description).toContain('Trip note: Bring a sign')
+  })
+
+  it('a null content still writes the event with the existing fields and the sync succeeds', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: GNET, error: null })
+    mockLoadReservationContentSafe.mockResolvedValue(null)
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted' })
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Booking: PRG-123')
+    expect(description).not.toContain('Passengers (')
+    expect(description).not.toContain('Trip note:')
+  })
+
+  it('never reads the content for a site booking, which keeps its Client notes line', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, special_requests: 'Window seat please' }, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted' })
+    expect(mockLoadReservationContentSafe).not.toHaveBeenCalled()
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Client notes: Window seat please')
+    expect(description).not.toContain('Passengers (')
+  })
+
+  it('selects booked_minutes in the booking read', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    expect(mockSelect.mock.calls[0][0] as string).toContain('booked_minutes')
   })
 })

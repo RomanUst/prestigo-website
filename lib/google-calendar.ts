@@ -16,6 +16,15 @@ import { createSign } from 'crypto'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { formatVehicleLabel, getAcceptedDriver } from '@/lib/email'
 import { loadStopsSafe } from '@/lib/booking-stops'
+import { loadReservationContentSafe, type OfficeReservationContent } from '@/lib/reservation-content'
+import {
+  NAME_NOT_GIVEN,
+  PHONE_NOT_GIVEN,
+  noteCaption,
+  passengerDisplayName,
+  sortNotesForDisplay,
+  type DisplayNoteScope,
+} from '@/lib/reservation-display'
 import { CALENDAR_ACTIVE_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { estimateDurationMinutes } from '@/lib/trip-duration'
 
@@ -123,6 +132,10 @@ export interface CalendarBooking {
   tour_title?: string | null
   /** Phase 93: the tour's drive minutes one way, for the event length; absent = the default estimate below. */
   drive_minutes_each_way?: number | null
+  /** Phase 96 (D-07): the full office reservation of a GNet booking; null / absent writes the event without the labelled lines. */
+  reservation?: OfficeReservationContent | null
+  /** Phase 96: the stored booked minutes of a partner booking (exact, not rounded to hours). */
+  booked_minutes?: number | null
 }
 
 /** One-way drive minutes assumed for a tour whose drive time could not be read (the event is a window, not a promise). */
@@ -140,6 +153,28 @@ function tourDurationMinutes(b: CalendarBooking): number {
   return 2 * drive + 60 * hours
 }
 
+/**
+ * Phase 96 (D-07): the labelled office lines of a GNet reservation. Plain text only (partner text is untrusted and the
+ * calendar renders no markup from us). Each line is written only when it has content.
+ */
+function reservationLines(b: CalendarBooking, r: OfficeReservationContent): string[] {
+  const lines: string[] = []
+  const count = Math.max(b.passengers ?? 0, r.passengers.length)
+  if (r.passengers.length > 0) {
+    lines.push(`Passengers (${count}):`)
+    for (const p of r.passengers) {
+      const name =
+        passengerDisplayName({ firstName: p.firstName, middleName: p.middleName, lastName: p.lastName }) ?? NAME_NOT_GIVEN
+      const phones = p.phones.length > 0 ? p.phones.join(', ') : PHONE_NOT_GIVEN
+      lines.push(`- ${name}, ${phones}`)
+    }
+  }
+  for (const n of sortNotesForDisplay(r.notes)) {
+    lines.push(`${noteCaption(n.scope as DisplayNoteScope, n.stopPosition, 'office', n.context)}: ${n.body}`)
+  }
+  return lines
+}
+
 export function buildCalendarEvent(b: CalendarBooking) {
   const start = new Date(b.pickup_utc)
   const tourTitle = tourTitleOf(b)
@@ -155,6 +190,8 @@ export function buildCalendarEvent(b: CalendarBooking) {
     .filter(Boolean)
     .join(', ')
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com'
+  // A GNet booking with reservation content gets labelled lines and no combined 'Client notes:' text (D-07).
+  const reservationBlock = b.reservation ? reservationLines(b, b.reservation) : []
 
   const lines = [
     `Booking: ${b.booking_reference}${legLabel}`,
@@ -175,7 +212,8 @@ export function buildCalendarEvent(b: CalendarBooking) {
     b.client_phone ? `Phone: ${b.client_phone}` : null,
     b.client_email ? `Email: ${b.client_email}` : null,
     `Driver: ${b.driver_name ?? 'not assigned'}`,
-    b.special_requests ? `\nClient notes: ${b.special_requests}` : null,
+    ...(b.reservation ? [] : [b.special_requests ? `\nClient notes: ${b.special_requests}` : null]),
+    ...(reservationBlock.length > 0 ? ['', ...reservationBlock] : []),
     b.operator_notes ? `Operator notes: ${b.operator_notes}` : null,
     '',
     `${siteUrl}/admin/bookings`,
@@ -207,7 +245,7 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
     .from('bookings')
     .select(`
       id, booking_reference, status, booking_source, trip_type, leg, pickup_utc, hours, distance_km,
-      tour_id, tour_title, origin_address, destination_address, vehicle_class, passengers, luggage,
+      tour_id, tour_title, booked_minutes, origin_address, destination_address, vehicle_class, passengers, luggage,
       client_first_name, client_last_name, client_phone, client_email,
       flight_number, terminal, special_requests, operator_notes,
       extra_child_seat, extra_meet_greet, landing_date, landing_time, pickup_offset_min,
@@ -282,12 +320,23 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
       driveMinutes = null
     }
   }
+  // Phase 96 (D-07): a GNet booking carries the full office reservation. loadReservationContentSafe returns null on a
+  // failed read, and the event is then written with the existing fields only; the sync never fails on it.
+  let reservation: OfficeReservationContent | null = null
+  if ((row as unknown as { booking_source?: string | null }).booking_source === 'gnet') {
+    try {
+      reservation = await loadReservationContentSafe(bookingId)
+    } catch {
+      reservation = null
+    }
+  }
   const body = buildCalendarEvent({
     ...(row as unknown as CalendarBooking),
     driver_name: driverName,
     landing,
     stops,
     drive_minutes_each_way: driveMinutes,
+    reservation,
   })
 
   // PUT restores a previously deleted (cancelled) event with the same ID too.
