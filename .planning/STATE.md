@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-13-PLAN.md
-last_updated: "2026-12-17T15:50:12.093Z"
+stopped_at: Completed 96-15-PLAN.md
+last_updated: "2026-12-17T15:58:10.615Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: b39b5824b8d86a6570cdc2db13991d9c50e73635
+state_head: 484e6c81e53935447ca13065e0589b24508388a4
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 32
-  completed_plans: 28
+  completed_plans: 29
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — EXECUTING
-Plan: 13 of 18
+Plan: 14 of 18
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 96 execution started
 
@@ -215,6 +215,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-11: driver card label (lead +N) computed server side; loader failure keeps booking name and shows no number; special_requests row left for 96-17
 - [Phase 96]: 96-12: accept page phone rows mirror the trip sheet; terminal booking returns InvalidTokenView before the loader; firstNameOf returns 'Name not given' for blank/GNet/Partner
 - [Phase 96]: 96-13: calendar drops Client notes only when GNet reservation content has a passenger, name sign or note; own calendar note order (affiliate before other); unrecognised scopes written as Other (context) note
+- [Phase 96]: 96-15: lead passenger +N applies to GNet rows only (site bookings keep their client name); Over seat limit flag derived at render from live vehicle_class
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -405,8 +406,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-17T15:50:12.014Z
-Stopped at: Completed 96-13-PLAN.md
+Last session: 2026-12-17T15:58:10.535Z
+Stopped at: Completed 96-15-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -513,6 +514,7 @@ Resume file: None
 | Phase 96 P11 | 25min | 2 tasks | 6 files |
 | Phase 96 P12 | 15min | 2 tasks | 4 files |
 | Phase 96 P13 | 9 min | 2 tasks | 2 files |
+| Phase 96 P15 | 6 min | 2 tasks | 4 files |
 
 ## Operator Next Steps
 
