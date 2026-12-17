@@ -3,6 +3,7 @@
 
 import { formatCZK } from '@/lib/currency'
 import { shiftIsoDate } from '@/lib/prague-date'
+import { NAME_NOT_GIVEN } from '@/lib/reservation-display'
 
 /** The driver's own fee as '2 500 Kč', or null unless it is a positive integer (never '0 Kč', D-12). */
 export function driverFeeLabel(value: unknown): string | null {
@@ -10,10 +11,15 @@ export function driverFeeLabel(value: unknown): string | null {
   return formatCZK(value)
 }
 
-/** The passenger's first name, trimmed and capped at 60 characters. The last name never reaches the cabinet (D-11). */
+/**
+ * The passenger's first name, trimmed and capped at 60 characters. The last name never reaches the cabinet (D-11).
+ * A missing name and the GNet storage placeholders ('GNet', 'Partner') read 'Name not given' (Phase 96 D-04).
+ */
 export function firstNameOf(raw: string | null | undefined): string {
-  if (typeof raw !== 'string') return ''
-  return raw.trim().slice(0, 60)
+  if (typeof raw !== 'string') return NAME_NOT_GIVEN
+  const name = raw.trim().slice(0, 60)
+  if (name === '' || name === 'GNet' || name === 'Partner') return NAME_NOT_GIVEN
+  return name
 }
 
 const DAY_PARTS = new Intl.DateTimeFormat('en-GB', {
