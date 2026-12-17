@@ -1,6 +1,17 @@
+import { Fragment } from 'react'
 import type { Metadata } from 'next'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { czkToEur, formatCZK, formatEUR } from '@/lib/currency'
+import { TERMINAL_STATUSES } from '@/lib/trip-token'
+import { loadDriverReservationContent } from '@/lib/reservation-content'
+import {
+  LOAD_FAILED_TEXT,
+  NAME_NOT_GIVEN,
+  NO_PHONE_TEXT,
+  PHONE_NOT_GIVEN,
+  noteCaption,
+  phoneHintText,
+} from '@/lib/reservation-display'
 import DriverResponseClient from './DriverResponseClient'
 
 export const metadata: Metadata = {
@@ -9,6 +20,11 @@ export const metadata: Metadata = {
 
 interface PageProps {
   searchParams: Promise<{ token?: string; action?: string }>
+}
+
+// Request time for the phone gate. A named helper keeps the impure clock read out of the render body.
+function currentTimeMs(): number {
+  return Date.now()
 }
 
 function InvalidTokenView() {
@@ -140,12 +156,24 @@ export default async function DriverResponsePage({ searchParams }: PageProps) {
     )
   }
 
-  // Fetch booking details
+  // Fetch booking details. Phase 96 (D-05, NOTE-02): no client contact or free-text request column here; passengers,
+  // phones and notes come only from loadDriverReservationContent, which owns the one-hour phone gate and the note filter.
   const { data: booking } = await supabase
     .from('bookings')
-    .select('pickup_date, pickup_time, origin_address, destination_address, client_first_name, client_last_name, client_phone, amount_czk, special_requests')
+    .select('pickup_date, pickup_time, origin_address, destination_address, amount_czk, status')
     .eq('id', assignment.booking_id)
     .single()
+
+  // The phone window ends when the trip ends (D-05): a missing or terminal (completed, cancelled, no_show) booking shows
+  // the same uniform view as an expired link, before any passenger data is loaded.
+  if (!booking || TERMINAL_STATUSES.has(booking.status)) {
+    return <InvalidTokenView />
+  }
+
+  const reservation = await loadDriverReservationContent({
+    bookingId: assignment.booking_id,
+    nowMs: currentTimeMs(),
+  })
 
   // Fetch driver name
   const { data: driver } = await supabase
@@ -252,25 +280,65 @@ export default async function DriverResponsePage({ searchParams }: PageProps) {
             <span style={labelStyle}>To</span>
             <span style={valueStyle}>{booking.destination_address}</span>
 
-            <span style={labelStyle}>Passenger</span>
-            <span style={valueStyle}>
-              {booking.client_first_name} {booking.client_last_name}
-            </span>
+            {reservation.ok ? (
+              <>
+                {reservation.passengers.map((passenger, index) => {
+                  const unlocked = Object.prototype.hasOwnProperty.call(passenger, 'phones')
+                  return (
+                    <Fragment key={`passenger-${index}`}>
+                      <span style={labelStyle}>Passenger</span>
+                      <span style={valueStyle}>{passenger.name ?? NAME_NOT_GIVEN}</span>
+                      {unlocked && reservation.hasPhones
+                        ? (passenger.phones && passenger.phones.length > 0
+                            ? passenger.phones.map((phone, phoneIndex) => (
+                                <Fragment key={`phone-${index}-${phoneIndex}`}>
+                                  <span style={labelStyle}>Phone</span>
+                                  <span style={valueStyle}>{phone}</span>
+                                </Fragment>
+                              ))
+                            : (
+                                <>
+                                  <span style={labelStyle}>Phone</span>
+                                  <span style={valueStyle}>{PHONE_NOT_GIVEN}</span>
+                                </>
+                              ))
+                        : null}
+                    </Fragment>
+                  )
+                })}
 
-            <span style={labelStyle}>Phone</span>
-            <span style={valueStyle}>{booking.client_phone}</span>
+                {!reservation.hasPhones ? (
+                  <>
+                    <span style={labelStyle}>Phone</span>
+                    <span style={valueStyle}>{NO_PHONE_TEXT}</span>
+                  </>
+                ) : reservation.phonesUnlockAt ? (
+                  <>
+                    <span style={labelStyle}>Phone</span>
+                    <span style={valueStyle}>{phoneHintText(reservation.phonesUnlockAt)}</span>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <span style={labelStyle}>Passenger</span>
+                <span style={valueStyle}>{LOAD_FAILED_TEXT}</span>
+              </>
+            )}
 
             <span style={labelStyle}>Price</span>
             <span style={valueStyle}>
               {formatCZK(booking.amount_czk)} ({formatEUR(czkToEur(booking.amount_czk))})
             </span>
 
-            {booking.special_requests && (
-              <>
-                <span style={labelStyle}>Notes</span>
-                <span style={valueStyle}>{booking.special_requests}</span>
-              </>
-            )}
+            {reservation.ok
+              ? reservation.notes.map((note, index) => (
+                  <Fragment key={`note-${index}`}>
+                    <span style={labelStyle}>{noteCaption(note.scope, note.stopPosition, 'driver')}</span>
+                    <span style={{ ...valueStyle, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{note.body}</span>
+                  </Fragment>
+                ))
+              : null}
           </div>
         )}
 
