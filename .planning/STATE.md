@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-05-PLAN.md
-last_updated: "2026-12-17T05:30:58.852Z"
+stopped_at: Completed 96-07-PLAN.md
+last_updated: "2026-12-17T15:12:35.495Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: 2c105cdebcefd2fa8fae945f0cb230049e71c95c
+state_head: 8240d7b13dfb8293f37822ddc50a63528b2d858a
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 32
-  completed_plans: 19
+  completed_plans: 21
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — EXECUTING
-Plan: 6 of 18
+Plan: 7 of 18
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 96 execution started
 
@@ -208,6 +208,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-03: NOTE_DISPLAY_ORDER is the seven spec scopes; name_sign sorts last (not a note row). DISPLAY_NOTE_SCOPES stays local, cross-checked by 96-07.
 - [Phase 96]: 96-04: stops resolve only for distance-priced trips; unresolvable stop gives up no_waypoint; no waiting fee at intake (D-13)
 - [Phase 96]: 96-05: driver emails carry date, route, fee and reference only; client fields removed from the five email types so a re-add fails to compile
+- [Phase 96]: 96-07: special_requests is NULL on NEW and UPDATE (combined partner text retired); UPDATE content write failure answers 503 so GNet retries
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -398,8 +399,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-17T05:30:58.765Z
-Stopped at: Completed 96-05-PLAN.md
+Last session: 2026-12-17T15:12:35.407Z
+Stopped at: Completed 96-07-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -499,6 +500,7 @@ Resume file: None
 | Phase 96 P03 | 8 min | 2 tasks | 2 files |
 | Phase 96 P04 | 10min | 2 tasks | 4 files |
 | Phase 96 P05 | 20min | 3 tasks | 12 files |
+| Phase 96 P07 | 25min | 3 tasks | 3 files |
 
 ## Operator Next Steps
 

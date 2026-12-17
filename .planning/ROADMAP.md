@@ -216,7 +216,7 @@ Plans:
   4. An hourly reservation shows its booked duration to dispatch and to the driver (supports FI-9).
   5. Trip, pickup, drop-off and each stop note appear each in its own field; the driver note is visible to the driver in the cabinet and on the trip sheet, and the affiliate note only to the office (FI-7).
 
-**Plans**: 5/18 plans executed
+**Plans**: 7/18 plans executed
 
 Plans:
 
@@ -228,8 +228,8 @@ Plans:
 - [x] 96-05-PLAN.md — Driver emails carry only date, time, route, fee and reference (D-06, all five emails)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 96-06-PLAN.md — [BLOCKING] Apply migration 109 to production and run the smoke (orchestrator)
-- [ ] 96-07-PLAN.md — Farm In NEW/UPDATE write reservation content; QUOTE through stops; TypeScript/SQL contract test
+- [x] 96-06-PLAN.md — [BLOCKING] Apply migration 109 to production and run the smoke (orchestrator)
+- [x] 96-07-PLAN.md — Farm In NEW/UPDATE write reservation content; QUOTE through stops; TypeScript/SQL contract test
 - [ ] 96-08-PLAN.md — Server loaders: gated driver view (phones from pickup - 1 h, driver-visible notes only), office view, stop parts
 - [ ] 96-09-PLAN.md — D-11 backfill statement generator (same mapper, guarded SQL, no secrets)
 
@@ -458,7 +458,7 @@ Plans:
 | 93. Day Trips & Custom Tours | v5.0 | 35/35 | Complete | 2026-11-30 |
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
-| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 5/18 | In Progress|  |
+| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 7/18 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 0/0 | Not started | - |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
