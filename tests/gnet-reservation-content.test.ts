@@ -4,6 +4,7 @@ import { GnetPayloadSchema, stripUnsafeText } from '@/lib/gnet-farmin-schema'
 import {
   CONTENT_LIMITS,
   NOTE_SCOPES,
+  bookedMinutesOf,
   noteScopeOf,
   GNET_CLIENT_PLACEHOLDERS,
   buildReservationContent,
@@ -402,5 +403,237 @@ describe('notes (NOTE-01, D-09, D-10)', () => {
     const stopNotes = buildReservationContent(payload).notes.filter((n) => n.scope === 'stop')
     expect(stopNotes).toHaveLength(20)
     expect(stopNotes[19]).toMatchObject({ stop_position: 20, body: 'note 20' })
+  })
+})
+
+describe('address parts (RECV-05)', () => {
+  const partOf = (payload: ReturnType<typeof reservationPayload>, role: string) =>
+    buildReservationContent(payload).parts.find((p) => p.role === role)
+
+  it('fixture pickup: airport code, airline and flight number, no street line', () => {
+    expect(partOf(reservationPayload(), 'pickup')).toEqual({
+      role: 'pickup',
+      line: null,
+      city: null,
+      state: null,
+      postcode: null,
+      country: null,
+      airport_iata: 'PRG',
+      airline_code: 'LH',
+      flight_number: '1234',
+      landmark: null,
+    })
+  })
+
+  it('fixture drop-off: line is address1 plus address2, with city, state, postcode, country', () => {
+    expect(partOf(reservationPayload(), 'dropoff')).toEqual({
+      role: 'dropoff',
+      line: 'Na Prikope 1, Floor 3',
+      city: 'Prague',
+      state: 'Praha',
+      postcode: '11000',
+      country: 'CZ',
+      airport_iata: null,
+      airline_code: null,
+      flight_number: null,
+      landmark: null,
+    })
+  })
+
+  it('airport_iata needs three letters after trim and upper-casing', () => {
+    const iata = (address: string) =>
+      partOf(
+        payloadWith((p) => {
+          p.locations.pickup = { locationType: 'AIRPORT', address, city: 'Prague' }
+        }),
+        'pickup',
+      )?.airport_iata
+    expect(iata('prgx')).toBeNull()
+    expect(iata('PR')).toBeNull()
+    expect(iata('prg ')).toBe('PRG')
+    expect(iata('P1G')).toBeNull()
+  })
+
+  it('an address leg with only an address takes the line from it; an airport leg never does', () => {
+    const only = payloadWith((p) => {
+      p.locations.dropOff = { locationType: 'address', address: 'Somewhere 5' }
+      p.locations.pickup = { locationType: 'airport', address: 'Vaclav Havel Airport' }
+    })
+    expect(partOf(only, 'dropoff')?.line).toBe('Somewhere 5')
+    expect(partOf(only, 'pickup')).toBeUndefined()
+  })
+
+  it('a leg with nothing produces no parts entry', () => {
+    const empty = payloadWith((p) => {
+      p.locations.pickup = {}
+      p.locations.dropOff = { address: '  ' }
+    })
+    expect(buildReservationContent(empty).parts).toEqual([])
+  })
+
+  it('keeps airline code 00 and clamps flight data without stripping characters', () => {
+    const fbo = payloadWith((p) => {
+      p.locations.pickup = { locationType: 'AIRPORT', address: 'PRG', flightInfo: { airlineCode: '00', flightNumber: 'N 12-AB' } }
+    })
+    expect(partOf(fbo, 'pickup')).toMatchObject({ airline_code: '00', flight_number: 'N 12-AB' })
+    const long = payloadWith((p) => {
+      p.locations.pickup = { address: 'x', flightInfo: { airlineCode: 'A'.repeat(40), flightNumber: '9'.repeat(40) } }
+    })
+    const part = partOf(long, 'pickup')
+    expect(part?.airline_code).toHaveLength(CONTENT_LIMITS.airlineCode)
+    expect(part?.flight_number).toHaveLength(CONTENT_LIMITS.flightNumber)
+  })
+
+  it('every part respects the database limits', () => {
+    const huge = payloadWith((p) => {
+      const big = (n: number) => '\u{1F600}'.repeat(n + 50)
+      p.locations.dropOff = {
+        address1: big(500), address2: big(500), city: big(200), state: big(200), zipCode: big(40), country: big(100), landmark: big(500),
+      }
+    })
+    const part = partOf(huge, 'dropoff')
+    expect(Array.from(part?.line ?? '').length).toBeLessThanOrEqual(500)
+    expect(Array.from(part?.city ?? '').length).toBeLessThanOrEqual(CONTENT_LIMITS.city)
+    expect(Array.from(part?.postcode ?? '').length).toBeLessThanOrEqual(CONTENT_LIMITS.postcode)
+    expect(Array.from(part?.country ?? '').length).toBeLessThanOrEqual(CONTENT_LIMITS.country)
+    expect(Array.from(part?.landmark ?? '').length).toBeLessThanOrEqual(CONTENT_LIMITS.landmark)
+  })
+})
+
+describe('stops (RECV-05, D-12)', () => {
+  it('keeps the two fixture stops in array order with numeric coordinates and parts', () => {
+    const { stops } = buildReservationContent(reservationPayload())
+    expect(stops).toHaveLength(2)
+    expect(stops[0]).toMatchObject({
+      address: 'Vaclavske namesti 10, Prague',
+      lat: 50.081,
+      lng: 14.428,
+      line: 'Vaclavske namesti 10',
+      city: 'Prague',
+      postcode: '11000',
+      country: 'CZ',
+    })
+    expect(stops[1]).toMatchObject({ address: 'Charles Bridge', landmark: 'Charles Bridge', lat: 50.0865, lng: 14.4114 })
+  })
+
+  it('a stop at (0,0), out of range or without coordinates has null lat and lng', () => {
+    const payload = payloadWith((p) => {
+      p.locations.stops = [
+        { address: 'a', lat: '0', lon: '0' },
+        { address: 'b', lat: '91', lon: '10' },
+        { address: 'c', lat: '10', lon: '181' },
+        { address: 'd' },
+        { address: 'e', lat: 'abc', lon: '1' },
+      ]
+    })
+    for (const stop of buildReservationContent(payload).stops) {
+      expect(stop.lat).toBeNull()
+      expect(stop.lng).toBeNull()
+    }
+  })
+
+  it('does not round coordinates', () => {
+    const payload = payloadWith((p) => {
+      p.locations.stops = [{ address: 'a', lat: '50.123456789', lon: '-14.987654321' }]
+    })
+    expect(buildReservationContent(payload).stops[0]).toMatchObject({ lat: 50.123456789, lng: -14.987654321 })
+  })
+
+  it('stopNumber values in reverse do not reorder the stops', () => {
+    const payload = payloadWith((p) => {
+      p.locations.stops = [
+        { address: 'first sent', stopNumber: '2' },
+        { address: 'second sent', stopNumber: '1' },
+      ]
+    })
+    expect(buildReservationContent(payload).stops.map((s) => s.address)).toEqual(['first sent', 'second sent'])
+  })
+
+  it('maps at most 20 stops', () => {
+    const payload = payloadWith((p) => {
+      p.locations.stops = Array.from({ length: 21 }, (_, i) => ({ address: `stop ${i + 1}` }))
+    })
+    const { stops } = buildReservationContent(payload)
+    expect(stops).toHaveLength(CONTENT_LIMITS.stops)
+    expect(stops[19].address).toBe('stop 20')
+  })
+
+  it('no stops gives an empty list', () => {
+    expect(buildReservationContent(payloadWith((p) => { delete p.locations.stops })).stops).toEqual([])
+  })
+})
+
+describe('booked minutes (RECV-07, D-14)', () => {
+  const minutes = (runType: string | undefined, duration: unknown) =>
+    bookedMinutesOf(
+      payloadWith((p) => {
+        p.runType = runType
+        p.totalTripDuration = duration
+      }),
+    )
+
+  it('HOURLY with totalTripDuration 150 gives 150 minutes (also through the content object)', () => {
+    expect(minutes('HOURLY', '150')).toBe(150)
+    expect(buildReservationContent(reservationPayload()).booked_minutes).toBe(150)
+  })
+
+  it('truncates toward zero, accepts numbers, is case-insensitive on runType', () => {
+    expect(minutes('HOURLY', '150.9')).toBe(150)
+    expect(minutes('hourly', 90)).toBe(90)
+  })
+
+  it('caps at 10080', () => {
+    expect(minutes('HOURLY', '20000')).toBe(10080)
+    expect(minutes('HOURLY', '10080')).toBe(10080)
+  })
+
+  it('zero, negative, fractional below one and non-numeric give null', () => {
+    for (const value of ['0', '-30', '0.5', 'abc', '', undefined, null]) {
+      expect(minutes('HOURLY', value)).toBeNull()
+    }
+  })
+
+  it('only HOURLY has booked minutes', () => {
+    expect(minutes('TRANSFER', '150')).toBeNull()
+    expect(minutes(undefined, '150')).toBeNull()
+  })
+})
+
+describe('whole content object', () => {
+  it('has exactly the five keys of the 96-01 contract', () => {
+    expect(Object.keys(buildReservationContent(reservationPayload())).sort()).toEqual(
+      ['booked_minutes', 'notes', 'parts', 'passengers', 'stops'],
+    )
+  })
+
+  it('is pure: the same payload gives the same content and the input is not changed', () => {
+    const payload = reservationPayload()
+    const before = JSON.stringify(payload)
+    const a = buildReservationContent(payload)
+    const b = buildReservationContent(payload)
+    expect(a).toEqual(b)
+    expect(JSON.stringify(payload)).toBe(before)
+  })
+
+  it('every emitted text fits the database limits for a hostile payload', () => {
+    const big = '\u{1F600}'.repeat(3000)
+    const payload = payloadWith((p) => {
+      p.passengers = Array.from({ length: 60 }, () => ({
+        firstName: big, middleName: big, lastName: big, email: big, phoneNumber: big, commentsForDriver: big,
+        phones: Array.from({ length: 12 }, () => ({ number: big })),
+      }))
+      p.namesignInstructions = big
+      p.specialInstructions = big
+    })
+    const content = buildReservationContent(payload)
+    const len = (text: string | null) => Array.from(text ?? '').length
+    expect(content.passengers).toHaveLength(50)
+    for (const passenger of content.passengers) {
+      expect(len(passenger.first_name)).toBeLessThanOrEqual(100)
+      expect(len(passenger.email)).toBeLessThanOrEqual(200)
+      expect(passenger.phones.length).toBeLessThanOrEqual(10)
+      for (const phone of passenger.phones) expect(len(phone)).toBeLessThanOrEqual(50)
+    }
+    for (const note of content.notes) expect(len(note.body)).toBeLessThanOrEqual(2000)
   })
 })

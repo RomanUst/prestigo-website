@@ -3,6 +3,7 @@
 // Every text is clamped by Unicode code points to the migration 106 CHECK limits, so the database never refuses it.
 
 import type { GnetPayload } from '@/lib/gnet-farmin-schema'
+import { isAirportLocation, parseCoordinates, type GnetLocationLike } from '@/lib/gnet-location'
 
 /** Limits of migration 106 (and the clamps inside gnet_write_content); pinned to the SQL by the 96-07 contract test. */
 export const CONTENT_LIMITS = {
@@ -42,6 +43,27 @@ export type ContentPassenger = {
   phones: string[]
 }
 
+/** The nine address parts shared by a leg (booking_location_parts) and a stop (booking_stops). */
+export type ContentPartFields = {
+  line: string | null
+  city: string | null
+  state: string | null
+  postcode: string | null
+  country: string | null
+  airport_iata: string | null
+  airline_code: string | null
+  flight_number: string | null
+  landmark: string | null
+}
+
+export type ContentPart = ContentPartFields & { role: 'pickup' | 'dropoff' }
+
+export type ContentStop = ContentPartFields & {
+  address: string | null
+  lat: number | null
+  lng: number | null
+}
+
 /** Scopes of booking_notes (migration 109 CHECK booking_notes_scope_check), in the order the CHECK lists them. */
 export const NOTE_SCOPES = ['trip', 'pickup', 'dropoff', 'stop', 'name_sign', 'driver', 'affiliate', 'other'] as const
 export type NoteScope = (typeof NOTE_SCOPES)[number]
@@ -58,7 +80,11 @@ export type ContentNote = {
 
 export type ReservationContent = {
   passengers: ContentPassenger[]
+  parts: ContentPart[]
+  stops: ContentStop[]
   notes: ContentNote[]
+  /** Exact booked minutes of an hourly hire, else null (D-14). */
+  booked_minutes: number | null
 }
 
 type Rec = Record<string, unknown>
@@ -120,12 +146,92 @@ function passengersOf(payload: GnetPayload): ContentPassenger[] {
   return out
 }
 
-// ── Notes (NOTE-01, D-09, D-10) ────────────────────────────────────────────
+// ── Address parts and stops (RECV-05, D-12) ────────────────────────────────
 
 /** ASCII-only upper-casing: 'driver ' and 'Driver' match DRIVER, a dotless i never turns into one. */
 function asciiUpper(text: string): string {
   return text.replace(/[a-z]/g, (c) => c.toUpperCase())
 }
+
+const NO_PARTS: ContentPartFields = {
+  line: null,
+  city: null,
+  state: null,
+  postcode: null,
+  country: null,
+  airport_iata: null,
+  airline_code: null,
+  flight_number: null,
+  landmark: null,
+}
+
+function partsOf(location: Rec): ContentPartFields {
+  const airport = isAirportLocation(location as GnetLocationLike)
+  const street = [clampText(location.address1, CONTENT_LIMITS.line), clampText(location.address2, CONTENT_LIMITS.line)]
+    .filter((value): value is string => value !== null)
+    .join(', ')
+  // An airport leg's address is the IATA code, not a street line.
+  const line = clampText(street, CONTENT_LIMITS.line) ?? (airport ? null : clampText(location.address, CONTENT_LIMITS.line))
+  const iataCandidate = airport ? clampText(location.address, CONTENT_LIMITS.line) : null
+  const iata = iataCandidate !== null ? asciiUpper(iataCandidate) : null
+  const flight = asRecord(location.flightInfo)
+  return {
+    line,
+    city: clampText(location.city, CONTENT_LIMITS.city),
+    state: clampText(location.state, CONTENT_LIMITS.state),
+    postcode: clampText(location.zipCode, CONTENT_LIMITS.postcode),
+    country: clampText(location.country, CONTENT_LIMITS.country),
+    airport_iata: iata !== null && /^[A-Z]{3}$/.test(iata) ? iata : null,
+    airline_code: clampText(flight?.airlineCode, CONTENT_LIMITS.airlineCode),
+    flight_number: clampText(flight?.flightNumber, CONTENT_LIMITS.flightNumber),
+    landmark: clampText(location.landmark, CONTENT_LIMITS.landmark),
+  }
+}
+
+function hasAnyPart(parts: ContentPartFields): boolean {
+  return (Object.keys(NO_PARTS) as Array<keyof ContentPartFields>).some((key) => parts[key] !== null)
+}
+
+function legPartsOf(payload: GnetPayload): ContentPart[] {
+  const locations = asRecord(payload.locations) ?? {}
+  const out: ContentPart[] = []
+  for (const [role, key] of [['pickup', 'pickup'], ['dropoff', 'dropOff']] as const) {
+    const location = asRecord(locations[key])
+    if (!location) continue
+    const parts = partsOf(location)
+    if (hasAnyPart(parts)) out.push({ role, ...parts })
+  }
+  return out
+}
+
+function stopsOf(payload: GnetPayload): ContentStop[] {
+  const locations = asRecord(payload.locations) ?? {}
+  const list = Array.isArray(locations.stops) ? locations.stops : []
+  // Array order is the order sent; stopNumber is ignored (RESEARCH A3).
+  return list.slice(0, CONTENT_LIMITS.stops).map((item) => {
+    const stop = asRecord(item) ?? {}
+    const point = parseCoordinates(stop as GnetLocationLike)
+    return {
+      address: clampText(stop.address, CONTENT_LIMITS.line) ?? clampText(stop.landmark, CONTENT_LIMITS.landmark),
+      lat: point?.lat ?? null,
+      lng: point?.lng ?? null,
+      ...partsOf(stop),
+    }
+  })
+}
+
+/**
+ * Exact minutes of an hourly hire (D-14): only for runType HOURLY, a positive totalTripDuration truncated to an
+ * integer and capped at 10080; zero, negative or non-numeric gives null. The price keeps using whole hours.
+ */
+export function bookedMinutesOf(payload: GnetPayload): number | null {
+  if (typeof payload.runType !== 'string' || payload.runType.toUpperCase() !== 'HOURLY') return null
+  const minutes = Math.trunc(Number(payload.totalTripDuration))
+  if (!Number.isFinite(minutes) || minutes < 1) return null
+  return Math.min(minutes, CONTENT_LIMITS.bookedMinutesMax)
+}
+
+// ── Notes (NOTE-01, D-09, D-10) ────────────────────────────────────────────
 
 /**
  * Which scope a partner note context belongs to, and whether the driver sees it by default.
@@ -218,7 +324,10 @@ function notesOf(payload: GnetPayload): ContentNote[] {
 export function buildReservationContent(payload: GnetPayload): ReservationContent {
   return {
     passengers: passengersOf(payload),
+    parts: legPartsOf(payload),
+    stops: stopsOf(payload),
     notes: notesOf(payload),
+    booked_minutes: bookedMinutesOf(payload),
   }
 }
 
