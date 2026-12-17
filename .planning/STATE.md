@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Phase 96 UI-SPEC approved
-last_updated: "2026-12-16T21:41:40.554Z"
-last_activity: 2026-12-16
-last_activity_desc: Phase 95 complete, transitioned to Phase 96
-state_head: f569e6b35b3c080e1ad8b4638d91b075fd9ca470
+stopped_at: Completed 96-01-PLAN.md
+last_updated: "2026-12-17T05:09:29.824Z"
+last_activity: 2026-12-17
+last_activity_desc: Phase 96 execution started
+state_head: c7df6432f5c5f240ea2100b3cb0dbe05c4b9ddc6
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 32
-  completed_plans: 14
+  completed_plans: 15
   percent: 13
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 95 — Reliable Intake & Partner Mapping
+**Current focus:** Phase 96 — Reservation Content — Passengers, Addresses, Stops & Notes
 
 ## Current Position
 
-Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — READY TO EXECUTE
-Plan: Not started
+Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — EXECUTING
+Plan: 2 of 18
 Status: Ready to execute
-Last activity: 2026-12-16 — Phase 95 complete, transitioned to Phase 96
+Last activity: 2026-12-17 — Phase 96 execution started
 
 Progress: [█░░░░░░░░░] 13%
 
@@ -203,6 +203,7 @@ Recent decisions affecting current work:
 - [Phase 95]: 95-08: googleRoutesDistanceKm races fetch against its abort signal and defaults to an 8 s signal, so no caller can hang; price job gives up at attempt 5 with price_unavailable and no operator email
 - [Phase 95]: 95-12: NEW price job scheduled with a direct dispatchAfterResponse; UPDATE calls Google only when a stored booking exists; passengers clamped to an integer 1-99 before gnet_intake_new
 - [Phase 95]: 95-13: QUOTE waits for Google only inside max(400 ms, 2200 ms minus spent); UPDATE never calls Google and re-prices un-agreed bookings via gnet.price u-key; CANCEL uses gnet_find_booking
+- [Phase 96]: 96-01: content writer replaces passengers/parts/stops and upserts notes; visible_to_driver never touched on conflict; affiliate notes CHECK-locked hidden
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -393,9 +394,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-16T19:15:03.516Z
-Stopped at: Phase 96 UI-SPEC approved
-Resume file: .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-UI-SPEC.md
+Last session: 2026-12-17T05:09:29.597Z
+Stopped at: Completed 96-01-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -489,6 +490,7 @@ Resume file: .planning/phases/96-reservation-content-passengers-addresses-stops-
 | Phase 95 P08 | 25 min | 3 tasks | 8 files |
 | Phase 95 P12 | 20 min | 3 tasks | 8 files |
 | Phase 95 P13 | 40min | 3 tasks | 8 files |
+| Phase 96 P01 | 12min | 3 tasks | 4 files |
 
 ## Operator Next Steps
 

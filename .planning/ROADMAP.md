@@ -216,12 +216,12 @@ Plans:
   4. An hourly reservation shows its booked duration to dispatch and to the driver (supports FI-9).
   5. Trip, pickup, drop-off and each stop note appear each in its own field; the driver note is visible to the driver in the cabinet and on the trip sheet, and the affiliate note only to the office (FI-7).
 
-**Plans**: 18 plans
+**Plans**: 1/18 plans executed
 
 Plans:
 
 **Wave 1**
-- [ ] 96-01-PLAN.md — Migration 109: gnet_write_content, note visibility and context, booked_minutes, intake calls the writer, erasure extended, smoke
+- [x] 96-01-PLAN.md — Migration 109: gnet_write_content, note visibility and context, booked_minutes, intake calls the writer, erasure extended, smoke
 - [ ] 96-02-PLAN.md — Farm In schema moved to lib and widened; pure reservation-content mapper (passengers, parts, stops, notes, minutes)
 - [ ] 96-03-PLAN.md — Display rules: 1-hour phone window, honest placeholders, seat limit, booked duration, airport line, note captions
 - [ ] 96-04-PLAN.md — Distance and starting price through stops (gnet.price job, Google Routes intermediates)
@@ -247,6 +247,7 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 96-18-PLAN.md — Admin address parts disclosure, airport line and partner stops without waiting columns
+
 **UI hint**: yes
 **Security-relevant**: no — but partner-supplied text is untrusted: render it as plain text only, as the driver note already is.
 **Planning notes**: Today only the first passenger is stored (`client_*` columns), addresses are one text line, stops and the three note kinds are folded into one `special_requests` text capped at 1000 characters. Stops should reuse `booking_stops` (v5.0 migration 089) rather than a second table; partner trips take no per-stop waiting fee (they skip every money path).
@@ -457,7 +458,7 @@ Plans:
 | 93. Day Trips & Custom Tours | v5.0 | 35/35 | Complete | 2026-11-30 |
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
-| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 0/0 | Not started | - |
+| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 1/18 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 0/0 | Not started | - |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
