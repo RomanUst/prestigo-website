@@ -11,7 +11,12 @@ vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: vi.fn(() => (dbHolder.db as FakeReservationDb).client),
 }))
 
-import { loadDriverReservationContent } from '@/lib/reservation-content'
+import {
+  attachReservationContent,
+  loadDriverReservationContent,
+  loadOfficeReservationContent,
+  loadReservationContentSafe,
+} from '@/lib/reservation-content'
 
 const MIN = 60 * 1000
 const PICKUP_ISO = '2027-03-10T10:00:00Z'
@@ -196,5 +201,125 @@ describe('invariant: the driver passenger shape is the same for GNet rows and si
 
   it('closed window: the same key set', async () => {
     expect(await shapeOf('gnet', P - 2 * 60 * MIN)).toEqual(await shapeOf('online', P - 2 * 60 * MIN))
+  })
+})
+
+describe('office loader (D-01, D-02, D-08)', () => {
+  const officeTables = () => ({
+    booking_passengers: {
+      rows: [
+        { booking_id: 'b1', position: 2, first_name: 'Adam', middle_name: 'J', last_name: 'Stone', email: 'a@x.com', phone: '+420 2', phones: ['+420 2', '+420 22'] },
+        { booking_id: 'b1', position: 1, first_name: 'Eva', middle_name: null, last_name: 'Stone', email: null, phone: '+420 1', phones: [] },
+        { booking_id: 'b2', position: 1, first_name: 'Other', middle_name: null, last_name: 'Booking', email: null, phone: null, phones: [] },
+      ],
+    },
+    booking_notes: {
+      rows: [
+        { booking_id: 'b1', scope: 'affiliate', stop_position: null, body: 'Affiliate text', visible_to_driver: false, context: null },
+        { booking_id: 'b1', scope: 'name_sign', stop_position: null, body: 'STONE', visible_to_driver: true, context: null },
+        { booking_id: 'b1', scope: 'trip', stop_position: null, body: 'Trip text', visible_to_driver: true, context: null },
+        { booking_id: 'b1', scope: 'other', stop_position: null, body: 'Odd text', visible_to_driver: false, context: 'WEIRD' },
+      ],
+    },
+    booking_location_parts: {
+      rows: [
+        { booking_id: 'b1', role: 'pickup', line: 'Terminal 2', city: 'Prague', state: null, postcode: '16000', country: 'CZ', airport_iata: 'PRG', airline_code: 'LH', flight_number: '1234', landmark: 'Door 3' },
+        { booking_id: 'b1', role: 'dropoff', line: 'Hotel Road 1', city: 'Prague', state: null, postcode: null, country: null, airport_iata: null, airline_code: null, flight_number: null, landmark: null },
+      ],
+    },
+  })
+
+  it('returns passengers in position order with every phone, the name sign, the parts and all notes with flags', async () => {
+    setDb(officeTables())
+    const map = await loadOfficeReservationContent(['b1', 'b2'])
+    const b1 = map.get('b1')!
+    expect(b1.passengers.map((p) => p.position)).toEqual([1, 2])
+    expect(b1.passengers[0]).toEqual({ position: 1, firstName: 'Eva', middleName: null, lastName: 'Stone', email: null, phones: ['+420 1'] })
+    expect(b1.passengers[1].phones).toEqual(['+420 2', '+420 22'])
+    expect(b1.passengers[1].email).toBe('a@x.com')
+    expect(b1.nameSign).toBe('STONE')
+    expect(b1.locationParts.pickup).toEqual({
+      line: 'Terminal 2', city: 'Prague', state: null, postcode: '16000', country: 'CZ',
+      airportIata: 'PRG', airlineCode: 'LH', flightNumber: '1234', landmark: 'Door 3',
+    })
+    expect(b1.locationParts.dropoff?.line).toBe('Hotel Road 1')
+    expect(b1.notes.map((n) => n.scope)).toEqual(['trip', 'other', 'affiliate'])
+    expect(b1.notes[1]).toEqual({ scope: 'other', stopPosition: null, body: 'Odd text', visibleToDriver: false, context: 'WEIRD' })
+    expect(b1.notes.some((n) => n.scope === 'name_sign')).toBe(false)
+    expect(map.get('b2')!.passengers).toHaveLength(1)
+    expect(map.get('b2')!.nameSign).toBeNull()
+  })
+
+  it('reads ids in chunks of 200', async () => {
+    const db = setDb({ booking_passengers: { rows: [] }, booking_notes: { rows: [] }, booking_location_parts: { rows: [] } })
+    const ids = Array.from({ length: 450 }, (_, i) => `id-${i}`)
+    const map = await loadOfficeReservationContent(ids)
+    expect(map.size).toBe(450)
+    const passengerQueries = db.queriesFor('booking_passengers')
+    expect(passengerQueries).toHaveLength(3)
+    expect(passengerQueries.map((q) => q.in[0][1].length)).toEqual([200, 200, 50])
+  })
+
+  it('makes no query for an empty list', async () => {
+    const db = setDb({})
+    expect((await loadOfficeReservationContent([])).size).toBe(0)
+    expect(db.queries).toHaveLength(0)
+  })
+
+  it('throws a fixed message on a database error, without content', async () => {
+    setDb({ ...officeTables(), booking_notes: { error: { message: 'Eva +420 1' } } })
+    await expect(loadOfficeReservationContent(['b1'])).rejects.toThrow('reservation content read failed')
+  })
+})
+
+describe('attachReservationContent', () => {
+  it('leaves non-gnet rows untouched and adds reservation to gnet rows', async () => {
+    setDb({
+      booking_passengers: { rows: [{ booking_id: 'g1', position: 1, first_name: 'Eva', middle_name: null, last_name: 'Stone', email: null, phone: '+420 1', phones: [] }] },
+      booking_notes: { rows: [] },
+      booking_location_parts: { rows: [] },
+    })
+    const site = { id: 's1', booking_source: 'online' }
+    const gnet = { id: 'g1', booking_source: 'gnet' }
+    const out = await attachReservationContent([site, gnet])
+    expect(out[0]).toBe(site)
+    expect('reservation' in out[0]).toBe(false)
+    expect(out[1].reservation?.passengers[0].firstName).toBe('Eva')
+  })
+
+  it('makes no query when no row is gnet', async () => {
+    const db = setDb({})
+    const rows = [{ id: 's1', booking_source: 'online' }]
+    expect(await attachReservationContent(rows)).toBe(rows)
+    expect(db.queries).toHaveLength(0)
+  })
+
+  it('a read error leaves the rows unchanged and never throws', async () => {
+    setDb({ booking_passengers: { error: { message: 'Eva +420 1' } } })
+    const rows = [{ id: 'g1', booking_source: 'gnet' }, { id: 's1', booking_source: 'online' }]
+    const out = await attachReservationContent(rows)
+    expect(out).toBe(rows)
+    expect('reservation' in out[0]).toBe(false)
+  })
+})
+
+describe('loadReservationContentSafe', () => {
+  it('returns the office view', async () => {
+    setDb({
+      booking_passengers: { rows: [{ booking_id: 'b1', position: 1, first_name: 'Eva', middle_name: null, last_name: 'Stone', email: null, phone: null, phones: ['+420 1'] }] },
+      booking_notes: { rows: [] },
+      booking_location_parts: { rows: [] },
+    })
+    const view = await loadReservationContentSafe('b1')
+    expect(view?.passengers[0].phones).toEqual(['+420 1'])
+  })
+
+  it('returns null on a read error and logs the id without content', async () => {
+    setDb({ booking_passengers: { error: { message: 'Eva +420 1' } } })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await loadReservationContentSafe('b1')).toBeNull()
+    const logged = spy.mock.calls.map((c) => c.map(String).join(' ')).join('\n')
+    expect(logged).toContain('b1')
+    expect(logged).not.toContain('+420')
   })
 })

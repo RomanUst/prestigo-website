@@ -269,3 +269,179 @@ export async function loadDriverReservationContent(input: {
     return { ok: false }
   }
 }
+
+// --- Office loader ------------------------------------------------------------------------------------------------
+
+export interface OfficeReservationContent {
+  passengers: Array<{
+    position: number
+    firstName: string | null
+    middleName: string | null
+    lastName: string | null
+    email: string | null
+    phones: string[]
+  }>
+  nameSign: string | null
+  locationParts: { pickup: LocationPartsView | null; dropoff: LocationPartsView | null }
+  notes: Array<{
+    scope: string
+    stopPosition: number | null
+    body: string
+    visibleToDriver: boolean
+    context: string | null
+  }>
+}
+
+function emptyOfficeContent(): OfficeReservationContent {
+  return { passengers: [], nameSign: null, locationParts: { pickup: null, dropoff: null }, notes: [] }
+}
+
+function partsView(row: Row): LocationPartsView {
+  return {
+    line: textOrNull(row.line),
+    city: textOrNull(row.city),
+    state: textOrNull(row.state),
+    postcode: textOrNull(row.postcode),
+    country: textOrNull(row.country),
+    airportIata: textOrNull(row.airport_iata),
+    airlineCode: textOrNull(row.airline_code),
+    flightNumber: textOrNull(row.flight_number),
+    landmark: textOrNull(row.landmark),
+  }
+}
+
+/** Office phones: the jsonb array of strings, de-duplicated, the single column as fallback. Nothing is hidden. */
+function officePhones(row: Row): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const add = (value: unknown) => {
+    if (typeof value !== 'string') return
+    const text = value.trim()
+    if (text === '' || seen.has(text)) return
+    seen.add(text)
+    out.push(text)
+  }
+  if (Array.isArray(row.phones)) for (const p of row.phones) add(p)
+  if (out.length === 0) add(row.phone)
+  return out
+}
+
+/**
+ * The full office view of many bookings: every passenger with every phone, the name sign, the address parts of the
+ * pickup and the drop-off, and every note with its visible_to_driver flag and context. One entry per requested id
+ * (empty content when the booking has none). Chunks of 200 ids. Throws Error('reservation content read failed') on any
+ * database error; the message never carries content.
+ */
+export async function loadOfficeReservationContent(
+  bookingIds: string[],
+): Promise<Map<string, OfficeReservationContent>> {
+  const result = new Map<string, OfficeReservationContent>()
+  const unique = [...new Set(bookingIds)]
+  for (const id of unique) result.set(id, emptyOfficeContent())
+  if (unique.length === 0) return result
+
+  const supabase = createSupabaseServiceClient()
+  const rawNotes = new Map<string, Array<{ scope: string; stopPosition: number | null; body: string; visibleToDriver: boolean; context: string | null }>>()
+
+  for (let i = 0; i < unique.length; i += ID_CHUNK) {
+    const chunk = unique.slice(i, i + ID_CHUNK)
+
+    const passengersRes = await supabase
+      .from('booking_passengers')
+      .select('booking_id, position, first_name, middle_name, last_name, email, phone, phones')
+      .in('booking_id', chunk)
+      .order('position', { ascending: true })
+    if (passengersRes.error) throw new Error('reservation content read failed')
+
+    const notesRes = await supabase
+      .from('booking_notes')
+      .select('booking_id, scope, stop_position, body, visible_to_driver, context')
+      .in('booking_id', chunk)
+    if (notesRes.error) throw new Error('reservation content read failed')
+
+    const partsRes = await supabase
+      .from('booking_location_parts')
+      .select('booking_id, role, line, city, state, postcode, country, airport_iata, airline_code, flight_number, landmark')
+      .in('booking_id', chunk)
+    if (partsRes.error) throw new Error('reservation content read failed')
+
+    for (const row of (passengersRes.data ?? []) as Row[]) {
+      const content = result.get(String(row.booking_id))
+      if (!content) continue
+      content.passengers.push({
+        position: Number(row.position),
+        firstName: textOrNull(row.first_name),
+        middleName: textOrNull(row.middle_name),
+        lastName: textOrNull(row.last_name),
+        email: textOrNull(row.email),
+        phones: officePhones(row),
+      })
+    }
+
+    for (const row of (partsRes.data ?? []) as Row[]) {
+      const content = result.get(String(row.booking_id))
+      if (!content) continue
+      if (row.role === 'pickup') content.locationParts.pickup = partsView(row)
+      else if (row.role === 'dropoff') content.locationParts.dropoff = partsView(row)
+    }
+
+    for (const row of (notesRes.data ?? []) as Row[]) {
+      const id = String(row.booking_id)
+      const content = result.get(id)
+      const body = textOrNull(row.body)
+      const scope = typeof row.scope === 'string' ? row.scope : ''
+      if (!content || !body || scope === '') continue
+      if (scope === 'name_sign') {
+        if (content.nameSign === null) content.nameSign = body
+        continue
+      }
+      const list = rawNotes.get(id) ?? []
+      list.push({
+        scope,
+        stopPosition: intOrNull(row.stop_position),
+        body,
+        visibleToDriver: row.visible_to_driver === true,
+        context: textOrNull(row.context),
+      })
+      rawNotes.set(id, list)
+    }
+  }
+
+  for (const [id, notes] of rawNotes) {
+    const content = result.get(id)
+    if (content) content.notes = sortNotesForDisplay(notes)
+  }
+  for (const content of result.values()) content.passengers.sort((a, b) => a.position - b.position)
+  return result
+}
+
+/**
+ * Adds `reservation` (the office view) to every booking_source 'gnet' row with one pass over the list. Other rows are
+ * returned untouched. Never throws: on any failure the rows come back unchanged and the log carries the message only.
+ */
+export async function attachReservationContent<T extends { id: string; booking_source?: string | null }>(
+  rows: T[],
+): Promise<Array<T & { reservation?: OfficeReservationContent }>> {
+  const ids = rows.filter((row) => row.booking_source === 'gnet').map((row) => row.id)
+  if (ids.length === 0) return rows
+  try {
+    const byBooking = await loadOfficeReservationContent(ids)
+    return rows.map((row) => {
+      const reservation = row.booking_source === 'gnet' ? byBooking.get(row.id) : undefined
+      return reservation ? { ...row, reservation } : row
+    })
+  } catch (err) {
+    console.error(`[reservation-content] attach failed: ${err instanceof Error ? err.message : 'unknown'}`)
+    return rows
+  }
+}
+
+/** The office view of one booking for a surface that must still work when the read fails (the calendar): null on error. */
+export async function loadReservationContentSafe(bookingId: string): Promise<OfficeReservationContent | null> {
+  try {
+    return (await loadOfficeReservationContent([bookingId])).get(bookingId) ?? null
+  } catch (err) {
+    console.error(`[reservation-content] office load failed booking=${bookingId}: ${err instanceof Error ? err.message : 'unknown'}`)
+    return null
+  }
+}
