@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
-import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip } from './gnet/GnetBookingBits'
+import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, hasGnetNotes } from './gnet/GnetBookingBits'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -119,6 +119,9 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
   const pricedAs =
     booking.booking_source === 'gnet' ? pricedAsHelper({ bookedMinutes: booking.booked_minutes, hours: booking.hours }) : null
   const showPassengersBlock = booking.booking_source === 'gnet' && (booking.reservation?.passengers.length ?? 0) > 0
+  // Phase 96 (NOTE-01): a partner reservation with note rows shows the Partner notes block in place of the Notes cell;
+  // a legacy GNet booking with only special_requests, and every site booking, keep the single Notes cell.
+  const showNotesBlock = hasGnetNotes(booking)
 
   const [notes, setNotes] = useState(booking.operator_notes ?? '')
   // The last value known to be stored: seeds from the booking, moves forward on a successful save.
@@ -403,7 +406,23 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         <DetailField label="Flight" value={booking.flight_number ?? '—'} />
         <DetailField label="Terminal" value={booking.terminal ?? '—'} />
         <DetailField label="Return" value={booking.return_date ?? '—'} />
-        <DetailField label="Notes" value={booking.special_requests ?? '—'} />
+        {showNotesBlock ? (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField
+              label="Partner notes"
+              value={
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <span style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' }}>
+                    The driver sees only the notes that are switched on.
+                  </span>
+                  <GnetNotesBlock key={booking.id} booking={booking} />
+                </div>
+              }
+            />
+          </div>
+        ) : (
+          <DetailField label="Notes" value={booking.special_requests ?? '—'} />
+        )}
         <DetailField label="Language" value={booking.locale ? booking.locale.toUpperCase() : '—'} />
         <DetailField
           label="Payment ID"

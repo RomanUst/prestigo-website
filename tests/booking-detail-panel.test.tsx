@@ -930,6 +930,76 @@ describe('BookingPanelProvider', () => {
       expect(text).not.toMatch(/America\/|Europe\/London/)
     })
 
+    describe('partner notes block (Phase 96, NOTE-01, D-08..D-10)', () => {
+      const noteRow = (scope: string, over: Record<string, unknown> = {}) => ({
+        scope,
+        stopPosition: null,
+        body: `${scope} body`,
+        visibleToDriver: scope !== 'affiliate' && scope !== 'other',
+        context: null,
+        ...over,
+      })
+      const withNotes = (notes: unknown[]) =>
+        ({
+          passengers: [],
+          nameSign: null,
+          locationParts: { pickup: null, dropoff: null },
+          notes,
+        }) as unknown as AdminBooking['reservation']
+
+      it('shows a full width Partner notes block with its helper in place of the Notes cell', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({
+              booking_source: 'gnet',
+              gnet: gnetSnap(),
+              special_requests: 'legacy text',
+              reservation: withNotes([noteRow('trip'), noteRow('affiliate')]),
+            })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const block = screen.getByTestId('gnet-notes-b1')
+        expect(block.closest('[style*="grid-column"]')).not.toBeNull()
+        expect(screen.getByText('Partner notes')).toBeDefined()
+        expect(screen.getByText('The driver sees only the notes that are switched on.')).toBeDefined()
+        expect(screen.queryByText('Notes')).toBeNull()
+        expect(screen.queryByText('legacy text')).toBeNull()
+      })
+
+      it('keeps the single Notes cell for a GNet booking with only special_requests', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({
+              booking_source: 'gnet',
+              gnet: gnetSnap(),
+              special_requests: 'legacy text',
+              reservation: withNotes([]),
+            })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.queryByTestId('gnet-notes-b1')).toBeNull()
+        expect(screen.queryByText('Partner notes')).toBeNull()
+        expect(screen.getByText('Notes')).toBeDefined()
+        expect(screen.getByText('legacy text')).toBeDefined()
+      })
+
+      it('keeps the Notes cell for a site booking', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ special_requests: 'site text' })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.queryByText('Partner notes')).toBeNull()
+        expect(screen.getByText('site text')).toBeDefined()
+      })
+    })
+
     describe('passengers block (Phase 96, D-01)', () => {
       const reservation = (over: Record<string, unknown> = {}) => ({
         passengers: [
