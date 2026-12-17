@@ -194,7 +194,8 @@ function readRows(file: string): unknown[] {
   throw new Error('input file holds no row array')
 }
 
-function main(argv: string[]): number {
+/** The CLI body; exported so a test can drive it. Returns the exit code. */
+export function main(argv: string[]): number {
   const flag = (name: string) => argv.includes(name)
   const err = (line: string) => process.stderr.write(`${line}\n`)
 
