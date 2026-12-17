@@ -14,6 +14,7 @@ import {
 } from '@/components/admin/dispatch/boardModel'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { overCapacityHelper } from '@/lib/reservation-display'
 import { FlagRow, flagsOf, type CardFlag } from '@/components/admin/dispatch/BoardCard'
 
 interface BoardOpts {
@@ -834,5 +835,128 @@ describe('DispatchBoard - GNet flags (Phase 95 plan 11)', () => {
     const line = within(card('PRE-GN')).getByTestId('board-driver-line')
     expect(line.textContent).toContain('Business Van')
     expect(line.textContent).not.toContain('SUV')
+  })
+})
+
+// Phase 96 plan 15 (RECV-04, D-03, D-04): the lead passenger with +N and the derived Over seat limit flag.
+describe('DispatchBoard - reservation passengers and seat limit (Phase 96 plan 15)', () => {
+  const card = (reference: string) => {
+    const found = screen.getAllByTestId('board-card').find(el => el.getAttribute('data-reference') === reference)
+    if (!found) throw new Error(`no card ${reference}`)
+    return found
+  }
+  const person = (position: number, firstName: string | null, lastName: string | null) => ({
+    position,
+    firstName,
+    middleName: null,
+    lastName,
+    email: null,
+    phones: [],
+  })
+  const reservation = (passengers: NonNullable<AdminBooking['reservation']>['passengers']): NonNullable<AdminBooking['reservation']> => ({
+    passengers,
+    nameSign: null,
+    locationParts: { pickup: null, dropoff: null },
+    notes: [],
+  })
+  const gnetBooking = (over: Partial<AdminBooking> = {}) =>
+    makeBooking({
+      id: 'g1',
+      booking_reference: 'PRE-RV',
+      status: 'assigned',
+      booking_source: 'gnet',
+      vehicle_class: 'business',
+      client_first_name: 'GNet',
+      client_last_name: 'Partner',
+      passengers: 2,
+      ...over,
+    })
+
+  it('shows the lead passenger and +N, with N from the larger of the count and the named rows', async () => {
+    await renderBoard([
+      gnetBooking({
+        passengers: 5,
+        reservation: reservation([person(1, 'Anna', 'Novak'), person(2, null, null), person(3, null, null)]),
+      }),
+    ])
+    expect(card('PRE-RV').textContent).toContain('Anna Novak +4')
+  })
+
+  it('shows the name alone for one passenger and +N from the rows when they outnumber the count', async () => {
+    await renderBoard([
+      gnetBooking({ id: 'g2', booking_reference: 'PRE-ONE', passengers: 1, reservation: reservation([person(1, 'Anna', 'Novak')]) }),
+      gnetBooking({
+        id: 'g3',
+        booking_reference: 'PRE-ROWS',
+        passengers: 1,
+        reservation: reservation([person(1, 'Anna', 'Novak'), person(2, 'Petr', 'Svoboda')]),
+      }),
+    ])
+    expect(within(card('PRE-ONE')).queryByText(/\+\d/)).toBeNull()
+    expect(card('PRE-ONE').textContent).toContain('Anna Novak')
+    expect(card('PRE-ROWS').textContent).toContain('Anna Novak +1')
+  })
+
+  it('never shows GNet or Partner: a placeholder GNet booking reads Name not given', async () => {
+    await renderBoard([gnetBooking({ passengers: 1, reservation: null })])
+    const c = card('PRE-RV')
+    expect(c.textContent).toContain('Name not given')
+    expect(c.textContent).not.toContain('Partner')
+  })
+
+  it('keeps a site booking name unchanged, with no +N', async () => {
+    await renderBoard([makeBooking({ id: 's1', booking_reference: 'PRE-SITE', passengers: 3 })])
+    expect(card('PRE-SITE').textContent).toContain('Ivan Petrov')
+    expect(card('PRE-SITE').textContent).not.toContain('Ivan Petrov +')
+  })
+
+  it('flags Over seat limit after Substitution only for a GNet booking over the live class seats', () => {
+    const over = gnetBooking({
+      passengers: 4,
+      gnet: {
+        requested_vehicle_type: 'SUV',
+        mapped_vehicle_class: 'business',
+        mapping_exact: false,
+        price_calc_state: 'done',
+        partner: { id: 'p1', name: 'Acme', account_number: 'A-1', review_state: 'to_review', is_service_record: false },
+      },
+    })
+    expect(flagsOf(over).map(f => f.key)).toEqual(['gnet', 'gnet-substitution', 'gnet-over-capacity'])
+    expect(flagsOf(gnetBooking({ passengers: 3 })).map(f => f.key)).toEqual(['gnet'])
+    expect(flagsOf(makeBooking({ id: 's1', passengers: 9 })).map(f => f.key)).toEqual([])
+  })
+
+  it('renders the chip with the helper sentence as its title, and changing the class clears it at once', () => {
+    const over = gnetBooking({ passengers: 4, vehicle_class: 'business' })
+    const { rerender } = render(<FlagRow flags={flagsOf(over)} />)
+    const chip = screen.getByTestId('board-gnet-over-capacity-g1')
+    expect(chip.textContent).toBe('Over seat limit')
+    expect(chip.getAttribute('title')).toBe(overCapacityHelper(4, 'business'))
+    rerender(<FlagRow flags={flagsOf({ ...over, vehicle_class: 'business_van' })} />)
+    expect(screen.queryByTestId('board-gnet-over-capacity-g1')).toBeNull()
+    rerender(<FlagRow flags={flagsOf({ ...over, vehicle_class: 'business' })} />)
+    expect(screen.getByTestId('board-gnet-over-capacity-g1')).toBeDefined()
+  })
+
+  it('collapses the fourth flag into +1 whose title names Over seat limit', async () => {
+    await renderBoard([
+      gnetBooking({
+        passengers: 4,
+        payment_mode: 'cash_guarantee',
+        payment_state: 'card_saved',
+        gnet: {
+          requested_vehicle_type: 'SUV',
+          mapped_vehicle_class: 'business',
+          mapping_exact: false,
+          price_calc_state: 'done',
+          partner: { id: 'p1', name: 'Acme', account_number: 'A-1', review_state: 'to_review', is_service_record: false },
+        },
+      }),
+    ])
+    const c = card('PRE-RV')
+    const more = within(c).getByTestId('board-flag-more')
+    expect(more.textContent).toBe('+1')
+    expect(more.getAttribute('title')).toBe('Over seat limit')
+    expect(within(c).queryByTestId('board-gnet-over-capacity-g1')).toBeNull()
   })
 })
