@@ -80,6 +80,7 @@ process.env.GOOGLE_MAPS_API_KEY = 'test-google-key'
 const validAuth = 'Basic ' + Buffer.from('test-key:test-secret').toString('base64')
 
 import { GET, POST } from '@/app/api/gnet/farmin/route'
+import { reservationPayload, payloadWith } from './helpers/gnet-reservation-payload'
 
 function makeReq(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request('http://localhost/api/gnet/farmin', {
@@ -796,14 +797,16 @@ describe('POST /api/gnet/farmin vehicle type from the admin table (MAP-01)', () 
     expect(mockRpc).not.toHaveBeenCalled()
   })
 
-  it('vehicle: a substitution passes its snapshot to the rpc and keeps the notes line', async () => {
+  it('vehicle: a substitution passes its snapshot to the rpc and writes no combined text (the type lives in the snapshot)', async () => {
     rpcCreated()
     await POST(makeReq(withType('SUV'), authed))
-    const args = mockRpc.mock.calls[0][1] as { p_requested_type: string; p_mapped_class: string; p_mapping_exact: boolean; p_booking: { special_requests: string } }
+    const args = mockRpc.mock.calls[0][1] as { p_requested_type: string; p_mapped_class: string; p_mapping_exact: boolean; p_booking: { special_requests: string | null; content: { notes: Array<{ body: string }> } } }
     expect(args.p_requested_type).toBe('SUV')
     expect(args.p_mapped_class).toBe('business_van')
     expect(args.p_mapping_exact).toBe(false)
-    expect(args.p_booking.special_requests).toContain('Requested vehicle type: SUV')
+    // T-96-19: the requested type is office-only data and no longer travels as a text line.
+    expect(args.p_booking.special_requests).toBeNull()
+    expect(JSON.stringify(args.p_booking.content)).not.toContain('Requested vehicle type')
   })
 
   it('vehicle: an exact type has no substitution line, case and spaces in the request are normalised', async () => {
@@ -1090,6 +1093,141 @@ describe('POST /api/gnet/farmin NEW intake: no Google (RECV-02, D-15)', () => {
   })
 })
 
+describe('POST /api/gnet/farmin NEW content (RECV-04..07, NOTE-01, D-03)', () => {
+  type SentBooking = Record<string, unknown> & {
+    hours: number | null
+    special_requests: string | null
+    content: {
+      passengers: Array<{ first_name: string | null; phone: string | null }>
+      parts: Array<{ role: string; airport_iata: string | null }>
+      stops: unknown[]
+      notes: Array<{ scope: string; stop_position: number | null }>
+      booked_minutes: number | null
+    }
+  }
+  const sentBooking = () => (mockRpc.mock.calls[0][1] as { p_booking: SentBooking }).p_booking
+  /** The fixture is an hourly SUV-XL; the seeded map knows SEDAN, so the type is swapped. */
+  const fixture = (edit: (p: Record<string, any>) => void = () => {}) => // eslint-disable-line @typescript-eslint/no-explicit-any
+    payloadWith((p) => { p.preferredVehicleType = 'SEDAN'; edit(p) })
+
+  it('content: one intake call carries passengers, parts, stops, notes and the exact minutes', async () => {
+    serveReplay()
+    rpcCreated()
+    const res = await POST(makeReq(fixture(), authed))
+    expect((await res.json()).success).toBe(true)
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(mockRpc.mock.calls[0][0]).toBe('gnet_intake_new')
+    const booking = sentBooking()
+    expect(booking.content.passengers).toHaveLength(3)
+    const scopes = booking.content.notes.map((n) => n.scope)
+    for (const scope of ['trip', 'pickup', 'dropoff', 'stop', 'driver', 'affiliate', 'other', 'name_sign']) {
+      expect(scopes).toContain(scope)
+    }
+    expect(booking.content.parts.find((p) => p.role === 'pickup')?.airport_iata).toBe('PRG')
+    expect(booking.content.parts.some((p) => p.role === 'dropoff')).toBe(true)
+    expect(booking.content.stops).toHaveLength(2)
+    expect(booking.content.booked_minutes).toBe(150)
+    // the price rule is unchanged: hours are rounded up, the exact minutes travel inside the content
+    expect(booking.hours).toBe(3)
+  })
+
+  it('content: special_requests is null for an exact and for a substituted vehicle mapping alike', async () => {
+    serveReplay()
+    rpcCreated()
+    await POST(makeReq(fixture(), authed))
+    expect(sentBooking().special_requests).toBeNull()
+    mockRpc.mockClear()
+    await POST(makeReq(fixture((p) => { p.preferredVehicleType = 'SUV'; p.transactionId = 'tx-content-002' }), authed))
+    expect(sentBooking().special_requests).toBeNull()
+  })
+
+  it('content: the client columns carry the lead passenger and its first phone', async () => {
+    serveReplay()
+    rpcCreated()
+    await POST(makeReq(fixture(), authed))
+    expect(sentBooking()).toMatchObject({
+      client_first_name: 'Anna',
+      client_last_name: 'Novak',
+      client_email: 'anna.novak@example.com',
+      client_phone: '+420 111 111 111',
+    })
+  })
+
+  it('content: a NEW without passengers keeps the storage placeholders', async () => {
+    serveReplay()
+    rpcCreated()
+    await POST(makeReq(fixture((p) => { p.passengers = [] }), authed))
+    const booking = sentBooking()
+    expect(booking).toMatchObject({
+      client_first_name: 'GNet',
+      client_last_name: 'Partner',
+      client_email: 'noreply@gnet.local',
+      client_phone: 'unknown',
+    })
+    expect(booking.content.passengers).toEqual([])
+  })
+
+  it('content: a NEW makes no fetch call and answers with an empty total', async () => {
+    serveReplay()
+    rpcCreated()
+    mockFetch.mockRejectedValue(new Error('network down'))
+    const body = await (await POST(makeReq(fixture(), authed))).json()
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockGetPricingConfig).not.toHaveBeenCalled()
+    expect(body).toEqual({ success: true, reservationId: 'PRG-20990510-AAAAAA', totalAmount: '', transactionId: 'tx-content-001' })
+  })
+
+  it('content (T-96-18): a NUL character or a lone surrogate in a passenger name is cleaned, not answered with 503', async () => {
+    serveReplay()
+    rpcCreated()
+    const res = await POST(makeReq(fixture((p) => {
+      p.passengers[0].firstName = 'An\u0000na\ud800'
+      p.notes[0].message = 'Call\u0000 on arrival'
+    }), authed))
+    expect(res.status).toBe(200)
+    expect((await res.json()).success).toBe(true)
+    const sent = JSON.stringify(mockRpc.mock.calls[0][1])
+    expect(sent).not.toContain('\\u0000')
+    expect(sent).not.toMatch(/\\ud800/i)
+    expect(sentBooking().content.passengers[0].first_name).toBe('Anna')
+    expect(sentBooking().client_first_name).toBe('Anna')
+  })
+
+  it('content (D-03): 9 passengers on a business-class NEW are accepted and stored as 9', async () => {
+    serveReplay()
+    rpcCreated()
+    const res = await POST(makeReq(fixture((p) => { p.passengerCount = '9' }), authed))
+    expect((await res.json()).success).toBe(true)
+    expect(sentBooking().passengers).toBe(9)
+    expect(sentBooking().content.passengers).toHaveLength(3)
+  })
+
+  it('content (RECV-06): 20 stops are accepted, 21 are refused as an invalid payload', async () => {
+    const stop = (i: number) => ({ address: `Stop street ${i}, Prague`, stopNumber: String(i), lat: '50.08', lon: '14.42' })
+    serveReplay()
+    rpcCreated()
+    const ok = await (await POST(makeReq(fixture((p) => { p.locations.stops = Array.from({ length: 20 }, (_, i) => stop(i + 1)) }), authed))).json()
+    expect(ok.success).toBe(true)
+    expect(sentBooking().content.stops).toHaveLength(20)
+
+    mockRpc.mockClear()
+    const res = await POST(makeReq(fixture((p) => { p.locations.stops = Array.from({ length: 21 }, (_, i) => stop(i + 1)) }), authed))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: false, message: 'Invalid payload schema' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('content (T-96-21): a stored NEW logs no passenger name, phone, address or note text', async () => {
+    serveReplay()
+    rpcCreated()
+    const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')]
+    await POST(makeReq(fixture(), authed))
+    const all = JSON.stringify(logs.flatMap((l) => l.mock.calls))
+    for (const secret of ['Anna', 'Novak', '+420', 'Na Prikope', 'Call on arrival', 'Office only remark']) expect(all).not.toContain(secret)
+    logs.forEach((l) => l.mockRestore())
+  })
+})
+
 describe('POST /api/gnet/farmin cancellation (Pitfall 7, D-22 no echo)', () => {
   it('CANCEL flips the booking to cancelled and never pushes CANCEL back or calls the status service', async () => {
     const updates: unknown[] = []
@@ -1200,9 +1338,19 @@ describe('POST /api/gnet/farmin certification checks', () => {
     const booking = (mockRpc.mock.calls[0][1] as { p_booking: Record<string, unknown> }).p_booking
     expect(booking.luggage).toBe(3)
     expect(booking.flight_number).toBe('LH1392')
-    expect(booking.special_requests).toBe(
-      'GNet account: gnettest (ACC-7)\nTrip notes: Child seat\nName sign: Mr Test\nPickup notes: Meet at arrivals\nDrop-off notes: Ring the bell',
-    )
+    // Phase 96: no combined text; every note travels in content.notes under its own scope (NOTE-01).
+    expect(booking.special_requests).toBeNull()
+    const content = booking.content as { notes: Array<{ scope: string; body: string; visible_to_driver: boolean }> }
+    const byScope = Object.fromEntries(content.notes.map((n) => [n.scope, n.body]))
+    expect(byScope).toEqual({
+      trip: 'Child seat',
+      pickup: 'Meet at arrivals',
+      dropoff: 'Ring the bell',
+      name_sign: 'Mr Test',
+    })
+    // The billing account is office data and appears in no note body (D-09).
+    expect(JSON.stringify(content)).not.toContain('ACC-7')
+    expect(JSON.stringify(content)).not.toContain('gnettest')
   })
 })
 
@@ -1232,9 +1380,17 @@ describe('POST /api/gnet/farmin certification scenarios', () => {
     expect(args.p_booking.hours).toBe(3)
     expect(args.p_mapped_class).toBe('business_van')
     expect(args.p_booking).not.toHaveProperty('distance_km')
-    expect(args.p_booking.special_requests).toBe(
-      'Requested vehicle type: VAN_MINI\nStop 1: Old Town Square (Wait 10 min)\nDriver note: Call on arrival',
-    )
+    expect(args.p_booking.special_requests).toBeNull()
+    const content = args.p_booking.content as {
+      stops: Array<{ address: string | null }>
+      notes: Array<{ scope: string; stop_position: number | null; body: string; visible_to_driver: boolean }>
+      booked_minutes: number | null
+    }
+    expect(content.stops).toHaveLength(1)
+    expect(content.stops[0].address).toBe('Old Town Square')
+    expect(content.notes).toContainEqual(expect.objectContaining({ scope: 'stop', stop_position: 1, body: 'Wait 10 min' }))
+    expect(content.notes).toContainEqual(expect.objectContaining({ scope: 'driver', body: 'Call on arrival', visible_to_driver: true }))
+    expect(content.booked_minutes).toBe(180)
   })
 })
 

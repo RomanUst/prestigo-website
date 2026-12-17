@@ -17,7 +17,8 @@ import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal } from '@/lib/server-pricing'
 import { googleRoutesDistanceKm, resolveWaypoint, type Waypoint } from '@/lib/gnet-geo'
 import { isAirportLocation } from '@/lib/gnet-location'
-import { GnetPayloadSchema, type GnetPayload } from '@/lib/gnet-farmin-schema'
+import { GnetPayloadSchema, stripUnsafeText, type GnetPayload } from '@/lib/gnet-farmin-schema'
+import { buildReservationContent, leadPassengerColumns } from '@/lib/gnet-reservation-content'
 import type { VehicleClass } from '@/types/booking'
 
 export const runtime = 'nodejs'
@@ -186,7 +187,9 @@ export async function POST(req: Request): Promise<Response> {
   // 3. Parse JSON
   let raw: unknown
   try {
-    raw = await req.json()
+    // NUL characters and lone surrogates cannot be stored by Postgres: they are removed before anything is
+    // validated or written, so one such character never makes GNet retry the same payload for ever (T-96-18).
+    raw = stripUnsafeText(await req.json())
   } catch {
     return businessFailure('Invalid JSON payload')
   }
@@ -358,7 +361,6 @@ export async function POST(req: Request): Promise<Response> {
   // The price is NOT part of the NEW answer: gnet_intake_new stores the booking unpriced and the
   // gnet.price job computes the starting figure after the reply. It goes out to GNet only with the
   // CONFIRMED status push (lib/gnet-push.ts). Only an explicit QUOTE request is answered with a price.
-  const firstPassenger = parsed.data.passengers?.[0]
   const passengerRaw =
     typeof parsed.data.passengerCount === 'string'
       ? parseInt(parsed.data.passengerCount, 10)
@@ -375,6 +377,10 @@ export async function POST(req: Request): Promise<Response> {
   const destinationAddress =
     text(parsed.data.locations.dropOff.address) || text(parsed.data.locations.dropOff.landmark) || 'Unknown dropoff'
 
+  // Everything the partner sent about the people, places and notes goes into the content object (RECV-04..07,
+  // NOTE-01). The combined special_requests text is retired: no office-only line can reach a reader through it (T-96-19).
+  const content = buildReservationContent(parsed.data)
+  const lead = leadPassengerColumns(content)
   const notes = buildNotes(parsed.data, mappingExact)
   const flightNumber = buildFlightNumber(parsed.data)
   const luggageRaw = Number(parsed.data.luggageCount)
@@ -415,10 +421,7 @@ export async function POST(req: Request): Promise<Response> {
         origin_address:      originAddress,
         destination_address: destinationAddress,
         passengers:          passengerCount,
-        client_first_name:   firstPassenger?.firstName ?? 'GNet',
-        client_last_name:    firstPassenger?.lastName ?? 'Partner',
-        client_email:        firstPassenger?.email || 'noreply@gnet.local',
-        client_phone:        firstPassenger?.phoneNumber || 'unknown',
+        ...lead,
       })
       .eq('id', stored.booking_id)
       .not('status', 'in', '(cancelled,completed,no_show)')
@@ -528,15 +531,13 @@ export async function POST(req: Request): Promise<Response> {
       passengers:          passengerCount,
       luggage,
       flight_number:       flightNumber,
-      special_requests:    notes,
+      special_requests:    null,
       pickup_date:         dt.date,
       pickup_time:         dt.time,
       origin_address:      originAddress,
       destination_address: destinationAddress,
-      client_first_name:   firstPassenger?.firstName ?? 'GNet',
-      client_last_name:    firstPassenger?.lastName ?? 'Partner',
-      client_email:        firstPassenger?.email || 'noreply@gnet.local',
-      client_phone:        firstPassenger?.phoneNumber || 'unknown',
+      ...lead,
+      content,
     },
     rawPayload:     parsed.data,
     accountNumber,
