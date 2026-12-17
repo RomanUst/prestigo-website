@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-18-PLAN.md
-last_updated: "2026-12-17T16:13:35.570Z"
+stopped_at: Completed 96-19-PLAN.md
+last_updated: "2026-12-17T20:55:10.922Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: 5fcef8aef1c514aa4a27609050c73d3a7dbf1683
+state_head: 88b69e4bc8539bf35d8b3935a83ad6c116630d4a
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 32
-  completed_plans: 32
+  total_plans: 38
+  completed_plans: 33
   percent: 13
 ---
 
@@ -220,6 +220,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-17: driver partner notes and leg airport lines derive from trip.reservation; isPartner is its own prop on booking_source so stops stay free of waiting text on a loader failure
 - [Phase 96]: 96-17: Flight row hidden only when the airport line ends in a flight number (1-5 digit last token)
 - [Phase 96]: 96-18: address-parts chevron turns via scoped style on details[open] (inline style cannot see native open state); partner stops use their own TripRouteSection branch, site branch untouched
+- [Phase 96]: 96-19: partner UPDATE text the booking did not hold is stored hidden (R5, open question Q1); passenger erasure match erases the whole booking (Q3)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -410,8 +411,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-17T16:13:35.491Z
-Stopped at: Completed 96-18-PLAN.md
+Last session: 2026-12-17T20:55:10.829Z
+Stopped at: Completed 96-19-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -522,6 +523,7 @@ Resume file: None
 | Phase 96 P16 | 8 min | 3 tasks | 8 files |
 | Phase 96 P17 | 25min | 2 tasks | 7 files |
 | Phase 96 P18 | 12min | 2 tasks | 6 files |
+| Phase 96 P19 | 25min | 3 tasks | 4 files |
 
 ## Operator Next Steps
 

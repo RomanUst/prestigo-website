@@ -216,9 +216,15 @@ Plans:
   4. An hourly reservation shows its booked duration to dispatch and to the driver (supports FI-9).
   5. Trip, pickup, drop-off and each stop note appear each in its own field; the driver note is visible to the driver in the cabinet and on the trip sheet, and the affiliate note only to the office (FI-7).
 
-**Plans**: 18/18 plans executed
+**Plans**: 19/24 plans executed
 
 Plans:
+- [x] 96-19-PLAN.md
+- [ ] 96-20-PLAN.md
+- [ ] 96-21-PLAN.md
+- [ ] 96-22-PLAN.md
+- [ ] 96-23-PLAN.md
+- [ ] 96-24-PLAN.md
 
 **Wave 1**
 - [x] 96-01-PLAN.md — Migration 109: gnet_write_content, note visibility and context, booked_minutes, intake calls the writer, erasure extended, smoke
@@ -458,7 +464,7 @@ Plans:
 | 93. Day Trips & Custom Tours | v5.0 | 35/35 | Complete | 2026-11-30 |
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
-| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 18/18 | In Progress|  |
+| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 19/24 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 0/0 | Not started | - |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
