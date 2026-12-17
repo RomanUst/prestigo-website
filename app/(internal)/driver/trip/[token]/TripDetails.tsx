@@ -5,6 +5,8 @@ import type { CSSProperties } from 'react'
 import { useRouter } from 'next/navigation'
 import { Banknote } from 'lucide-react'
 import { BadgeShell } from '@/components/admin/StatusBadge'
+import type { DriverNoteScope } from '@/lib/reservation-content'
+import { noteCaption } from '@/lib/reservation-display'
 
 const NOTE_MAX = 2000
 const NOTE_ERROR = 'Could not send the note. Try again.'
@@ -19,7 +21,11 @@ export interface TripDetailsProps {
   /** Free text from the driver profile; usually holds the plate. */
   vehicleInfo: string | null
   flight: string | null
-  clientNotes: string | null
+  /**
+   * Phase 96 (NOTE-02): the driver-visible notes of the gated loader, in display order; [] when there are none or the
+   * loader failed. The only text of the booking the driver reads here: never the combined office text.
+   */
+  partnerNotes: ReadonlyArray<{ scope: DriverNoteScope; stopPosition: number | null; body: string }>
   /** Phase 91: pickup wall clock 'HH:MM' (Prague). */
   pickupTime: string
   /** Phase 91 (STOP-05): the flight's landing; null when the booking has none. */
@@ -64,8 +70,8 @@ function DetailRow({ caption, children }: { caption: string; children: React.Rea
 
 /**
  * Expanded sheet content (UI-SPEC "TripSheet content", amendment C): the booking reference, the
- * driver, the vehicle class and vehicle (plate), flight and client
- * notes when present, and the driver note for the office (D-21). The note is posted on its own as
+ * driver, the vehicle class and vehicle (plate), flight and the partner notes
+ * when present, and the driver note for the office (D-21). The note is posted on its own as
  * { note }; it never moves a step.
  */
 export default function TripDetails({
@@ -75,7 +81,7 @@ export default function TripDetails({
   vehicleLabel,
   vehicleInfo,
   flight,
-  clientNotes,
+  partnerNotes,
   pickupTime,
   landing,
   freeWaitUntil,
@@ -180,11 +186,11 @@ export default function TripDetails({
           </p>
         </DetailRow>
       ))}
-      {clientNotes ? (
-        <DetailRow caption="Notes from the client">
-          <p style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{clientNotes}</p>
+      {partnerNotes.map((note, index) => (
+        <DetailRow key={`${note.scope}-${note.stopPosition ?? 'x'}-${index}`} caption={noteCaption(note.scope, note.stopPosition, 'driver')}>
+          <p style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{note.body}</p>
         </DetailRow>
-      ) : null}
+      ))}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <label htmlFor={noteId} style={captionStyle}>

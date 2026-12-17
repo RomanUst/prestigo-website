@@ -40,7 +40,6 @@ interface TripSheetBookingRow {
   client_last_name: string
   flight_number: string | null
   flight_iata: string | null
-  special_requests: string | null
   vehicle_class: string
   distance_km: number | null
   completed_at: string | null
@@ -88,7 +87,7 @@ const TRIP_SELECT =
   'id, driver_id, status, trip_note, ' +
   'bookings!inner(id, booking_reference, booking_source, pickup_utc, pickup_date, pickup_time, ' +
   'origin_address, destination_address, origin_lat, origin_lng, destination_lat, destination_lng, ' +
-  'client_first_name, client_last_name, flight_number, flight_iata, special_requests, ' +
+  'client_first_name, client_last_name, flight_number, flight_iata, ' +
   'vehicle_class, distance_km, completed_at, no_show_requested_at, status, driver_id, ' +
   'payment_mode, payment_state, payment_amount_minor, payment_currency, ' +
   'landing_date, landing_time, pickup_offset_min, trip_type, hours, tour_title, tour_extra_hours, tour_description), ' +
@@ -258,7 +257,6 @@ export default async function TripScreenForToken({
         vehicleInfo: driver?.vehicle_info ?? null,
         driverName: driver?.name?.trim() || null,
         flight: booking.flight_number ?? booking.flight_iata ?? null,
-        clientNotes: booking.special_requests,
         distanceKm: booking.distance_km,
         landing,
         freeWaitUntil,

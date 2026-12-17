@@ -322,7 +322,6 @@ function tripProps(extra: Partial<TripScreenProps> = {}): TripScreenProps {
       vehicleInfo: 'Black Mercedes E-Class',
       driverName: 'John Driver',
       flight: null,
-      clientNotes: null,
       distanceKm: 12.4,
       landing: null,
       freeWaitUntil: null,

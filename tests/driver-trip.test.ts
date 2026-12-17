@@ -113,7 +113,11 @@ function makeAssignmentRow(overrides: {
 function mockSupabaseSingle(
   data: unknown,
   error: unknown = null,
-  reservation: { passengers?: Array<Record<string, unknown>>; notes?: Array<Record<string, unknown>> } = {},
+  reservation: {
+    passengers?: Array<Record<string, unknown>>
+    notes?: Array<Record<string, unknown>>
+    parts?: Array<Record<string, unknown>>
+  } = {},
 ) {
   const singleFn = vi.fn().mockResolvedValue({ data, error })
   const eqFn = vi.fn().mockReturnValue({ single: singleFn })
@@ -123,7 +127,7 @@ function mockSupabaseSingle(
     bookings: { rows: booking ? [{ passengers: 1, booked_minutes: null, ...booking }] : [] },
     booking_passengers: { rows: reservation.passengers ?? [] },
     booking_notes: { rows: reservation.notes ?? [] },
-    booking_location_parts: { rows: [] },
+    booking_location_parts: { rows: reservation.parts ?? [] },
   })
   stubSupabaseFrom.mockImplementation((table: string) =>
     table === 'driver_assignments' ? { select: selectFn } : reservationDb.client.from(table),
@@ -358,6 +362,17 @@ describe('TripSheetPage (app/(internal)/driver/trip/[token]/page.tsx)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'), 'utf8')
     expect(src).not.toMatch(/client_phone|passengerPhone/)
     expect(src).toContain('loadDriverReservationContent(')
+  })
+
+  it('the select string has no special_requests column and the page passes no clientNotes (T-96-48)', async () => {
+    const { selectFn } = mockSupabaseSingle(makeAssignmentRow({ booking: { special_requests: 'OFFICE-ONLY LINE' } }))
+    const { container } = await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+    const cols = String(selectFn.mock.calls[0][0])
+    expect(cols).not.toMatch(/special_requests/)
+    const src = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'), 'utf8')
+    expect(src).not.toMatch(/special_requests|clientNotes/)
+    expect(container.textContent ?? '').not.toMatch(/Notes from the client/)
   })
 
   it('does not select the fare of the booking (Phase 89: only the cash payment columns are added, D-11)', async () => {
@@ -630,6 +645,121 @@ describe('TripSheetPage (app/(internal)/driver/trip/[token]/page.tsx)', () => {
       stubSupabaseFrom.mockReset()
       await renderPage('not-a-uuid')
       expect(stubSupabaseFrom).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Phase 96 (NOTE-02, RECV-05, RECV-06, RECV-07, D-09..D-15): notes, stops, hourly line and airport lines for the driver', () => {
+    const gnetBooking = {
+      booking_source: 'gnet',
+      passengers: 1,
+      client_first_name: 'GNet',
+      client_last_name: 'Partner',
+      client_phone: 'unknown',
+      // never selected for the driver; present in the stubbed rows so a leak would show in the props
+      special_requests: 'OFFICE-ONLY LINE',
+      requested_vehicle_type: 'REQ-VEHICLE-XL',
+      raw_payload: { account: 'ACCT-99887' },
+    }
+    const noteRow = (over: Record<string, unknown>) => ({
+      booking_id: 'booking-1',
+      scope: 'trip',
+      stop_position: null,
+      body: 'x',
+      visible_to_driver: true,
+      context: null,
+      ...over,
+    })
+    const stored = (position: number, address: string, over: Record<string, unknown> = {}) => ({
+      position,
+      address,
+      lat: null,
+      lng: null,
+      waitMinutes: 15,
+      freeMinutes: 15,
+      blocks: 0,
+      feePerBlockEur: null,
+      feeEur: 0,
+      ...over,
+    })
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+
+    it('renders one captioned row per driver-visible note between the stops and Note for the office, no Notes from the client row', async () => {
+      loadStopsSafeMock.mockResolvedValue([stored(1, 'Karlovy Vary'), stored(2, 'Plzen')])
+      mockSupabaseSingle(makeAssignmentRow({ booking: gnetBooking }), null, {
+        notes: [
+          noteRow({ scope: 'driver', body: 'Call on arrival' }),
+          noteRow({ scope: 'stop', stop_position: 2, body: 'Bags' }),
+          noteRow({ scope: 'trip', body: 'Gate 4' }),
+        ],
+      })
+      const { container } = await renderPage()
+      open()
+      for (const [caption, body] of [['Trip note', 'Gate 4'], ['Stop 2 note', 'Bags'], ['Driver note', 'Call on arrival']]) {
+        expect(screen.getByText(caption)).toBeInTheDocument()
+        expect(screen.getByText(body)).toBeInTheDocument()
+      }
+      const text = container.textContent ?? ''
+      const order = ['Plzen', 'Trip note', 'Stop 2 note', 'Driver note', 'Note for the office'].map((t) => text.indexOf(t))
+      expect(order.every((i) => i >= 0)).toBe(true)
+      expect([...order].sort((a, b) => a - b)).toEqual(order)
+      expect(text).not.toMatch(/Notes from the client/)
+    })
+
+    it('an other note switched on reads Other note and carries no context text', async () => {
+      mockSupabaseSingle(makeAssignmentRow({ booking: gnetBooking }), null, {
+        notes: [noteRow({ scope: 'other', body: 'Wait at the side door', context: 'CTX-SECRET-LINE' })],
+      })
+      const { container } = await renderPage()
+      open()
+      expect(screen.getByText('Other note')).toBeInTheDocument()
+      expect(screen.getByText('Wait at the side door')).toBeInTheDocument()
+      expect(container.innerHTML).not.toMatch(/CTX-SECRET-LINE/)
+    })
+
+    it('no driver-visible notes render no note rows and no empty text; zero stops render no Stop rows', async () => {
+      mockSupabaseSingle(makeAssignmentRow({ booking: gnetBooking }), null, { notes: [] })
+      const { container } = await renderPage()
+      open()
+      expect(container.textContent ?? '').not.toMatch(/Trip note|Pickup note|Drop-off note|Driver note|Other note|Stop \d/)
+      expect(screen.getByLabelText('Note for the office')).toBeInTheDocument()
+    })
+
+    it('serialized props hold no affiliate note, no switched-off note, no unrecognised context, no account number, no requested vehicle type, no combined office text (T-96-48)', async () => {
+      mockSupabaseSingle(makeAssignmentRow({ booking: gnetBooking }), null, {
+        notes: [
+          noteRow({ scope: 'trip', body: 'Gate 4' }),
+          noteRow({ scope: 'affiliate', body: 'AFFILIATE-NOTE-TEXT', visible_to_driver: true }),
+          noteRow({ scope: 'other', body: 'SWITCHED-OFF-TEXT', visible_to_driver: false, context: 'CTX-OFF' }),
+          noteRow({ scope: 'other', body: 'Side door', visible_to_driver: true, context: 'CTX-ON' }),
+        ],
+      })
+      const element = (await TripSheetPage({ params: Promise.resolve({ token: validToken }) })) as { props: Record<string, unknown> }
+      const payload = JSON.stringify(element.props)
+      expect(payload).toContain('Gate 4')
+      expect(payload).toContain('Side door')
+      for (const secret of ['AFFILIATE-NOTE-TEXT', 'SWITCHED-OFF-TEXT', 'CTX-OFF', 'CTX-ON', 'ACCT-99887', 'REQ-VEHICLE-XL', 'OFFICE-ONLY LINE', 'special_requests', 'clientNotes', 'visible_to_driver']) {
+        expect(payload).not.toContain(secret)
+      }
+    })
+
+    it('a loader failure renders no partner note row and no site request text (fail closed with the passenger block)', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { selectFn } = mockSupabaseSingle(makeAssignmentRow({ booking: { special_requests: 'SITE-REQUEST-TEXT' } }))
+      stubSupabaseFrom.mockImplementation((table: string) =>
+        table === 'driver_assignments' ? { select: selectFn } : createFakeReservationDb({ [table]: { error: { message: 'boom' } } }).client.from(table),
+      )
+      const { container } = await renderPage()
+      open()
+      expect(container.textContent ?? '').not.toMatch(/Trip note|SITE-REQUEST-TEXT|Notes from the client/)
+      vi.restoreAllMocks()
+    })
+
+    it('a site booking shows its request as one Trip note, from the loader', async () => {
+      mockSupabaseSingle(makeAssignmentRow({ booking: { special_requests: 'Child seat please' } }))
+      await renderPage()
+      open()
+      expect(screen.getByText('Trip note')).toBeInTheDocument()
+      expect(screen.getByText('Child seat please')).toBeInTheDocument()
     })
   })
 

@@ -86,7 +86,6 @@ function makeProps(
       vehicleInfo: 'Black Mercedes E-Class',
       driverName: 'John Driver',
       flight: null,
-      clientNotes: null,
       distanceKm: 12.4,
       landing: null,
       freeWaitUntil: null,
@@ -1480,7 +1479,7 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     expect(ref).toHaveStyle({ fontVariantNumeric: 'tabular-nums' })
   })
 
-  it('Flight and Notes from the client rows render only when present', async () => {
+  it('the Flight row renders only when present and there is no Notes from the client row any more', async () => {
     const user = userEvent.setup()
     const { unmount } = render(<TripScreen {...makeProps()} />)
     await user.click(handle())
@@ -1489,13 +1488,55 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     unmount()
 
     const props = makeProps()
-    props.trip = { ...props.trip, flight: 'OK 123', clientNotes: 'Two large suitcases' }
+    props.trip = { ...props.trip, flight: 'OK 123' }
     render(<TripScreen {...props} />)
     await user.click(handle())
     expect(screen.getByText('Flight')).toBeInTheDocument()
     expect(screen.getByText('OK 123')).toBeInTheDocument()
-    expect(screen.getByText('Notes from the client')).toBeInTheDocument()
-    expect(screen.getByText('Two large suitcases')).toBeInTheDocument()
+    expect(screen.queryByText('Notes from the client')).not.toBeInTheDocument()
+  })
+
+  it('renders one captioned row per driver-visible note, after the stops and before Note for the office', async () => {
+    const user = userEvent.setup()
+    const props = makeProps()
+    props.trip = {
+      ...props.trip,
+      stops: [{ position: 2, address: 'Plzen', waitMinutes: 0, lat: null, lng: null }],
+      reservation: makeReservation({
+        isPartner: true,
+        notes: [
+          { scope: 'trip', stopPosition: null, body: 'Gate 4' },
+          { scope: 'stop', stopPosition: 2, body: 'Bags' },
+          { scope: 'driver', stopPosition: null, body: 'Call on arrival' },
+          { scope: 'other', stopPosition: null, body: 'Side door' },
+        ],
+      }),
+    }
+    const { container } = render(<TripScreen {...props} />)
+    await user.click(handle())
+    const captions = ['Trip note', 'Stop 2 note', 'Driver note', 'Other note']
+    for (const caption of captions) expect(screen.getByText(caption)).toBeInTheDocument()
+    for (const body of ['Gate 4', 'Bags', 'Call on arrival', 'Side door']) expect(screen.getByText(body)).toBeInTheDocument()
+    const text = container.textContent ?? ''
+    const order = ['Plzen', ...captions, 'Note for the office'].map((t) => text.indexOf(t))
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(screen.queryByText('Notes from the client')).not.toBeInTheDocument()
+  })
+
+  it('no driver-visible notes render no note rows; a loader error renders none either', async () => {
+    const user = userEvent.setup()
+    const empty = render(<TripScreen {...makeProps()} />)
+    await user.click(handle())
+    expect(empty.container.textContent ?? '').not.toMatch(/Trip note|Pickup note|Drop-off note|Stop \d+ note|Driver note|Other note/)
+    empty.unmount()
+
+    const props = makeProps()
+    props.trip = { ...props.trip, reservation: { ok: false } }
+    const failed = render(<TripScreen {...props} />)
+    await user.click(handle())
+    expect(failed.container.textContent ?? '').not.toMatch(/Trip note|Pickup note|Drop-off note|Stop \d+ note|Driver note|Other note/)
+    expect(screen.getByLabelText('Note for the office')).toBeInTheDocument()
   })
 
   it('addresses clamp to 2 lines only while the sheet is collapsed', async () => {
@@ -1575,13 +1616,16 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     expect(screen.getByRole('button', { name: 'Send note' })).toBeEnabled()
   })
 
-  it('a 2000-character note and a long client note wrap (overflow-wrap) instead of scrolling sideways', async () => {
+  it('a 2000-character note and a long partner note wrap (overflow-wrap, pre-wrap) instead of scrolling sideways', async () => {
     const user = userEvent.setup()
     const props = makeProps()
-    props.trip = { ...props.trip, clientNotes: 'W'.repeat(400) }
+    props.trip = {
+      ...props.trip,
+      reservation: makeReservation({ notes: [{ scope: 'trip', stopPosition: null, body: 'W'.repeat(300) }] }),
+    }
     render(<TripScreen {...props} />)
     await user.click(handle())
-    expect(screen.getByText('W'.repeat(400))).toHaveStyle({ overflowWrap: 'anywhere' })
+    expect(screen.getByText('W'.repeat(300))).toHaveStyle({ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' })
     const area = screen.getByLabelText('Note for the office')
     expect(area).toHaveStyle({ width: '100%', boxSizing: 'border-box' })
     fireEvent.change(area, { target: { value: 'n'.repeat(2000) } })

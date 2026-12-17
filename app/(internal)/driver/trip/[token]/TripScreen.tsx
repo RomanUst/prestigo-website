@@ -54,7 +54,6 @@ export interface TripScreenProps {
     vehicleInfo: string | null
     driverName: string | null
     flight: string | null
-    clientNotes: string | null
     distanceKm: number | null
     /** Phase 91 (STOP-05): the flight's landing; null for a booking without one. */
     landing: { date: string; time: string; offsetMin: number } | null
@@ -759,7 +758,7 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
             vehicleLabel={trip.vehicleLabel}
             vehicleInfo={trip.vehicleInfo}
             flight={trip.flight}
-            clientNotes={trip.clientNotes}
+            partnerNotes={trip.reservation.ok ? trip.reservation.notes : []}
             pickupTime={trip.pickupTime}
             landing={trip.landing}
             freeWaitUntil={trip.freeWaitUntil}
