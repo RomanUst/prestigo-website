@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { BadgeShell } from '../StatusBadge'
 import { errorStyle } from '../adminFieldStyles'
-import { gnetDisplay, type AdminBooking } from '../bookingTypes'
+import { ChevronRight } from 'lucide-react'
+import { gnetDisplay, type AdminBooking, type AdminLocationParts } from '../bookingTypes'
 import {
   DISPLAY_NOTE_SCOPES,
   NAME_NOT_GIVEN,
@@ -12,6 +13,7 @@ import {
   isOverCapacity,
   noteCaption,
   overCapacityHelper,
+  airportLine,
   passengerCountLabel,
   passengerDisplayName,
   sortNotesForDisplay,
@@ -217,6 +219,119 @@ export function GnetPassengersBlock({
           {expanded ? 'Show fewer' : `Show ${hidden} more`}
         </button>
       )}
+    </div>
+  )
+}
+
+// ─── Address parts (Phase 96, RECV-05, D-15, FI-4 evidence) ──────────────────────────────────────
+
+/** The single parts the disclosure lists, in order. Landmark is added only when the partner sent one. */
+const PART_ROWS: ReadonlyArray<{ key: 'line' | 'city' | 'state' | 'postcode' | 'country'; label: string }> = [
+  { key: 'line', label: 'Line' },
+  { key: 'city', label: 'City' },
+  { key: 'state', label: 'State' },
+  { key: 'postcode', label: 'Postcode' },
+  { key: 'country', label: 'Country' },
+]
+
+function partText(value: string | null | undefined): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** True when at least one of the five parts or the landmark carries text (airport data has its own line). */
+function hasAddressParts(parts: AdminLocationParts | null | undefined): parts is AdminLocationParts {
+  if (!parts) return false
+  return [parts.line, parts.city, parts.state, parts.postcode, parts.country, parts.landmark].some((v) => partText(v) !== '')
+}
+
+// The chevron turns with the native open state; the transition is dropped under prefers-reduced-motion (UI-SPEC A3).
+const ADDRESS_PARTS_CSS = `
+.gnet-address-parts > summary { list-style: none; }
+.gnet-address-parts > summary::-webkit-details-marker { display: none; }
+.gnet-address-parts .gnet-address-parts-chevron { transition: transform 150ms ease; }
+.gnet-address-parts[open] .gnet-address-parts-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) {
+  .gnet-address-parts .gnet-address-parts-chevron { transition: none; }
+}
+`
+
+/**
+ * The address of one leg (pickup, drop-off or a stop) in parts: a closed native details element titled "Address parts"
+ * with Line, City, State, Postcode, Country and Landmark when present. A missing part reads "-" muted. Renders nothing
+ * without parts. Partner text is React text and wraps, never markup (T-96-50). Leg ids: 'pickup', 'dropoff', 'stop-{n}'.
+ */
+export function GnetAddressParts({
+  bookingId,
+  leg,
+  parts,
+}: {
+  bookingId: string
+  leg: string
+  parts: AdminLocationParts | null | undefined
+}) {
+  if (!hasAddressParts(parts)) return null
+  const rows = PART_ROWS.map((r) => ({ label: r.label, value: partText(parts[r.key]) }))
+  const landmark = partText(parts.landmark)
+  if (landmark) rows.push({ label: 'Landmark', value: landmark })
+  return (
+    <details data-testid={`gnet-address-parts-${bookingId}-${leg}`} className="gnet-address-parts" style={{ ...wrapText }}>
+      <style>{ADDRESS_PARTS_CSS}</style>
+      <summary
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '4px',
+          minHeight: '44px',
+          cursor: 'pointer',
+          fontSize: 'var(--admin-fs-label)',
+          color: 'var(--admin-text-muted)',
+        }}
+      >
+        <ChevronRight size={16} aria-hidden="true" className="gnet-address-parts-chevron" />
+        <span>Address parts</span>
+      </summary>
+      <dl
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'auto 1fr',
+          gap: '4px 16px',
+          margin: 0,
+          paddingLeft: '8px',
+          paddingBottom: '8px',
+        }}
+      >
+        {rows.map((r) => (
+          <React.Fragment key={r.label}>
+            <dt style={{ ...mutedLabel, ...wrapText }}>{r.label}</dt>
+            <dd style={{ margin: 0, color: r.value ? 'var(--admin-text)' : 'var(--admin-text-muted)', ...wrapText }}>
+              {r.value || '-'}
+            </dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </details>
+  )
+}
+
+/**
+ * The airport of an airport leg, always visible under the address line (outside the disclosure): the caption "Airport"
+ * and "PRG · LH 1234" (airline code 00 reads FBO). Renders nothing for a leg without airport data (D-15).
+ */
+export function GnetAirportLine({
+  bookingId,
+  leg,
+  parts,
+}: {
+  bookingId: string
+  leg: string
+  parts: AdminLocationParts | null | undefined
+}) {
+  const line = parts ? airportLine(parts) : null
+  if (!line) return null
+  return (
+    <div data-testid={`gnet-airport-line-${bookingId}-${leg}`} style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 8px', alignItems: 'baseline', ...wrapText }}>
+      <span style={mutedLabel}>Airport</span>
+      <span style={{ color: 'var(--admin-text)', ...wrapText }}>{line}</span>
     </div>
   )
 }

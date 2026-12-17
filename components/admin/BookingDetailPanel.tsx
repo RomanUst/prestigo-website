@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
-import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, hasGnetNotes } from './gnet/GnetBookingBits'
+import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, GnetAddressParts, GnetAirportLine, hasGnetNotes } from './gnet/GnetBookingBits'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -17,7 +17,7 @@ import { DriverAssignmentSection } from '@/components/admin/DriverAssignmentSect
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { formatMinor } from '@/lib/payments/money'
 import type { BookingStatus } from '@/lib/booking-status'
-import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking } from './bookingTypes'
+import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking, type AdminLocationParts } from './bookingTypes'
 import type { BookingMovesApi } from './useBookingMoves'
 import {
   clientEmailDisplay,
@@ -48,6 +48,28 @@ function quoteDepositLabel(booking: AdminBooking): string | null {
 // Phase 96 (D-04): a missing value reads as honest muted text ("Name not given"), never as a storage placeholder.
 function shownValue(display: DisplayValue): React.ReactNode {
   return display.missing ? <span style={{ color: 'var(--admin-text-muted)' }}>{display.text}</span> : display.text
+}
+
+// Phase 96 (RECV-05, D-15): a partner leg is the unchanged single address line, the airport line (always visible) and the
+// closed "Address parts" disclosure. Without parts it is just the address line.
+function GnetLegValue({
+  bookingId,
+  leg,
+  address,
+  parts,
+}: {
+  bookingId: string
+  leg: string
+  address: string | null
+  parts: AdminLocationParts | null | undefined
+}) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', overflowWrap: 'anywhere' }}>
+      <span>{address}</span>
+      <GnetAirportLine bookingId={bookingId} leg={leg} parts={parts} />
+      <GnetAddressParts bookingId={bookingId} leg={leg} parts={parts} />
+    </div>
+  )
 }
 
 function QuoteOrigin({ booking, quoteId }: { booking: AdminBooking; quoteId: string }) {
@@ -318,8 +340,26 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             <DetailField label="Price" value={<GnetPriceMarker booking={booking} withHelper />} />
           </div>
         )}
-        <DetailField label="Origin" value={booking.origin_address} />
-        <DetailField label="Destination" value={booking.destination_address} />
+        <DetailField
+          label="Origin"
+          value={
+            booking.booking_source === 'gnet' ? (
+              <GnetLegValue bookingId={booking.id} leg="pickup" address={booking.origin_address} parts={booking.reservation?.locationParts.pickup} />
+            ) : (
+              booking.origin_address
+            )
+          }
+        />
+        <DetailField
+          label="Destination"
+          value={
+            booking.booking_source === 'gnet' ? (
+              <GnetLegValue bookingId={booking.id} leg="dropoff" address={booking.destination_address} parts={booking.reservation?.locationParts.dropoff} />
+            ) : (
+              booking.destination_address
+            )
+          }
+        />
         {tour && <DetailField label="Trip" value={tour.title} />}
         {tour && <DetailField label="Return to" value={booking.origin_address} />}
         <DetailField

@@ -1306,6 +1306,72 @@ describe('BookingPanelProvider', () => {
       })
     })
 
+    describe('address parts (Phase 96, RECV-05, D-15)', () => {
+      const parts = (over: Record<string, unknown> = {}) => ({
+        line: null, city: null, state: null, postcode: null, country: null,
+        airportIata: null, airlineCode: null, flightNumber: null, landmark: null,
+        ...over,
+      })
+      const withParts = (pickup: unknown, dropoff: unknown) =>
+        ({
+          passengers: [],
+          nameSign: null,
+          locationParts: { pickup, dropoff },
+          notes: [],
+        }) as unknown as AdminBooking['reservation']
+
+      it('opens a closed disclosure with the five parts under the unchanged drop-off address line', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({
+              booking_source: 'gnet',
+              gnet: gnetSnap(),
+              reservation: withParts(null, parts({ line: 'Main 1, Floor 2', city: 'Vienna', postcode: '1010', country: 'AT' })),
+            })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.getByText('Old Town Square')).toBeDefined()
+        const details = screen.getByTestId('gnet-address-parts-b1-dropoff') as HTMLDetailsElement
+        expect(details.tagName).toBe('DETAILS')
+        expect(details.open).toBe(false)
+        for (const label of ['Line', 'City', 'State', 'Postcode', 'Country']) expect(within(details).getByText(label)).toBeDefined()
+        expect(within(details).getByText('Main 1, Floor 2')).toBeDefined()
+        expect(within(details).getByText('-')).toBeDefined()
+        expect(screen.queryByTestId('gnet-address-parts-b1-pickup')).toBeNull()
+      })
+
+      it('shows the airport line of the pickup outside the disclosure', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({
+              booking_source: 'gnet',
+              gnet: gnetSnap(),
+              reservation: withParts(parts({ line: 'Terminal 1', airportIata: 'PRG', airlineCode: 'LH', flightNumber: '1234' }), null),
+            })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const line = screen.getByTestId('gnet-airport-line-b1-pickup')
+        expect(line.textContent).toContain('Airport')
+        expect(line.textContent).toContain('PRG · LH 1234')
+        expect(screen.getByTestId('gnet-address-parts-b1-pickup').contains(line)).toBe(false)
+      })
+
+      it('renders no disclosure for a leg without parts and none for a site booking', () => {
+        const { rerender } = render(
+          <BookingDetailPanel booking={makeBooking({ booking_source: 'gnet', gnet: gnetSnap(), reservation: withParts(null, null) })} moves={fakeMoves()} onPatched={vi.fn()} />,
+        )
+        expect(screen.queryByTestId('gnet-address-parts-b1-pickup')).toBeNull()
+        expect(screen.queryByTestId('gnet-address-parts-b1-dropoff')).toBeNull()
+        expect(screen.getByText('Prague Airport')).toBeDefined()
+        rerender(<BookingDetailPanel booking={makeBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
+        expect(screen.queryByTestId('gnet-address-parts-b1-pickup')).toBeNull()
+      })
+    })
+
     it('wraps long partner text instead of overflowing', () => {
       const longName = 'N'.repeat(300)
       render(
