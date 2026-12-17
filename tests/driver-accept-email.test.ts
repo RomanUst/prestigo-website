@@ -96,11 +96,15 @@ vi.mock('resend', () => ({
 }))
 
 import { POST as respondPost } from '@/app/api/driver/respond/route'
+import { createHash } from 'node:crypto'
 import {
   buildDriverAcceptedEmailHtml,
+  sendClientReminderEmail,
   sendDriverAssignmentEmail,
+  sendDriverReminderEmail,
   type DriverAcceptedEmailData,
   type DriverAssignmentEmailData,
+  type ReminderEmailBooking,
 } from '@/lib/email'
 import goldenAssignment from './fixtures/driver-assignment-email-golden.json'
 
@@ -265,6 +269,24 @@ describe('87-15 tracer: accept -> one email with the order details and the trip 
     expect(state.joinSelects).toHaveLength(1)
     expect(state.joinSelects[0]).not.toMatch(/amount_(eur|czk)/)
     expect(state.joinSelects[0]).toContain('driver_price_czk')
+  })
+
+  it('never selects a client contact or note column (D-06, 96-05)', async () => {
+    await accept()
+    expect(state.joinSelects).toHaveLength(1)
+    expect(state.joinSelects[0]).not.toMatch(
+      /client_first_name|client_last_name|client_phone|client_email|passengers|luggage|flight_number|special_requests/,
+    )
+  })
+
+  it('a hostile client on the booking row never reaches the accepted email', async () => {
+    state.joinRow = joinRow(
+      {},
+      { client_first_name: HOSTILE.first, client_last_name: HOSTILE.last, client_phone: HOSTILE.phone, special_requests: HOSTILE.notes },
+    )
+    await accept()
+    const arg = sendStub.mock.calls[0][0]
+    expectNoClientData(arg.html as string, arg.subject as string)
   })
 })
 
@@ -492,14 +514,7 @@ const FULL_ACCEPT: DriverAcceptedEmailData = {
   pickupTime: '10:00',
   originAddress: 'Prague Airport, Terminal 2',
   destinationAddress: 'Hotel Alcron',
-  passengerFirstName: 'Jan',
-  passengerLastName: 'Novak',
-  passengerPhone: '+420123456789',
   vehicleClass: 'business_van',
-  passengers: 4,
-  luggage: 5,
-  flightNumber: 'OK123',
-  specialRequests: 'Child seat please',
   driverPriceCzk: 2000,
   tripUrl: 'https://rideprestigo.com/driver/trip/tok',
 }
@@ -507,14 +522,20 @@ const FULL_ACCEPT: DriverAcceptedEmailData = {
 const MINIMAL_ACCEPT: DriverAcceptedEmailData = {
   ...FULL_ACCEPT,
   destinationAddress: null,
-  passengerPhone: null,
   vehicleClass: null,
-  passengers: null,
-  luggage: null,
-  flightNumber: null,
-  specialRequests: null,
   driverPriceCzk: null,
 }
+
+/** The removed client fields, as a caller that still passes them would (they must never render). */
+const LEGACY_CLIENT_FIELDS = {
+  passengerFirstName: HOSTILE.first,
+  passengerLastName: HOSTILE.last,
+  passengerPhone: HOSTILE.phone,
+  passengers: 3,
+  luggage: 2,
+  flightNumber: 'OK123',
+  specialRequests: HOSTILE.notes,
+} as object
 
 const ANY_ENTITY = /&(?:#\d+|[A-Za-z][A-Za-z0-9]*);/g
 
@@ -564,11 +585,8 @@ describe('87-15 accept email content', () => {
   it('escapes the values that remain, and a hostile client name never renders', () => {
     const html = buildDriverAcceptedEmailHtml({
       ...FULL_ACCEPT,
+      ...LEGACY_CLIENT_FIELDS,
       originAddress: '<b>&"x',
-      passengerFirstName: HOSTILE.first,
-      passengerLastName: HOSTILE.last,
-      passengerPhone: HOSTILE.phone,
-      specialRequests: HOSTILE.notes,
     })
     expect(html).toContain('&lt;b&gt;&amp;&quot;x')
     expect(html).not.toContain('<b>&"x')
@@ -655,5 +673,65 @@ describe('91-14 driver emails show landing, pickup and the stops', () => {
     sendStub.mockClear()
     await sendDriverAssignmentEmail({ ...BASE_ASSIGNMENT, bookingId })
     expect(sendStub.mock.calls[0][0].html).toBe(goldenAssignment.full)
+  })
+})
+
+// ─── Plan 96-05: driver reminders (24 h, 2 h) and the client reminder that stays as it was ───────────────
+
+const REMINDER_BOOKING: ReminderEmailBooking = {
+  booking_reference: 'PRG-1',
+  pickup_date: '2026-04-15',
+  pickup_time: '14:00',
+  origin_address: 'Prague Airport',
+  destination_address: 'Hotel Alcron',
+  vehicle_class: 'business',
+  client_email: 'c@example.com',
+  driver_name: 'Petr',
+  driver_email: 'p@example.com',
+  driver_vehicle_info: 'E-Class 1AB',
+}
+
+describe('96-05 driver reminder emails carry no client data', () => {
+  it.each(['24h', '2h'] as const)('%s: no PASSENGER section, name, phone or notes, and the app line is present', async (horizon) => {
+    sendStub.mockClear()
+    await sendDriverReminderEmail(
+      {
+        ...REMINDER_BOOKING,
+        // A caller that still passes the removed fields: they must not render.
+        ...({ client_first_name: HOSTILE.first, client_last_name: HOSTILE.last, client_phone: HOSTILE.phone } as object),
+      },
+      horizon,
+    )
+    const arg = sendStub.mock.calls[0][0]
+    const html = arg.html as string
+    expectNoClientData(html, arg.subject as string)
+    expect(html).not.toContain('PASSENGER')
+    expect(html).not.toContain('Not provided')
+    expect(html).toContain(APP_LINE)
+    expect(html).toContain('PRG-1')
+    expect(html).toContain('15 April 2026 at 14:00')
+    expect(html).toContain('Prague Airport')
+    expect(html).toContain('Hotel Alcron')
+    expect(arg.subject).toBe('Trip reminder — PRG-1')
+  })
+
+  it('a hostile address is escaped in the reminder', async () => {
+    sendStub.mockClear()
+    await sendDriverReminderEmail({ ...REMINDER_BOOKING, origin_address: '<script>1</script>' }, '24h')
+    const html = sendStub.mock.calls[0][0].html as string
+    expect(html).toContain('&lt;script&gt;1&lt;/script&gt;')
+    expect(html).not.toContain('<script>1</script>')
+  })
+
+  // SHA-256 of the client reminder HTML captured before plan 96-05: only the driver reminder loses the passenger block.
+  it.each([
+    ['24h', '78572da1a65513e5e9298550f19b0f51b4a675346552740cff08547bd9baab9b'],
+    ['2h', '2eb5350eaa8206e6ccf24242a0caf38df84d0f04b945b7a4783243e65116e659'],
+  ] as const)('the client %s reminder is byte-identical to before this change', async (horizon, sha) => {
+    sendStub.mockClear()
+    await sendClientReminderEmail(REMINDER_BOOKING, horizon)
+    const html = sendStub.mock.calls[0][0].html as string
+    expect(createHash('sha256').update(html).digest('hex')).toBe(sha)
+    expect(html).not.toContain(APP_LINE)
   })
 })

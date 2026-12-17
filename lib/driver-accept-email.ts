@@ -7,7 +7,8 @@
  * client, never throws to the caller's response (the route also catches), and logs only the
  * assignment id and an outcome code (no token, name, email or phone).
  *
- * The client price is never read (D-06): the join selects driver_price_czk only.
+ * The client price is never read (D-06): the join selects driver_price_czk only. No client name, phone, notes, counts
+ * or flight is read either (96-05): the email carries date, route, vehicle and fee, and points to the app.
  */
 
 import { createSupabaseServiceClient } from '@/lib/supabase'
@@ -24,14 +25,7 @@ type BookingRow = {
   pickup_time: string
   origin_address: string
   destination_address: string | null
-  client_first_name: string
-  client_last_name: string
-  client_phone: string | null
   vehicle_class: string | null
-  passengers: number | null
-  luggage: number | null
-  flight_number: string | null
-  special_requests: string | null
   driver_price_czk: number | null
   status: string
   driver_id: string | null
@@ -59,7 +53,7 @@ export async function sendDriverAcceptedTripEmail(assignmentId: string): Promise
   const { data, error } = await supabase
     .from('driver_assignments')
     .select(
-      'id, driver_id, status, trip_token, bookings!inner(id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, client_first_name, client_last_name, client_phone, vehicle_class, passengers, luggage, flight_number, special_requests, driver_price_czk, status, driver_id, landing_date, landing_time, pickup_offset_min), drivers(name, email)',
+      'id, driver_id, status, trip_token, bookings!inner(id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, vehicle_class, driver_price_czk, status, driver_id, landing_date, landing_time, pickup_offset_min), drivers(name, email)',
     )
     .eq('id', assignmentId)
     .single()
@@ -114,14 +108,7 @@ export async function sendDriverAcceptedTripEmail(assignmentId: string): Promise
     pickupTime: booking.pickup_time,
     originAddress: booking.origin_address,
     destinationAddress: booking.destination_address,
-    passengerFirstName: booking.client_first_name,
-    passengerLastName: booking.client_last_name,
-    passengerPhone: booking.client_phone,
     vehicleClass: booking.vehicle_class,
-    passengers: booking.passengers,
-    luggage: booking.luggage,
-    flightNumber: booking.flight_number,
-    specialRequests: booking.special_requests,
     driverPriceCzk: booking.driver_price_czk,
     tripUrl,
     // Phase 91 (STOP-04, STOP-05): the email reads the stored stops by id and shows the landing and pickup rows.

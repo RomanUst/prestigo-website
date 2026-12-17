@@ -2507,14 +2507,7 @@ export interface DriverAcceptedEmailData {
   pickupTime: string
   originAddress: string
   destinationAddress: string | null
-  passengerFirstName: string
-  passengerLastName: string
-  passengerPhone: string | null
   vehicleClass: string | null
-  passengers: number | null
-  luggage: number | null
-  flightNumber: string | null
-  specialRequests: string | null
   driverPriceCzk: number | null
   tripUrl: string
   /** Phase 91 (STOP-04, STOP-05): same optional route inputs as the assignment email; no waiting amount for the driver. */
@@ -2961,10 +2954,7 @@ export interface ReminderEmailBooking {
   driver_name?: string
   driver_email?: string
   driver_vehicle_info?: string
-  // Passenger info (for driver emails)
-  client_first_name?: string
-  client_last_name?: string
-  client_phone?: string
+  // No client name or phone here (D-06): the driver reminder carries date, route and reference only.
   /** Cancellation box and Manage booking button in the booking language (Phase 89, CANC-02); client mail only. */
   policyBlockHtml?: string
   /** Phase 93 (TRIP-04): a tour booking (trip_type 'tour') with its title, extra hours and total hours at the destination. */
@@ -3102,10 +3092,6 @@ function buildDriverReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
   const destination = booking.destination_address
     ? escapeHtml(booking.destination_address)
     : 'As directed'
-  const passengerName = [booking.client_first_name, booking.client_last_name]
-    .filter(Boolean)
-    .map((s) => escapeHtml(s!))
-    .join(' ') || 'Not provided'
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -3153,23 +3139,7 @@ function buildDriverReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
             <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${destination}</td>
           </tr>
         </table>
-      </div>
-
-      <!-- PASSENGER section -->
-      <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">PASSENGER</div>
-        <table style="width: 100%; border-collapse: collapse;">
-          <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Name</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${passengerName}</td>
-          </tr>
-          ${booking.client_phone ? `
-          <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Phone</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.client_phone)}</td>
-          </tr>
-          ` : ''}
-        </table>
+        ${driverAppLineHtml()}
       </div>
 
       <!-- Closing message -->
