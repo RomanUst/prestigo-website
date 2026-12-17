@@ -22,22 +22,41 @@ export const GnetLocationSchema = z
     specialInstructions: line(2000),
     flightInfo: z
       .object({
-        airlineCode:  z.string().optional(),
-        flightNumber: z.string().optional(),
+        airlineCode:  z.string().max(50).optional(),
+        flightNumber: z.string().max(50).optional(),
       })
+      .passthrough()
       .optional(),
   })
   .passthrough()
 
-// SEC-09: strict field validation prevents SMTP header injection via email field
-// and data corruption via oversized strings. No .passthrough() — unknown keys rejected.
+// SEC-09: SMTP header injection is blocked by the single-line regex and the email check, which stay on every
+// passenger text. Since Phase 96 the passenger object is .passthrough() so raw_payload keeps every key the partner
+// sends (the stripped data is otherwise unrecoverable); bounds are generous because the mapper clamps to the database
+// limits, and an overlong phone must not fail the whole reservation (RESEARCH Pitfall 2).
 export const NO_CRLF = /^[^\r\n]*$/
-export const GnetPassengerSchema = z.object({
-  firstName:   z.string().max(100).regex(NO_CRLF).optional(),
-  lastName:    z.string().max(100).regex(NO_CRLF).optional(),
-  email:       z.string().email().max(200).regex(NO_CRLF).optional(),
-  phoneNumber: z.string().max(30).regex(NO_CRLF).optional(),
-})
+export const GnetPassengerSchema = z
+  .object({
+    firstName:   z.string().max(100).regex(NO_CRLF).optional(),
+    middleName:  z.string().max(100).regex(NO_CRLF).optional(),
+    lastName:    z.string().max(100).regex(NO_CRLF).optional(),
+    email:       z.string().email().max(200).regex(NO_CRLF).optional(),
+    phoneNumber: z.string().max(200).regex(NO_CRLF).optional(),
+    phones: z
+      .array(
+        z
+          .object({
+            number: z.string().max(200).regex(NO_CRLF).optional(),
+            type:   z.string().max(40).optional(),
+          })
+          .passthrough(),
+      )
+      .max(10)
+      .optional(),
+    commentsForDriver:     z.string().max(10000).optional(),
+    commentsForDispatcher: z.string().max(10000).optional(),
+  })
+  .passthrough()
 
 export const GnetPayloadSchema = z
   .object({
@@ -52,15 +71,15 @@ export const GnetPayloadSchema = z
     runType:           z.string().max(50).optional(),
     totalTripDuration: z.union([z.string(), z.number()]).optional(),
     notes: z
-      .array(z.object({ context: z.string().optional(), message: z.string().optional() }).passthrough())
+      .array(z.object({ context: z.string().max(200).optional(), message: z.string().max(10000).optional() }).passthrough())
       .max(20)
       .optional(),
     passengerCount: z.union([z.string(), z.number()]).optional(),
     passengers:     z.array(GnetPassengerSchema).optional(),
     reservationType: z.string().max(50).optional(),
     luggageCount:        z.union([z.string(), z.number()]).optional(),
-    specialInstructions: z.string().optional(),
-    namesignInstructions: z.string().optional(),
+    specialInstructions: z.string().max(10000).optional(),
+    namesignInstructions: z.string().max(10000).optional(),
     account: z
       .object({
         // T-95-37: one line only and bounded, because these values reach the partner record and an operator email.
