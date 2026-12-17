@@ -10,6 +10,23 @@ import {
   NAME_NOT_GIVEN,
   PHONE_NOT_GIVEN,
   EMAIL_NOT_GIVEN,
+  clientNameDisplay,
+  clientPhoneDisplay,
+  clientEmailDisplay,
+  passengerDisplayName,
+  leadPassengerLabel,
+  passengerCountLabel,
+  countMismatchLabel,
+  OVER_CAPACITY_LABEL,
+  isOverCapacity,
+  overCapacityHelper,
+  formatBookedDuration,
+  pricedAsHelper,
+  airportLine,
+  noteCaption,
+  NOTE_DISPLAY_ORDER,
+  sortNotesForDisplay,
+  DISPLAY_NOTE_SCOPES,
 } from '@/lib/reservation-display'
 
 const MIN = 60 * 1000
@@ -81,5 +98,211 @@ describe('copy constants', () => {
     expect(NAME_NOT_GIVEN).toBe('Name not given')
     expect(PHONE_NOT_GIVEN).toBe('Phone not given')
     expect(EMAIL_NOT_GIVEN).toBe('Email not given')
+  })
+})
+
+describe('storage placeholders read honestly (D-04, RECV-04)', () => {
+  it('GNet/Partner on a gnet booking read Name not given', () => {
+    expect(clientNameDisplay({ firstName: 'GNet', lastName: 'Partner', bookingSource: 'gnet' })).toEqual({
+      text: 'Name not given',
+      missing: true,
+    })
+  })
+
+  it('a real first name beside the Partner placeholder keeps only the real part', () => {
+    expect(clientNameDisplay({ firstName: 'Anna', lastName: 'Partner', bookingSource: 'gnet' })).toEqual({
+      text: 'Anna',
+      missing: false,
+    })
+    expect(clientNameDisplay({ firstName: 'GNet', lastName: 'Novak', bookingSource: 'gnet' }).text).toBe('Novak')
+  })
+
+  it('a site booking shows its values unchanged', () => {
+    expect(clientNameDisplay({ firstName: 'GNet', lastName: 'Partner', bookingSource: 'website' })).toEqual({
+      text: 'GNet Partner',
+      missing: false,
+    })
+  })
+
+  it('empty names are missing on every booking', () => {
+    expect(clientNameDisplay({ firstName: '', lastName: '  ', bookingSource: 'website' }).missing).toBe(true)
+    expect(clientNameDisplay({ firstName: null, lastName: undefined, bookingSource: null }).text).toBe(NAME_NOT_GIVEN)
+  })
+
+  it('phone unknown or empty reads Phone not given on gnet', () => {
+    expect(clientPhoneDisplay({ phone: 'unknown', bookingSource: 'gnet' })).toEqual({
+      text: 'Phone not given',
+      missing: true,
+    })
+    expect(clientPhoneDisplay({ phone: '', bookingSource: 'gnet' }).missing).toBe(true)
+    expect(clientPhoneDisplay({ phone: '+420725986855', bookingSource: 'gnet' })).toEqual({
+      text: '+420725986855',
+      missing: false,
+    })
+    expect(clientPhoneDisplay({ phone: '', bookingSource: 'website' }).text).toBe(PHONE_NOT_GIVEN)
+  })
+
+  it('an @gnet.local address reads Email not given', () => {
+    expect(clientEmailDisplay({ email: 'noreply@gnet.local', bookingSource: 'gnet' })).toEqual({
+      text: 'Email not given',
+      missing: true,
+    })
+    expect(clientEmailDisplay({ email: 'a@example.com', bookingSource: 'gnet' }).text).toBe('a@example.com')
+    expect(clientEmailDisplay({ email: '', bookingSource: 'website' }).text).toBe(EMAIL_NOT_GIVEN)
+  })
+
+  it('passengerDisplayName joins non-empty parts or gives null', () => {
+    expect(passengerDisplayName({ firstName: 'Anna', middleName: ' ', lastName: 'Novak' })).toBe('Anna Novak')
+    expect(passengerDisplayName({ firstName: 'Anna', middleName: 'Maria', lastName: 'Novak' })).toBe('Anna Maria Novak')
+    expect(passengerDisplayName({ firstName: null, middleName: null, lastName: '' })).toBeNull()
+  })
+})
+
+describe('lead passenger and counts', () => {
+  it('shows +N where N = max(rows, count) - 1', () => {
+    expect(leadPassengerLabel({ passengers: [{ name: 'Anna Novak' }, { name: null }], passengerCount: 5 })).toBe(
+      'Anna Novak +4',
+    )
+    expect(leadPassengerLabel({ passengers: [{ name: 'Anna Novak' }], passengerCount: 1 })).toBe('Anna Novak')
+    expect(
+      leadPassengerLabel({ passengers: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], passengerCount: 2 }),
+    ).toBe('A +2')
+  })
+
+  it('falls back to Name not given, or to the fallback name', () => {
+    expect(leadPassengerLabel({ passengers: [], passengerCount: 1, fallbackName: null })).toBe('Name not given')
+    expect(leadPassengerLabel({ passengers: [], passengerCount: 1, fallbackName: 'Jan' })).toBe('Jan')
+    expect(leadPassengerLabel({ passengers: [{ name: null }], passengerCount: 2 })).toBe('Name not given +1')
+  })
+
+  it('passengerCountLabel and countMismatchLabel', () => {
+    expect(passengerCountLabel(1)).toBe('1 passenger')
+    expect(passengerCountLabel(3)).toBe('3 passengers')
+    expect(countMismatchLabel(5, 3)).toBe('5 passengers, 3 named.')
+    expect(countMismatchLabel(3, 3)).toBeNull()
+  })
+})
+
+describe('over seat limit (D-03)', () => {
+  it('business: 4 passengers is over, 3 is not', () => {
+    expect(isOverCapacity({ bookingSource: 'gnet', vehicleClass: 'business', passengerCount: 4 })).toBe(true)
+    expect(isOverCapacity({ bookingSource: 'gnet', vehicleClass: 'business', passengerCount: 3 })).toBe(false)
+  })
+
+  it('first_class seats 3', () => {
+    expect(isOverCapacity({ bookingSource: 'gnet', vehicleClass: 'first_class', passengerCount: 4 })).toBe(true)
+  })
+
+  it('business_van: 7 is over, 6 is not', () => {
+    expect(isOverCapacity({ bookingSource: 'gnet', vehicleClass: 'business_van', passengerCount: 6 })).toBe(false)
+    expect(isOverCapacity({ bookingSource: 'gnet', vehicleClass: 'business_van', passengerCount: 7 })).toBe(true)
+  })
+
+  it('site bookings and unknown classes are never over', () => {
+    expect(isOverCapacity({ bookingSource: 'website', vehicleClass: 'business', passengerCount: 9 })).toBe(false)
+    expect(isOverCapacity({ bookingSource: 'gnet', vehicleClass: 'minibus', passengerCount: 9 })).toBe(false)
+    expect(isOverCapacity({ bookingSource: 'gnet', vehicleClass: null, passengerCount: 9 })).toBe(false)
+  })
+
+  it('the chip label and the helper sentence', () => {
+    expect(OVER_CAPACITY_LABEL).toBe('Over seat limit')
+    expect(overCapacityHelper(4, 'business')).toBe(
+      'More passengers than seats: 4 passengers, Business seats 3. The reservation is accepted. Change the class or decline it by hand.',
+    )
+    expect(overCapacityHelper(8, 'business_van')).toContain('Business Van seats 6')
+  })
+})
+
+describe('booked duration (D-14, RECV-07)', () => {
+  it('formats exactly the stored minutes', () => {
+    expect(formatBookedDuration(45)).toBe('45 min')
+    expect(formatBookedDuration(60)).toBe('1 h')
+    expect(formatBookedDuration(120)).toBe('2 h')
+    expect(formatBookedDuration(150)).toBe('2 h 30 min')
+    expect(formatBookedDuration(0)).toBeNull()
+    expect(formatBookedDuration(-5)).toBeNull()
+    expect(formatBookedDuration(null)).toBeNull()
+    expect(formatBookedDuration(undefined)).toBeNull()
+  })
+
+  it('pricedAsHelper shows only for a non-whole-hour booking', () => {
+    expect(pricedAsHelper({ bookedMinutes: 150, hours: 3 })).toBe('Priced as 3 h.')
+    expect(pricedAsHelper({ bookedMinutes: 180, hours: 3 })).toBeNull()
+    expect(pricedAsHelper({ bookedMinutes: null, hours: 3 })).toBeNull()
+  })
+})
+
+describe('airportLine (D-15)', () => {
+  it('joins code, airline and flight', () => {
+    expect(airportLine({ airportIata: 'PRG', airlineCode: 'LH', flightNumber: '1234' })).toBe('PRG \u00b7 LH 1234')
+  })
+
+  it("reads airline '00' as FBO", () => {
+    expect(airportLine({ airportIata: 'PRG', airlineCode: '00', flightNumber: '1234' })).toBe('PRG \u00b7 FBO 1234')
+  })
+
+  it('skips missing pieces with their separator', () => {
+    expect(airportLine({ airportIata: 'PRG', airlineCode: null, flightNumber: '1234' })).toBe('PRG \u00b7 1234')
+    expect(airportLine({ airportIata: 'PRG', airlineCode: 'LH', flightNumber: null })).toBe('PRG \u00b7 LH')
+    expect(airportLine({ airportIata: 'PRG', airlineCode: null, flightNumber: null })).toBe('PRG')
+    expect(airportLine({ airportIata: null, airlineCode: 'LH', flightNumber: '1234' })).toBe('LH 1234')
+    expect(airportLine({ airportIata: null, airlineCode: null, flightNumber: null })).toBeNull()
+  })
+})
+
+describe('note captions and order (NOTE-01)', () => {
+  it('captions', () => {
+    expect(noteCaption('trip', null, 'office')).toBe('Trip note')
+    expect(noteCaption('pickup', null, 'driver')).toBe('Pickup note')
+    expect(noteCaption('dropoff', null, 'office')).toBe('Drop-off note')
+    expect(noteCaption('stop', 2, 'office')).toBe('Stop 2 note')
+    expect(noteCaption('driver', null, 'driver')).toBe('Driver note')
+    expect(noteCaption('affiliate', null, 'office')).toBe('Affiliate note')
+    expect(noteCaption('name_sign', null, 'driver')).toBe('Name sign')
+  })
+
+  it('an unrecognised note names its context to the office but not to the driver', () => {
+    expect(noteCaption('other', null, 'office', 'DISPATCH')).toBe('Other note (DISPATCH)')
+    expect(noteCaption('other', null, 'office', null)).toBe('Other note (no context)')
+    expect(noteCaption('other', null, 'office', '  ')).toBe('Other note (no context)')
+    expect(noteCaption('other', null, 'driver', 'DISPATCH')).toBe('Other note')
+  })
+
+  it('NOTE_DISPLAY_ORDER and DISPLAY_NOTE_SCOPES', () => {
+    expect([...NOTE_DISPLAY_ORDER]).toEqual(['trip', 'pickup', 'dropoff', 'stop', 'driver', 'other', 'affiliate'])
+    expect([...DISPLAY_NOTE_SCOPES]).toEqual([
+      'trip',
+      'pickup',
+      'dropoff',
+      'stop',
+      'name_sign',
+      'driver',
+      'affiliate',
+      'other',
+    ])
+  })
+
+  it('sortNotesForDisplay orders regardless of input order, stops by position', () => {
+    const input = [
+      { scope: 'affiliate', stop_position: null, id: 'af' },
+      { scope: 'other', stop_position: null, id: 'ot' },
+      { scope: 'stop', stop_position: 2, id: 's2' },
+      { scope: 'driver', stop_position: null, id: 'dr' },
+      { scope: 'dropoff', stop_position: null, id: 'do' },
+      { scope: 'stop', stop_position: 1, id: 's1' },
+      { scope: 'trip', stop_position: null, id: 'tr' },
+      { scope: 'pickup', stop_position: null, id: 'pu' },
+    ]
+    expect(sortNotesForDisplay(input).map(n => n.id)).toEqual(['tr', 'pu', 'do', 's1', 's2', 'dr', 'ot', 'af'])
+    // input untouched
+    expect(input[0].id).toBe('af')
+  })
+
+  it('is stable for equal scopes', () => {
+    const input = [
+      { scope: 'trip', stop_position: null, id: 'a' },
+      { scope: 'trip', stop_position: null, id: 'b' },
+    ]
+    expect(sortNotesForDisplay(input).map(n => n.id)).toEqual(['a', 'b'])
   })
 })
