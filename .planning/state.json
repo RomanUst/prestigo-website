@@ -216,7 +216,7 @@
     {
       "number": "96",
       "name": "Reservation Content — Passengers, Addresses, Stops & Notes",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "97",
@@ -254,5 +254,5 @@
     "label": "Advance to the next step",
     "reason": "Phase 96 of 8 · 13% · executing"
   },
-  "updated_at": "2026-12-17T05:09:26.408Z"
+  "updated_at": "2026-12-17T05:17:41.736Z"
 }

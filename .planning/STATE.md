@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-01-PLAN.md
-last_updated: "2026-12-17T05:09:29.824Z"
+stopped_at: Completed 96-02-PLAN.md
+last_updated: "2026-12-17T05:17:43.742Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: c7df6432f5c5f240ea2100b3cb0dbe05c4b9ddc6
+state_head: 1700550b2c79f3964fa4f22b12e4a58086ed78ad
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 32
-  completed_plans: 15
+  completed_plans: 16
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 96 (Reservation Content — Passengers, Addresses, Stops & Notes) — EXECUTING
-Plan: 2 of 18
+Plan: 3 of 18
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 96 execution started
 
@@ -204,6 +204,7 @@ Recent decisions affecting current work:
 - [Phase 95]: 95-12: NEW price job scheduled with a direct dispatchAfterResponse; UPDATE calls Google only when a stored booking exists; passengers clamped to an integer 1-99 before gnet_intake_new
 - [Phase 95]: 95-13: QUOTE waits for Google only inside max(400 ms, 2200 ms minus spent); UPDATE never calls Google and re-prices un-agreed bookings via gnet.price u-key; CANCEL uses gnet_find_booking
 - [Phase 96]: 96-01: content writer replaces passengers/parts/stops and upserts notes; visible_to_driver never touched on conflict; affiliate notes CHECK-locked hidden
+- [Phase 96]: 96-02: mapper always emits all five content keys (replace semantics); notes order trip,pickup,dropoff,stops,driver,affiliate,other,name_sign; passengerCount rule stays in the route
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -394,8 +395,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-17T05:09:29.597Z
-Stopped at: Completed 96-01-PLAN.md
+Last session: 2026-12-17T05:17:43.631Z
+Stopped at: Completed 96-02-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -491,6 +492,7 @@ Resume file: None
 | Phase 95 P12 | 20 min | 3 tasks | 8 files |
 | Phase 95 P13 | 40min | 3 tasks | 8 files |
 | Phase 96 P01 | 12min | 3 tasks | 4 files |
+| Phase 96 P02 | 15min | 3 tasks | 5 files |
 
 ## Operator Next Steps
 
