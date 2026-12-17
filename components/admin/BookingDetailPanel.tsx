@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
-import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock } from './gnet/GnetBookingBits'
+import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip } from './gnet/GnetBookingBits'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -19,6 +19,7 @@ import { formatMinor } from '@/lib/payments/money'
 import type { BookingStatus } from '@/lib/booking-status'
 import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking } from './bookingTypes'
 import type { BookingMovesApi } from './useBookingMoves'
+import { clientEmailDisplay, clientNameDisplay, clientPhoneDisplay, type DisplayValue } from '@/lib/reservation-display'
 
 // Phase 90 plan 01: the single booking detail panel (RESEARCH Pattern 1, step A). Everything the expanded
 // row of the bookings list showed lives here, so the list, the board and the calendar open the same panel.
@@ -35,6 +36,11 @@ function quoteDepositLabel(booking: AdminBooking): string | null {
   const minor = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw
   if (typeof minor !== 'number' || !Number.isFinite(minor) || minor <= 0) return null
   return formatMinor(minor, booking.payment_currency === 'czk' ? 'czk' : 'eur')
+}
+
+// Phase 96 (D-04): a missing value reads as honest muted text ("Name not given"), never as a storage placeholder.
+function shownValue(display: DisplayValue): React.ReactNode {
+  return display.missing ? <span style={{ color: 'var(--admin-text-muted)' }}>{display.text}</span> : display.text
 }
 
 function QuoteOrigin({ booking, quoteId }: { booking: AdminBooking; quoteId: string }) {
@@ -300,8 +306,16 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         <DetailField label="Destination" value={booking.destination_address} />
         {tour && <DetailField label="Trip" value={tour.title} />}
         {tour && <DetailField label="Return to" value={booking.origin_address} />}
-        <DetailField label="Email" value={booking.client_email} />
-        {!showPassengersBlock && <DetailField label="Phone" value={booking.client_phone} />}
+        <DetailField
+          label="Email"
+          value={shownValue(clientEmailDisplay({ email: booking.client_email, bookingSource: booking.booking_source }))}
+        />
+        {!showPassengersBlock && (
+          <DetailField
+            label="Phone"
+            value={shownValue(clientPhoneDisplay({ phone: booking.client_phone, bookingSource: booking.booking_source }))}
+          />
+        )}
         {booking.trip_type === 'hourly' && booking.hours !== null && (
           <DetailField label="Duration" value={`${booking.hours} hours`} />
         )}
@@ -318,6 +332,27 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
           <div style={{ gridColumn: '1 / -1' }}>
             <DetailField label="Passengers" value={<GnetPassengersBlock booking={booking} />} />
           </div>
+        ) : booking.booking_source === 'gnet' ? (
+          <DetailField
+            label="Passengers"
+            value={
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                  <span>{String(booking.passengers)}</span>
+                  <GnetOverCapacityChip booking={booking} withHelper />
+                </div>
+                <span style={{ overflowWrap: 'anywhere' }}>
+                  {shownValue(
+                    clientNameDisplay({
+                      firstName: booking.client_first_name,
+                      lastName: booking.client_last_name,
+                      bookingSource: booking.booking_source,
+                    }),
+                  )}
+                </span>
+              </div>
+            }
+          />
         ) : (
           <DetailField label="Passengers" value={String(booking.passengers)} />
         )}

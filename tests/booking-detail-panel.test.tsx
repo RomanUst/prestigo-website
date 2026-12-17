@@ -965,6 +965,206 @@ describe('BookingPanelProvider', () => {
         expect(screen.queryByText('Phone')).toBeNull()
       })
 
+      const rows = (n: number, named = n) =>
+        Array.from({ length: n }, (_, i) => ({
+          position: i + 1,
+          firstName: i < named ? `First${i + 1}` : null,
+          middleName: null,
+          lastName: i < named ? `Last${i + 1}` : null,
+          email: null,
+          phones: [`+420 000 00${i + 1}`],
+        }))
+
+      it('shows the count line and the mismatch helper when more people travel than rows are named', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 5, vehicle_class: 'business_van', gnet: gnetSnap(), reservation: reservation({ passengers: rows(3) }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const block = screen.getByTestId('gnet-passengers-b1')
+        expect(within(block).getByText('5 passengers')).toBeDefined()
+        expect(within(block).getByText('5 passengers, 3 named.')).toBeDefined()
+      })
+
+      it('reads "1 passenger" for a single traveller and shows no mismatch line', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 1, gnet: gnetSnap(), reservation: reservation({ passengers: rows(1) }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const block = screen.getByTestId('gnet-passengers-b1')
+        expect(within(block).getByText('1 passenger')).toBeDefined()
+        expect(screen.queryByTestId('gnet-passenger-mismatch-b1')).toBeNull()
+      })
+
+      it('shows the Over seat limit chip with its helper for a business booking of 4, and clears it after a class change to business_van', () => {
+        const base = { booking_source: 'gnet' as const, passengers: 4, gnet: gnetSnap(), reservation: reservation({ passengers: rows(4) }) }
+        const { rerender } = render(
+          <BookingDetailPanel booking={makeBooking({ ...base, vehicle_class: 'business' })} moves={fakeMoves()} onPatched={vi.fn()} />,
+        )
+        const chip = screen.getByTestId('gnet-over-capacity-b1')
+        expect(chip.textContent).toContain('Over seat limit')
+        expect(screen.getByTestId('gnet-over-capacity-helper-b1').textContent).toContain('More passengers than seats: 4 passengers, Business seats 3.')
+        expect(screen.getByTestId('gnet-over-capacity-helper-b1').textContent).toContain('The reservation is accepted.')
+
+        rerender(<BookingDetailPanel booking={makeBooking({ ...base, vehicle_class: 'business_van' })} moves={fakeMoves()} onPatched={vi.fn()} />)
+        expect(screen.queryByTestId('gnet-over-capacity-b1')).toBeNull()
+        expect(screen.queryByText(/More passengers than seats/)).toBeNull()
+      })
+
+      it('never shows the chip for a site booking, however many passengers', () => {
+        render(<BookingDetailPanel booking={makeBooking({ passengers: 9 })} moves={fakeMoves()} onPatched={vi.fn()} />)
+        expect(screen.queryByTestId('gnet-over-capacity-b1')).toBeNull()
+      })
+
+      it('shows the chip next to the count cell of a GNet booking that has no passenger rows', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 4, vehicle_class: 'business', gnet: gnetSnap(), reservation: reservation({ passengers: [] }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.queryByTestId('gnet-passengers-b1')).toBeNull()
+        expect(screen.getByTestId('gnet-over-capacity-b1')).toBeDefined()
+      })
+
+      it('shows the name sign exactly as sent in its own box, and no name sign row when none was sent', () => {
+        const { rerender } = render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 3, gnet: gnetSnap(), reservation: reservation({ nameSign: '  Mr  SMITH  ' }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const box = screen.getByTestId('gnet-name-sign-b1')
+        expect(box.textContent).toBe('  Mr  SMITH  ')
+        expect(box.style.whiteSpace).toBe('pre-wrap')
+        expect(screen.getByText('Name sign')).toBeDefined()
+
+        rerender(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 3, gnet: gnetSnap(), reservation: reservation({ nameSign: null }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.queryByTestId('gnet-name-sign-b1')).toBeNull()
+        expect(screen.queryByText('Name sign')).toBeNull()
+      })
+
+      it('collapses past six passengers: six rows and "Show 2 more", then all eight and "Show fewer"', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 8, vehicle_class: 'business_van', gnet: gnetSnap(), reservation: reservation({ passengers: rows(8) }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const block = screen.getByTestId('gnet-passengers-b1')
+        expect(within(block).getAllByRole('listitem')).toHaveLength(6)
+        const toggle = within(block).getByRole('button', { name: 'Show 2 more' })
+        expect(toggle.getAttribute('aria-expanded')).toBe('false')
+        expect(toggle.style.minHeight).toBe('44px')
+
+        fireEvent.click(toggle)
+        expect(within(block).getAllByRole('listitem')).toHaveLength(8)
+        const fewer = within(block).getByRole('button', { name: 'Show fewer' })
+        expect(fewer.getAttribute('aria-expanded')).toBe('true')
+
+        fireEvent.click(fewer)
+        expect(within(block).getAllByRole('listitem')).toHaveLength(6)
+      })
+
+      it('shows no collapse control for six passengers or fewer', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 6, vehicle_class: 'business_van', gnet: gnetSnap(), reservation: reservation({ passengers: rows(6) }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(within(screen.getByTestId('gnet-passengers-b1')).queryByRole('button')).toBeNull()
+      })
+
+      it('shows Name not given and Phone not given in the block for a passenger with neither', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({
+              booking_source: 'gnet',
+              passengers: 1,
+              gnet: gnetSnap(),
+              reservation: reservation({ passengers: [{ position: 1, firstName: null, middleName: null, lastName: null, email: null, phones: [] }] }),
+            })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const block = screen.getByTestId('gnet-passengers-b1')
+        expect(within(block).getByText('Name not given')).toBeDefined()
+        expect(within(block).getByText('Phone not given')).toBeDefined()
+      })
+
+      it('shows honest placeholders for a GNet booking without passenger rows whose client fields are the storage placeholders', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({
+              booking_source: 'gnet',
+              client_first_name: 'GNet',
+              client_last_name: 'Partner',
+              client_phone: 'unknown',
+              client_email: 'noreply@gnet.local',
+              gnet: gnetSnap(),
+              reservation: reservation({ passengers: [] }),
+            })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.getByText('Name not given')).toBeDefined()
+        expect(screen.getByText('Phone not given')).toBeDefined()
+        expect(screen.getByText('Email not given')).toBeDefined()
+        expect(screen.queryByText('noreply@gnet.local')).toBeNull()
+        expect(screen.queryByText('unknown')).toBeNull()
+        expect(screen.queryByText(/GNet Partner/)).toBeNull()
+      })
+
+      it('shows the Email placeholder next to the passengers block too', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', client_email: 'noreply@gnet.local', passengers: 3, gnet: gnetSnap(), reservation: reservation() })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.getByText('Email not given')).toBeDefined()
+      })
+
+      it('renders hostile partner text as text, never as markup (T-96-29)', () => {
+        const hostile = '<img src=x onerror=alert(1)>'
+        const { container } = render(
+          <BookingDetailPanel
+            booking={makeBooking({
+              booking_source: 'gnet',
+              passengers: 1,
+              gnet: gnetSnap(),
+              reservation: reservation({
+                passengers: [{ position: 1, firstName: hostile, middleName: null, lastName: null, email: null, phones: [hostile] }],
+                nameSign: hostile,
+              }),
+            })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(container.querySelector('img')).toBeNull()
+        expect(within(screen.getByTestId('gnet-passengers-b1')).getAllByText(hostile).length).toBeGreaterThanOrEqual(2)
+      })
+
       it('keeps the count cell and the Phone cell for a GNet booking without passenger rows, and for a site booking', () => {
         const { rerender } = render(
           <BookingDetailPanel

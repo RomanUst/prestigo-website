@@ -2,7 +2,16 @@ import React, { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { BadgeShell } from '../StatusBadge'
 import { gnetDisplay, type AdminBooking } from '../bookingTypes'
-import { NAME_NOT_GIVEN, PHONE_NOT_GIVEN, passengerDisplayName } from '@/lib/reservation-display'
+import {
+  NAME_NOT_GIVEN,
+  OVER_CAPACITY_LABEL,
+  PHONE_NOT_GIVEN,
+  countMismatchLabel,
+  isOverCapacity,
+  overCapacityHelper,
+  passengerCountLabel,
+  passengerDisplayName,
+} from '@/lib/reservation-display'
 
 // Phase 95 (MAP-01, MAP-02, D-15): the GNet-only pieces of a booking, shared by the detail panel, the list and the
 // board. Presentational only. Partner-supplied text (type, account name, account number) is rendered as React text
@@ -51,19 +60,110 @@ export function GnetVehicleLine({ booking }: { booking: Pick<AdminBooking, 'id' 
   )
 }
 
+/** More passengers shown than this are collapsed behind a "Show {n} more" button (UI-SPEC A2.4). */
+const PASSENGER_COLLAPSE_AFTER = 6
+
+/** The helper sentence of the seat limit marker, or null when the booking is within its seats (D-03). */
+function seatLimitHelper(
+  booking: Pick<AdminBooking, 'booking_source' | 'vehicle_class' | 'passengers'>,
+): string | null {
+  const over = isOverCapacity({
+    bookingSource: booking.booking_source,
+    vehicleClass: booking.vehicle_class,
+    passengerCount: booking.passengers,
+  })
+  return over ? overCapacityHelper(booking.passengers, booking.vehicle_class) : null
+}
+
 /**
- * Phase 96 (RECV-04, D-01, FI-5 evidence): every passenger of a partner reservation, with first, middle and last name and
- * every phone number on its own line. Plain text on purpose, no tel: link: the office reads and copies numbers, the call
- * actions belong to the driver. Partner text is rendered as React text and wraps (T-96-29). Renders nothing without
- * passenger rows (the panel then keeps its single count cell).
+ * The amber "Over seat limit" chip (D-03). Derived at render from the live vehicle_class and the passenger count the
+ * partner sent, so an office class change sets or clears it at once; no stored flag. Renders nothing when within seats.
+ * The helper sentence sits in the chip's title; `withHelper` also prints it under the chip.
  */
-export function GnetPassengersBlock({ booking }: { booking: Pick<AdminBooking, 'id' | 'reservation'> }) {
+export function GnetOverCapacityChip({
+  booking,
+  withHelper = false,
+}: {
+  booking: Pick<AdminBooking, 'id' | 'booking_source' | 'vehicle_class' | 'passengers'>
+  withHelper?: boolean
+}) {
+  const helper = seatLimitHelper(booking)
+  if (!helper) return null
+  return (
+    <>
+      <span data-testid={`gnet-over-capacity-${booking.id}`} title={helper} style={{ display: 'inline-flex', maxWidth: '100%' }}>
+        <BadgeShell family="amber" label={OVER_CAPACITY_LABEL} />
+      </span>
+      {withHelper && (
+        <span data-testid={`gnet-over-capacity-helper-${booking.id}`} style={{ ...mutedLabel, flexBasis: '100%', ...wrapText }}>
+          {helper}
+        </span>
+      )}
+    </>
+  )
+}
+
+/**
+ * Phase 96 (RECV-04, D-01..D-03, FI-5 evidence): the passengers of a partner reservation. Top to bottom: the count line
+ * with the seat limit chip and its helper, the name sign in its own box (exactly as sent), then every passenger with
+ * first, middle and last name and every phone number on its own line. Plain text on purpose, no tel: link: the office
+ * reads and copies numbers, the call actions belong to the driver. Partner text is React text and wraps, never markup
+ * (T-96-29). Renders nothing without passenger rows (the panel then keeps its single count cell).
+ */
+export function GnetPassengersBlock({
+  booking,
+}: {
+  booking: Pick<AdminBooking, 'id' | 'reservation' | 'passengers' | 'vehicle_class' | 'booking_source'>
+}) {
+  const [expanded, setExpanded] = useState(false)
   const passengers = booking.reservation?.passengers ?? []
   if (passengers.length === 0) return null
+
+  const nameSign = booking.reservation?.nameSign ?? null
+  const named = passengers.filter((p) => passengerDisplayName(p) !== null).length
+  const mismatch = countMismatchLabel(booking.passengers, named)
+  const collapsible = passengers.length > PASSENGER_COLLAPSE_AFTER
+  const shown = collapsible && !expanded ? passengers.slice(0, PASSENGER_COLLAPSE_AFTER) : passengers
+  const hidden = passengers.length - PASSENGER_COLLAPSE_AFTER
+
   return (
     <div data-testid={`gnet-passengers-${booking.id}`} style={{ display: 'flex', flexDirection: 'column', gap: '16px', ...wrapText }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+          <span style={{ color: 'var(--admin-text)' }}>{passengerCountLabel(booking.passengers)}</span>
+          <GnetOverCapacityChip booking={booking} withHelper />
+        </div>
+        {mismatch && (
+          <span data-testid={`gnet-passenger-mismatch-${booking.id}`} style={{ ...mutedLabel, ...wrapText }}>
+            {mismatch}
+          </span>
+        )}
+      </div>
+
+      {nameSign && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <span style={{ fontSize: 'var(--admin-fs-label)', fontWeight: 'var(--admin-fw-strong)', color: 'var(--admin-text-muted)' }}>
+            Name sign
+          </span>
+          <div
+            data-testid={`gnet-name-sign-${booking.id}`}
+            style={{
+              background: 'var(--admin-hover)',
+              border: '1px solid var(--admin-border-strong)',
+              borderRadius: 'var(--admin-radius-md)',
+              padding: '16px',
+              color: 'var(--admin-text)',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+            }}
+          >
+            {nameSign}
+          </div>
+        </div>
+      )}
+
       <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        {passengers.map((p) => {
+        {shown.map((p) => {
           const name = passengerDisplayName(p)
           return (
             <li
@@ -89,6 +189,29 @@ export function GnetPassengersBlock({ booking }: { booking: Pick<AdminBooking, '
           )
         })}
       </ol>
+
+      {collapsible && (
+        <button
+          type="button"
+          data-testid={`gnet-passengers-toggle-${booking.id}`}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          style={{
+            alignSelf: 'flex-start',
+            minHeight: '44px',
+            padding: '0',
+            background: 'none',
+            border: 'none',
+            color: 'var(--admin-text)',
+            fontFamily: 'var(--font-montserrat)',
+            fontSize: 'var(--admin-fs-body)',
+            textDecoration: 'underline',
+            cursor: 'pointer',
+          }}
+        >
+          {expanded ? 'Show fewer' : `Show ${hidden} more`}
+        </button>
+      )}
     </div>
   )
 }
