@@ -216,7 +216,7 @@ Plans:
   4. An hourly reservation shows its booked duration to dispatch and to the driver (supports FI-9).
   5. Trip, pickup, drop-off and each stop note appear each in its own field; the driver note is visible to the driver in the cabinet and on the trip sheet, and the affiliate note only to the office (FI-7).
 
-**Plans**: 15/18 plans executed
+**Plans**: 16/18 plans executed
 
 Plans:
 
@@ -242,7 +242,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [x] 96-15-PLAN.md — Dispatch board and bookings list: lead passenger +N, Over seat limit flag
-- [ ] 96-16-PLAN.md — Partner notes block with per-note Show to driver switch and audited PATCH route
+- [x] 96-16-PLAN.md — Partner notes block with per-note Show to driver switch and audited PATCH route
 - [ ] 96-17-PLAN.md — Driver: partner notes, stops in order without waiting text, hourly duration, airport line
 
 **Wave 5** *(blocked on Wave 4 completion)*
@@ -458,7 +458,7 @@ Plans:
 | 93. Day Trips & Custom Tours | v5.0 | 35/35 | Complete | 2026-11-30 |
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
-| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 15/18 | In Progress|  |
+| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 16/18 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 0/0 | Not started | - |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
