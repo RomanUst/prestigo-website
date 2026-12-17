@@ -257,6 +257,7 @@ describe('GET /api/admin/bookings/dispatch - stops (Phase 91, STOP-04)', () => {
       blocks: 2,
       feePerBlockEur: 12,
       feeEur: 24,
+      parts: null,
     })
     expect(body.bookings[1].stops).toEqual([])
     expect(res.headers.get('Cache-Control')).toContain('no-store')
