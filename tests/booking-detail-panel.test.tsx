@@ -1182,6 +1182,60 @@ describe('BookingPanelProvider', () => {
       })
     })
 
+    describe('booked duration (Phase 96, D-14, RECV-07)', () => {
+      it('shows the exact booked minutes and the Priced as helper for a GNet hourly booking that is not a whole number of hours', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', trip_type: 'hourly', hours: 3, booked_minutes: 150, gnet: gnetSnap() })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.getByText('Duration')).toBeDefined()
+        expect(screen.getByText('2 h 30 min')).toBeDefined()
+        expect(screen.getByText('Priced as 3 h.')).toBeDefined()
+        // the rounded-up billed hours are never the displayed duration
+        expect(screen.queryByText('3 h')).toBeNull()
+      })
+
+      it('shows a whole number of hours with no helper', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', trip_type: 'hourly', hours: 3, booked_minutes: 180, gnet: gnetSnap() })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.getByText('3 h')).toBeDefined()
+        expect(screen.queryByText(/Priced as/)).toBeNull()
+      })
+
+      it('reads minutes under an hour as {m} min', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', trip_type: 'hourly', hours: 1, booked_minutes: 45, gnet: gnetSnap() })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.getByText('45 min')).toBeDefined()
+        expect(screen.getByText('Priced as 1 h.')).toBeDefined()
+      })
+
+      it('falls back to hours x 60 for a site hourly booking: "3 h", no helper', () => {
+        render(<BookingDetailPanel booking={makeBooking({ trip_type: 'hourly', hours: 3 })} moves={fakeMoves()} onPatched={vi.fn()} />)
+        expect(screen.getByText('Duration')).toBeDefined()
+        expect(screen.getByText('3 h')).toBeDefined()
+        expect(screen.queryByText('3 hours')).toBeNull()
+        expect(screen.queryByText(/Priced as/)).toBeNull()
+      })
+
+      it('shows no Duration cell for a transfer', () => {
+        render(<BookingDetailPanel booking={makeBooking({ hours: 2 })} moves={fakeMoves()} onPatched={vi.fn()} />)
+        expect(screen.queryByText('Duration')).toBeNull()
+      })
+    })
+
     it('wraps long partner text instead of overflowing', () => {
       const longName = 'N'.repeat(300)
       render(

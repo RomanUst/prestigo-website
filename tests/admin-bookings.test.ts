@@ -2664,6 +2664,23 @@ describe('PATCH /api/admin/bookings — booking with stops (Phase 91, Pitfall 10
     expect(updateFn).not.toHaveBeenCalled()
   })
 
+  // Phase 96 (RESEARCH Pitfall 4): partner stops now exist for GNet bookings. The route has no GNet refusal: trip-field
+  // edits of a booking_source 'gnet' booking are local-only (comment at the "GNet guard" in route.ts). A trip edit that
+  // carries no price field never reaches the stops check, so partner stops cannot trip stops_edit_unsupported there.
+  it('a pickup_time edit of a GNet booking that has stops is applied locally, never reaches stops_edit_unsupported and pushes nothing to GNet', async () => {
+    const gnetRow = { ...mockCurrentTripEditBooking, booking_source: 'gnet' }
+    stubLoadStops.mockResolvedValue(new Map([[bookingId, [STOP_KARLOVY_VARY, STOP_PILSEN]]]))
+    const { updateFn } = wireChains(gnetRow)
+
+    const res = await PATCH(makePatchRequest({ id: bookingId, pickup_time: '11:00' }))
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).not.toEqual({ error: 'stops_edit_unsupported' })
+    expect(updateFn).toHaveBeenCalledWith({ pickup_time: '11:00' })
+    expect(stubLoadStops).not.toHaveBeenCalled()
+    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+  })
+
   it('accepts the same edit with override_price true (the existing override path, audited)', async () => {
     stubLoadStops.mockResolvedValue(new Map([[bookingId, [STOP_KARLOVY_VARY]]]))
     const { updateFn, insertFn } = wireChains(mockCurrentTripEditBooking)

@@ -19,7 +19,14 @@ import { formatMinor } from '@/lib/payments/money'
 import type { BookingStatus } from '@/lib/booking-status'
 import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking } from './bookingTypes'
 import type { BookingMovesApi } from './useBookingMoves'
-import { clientEmailDisplay, clientNameDisplay, clientPhoneDisplay, type DisplayValue } from '@/lib/reservation-display'
+import {
+  clientEmailDisplay,
+  clientNameDisplay,
+  clientPhoneDisplay,
+  formatBookedDuration,
+  pricedAsHelper,
+  type DisplayValue,
+} from '@/lib/reservation-display'
 
 // Phase 90 plan 01: the single booking detail panel (RESEARCH Pattern 1, step A). Everything the expanded
 // row of the bookings list showed lives here, so the list, the board and the calendar open the same panel.
@@ -105,6 +112,12 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
   const tour = tourDisplay(booking)
   // Phase 96 (D-01): a partner reservation with passenger rows shows every passenger in one full-width block, in place
   // of the single count cell and the single Phone cell. Without rows the existing cells stay.
+  // D-14, RECV-07: the duration is exactly the minutes the partner booked; a site hourly booking falls back to hours x 60.
+  // The rounded-up billed hours appear only as the muted "Priced as" helper of a partner booking, never as the duration.
+  const bookedMinutes = booking.booked_minutes ?? (booking.hours ? booking.hours * 60 : null)
+  const bookedDuration = formatBookedDuration(bookedMinutes)
+  const pricedAs =
+    booking.booking_source === 'gnet' ? pricedAsHelper({ bookedMinutes: booking.booked_minutes, hours: booking.hours }) : null
   const showPassengersBlock = booking.booking_source === 'gnet' && (booking.reservation?.passengers.length ?? 0) > 0
 
   const [notes, setNotes] = useState(booking.operator_notes ?? '')
@@ -316,8 +329,20 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             value={shownValue(clientPhoneDisplay({ phone: booking.client_phone, bookingSource: booking.booking_source }))}
           />
         )}
-        {booking.trip_type === 'hourly' && booking.hours !== null && (
-          <DetailField label="Duration" value={`${booking.hours} hours`} />
+        {booking.trip_type === 'hourly' && bookedDuration && (
+          <DetailField
+            label="Duration"
+            value={
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <span>{bookedDuration}</span>
+                {pricedAs && (
+                  <span data-testid={`booked-duration-priced-as-${booking.id}`} style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' }}>
+                    {pricedAs}
+                  </span>
+                )}
+              </div>
+            }
+          />
         )}
         {tour?.hoursText && <DetailField label="Time at destination" value={tour.hoursText} />}
         {tour?.description && (
