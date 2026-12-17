@@ -68,41 +68,6 @@ function parsePickupDateTime(isoStr: string): { date: string; time: string } | n
   return { date: match[1], time: match[2] }
 }
 
-const NOTES_MAX = 1000
-
-/**
- * Everything the partner wrote for the trip, in one text for the booking's notes:
- * the account it is billed to, trip notes, name sign, pickup and drop-off notes.
- */
-function buildNotes(data: GnetPayload, isExact: boolean): string | null {
-  const clean = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
-  const account = clean(data.account?.accountName) || clean(data.account?.accountNumber)
-  const accountNumber = clean(data.account?.accountNumber)
-  const requested = data.preferredVehicleType.trim().toUpperCase()
-  const stops = (data.locations.stops ?? []).map((stop, i) => {
-    const where = clean(stop.address) || clean(stop.landmark)
-    const note = clean(stop.specialInstructions)
-    return where || note ? `Stop ${i + 1}: ${where}${note ? ` (${note})` : ''}` : ''
-  })
-  const partnerNotes = (data.notes ?? []).map((n) => {
-    const message = clean(n.message)
-    const context = clean(n.context).toLowerCase()
-    return message ? `${context ? context.charAt(0).toUpperCase() + context.slice(1) : 'Partner'} note: ${message}` : ''
-  })
-  const lines = [
-    account ? `GNet account: ${account}${accountNumber && accountNumber !== account ? ` (${accountNumber})` : ''}` : '',
-    isExact ? '' : `Requested vehicle type: ${requested}`,
-    clean(data.specialInstructions) ? `Trip notes: ${clean(data.specialInstructions)}` : '',
-    clean(data.namesignInstructions) ? `Name sign: ${clean(data.namesignInstructions)}` : '',
-    clean(data.locations.pickup.specialInstructions) ? `Pickup notes: ${clean(data.locations.pickup.specialInstructions)}` : '',
-    ...stops,
-    clean(data.locations.dropOff.specialInstructions) ? `Drop-off notes: ${clean(data.locations.dropOff.specialInstructions)}` : '',
-    ...partnerNotes,
-  ].filter(Boolean)
-  if (lines.length === 0) return null
-  return lines.join('\n').slice(0, NOTES_MAX)
-}
-
 function buildFlightNumber(data: GnetPayload): string | null {
   const f = data.locations.pickup.flightInfo ?? data.locations.dropOff.flightInfo
   const flight = `${f?.airlineCode ?? ''}${f?.flightNumber ?? ''}`.replace(/[^A-Za-z0-9]/g, '')
@@ -381,7 +346,6 @@ export async function POST(req: Request): Promise<Response> {
   // NOTE-01). The combined special_requests text is retired: no office-only line can reach a reader through it (T-96-19).
   const content = buildReservationContent(parsed.data)
   const lead = leadPassengerColumns(content)
-  const notes = buildNotes(parsed.data, mappingExact)
   const flightNumber = buildFlightNumber(parsed.data)
   const luggageRaw = Number(parsed.data.luggageCount)
   const luggage = Number.isFinite(luggageRaw) ? Math.min(20, Math.max(0, Math.trunc(luggageRaw))) : 0
@@ -417,7 +381,7 @@ export async function POST(req: Request): Promise<Response> {
         hours:               isHourly ? hours : null,
         luggage,
         flight_number:       flightNumber,
-        special_requests:    notes,
+        special_requests:    null,
         origin_address:      originAddress,
         destination_address: destinationAddress,
         passengers:          passengerCount,
@@ -435,6 +399,25 @@ export async function POST(req: Request): Promise<Response> {
     if (!updatedBooking) {
       // Cancelled or finished trips are not reopened by a partner update.
       return businessFailure('Reservation is cancelled or already finished')
+    }
+
+    // Passengers, address parts, stops, notes and booked minutes are replaced by the one SQL writer (idempotent, takes
+    // an advisory lock). It keeps every "show to driver" switch the office set on an existing note (D-08). A failed
+    // write is refused with 503 so GNet retries the whole UPDATE instead of leaving the flat columns ahead of the
+    // content (T-96-20). The log carries the error code only (T-96-21).
+    let contentFailure: string | null = null
+    try {
+      const { error: contentErr } = await supabase.rpc('gnet_write_content', {
+        p_booking_id: stored.booking_id,
+        p_content: content,
+      })
+      if (contentErr) contentFailure = contentErr.code ?? 'unknown'
+    } catch {
+      contentFailure = 'thrown'
+    }
+    if (contentFailure !== null) {
+      console.error(`[gnet-farmin] update content failed code=${contentFailure}`)
+      return infraFailure('Internal error (update)')
     }
 
     // A price already agreed with the partner survives the update untouched; only an un-agreed booking is

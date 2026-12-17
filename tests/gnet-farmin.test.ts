@@ -1558,6 +1558,8 @@ type UpdateWorld = {
   bookingStatus?: string
   clearError?: boolean
   snapshotError?: boolean
+  /** The gnet_write_content call: 'error' answers a database error, 'throw' rejects. */
+  contentWrite?: 'error' | 'throw'
 }
 
 /** Table doubles for an UPDATE: stored gnet row, bookings update chain, gnet_bookings update, vehicle map. */
@@ -1568,7 +1570,16 @@ function serveUpdate(world: UpdateWorld = {}) {
   const notFilters: unknown[][] = []
   const clearFilters: unknown[][] = []
   const order: string[] = []
+  const contentCalls: Array<{ fn: string; args: Record<string, unknown> }> = []
   mockEnqueueOutbox.mockImplementation(async () => { order.push('enqueue'); return true })
+  // The UPDATE re-writes the content through gnet_write_content (Phase 96); other rpc names are not expected here.
+  mockRpc.mockImplementation(async (fn: string, args: Record<string, unknown>) => {
+    if (fn !== 'gnet_write_content') return { data: null, error: null }
+    order.push('content')
+    contentCalls.push({ fn, args })
+    if (world.contentWrite === 'throw') throw new Error('connection reset')
+    return { data: null, error: world.contentWrite === 'error' ? { code: 'XX000', message: 'boom with a passenger name' } : null }
+  })
   let lookupNo = 0
   mockSupabaseFrom.mockImplementation((table: string) => {
     if (table === 'gnet_bookings') {
@@ -1600,6 +1611,7 @@ function serveUpdate(world: UpdateWorld = {}) {
       return {
         update: (payload: Record<string, unknown>) => {
           bookingUpdates.push(payload)
+          order.push(payload && 'pickup_date' in payload ? 'flat' : 'reset')
           return {
             eq: () => ({
               // The price reset: .eq('id', …).eq('status', 'pending')
@@ -1629,7 +1641,7 @@ function serveUpdate(world: UpdateWorld = {}) {
     }
     return {}
   })
-  return { bookingUpdates, gnetUpdates, notFilters, clearFilters, order }
+  return { bookingUpdates, gnetUpdates, notFilters, clearFilters, order, contentCalls }
 }
 
 const updatePayload = {
@@ -1669,7 +1681,7 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15)', () => {
       client_first_name: 'Test',
       client_email: 'test@test.com',
     })
-    expect(upd).toHaveProperty('special_requests')
+    expect(upd.special_requests).toBeNull()
     expect(upd).toHaveProperty('origin_address')
     expect(upd).toHaveProperty('destination_address')
     expect(upd).not.toHaveProperty('amount_eur')
@@ -1781,14 +1793,14 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15)', () => {
   it('update (WR-01): the snapshot is written before the job is queued, and a failed snapshot refuses the update', async () => {
     const ok = serveUpdate()
     await POST(makeReq(updatePayload, authed))
-    expect(ok.order).toEqual(['snapshot', 'enqueue'])
+    expect(ok.order).toEqual(['flat', 'content', 'reset', 'snapshot', 'enqueue'])
 
     mockEnqueueOutbox.mockClear()
     mockDispatchAfterResponse.mockClear()
     const failing = serveUpdate({ snapshotError: true })
     const body = await (await POST(makeReq(updatePayload, authed))).json()
     expect(body).toEqual({ success: false, message: 'Internal error (update)' })
-    expect(failing.order).toEqual(['snapshot'])
+    expect(failing.order).toEqual(['flat', 'content', 'reset', 'snapshot'])
     expect(mockEnqueueOutbox).not.toHaveBeenCalled()
     expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
   })
@@ -1846,6 +1858,82 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15)', () => {
     expect(mockRpc).toHaveBeenCalledTimes(1)
     expect(mockRpc.mock.calls[0][0]).toBe('gnet_intake_new')
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('update content: gnet_write_content runs once, after the flat update and before the snapshot, with the booking id and the mapped content', async () => {
+    const world = serveUpdate()
+    const body = await (await POST(makeReq(
+      { ...reservationPayload(), preferredVehicleType: 'SEDAN', affiliateReservation: { action: 'UPDATE' } }, authed))).json()
+    expect(body.success).toBe(true)
+    expect(world.contentCalls).toHaveLength(1)
+    expect(world.contentCalls[0].fn).toBe('gnet_write_content')
+    const args = world.contentCalls[0].args as { p_booking_id: string; p_content: { passengers: unknown[]; stops: unknown[]; booked_minutes: number | null } }
+    expect(args.p_booking_id).toBe('b-upd-1')
+    expect(args.p_content.passengers).toHaveLength(3)
+    expect(args.p_content.stops).toHaveLength(2)
+    expect(args.p_content.booked_minutes).toBe(150)
+    expect(world.order.indexOf('flat')).toBeLessThan(world.order.indexOf('content'))
+    expect(world.order.indexOf('content')).toBeLessThan(world.order.indexOf('snapshot'))
+  })
+
+  it('update content: the flat update has special_requests null and the lead passenger columns (phone = first phone)', async () => {
+    const world = serveUpdate()
+    await POST(makeReq({ ...reservationPayload(), preferredVehicleType: 'SEDAN', affiliateReservation: { action: 'UPDATE' } }, authed))
+    expect(world.bookingUpdates[0].special_requests).toBeNull()
+    expect(world.bookingUpdates[0]).toMatchObject({
+      client_first_name: 'Anna',
+      client_last_name: 'Novak',
+      client_email: 'anna.novak@example.com',
+      client_phone: '+420 111 111 111',
+    })
+  })
+
+  it('update content (D-08): the UPDATE never sets a note visibility of its own beyond what the mapper sends', async () => {
+    const world = serveUpdate()
+    await POST(makeReq(updatePayload, authed))
+    // Visibility of existing notes is kept by gnet_write_content (migration 109), not by an extra route write.
+    expect(world.bookingUpdates.every((u) => !('visible_to_driver' in u))).toBe(true)
+    expect(world.contentCalls).toHaveLength(1)
+  })
+
+  it('update content (T-96-20): a failed content write answers 503, queues nothing and writes no snapshot', async () => {
+    const world = serveUpdate({ contentWrite: 'error' })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await POST(makeReq(updatePayload, authed))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ success: false, message: 'Internal error (update)' })
+    expect(world.gnetUpdates).toHaveLength(0)
+    expect(world.clearFilters).toEqual([])
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+    // T-96-21: the code is logged, the database message (which could hold partner text) is not.
+    const logged = JSON.stringify(errors.mock.calls)
+    expect(logged).toContain('update content failed code=XX000')
+    expect(logged).not.toContain('passenger name')
+    errors.mockRestore()
+  })
+
+  it('update content (T-96-20): a rejected content call is the same 503', async () => {
+    const world = serveUpdate({ contentWrite: 'throw' })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await POST(makeReq(updatePayload, authed))
+    expect(res.status).toBe(503)
+    expect(world.gnetUpdates).toHaveLength(0)
+    vi.restoreAllMocks()
+  })
+
+  it('update content: a cancelled or finished booking never reaches gnet_write_content', async () => {
+    const world = serveUpdate({ bookingUpdate: 'refused' })
+    const body = await (await POST(makeReq(updatePayload, authed))).json()
+    expect(body).toEqual({ success: false, message: 'Reservation is cancelled or already finished' })
+    expect(world.contentCalls).toHaveLength(0)
+  })
+
+  it('update content: the route no longer builds a combined notes text', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    expect(source).not.toContain('buildNotes')
+    expect(source).not.toContain('NOTES_MAX')
+    expect(source).toContain("rpc('gnet_write_content'")
   })
 
   it('update: the route holds no Google or pricing code for UPDATE and no own Google helper', () => {
