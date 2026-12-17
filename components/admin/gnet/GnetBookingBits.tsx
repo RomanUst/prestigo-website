@@ -1,16 +1,21 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { BadgeShell } from '../StatusBadge'
+import { errorStyle } from '../adminFieldStyles'
 import { gnetDisplay, type AdminBooking } from '../bookingTypes'
 import {
+  DISPLAY_NOTE_SCOPES,
   NAME_NOT_GIVEN,
   OVER_CAPACITY_LABEL,
   PHONE_NOT_GIVEN,
   countMismatchLabel,
   isOverCapacity,
+  noteCaption,
   overCapacityHelper,
   passengerCountLabel,
   passengerDisplayName,
+  sortNotesForDisplay,
+  type DisplayNoteScope,
 } from '@/lib/reservation-display'
 
 // Phase 95 (MAP-01, MAP-02, D-15): the GNet-only pieces of a booking, shared by the detail panel, the list and the
@@ -212,6 +217,174 @@ export function GnetPassengersBlock({
           {expanded ? 'Show fewer' : `Show ${hidden} more`}
         </button>
       )}
+    </div>
+  )
+}
+
+// ─── Partner notes (Phase 96, NOTE-01, D-08..D-10) ───────────────────────────────────────────────
+
+type NoteRow = {
+  scope: DisplayNoteScope
+  stopPosition: number | null
+  body: string
+  context: string | null
+  visible: boolean
+  pending: boolean
+  failed: boolean
+}
+
+const SWITCH_ERROR = 'Could not change visibility. Try again.'
+
+const visuallyHidden: React.CSSProperties = {
+  position: 'absolute',
+  width: '1px',
+  height: '1px',
+  margin: '-1px',
+  padding: 0,
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+}
+
+function noteKey(scope: string, stopPosition: number | null): string {
+  return scope === 'stop' ? `stop-${stopPosition}` : scope
+}
+
+/** The notes the Partner notes block shows: every note except the name sign (it sits in the passengers block). */
+function blockNotes(booking: Pick<AdminBooking, 'reservation'>) {
+  return (booking.reservation?.notes ?? []).filter(
+    (n) => n.scope !== 'name_sign' && (DISPLAY_NOTE_SCOPES as ReadonlyArray<string>).includes(n.scope),
+  )
+}
+
+/** True when the booking has at least one partner note row for the Partner notes block (a legacy booking has none). */
+export function hasGnetNotes(booking: Pick<AdminBooking, 'booking_source' | 'reservation'>): boolean {
+  return booking.booking_source === 'gnet' && blockNotes(booking).length > 0
+}
+
+/**
+ * The partner notes of a GNet reservation, one row per note in the fixed order (trip, pickup, drop-off, stops, driver,
+ * other, affiliate), each with its caption, its body as plain text and the office's "Show to driver" switch. The
+ * affiliate note has no switch: it is office only and is never shown to the driver (D-09). An unrecognised note arrives
+ * with the switch off and is captioned with the GNet context as sent (D-10). The switch saves at once through
+ * PATCH /api/admin/bookings/{id}/notes; while it runs the control is disabled, a failure reverts it. Partner text is
+ * React text, never markup (T-96-29). Renders nothing without notes.
+ */
+export function GnetNotesBlock({ booking }: { booking: Pick<AdminBooking, 'id' | 'reservation'> }) {
+  const [rows, setRows] = useState<NoteRow[]>(() =>
+    sortNotesForDisplay(blockNotes(booking)).map((n) => ({
+      scope: n.scope as DisplayNoteScope,
+      stopPosition: n.stopPosition,
+      body: n.body,
+      context: n.context,
+      visible: n.scope === 'affiliate' ? false : n.visibleToDriver,
+      pending: false,
+      failed: false,
+    })),
+  )
+  const [announcement, setAnnouncement] = useState('')
+  const inFlight = useRef(new Set<string>())
+
+  if (rows.length === 0) return null
+
+  const patchRow = (key: string, change: Partial<NoteRow>) =>
+    setRows((current) => current.map((r) => (noteKey(r.scope, r.stopPosition) === key ? { ...r, ...change } : r)))
+
+  async function toggle(row: NoteRow) {
+    const key = noteKey(row.scope, row.stopPosition)
+    if (inFlight.current.has(key)) return
+    inFlight.current.add(key)
+    const next = !row.visible
+    patchRow(key, { visible: next, pending: true, failed: false })
+    try {
+      const res = await fetch(`/api/admin/bookings/${booking.id}/notes`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope: row.scope,
+          ...(row.scope === 'stop' ? { stop_position: row.stopPosition } : {}),
+          visible_to_driver: next,
+        }),
+      })
+      if (!res.ok) throw new Error('patch failed')
+      patchRow(key, { pending: false })
+      const caption = noteCaption(row.scope, row.stopPosition, 'office', row.context)
+      setAnnouncement(`${caption} is now ${next ? 'shown to' : 'hidden from'} the driver.`)
+    } catch {
+      patchRow(key, { visible: row.visible, pending: false, failed: true })
+    } finally {
+      inFlight.current.delete(key)
+    }
+  }
+
+  return (
+    <div data-testid={`gnet-notes-${booking.id}`} style={{ display: 'flex', flexDirection: 'column', ...wrapText }}>
+      <div role="status" aria-live="polite" data-testid={`gnet-notes-live-${booking.id}`} style={visuallyHidden}>
+        {announcement}
+      </div>
+      {rows.map((row) => {
+        const key = noteKey(row.scope, row.stopPosition)
+        const switchId = `gnet-note-switch-${booking.id}-${key}`
+        const errorId = `gnet-note-error-${booking.id}-${key}`
+        const context = row.context?.trim() ?? ''
+        return (
+          <div
+            key={key}
+            data-testid={`gnet-note-${booking.id}-${key}`}
+            style={{
+              borderTop: '1px solid var(--admin-border)',
+              padding: '16px 0',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+              ...wrapText,
+            }}
+          >
+            <span style={{ fontSize: 'var(--admin-fs-label)', fontWeight: 'var(--admin-fw-strong)', color: 'var(--admin-text-muted)' }}>
+              {row.scope === 'other' && context ? (
+                <>
+                  Other note (<span style={{ fontFamily: 'monospace' }}>{context}</span>)
+                </>
+              ) : (
+                noteCaption(row.scope, row.stopPosition, 'office', row.context)
+              )}
+            </span>
+            <span style={{ color: 'var(--admin-text)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.body}</span>
+            {row.scope === 'affiliate' ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
+                <BadgeShell family="neutral" label="Office only" />
+                <span style={mutedLabel}>Never shown to the driver.</span>
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
+                  <input
+                    id={switchId}
+                    data-testid={switchId}
+                    type="checkbox"
+                    role="switch"
+                    aria-checked={row.visible}
+                    checked={row.visible}
+                    disabled={row.pending}
+                    aria-describedby={row.failed ? errorId : undefined}
+                    onChange={() => void toggle(row)}
+                    style={{ accentColor: 'var(--admin-accent)' }}
+                  />
+                  <label htmlFor={switchId} style={{ color: 'var(--admin-text)', cursor: row.pending ? 'default' : 'pointer' }}>
+                    Show to driver
+                  </label>
+                </div>
+                {row.failed && (
+                  <span id={errorId} role="alert" data-testid={errorId} style={errorStyle}>
+                    {SWITCH_ERROR}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }
