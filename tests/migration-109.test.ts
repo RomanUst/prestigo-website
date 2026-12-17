@@ -232,3 +232,69 @@ describe('109 new columns and constraints', () => {
     expect(m109).not.toMatch(/GRANT [^;]* TO (PUBLIC|anon|authenticated)/)
   })
 })
+
+describe('109 erasure_anonymise_person', () => {
+  const m096 = tryLoad('096_quote_tour_lines.sql')
+  const latest = tryBody('erasure_anonymise_person')
+  const latestFlat = latest.replace(/\s+/g, ' ')
+
+  // Comment lines are stripped by loadMigration, so each added statement is followed by one blank line.
+  const ADDED = [
+    '  DELETE FROM public.booking_passengers bp WHERE bp.booking_id = ANY (v_ids);\n\n',
+    '  DELETE FROM public.booking_location_parts lp WHERE lp.booking_id = ANY (v_ids);\n\n',
+    '  DELETE FROM public.booking_notes bn WHERE bn.booking_id = ANY (v_ids);\n\n',
+    '  UPDATE public.booking_stops bs\n' +
+      '     SET line = NULL, city = NULL, state = NULL, postcode = NULL, country = NULL,\n' +
+      '         airport_iata = NULL, airline_code = NULL, flight_number = NULL, landmark = NULL, note = NULL\n' +
+      '   WHERE bs.booking_id = ANY (v_ids)\n' +
+      '     AND (bs.line IS NOT NULL OR bs.city IS NOT NULL OR bs.state IS NOT NULL OR bs.postcode IS NOT NULL\n' +
+      '          OR bs.country IS NOT NULL OR bs.airport_iata IS NOT NULL OR bs.airline_code IS NOT NULL\n' +
+      '          OR bs.flight_number IS NOT NULL OR bs.landmark IS NOT NULL OR bs.note IS NOT NULL);\n\n',
+  ]
+
+  it('the live definition is the 109 one, not the 096 one', () => {
+    expect(latest).toBe(bodyIn(m109, 'erasure_anonymise_person'))
+    expect(latest).not.toBe(bodyIn(m096, 'erasure_anonymise_person'))
+  })
+
+  it('is the 096 definition verbatim plus four statements (every 096 statement kept whole)', () => {
+    let reverted = latest
+    for (const stmt of ADDED) {
+      expect(reverted).toContain(stmt)
+      reverted = reverted.replace(stmt, '')
+    }
+    expect(reverted).toBe(bodyIn(m096, 'erasure_anonymise_person'))
+  })
+
+  it('deletes passengers, address parts and notes of the erased bookings and nulls the stop parts', () => {
+    expect(latestFlat).toContain('DELETE FROM public.booking_passengers bp WHERE bp.booking_id = ANY (v_ids);')
+    expect(latestFlat).toContain('DELETE FROM public.booking_location_parts lp WHERE lp.booking_id = ANY (v_ids);')
+    expect(latestFlat).toContain('DELETE FROM public.booking_notes bn WHERE bn.booking_id = ANY (v_ids);')
+    for (const col of ['line', 'city', 'state', 'postcode', 'country', 'airport_iata', 'airline_code', 'flight_number', 'landmark', 'note']) {
+      expect(latestFlat).toContain(`${col} = NULL`)
+    }
+  })
+
+  it('goes after the booking_stops address statement and keeps the returned counters unchanged', () => {
+    expect(latest.indexOf('GET DIAGNOSTICS n_stops = ROW_COUNT;')).toBeLessThan(latest.indexOf('DELETE FROM public.booking_passengers'))
+    expect(latest.indexOf('DELETE FROM public.booking_notes')).toBeLessThan(latest.indexOf('UPDATE public.booking_extra_charges'))
+    expect(latest).not.toMatch(/'passengers_deleted'|'notes_deleted'|'parts_deleted'/)
+  })
+
+  it('stays SECURITY DEFINER and service_role only after re-creation', () => {
+    expect(latest).toContain('SECURITY DEFINER')
+    expect(latest).toContain("SET search_path = ''")
+    expect(m109).toContain('REVOKE EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) FROM PUBLIC, anon, authenticated;')
+    expect(m109).toContain('GRANT EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) TO service_role;')
+  })
+})
+
+describe('109 every SECURITY DEFINER function is locked down', () => {
+  it('has three functions, each with search_path, REVOKE and GRANT', () => {
+    expect((m109.match(/CREATE OR REPLACE FUNCTION public\.\w+\(/g) ?? []).length).toBe(3)
+    expect((m109.match(/SECURITY DEFINER/g) ?? []).length).toBe(3)
+    expect((m109.match(/SET search_path = ''/g) ?? []).length).toBe(3)
+    expect((m109.match(/REVOKE EXECUTE ON FUNCTION/g) ?? []).length).toBe(3)
+    expect((m109.match(/GRANT EXECUTE ON FUNCTION/g) ?? []).length).toBe(3)
+  })
+})
