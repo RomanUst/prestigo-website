@@ -473,6 +473,127 @@ describe('GNet reservation content in the office calendar (96-13)', () => {
     expect(description).not.toContain('Passengers (')
   })
 
+  it('writes the labelled block in the UI-SPEC order', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      passengers: 1,
+      booked_minutes: 150,
+      reservation: content({
+        passengers: [passenger(1, 'Ann', 'Lee', ['+100'])],
+        nameSign: 'LEE / ACME',
+        // Deliberately shuffled: the calendar order is its own, not the admin order.
+        notes: [
+          note('other', 'Misc', { context: 'DISPATCH' }),
+          note('affiliate', 'Affil'),
+          note('driver', 'Drv'),
+          note('stop', 'Second', { stopPosition: 2 }),
+          note('stop', 'First', { stopPosition: 1 }),
+          note('dropoff', 'Drop'),
+          note('pickup', 'Pick'),
+          note('trip', 'Trip'),
+        ],
+      }),
+    })
+    const lines = ev.description.split('\n')
+    const at = (prefix: string) => lines.findIndex((l) => l.startsWith(prefix))
+    const order = [
+      'Passengers (1):',
+      '- Ann Lee, +100',
+      'Name sign: LEE / ACME',
+      'Duration: 2 h 30 min',
+      'Trip note: Trip',
+      'Pickup note: Pick',
+      'Drop-off note: Drop',
+      'Stop 1 note: First',
+      'Stop 2 note: Second',
+      'Driver note: Drv',
+      'Affiliate note: Affil',
+      'Other (DISPATCH) note: Misc',
+    ].map(at)
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+
+  it('reads an other note as "Other ({context}) note:" and falls back to no context', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      reservation: content({
+        notes: [note('other', 'A', { context: 'DISPATCH, no context' }), note('other', 'B')],
+      }),
+    })
+    expect(ev.description).toContain('Other (DISPATCH, no context) note: A')
+    expect(ev.description).toContain('Other (no context) note: B')
+  })
+
+  it('a passenger without a name and phones reads "Name not given, Phone not given"; a partial one keeps what it has', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      passengers: 2,
+      reservation: content({ passengers: [passenger(1, null, null, []), passenger(2, 'Bob', null, [])] }),
+    })
+    expect(ev.description).toContain('- Name not given, Phone not given')
+    expect(ev.description).toContain('- Bob, Phone not given')
+  })
+
+  it('the count is the larger of the booking passengers and the rows', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      passengers: 4,
+      reservation: content({ passengers: [passenger(1, 'Ann', 'Lee', ['+1'])] }),
+    })
+    expect(ev.description).toContain('Passengers (4):')
+  })
+
+  it('Duration: booked minutes, else hours x 60, else no line', () => {
+    const withRes = { reservation: content({ passengers: [passenger(1, 'Ann', 'Lee', ['+1'])] }) }
+    expect(buildCalendarEvent({ ...GNET, ...withRes, booked_minutes: 150 }).description).toContain('Duration: 2 h 30 min')
+    expect(buildCalendarEvent({ ...GNET, ...withRes, booked_minutes: null, hours: 3 }).description).toContain('Duration: 3 h')
+    expect(buildCalendarEvent({ ...GNET, ...withRes, booked_minutes: null, hours: null }).description).not.toContain('Duration:')
+  })
+
+  it('writes each labelled line only when it has content', () => {
+    const ev = buildCalendarEvent({ ...GNET, hours: null, reservation: content({ notes: [note('trip', 'Only this')] }) })
+    expect(ev.description).toContain('Trip note: Only this')
+    for (const label of ['Passengers (', 'Name sign:', 'Duration:', 'Pickup note:', 'Drop-off note:', 'Stop 1 note:', 'Driver note:', 'Affiliate note:', 'Other (']) {
+      expect(ev.description).not.toContain(label)
+    }
+  })
+
+  it('keeps the Client notes line when a GNet booking has no reservation content to show', () => {
+    const empty = buildCalendarEvent({ ...GNET, reservation: content() })
+    expect(empty.description).toContain('Client notes: Combined: trip note | affiliate note')
+  })
+
+  it('shows GNet storage placeholders as honest "not given" text in the summary and the lines', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      client_first_name: 'GNet',
+      client_last_name: 'Partner',
+      client_phone: 'unknown',
+      client_email: 'noreply@gnet.local',
+    })
+    expect(ev.summary).toBe('GNet: PRG-123 · Name not given · Business')
+    expect(ev.description).toContain('Client: Name not given')
+    expect(ev.description).toContain('Phone: Phone not given')
+    expect(ev.description).toContain('Email: Email not given')
+    expect(ev.description).not.toMatch(/noreply@gnet\.local|unknown|GNet Partner/)
+  })
+
+  it('a site booking keeps its client, phone and email lines exactly', () => {
+    const ev = buildCalendarEvent({ ...BOOKING, client_first_name: 'GNet', client_last_name: 'Partner', client_phone: 'unknown' })
+    expect(ev.summary).toBe('Prestigo: PRG-123 · GNet Partner · Business')
+    expect(ev.description).toContain('Client: GNet Partner')
+    expect(ev.description).toContain('Phone: unknown')
+  })
+
+  it('writes partner text as plain text, verbatim', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      reservation: content({ notes: [note('affiliate', '<b>x</b> & <script>1</script>')] }),
+    })
+    expect(ev.description).toContain('Affiliate note: <b>x</b> & <script>1</script>')
+  })
+
   it('selects booked_minutes in the booking read', async () => {
     mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
     await syncBookingToCalendar(BOOKING_ID)

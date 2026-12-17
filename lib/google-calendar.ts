@@ -20,10 +20,12 @@ import { loadReservationContentSafe, type OfficeReservationContent } from '@/lib
 import {
   NAME_NOT_GIVEN,
   PHONE_NOT_GIVEN,
+  clientEmailDisplay,
+  clientNameDisplay,
+  clientPhoneDisplay,
+  formatBookedDuration,
   noteCaption,
   passengerDisplayName,
-  sortNotesForDisplay,
-  type DisplayNoteScope,
 } from '@/lib/reservation-display'
 import { CALENDAR_ACTIVE_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { estimateDurationMinutes } from '@/lib/trip-duration'
@@ -153,9 +155,38 @@ function tourDurationMinutes(b: CalendarBooking): number {
   return 2 * drive + 60 * hours
 }
 
+/** Order of the note lines in the office calendar (UI-SPEC "Office calendar event"). It differs from the admin order. */
+const CALENDAR_NOTE_ORDER = ['trip', 'pickup', 'dropoff', 'stop', 'driver', 'affiliate'] as const
+
+/** True when the content has anything to show; an empty read keeps the event as it was (the Client notes line stays). */
+function hasReservationContent(r: OfficeReservationContent | null | undefined): r is OfficeReservationContent {
+  return !!r && (r.passengers.length > 0 || r.nameSign !== null || r.notes.length > 0)
+}
+
+/** The notes in calendar order: stops by position, every other or unrecognised scope last, stable inside a scope. */
+function sortNotesForCalendar(notes: OfficeReservationContent['notes']): OfficeReservationContent['notes'] {
+  const rank = (scope: string): number => {
+    const i = (CALENDAR_NOTE_ORDER as ReadonlyArray<string>).indexOf(scope)
+    return i === -1 ? CALENDAR_NOTE_ORDER.length : i
+  }
+  return notes
+    .map((note, index) => ({ note, index }))
+    .sort((a, b) => {
+      const byScope = rank(a.note.scope) - rank(b.note.scope)
+      if (byScope !== 0) return byScope
+      if (a.note.scope === 'stop') {
+        const byPos = (a.note.stopPosition ?? 0) - (b.note.stopPosition ?? 0)
+        if (byPos !== 0) return byPos
+      }
+      return a.index - b.index
+    })
+    .map((x) => x.note)
+}
+
 /**
- * Phase 96 (D-07): the labelled office lines of a GNet reservation. Plain text only (partner text is untrusted and the
- * calendar renders no markup from us). Each line is written only when it has content.
+ * Phase 96 (D-07): the labelled office lines of a GNet reservation. The calendar is office-only, so it carries the
+ * affiliate note and unrecognised notes in full. Plain text only (partner text is untrusted; nothing is escaped into
+ * markup). Each line is written only when it has content.
  */
 function reservationLines(b: CalendarBooking, r: OfficeReservationContent): string[] {
   const lines: string[] = []
@@ -169,8 +200,15 @@ function reservationLines(b: CalendarBooking, r: OfficeReservationContent): stri
       lines.push(`- ${name}, ${phones}`)
     }
   }
-  for (const n of sortNotesForDisplay(r.notes)) {
-    lines.push(`${noteCaption(n.scope as DisplayNoteScope, n.stopPosition, 'office', n.context)}: ${n.body}`)
+  if (r.nameSign) lines.push(`${noteCaption('name_sign', null, 'office')}: ${r.nameSign}`)
+  const duration = formatBookedDuration(b.booked_minutes ?? (b.hours && b.hours > 0 ? b.hours * 60 : null))
+  if (duration) lines.push(`Duration: ${duration}`)
+  for (const n of sortNotesForCalendar(r.notes)) {
+    const known = (CALENDAR_NOTE_ORDER as ReadonlyArray<string>).includes(n.scope)
+    const caption = known
+      ? noteCaption(n.scope as (typeof CALENDAR_NOTE_ORDER)[number], n.stopPosition, 'office')
+      : `Other (${n.context?.trim() || 'no context'}) note`
+    lines.push(`${caption}: ${n.body}`)
   }
   return lines
 }
@@ -179,7 +217,9 @@ export function buildCalendarEvent(b: CalendarBooking) {
   const start = new Date(b.pickup_utc)
   const tourTitle = tourTitleOf(b)
   const end = new Date(start.getTime() + (tourTitle ? tourDurationMinutes(b) : estimateDurationMinutes(b)) * 60_000)
-  const client = [b.client_first_name, b.client_last_name].filter(Boolean).join(' ')
+  const client = b.booking_source === 'gnet'
+    ? clientNameDisplay({ firstName: b.client_first_name, lastName: b.client_last_name, bookingSource: b.booking_source }).text
+    : [b.client_first_name, b.client_last_name].filter(Boolean).join(' ')
   const tourLabel = tourTitle ? `Day trip: ${tourTitle} (${b.hours ?? '?'} h)` : null
   const route = b.destination_address
     ? `${b.origin_address} → ${b.destination_address}`
@@ -191,7 +231,12 @@ export function buildCalendarEvent(b: CalendarBooking) {
     .join(', ')
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com'
   // A GNet booking with reservation content gets labelled lines and no combined 'Client notes:' text (D-07).
-  const reservationBlock = b.reservation ? reservationLines(b, b.reservation) : []
+  const reservation = hasReservationContent(b.reservation) ? b.reservation : null
+  const reservationBlock = reservation ? reservationLines(b, reservation) : []
+  // D-04: a GNet booking's storage placeholders (GNet / Partner / unknown / @gnet.local) read as honest "not given" text.
+  const isGnetBooking = b.booking_source === 'gnet'
+  const shownEmail = isGnetBooking ? clientEmailDisplay({ email: b.client_email, bookingSource: b.booking_source }).text : b.client_email
+  const shownPhone = isGnetBooking ? clientPhoneDisplay({ phone: b.client_phone, bookingSource: b.booking_source }).text : b.client_phone
 
   const lines = [
     `Booking: ${b.booking_reference}${legLabel}`,
@@ -209,10 +254,10 @@ export function buildCalendarEvent(b: CalendarBooking) {
     extras ? `Extras: ${extras}` : null,
     '',
     `Client: ${client || '-'}`,
-    b.client_phone ? `Phone: ${b.client_phone}` : null,
-    b.client_email ? `Email: ${b.client_email}` : null,
+    shownPhone ? `Phone: ${shownPhone}` : null,
+    shownEmail ? `Email: ${shownEmail}` : null,
     `Driver: ${b.driver_name ?? 'not assigned'}`,
-    ...(b.reservation ? [] : [b.special_requests ? `\nClient notes: ${b.special_requests}` : null]),
+    ...(reservation ? [] : [b.special_requests ? `\nClient notes: ${b.special_requests}` : null]),
     ...(reservationBlock.length > 0 ? ['', ...reservationBlock] : []),
     b.operator_notes ? `Operator notes: ${b.operator_notes}` : null,
     '',
