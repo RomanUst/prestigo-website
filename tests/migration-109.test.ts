@@ -34,12 +34,20 @@ function bodyIn(sql: string, name: string): string {
 
 const m109 = tryLoad('109_gnet_reservation_content_writers.sql')
 const flat109 = m109.replace(/\s+/g, ' ')
-const writer = tryBody('gnet_write_content')
+// 110 re-creates the writer (CR-01); the 109 pins below read the 109 text, the 110 contract lives in migration-110.test.ts.
+const writer = bodyIn(m109, 'gnet_write_content')
 const intake = tryBody('gnet_intake_new')
 
 const INTAKE_SIG = 'text,text,text,jsonb,jsonb,text,text,text,text,text,boolean,text,text'
 
 describe('109 gnet_write_content', () => {
+  it('is superseded by 110 (pinned in tests/migration-110.test.ts)', () => {
+    const latest = tryBody('gnet_write_content')
+    expect(writer.length).toBeGreaterThan(500)
+    expect(latest).not.toBe(writer)
+    expect(latest).toContain('p_partner_update boolean DEFAULT false')
+  })
+
   it('exists as SECURITY DEFINER with an empty search_path', () => {
     expect(writer.length).toBeGreaterThan(500)
     expect(writer).toContain('RETURNS void')
