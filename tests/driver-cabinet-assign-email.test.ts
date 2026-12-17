@@ -394,6 +394,8 @@ describe('assign route: cabinet branch (D-18, D-15, D-09)', () => {
     expect(res.status).toBe(201)
     expect(h.notifyStub).not.toHaveBeenCalled()
     expect(h.assignmentEmail).toHaveBeenCalledTimes(1)
+    // 96-05 (D-06): no client name, phone or notes in the argument object of the driver email.
+    expect(JSON.stringify(h.assignmentEmail.mock.calls[0][0])).not.toMatch(/Alice|Smith|\+420123456789|passenger|specialRequests/)
     expect(h.assignmentEmail.mock.calls[0][0]).toEqual({
       driverName: 'John',
       driverEmail: 'driver@example.com',
@@ -402,11 +404,7 @@ describe('assign route: cabinet branch (D-18, D-15, D-09)', () => {
       pickupTime: '14:30',
       originAddress: 'Prague Airport',
       destinationAddress: 'Wenceslas Square',
-      passengerFirstName: 'Alice',
-      passengerLastName: 'Smith',
-      passengerPhone: '+420123456789',
       driverPriceCzk: 2500,
-      specialRequests: null,
       bookingId,
       landingDate: null,
       landingTime: null,
