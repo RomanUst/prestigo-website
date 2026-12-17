@@ -51,9 +51,10 @@ function setDb(tables: Parameters<typeof createFakeReservationDb>[0]) {
   return db
 }
 
-function gnetDb(bookingOverrides: Record<string, unknown> = {}) {
+function gnetDb(bookingOverrides: Record<string, unknown> = {}, pickupTz: string | null = null) {
   return setDb({
     bookings: { rows: [gnetBooking(bookingOverrides)] },
+    gnet_bookings: { rows: [{ booking_id: 'b1', pickup_tz: pickupTz }] },
     booking_passengers: { rows: passengerRows },
     booking_notes: { rows: [] },
     booking_location_parts: { rows: [] },
@@ -221,17 +222,91 @@ describe('driver notes (NOTE-02, D-09, D-10, T-96-23)', () => {
   })
 })
 
-describe('GNet office lines (T-96-24)', () => {
-  it('never selects special_requests text for a GNet booking and never reads gnet_bookings', async () => {
+describe('GNet office lines (T-96-24, T-96-63)', () => {
+  it('never selects special_requests or the payload for a GNet booking; gnet_bookings is read for pickup_tz only', async () => {
     const db = gnetDb()
     const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
     expect(view.ok).toBe(true)
+    const gnetReads = db.queriesFor('gnet_bookings')
+    expect(gnetReads).toHaveLength(1)
+    expect(gnetReads[0].select).toBe('pickup_tz')
     for (const q of db.queries) {
-      expect(q.table).not.toBe('gnet_bookings')
       expect(q.select ?? '').not.toContain('special_requests')
       expect(q.select ?? '').not.toContain('raw_payload')
     }
     expect(JSON.stringify(view)).not.toContain('OFFICE ONLY LINE')
+  })
+
+  it('a site booking issues no gnet_bookings query at all', async () => {
+    const db = setDb({
+      bookings: { rows: [gnetBooking({ booking_source: 'website', special_requests: 'Child seat please' })] },
+      booking_passengers: { rows: [] },
+    })
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })
+    expect(view.ok).toBe(true)
+    expect(db.queriesFor('gnet_bookings')).toHaveLength(0)
+  })
+
+  it('a gnet_bookings read error fails closed: { ok: false }, no phone, no note', async () => {
+    setDb({
+      bookings: { rows: [gnetBooking()] },
+      gnet_bookings: { error: { message: 'Eva +420 111 111 111' } },
+      booking_passengers: { rows: passengerRows },
+      booking_notes: { rows: [] },
+      booking_location_parts: { rows: [] },
+    })
+    expect(await loadDriverReservationContent({ bookingId: 'b1', nowMs: P })).toEqual({ ok: false })
+  })
+})
+
+describe('phone window in the pickup zone (WR-01, D-05, T-96-60)', () => {
+  // 10:00 local wall clock on 2027-01-15; pickup_utc stays the Prague reading the intake wrote (09:00 UTC).
+  const base = { pickup_utc: '2027-01-15T09:00:00Z', pickup_date: '2027-01-15', pickup_time: '10:00' }
+  const londonPickup = Date.UTC(2027, 0, 15, 10, 0)
+  const istanbulPickup = Date.UTC(2027, 0, 15, 7, 0)
+
+  it('London: closed at 08:59 London, open at 09:00 London; the hint reads 09:00', async () => {
+    gnetDb(base, 'Europe/London')
+    const closed = await loadDriverReservationContent({ bookingId: 'b1', nowMs: londonPickup - 61 * MIN })
+    expect(closed.ok).toBe(true)
+    if (!closed.ok) return
+    expect(closed.passengers.every((p) => !('phones' in p))).toBe(true)
+    expect(closed.phonesUnlockAt).toBe('09:00')
+    const open = await loadDriverReservationContent({ bookingId: 'b1', nowMs: londonPickup - 60 * MIN })
+    expect(open.ok && open.passengers.every((p) => Array.isArray(p.phones))).toBe(true)
+    expect(open.ok && open.phonesUnlockAt).toBeNull()
+  })
+
+  it('Istanbul: closed at 08:59 Istanbul, open at 09:00 Istanbul; the hint reads 09:00', async () => {
+    gnetDb(base, 'Europe/Istanbul')
+    const closed = await loadDriverReservationContent({ bookingId: 'b1', nowMs: istanbulPickup - 61 * MIN })
+    expect(closed.ok && closed.passengers.every((p) => !('phones' in p))).toBe(true)
+    expect(closed.ok && closed.phonesUnlockAt).toBe('09:00')
+    const open = await loadDriverReservationContent({ bookingId: 'b1', nowMs: istanbulPickup - 60 * MIN })
+    expect(open.ok && open.passengers.every((p) => Array.isArray(p.phones))).toBe(true)
+  })
+
+  it('a London pickup is not opened early by the Prague reading of the same clock time', async () => {
+    gnetDb(base, 'Europe/London')
+    // The Prague reading of 10:00 is 09:00 UTC; one hour before it is 08:00 UTC, which is two hours before London's window.
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: Date.UTC(2027, 0, 15, 8, 30) })
+    expect(view.ok && view.passengers.every((p) => !('phones' in p))).toBe(true)
+  })
+
+  it.each([null, 'Europe/Prague', 'Mars/Base', ''])('pickup_tz %j keeps the Prague computation', async (tz) => {
+    gnetDb(base, tz)
+    const pragueP = Date.parse(base.pickup_utc)
+    const closed = await loadDriverReservationContent({ bookingId: 'b1', nowMs: pragueP - 61 * MIN })
+    expect(closed.ok && closed.passengers.every((p) => !('phones' in p))).toBe(true)
+    expect(closed.ok && closed.phonesUnlockAt).toBe('09:00')
+    const open = await loadDriverReservationContent({ bookingId: 'b1', nowMs: pragueP - 60 * MIN })
+    expect(open.ok && open.passengers.every((p) => Array.isArray(p.phones))).toBe(true)
+  })
+
+  it('a zone with an unparseable wall clock falls back to the Prague reading', async () => {
+    gnetDb({ pickup_utc: '2027-03-10T10:00:00Z', pickup_date: 'bad', pickup_time: '??' }, 'Europe/London')
+    const view = await loadDriverReservationContent({ bookingId: 'b1', nowMs: P - 60 * MIN })
+    expect(view.ok && view.passengers.every((p) => Array.isArray(p.phones))).toBe(true)
   })
 })
 

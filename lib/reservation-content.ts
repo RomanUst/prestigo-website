@@ -1,11 +1,12 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { pickupInstantMs } from '@/lib/prague-date'
+import { formatWallClockHm, pickupInstantMs, wallClockInstantMs } from '@/lib/prague-date'
 import {
   airportLine,
   clientNameDisplay,
   clientPhoneDisplay,
   isPhoneWindowOpen,
   passengerDisplayName,
+  PHONE_LEAD_MS,
   phoneUnlockLabel,
   sortNotesForDisplay,
 } from '@/lib/reservation-display'
@@ -18,7 +19,9 @@ import {
  *
  *  - the DRIVER loader decides here, where the data is loaded, whether passenger phone numbers may leave the server
  *    (D-05: from pickup minus one hour). Before that the `phones` key is omitted, not emptied. It also keeps the
- *    office-only notes (affiliate, switched off, unrecognised context) and the GNet office lines out of the result;
+ *    office-only notes (affiliate, switched off, unrecognised context) and the GNet office lines out of the result.
+ *    For a GNet booking it reads ONE column of gnet_bookings, pickup_tz, so the window follows the pickup's own time
+ *    zone (WR-01); it never reads raw_payload or special_requests;
  *  - the OFFICE loaders (admin list, calendar) return everything, with the per-note switch state.
  *
  * It lives in lib/ and NOT in lib/driver-cabinet on purpose: tests/driver-cabinet-security.test.ts forbids client
@@ -56,7 +59,7 @@ export type DriverReservationView =
       passengers: DriverPassenger[]
       /** True when any passenger has a number, whether or not the window is open. */
       hasPhones: boolean
-      /** Prague HH:MM when the numbers unlock; null when open, when there is no number or the pickup is unknown. */
+      /** HH:MM (pickup zone, Prague by default) when the numbers unlock; null when open, when there is no number or the pickup is unknown. */
       phonesUnlockAt: string | null
       nameSign: string | null
       passengerCount: number
@@ -106,6 +109,13 @@ function collectPhones(raw: Row, bookingSource: string | null): string[] {
 
 const NOTE_SCOPES_FOR_DRIVER: ReadonlySet<string> = new Set(['trip', 'pickup', 'dropoff', 'stop', 'driver', 'other'])
 
+/** The 'Phone appears at HH:MM' time: the pickup zone's own clock for a zoned GNet pickup, else Prague. No caption. */
+function unlockHint(pickupMs: number | null, zone: string | null): string | null {
+  if (zone === null) return phoneUnlockLabel(pickupMs)
+  if (typeof pickupMs !== 'number' || !Number.isFinite(pickupMs)) return null
+  return formatWallClockHm(pickupMs - PHONE_LEAD_MS, zone)
+}
+
 // --- Driver loader ------------------------------------------------------------------------------------------------
 
 /**
@@ -136,11 +146,33 @@ export async function loadDriverReservationContent(input: {
     const bookingSource = typeof booking.booking_source === 'string' ? booking.booking_source : null
     const isPartner = bookingSource === 'gnet'
 
-    const pickupMs = pickupInstantMs({
+    const pragueMs = pickupInstantMs({
       pickup_utc: typeof booking.pickup_utc === 'string' ? booking.pickup_utc : null,
       pickup_date: typeof booking.pickup_date === 'string' ? booking.pickup_date : '',
       pickup_time: typeof booking.pickup_time === 'string' ? booking.pickup_time : '',
     })
+
+    // WR-01 (D-05, Phase 95 D-11): a GNet pickup time is a wall clock at the pickup location. Its zone was stored at
+    // intake in gnet_bookings.pickup_tz. Only that one column is read here. A missing, invalid or Prague zone, and
+    // every site booking, keep the Prague computation.
+    let pickupMs = pragueMs
+    let unlockZone: string | null = null
+    if (isPartner) {
+      const zoneRes = await supabase.from('gnet_bookings').select('pickup_tz').eq('booking_id', bookingId).maybeSingle()
+      if (zoneRes.error) throw new ContentReadError('pickup_tz_read')
+      const rawZone = (zoneRes.data as Row | null)?.pickup_tz
+      if (typeof rawZone === 'string' && rawZone !== '' && rawZone !== 'Europe/Prague' && formatWallClockHm(0, rawZone) !== null) {
+        const zoned = wallClockInstantMs(
+          typeof booking.pickup_date === 'string' ? booking.pickup_date : '',
+          typeof booking.pickup_time === 'string' ? booking.pickup_time : '',
+          rawZone,
+        )
+        if (zoned !== null) {
+          pickupMs = zoned
+          unlockZone = rawZone
+        }
+      }
+    }
     const open = isPhoneWindowOpen(pickupMs, nowMs)
 
     let passengerRows: Row[] = []
@@ -256,7 +288,7 @@ export async function loadDriverReservationContent(input: {
       isPartner,
       passengers,
       hasPhones,
-      phonesUnlockAt: !open && hasPhones ? phoneUnlockLabel(pickupMs) : null,
+      phonesUnlockAt: !open && hasPhones ? unlockHint(pickupMs, unlockZone) : null,
       nameSign,
       passengerCount,
       notes: driverNotes,
