@@ -28,6 +28,7 @@ import { deliverNoShowAlert, type NoShowAlertDeps } from '@/lib/noshow-alert'
 import { deliverCustomTourAlert, type CustomTourAlertDeps } from '@/lib/custom-tour-alert'
 import { deliverContactInquiryToChatwoot, type ContactInquiryChatwootDeps } from '@/lib/contact-inquiry-chatwoot'
 import { deliverGnetPrice, type GnetPriceDeps } from '@/lib/gnet-price-deliver'
+import { deliverGnetPush, type GnetPushDeliverDeps } from '@/lib/gnet-push-deliver'
 import type { ErasureStore } from '@/lib/erasure-store'
 import {
   buildLeadFromBooking,
@@ -75,6 +76,8 @@ export interface DispatchDeps {
   contactInquiry?: ContactInquiryChatwootDeps
   /** Phase 95 (plan 95-08): GNet price job store, distance and pricing; undefined = Supabase / Google / admin rates. */
   gnetPrice?: GnetPriceDeps
+  /** Phase 97 (plan 97-06): GNet status push watchdog; undefined = the Supabase ledger and the live GNet client. */
+  gnetPush?: GnetPushDeliverDeps
 }
 
 const LEASE_SECONDS = 120
@@ -109,6 +112,7 @@ function resolveDeps(deps: Partial<DispatchDeps>): DispatchDeps {
     customTourAlert: deps.customTourAlert,
     contactInquiry: deps.contactInquiry,
     gnetPrice: deps.gnetPrice,
+    gnetPush: deps.gnetPush,
   }
 }
 
@@ -166,6 +170,16 @@ async function handleClaimed(row: OutboxRow, d: DispatchDeps): Promise<DispatchR
   if (row.event_type === 'gnet.price') {
     try {
       return await deliverGnetPrice(row, d, d.gnetPrice)
+    } catch (err) {
+      return handleFailure(row, err, d)
+    }
+  }
+
+  // Phase 97 (STAT-10): GNet status push retry and crash watchdog. Supabase and GNet only, so it also sits BEFORE the
+  // CRM gate: a missing CRM configuration must never hold a status back.
+  if (row.event_type === 'gnet.push') {
+    try {
+      return await deliverGnetPush(row, d, d.gnetPush)
     } catch (err) {
       return handleFailure(row, err, d)
     }

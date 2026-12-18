@@ -24,6 +24,7 @@ export type OutboxEventType =
   | 'alert.custom_tour'
   | 'alert.contact_inquiry'
   | 'gnet.price'
+  | 'gnet.push'
 export type OutboxLeadStatus = 'new' | 'in_process' | 'converted' | 'dead'
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -50,6 +51,11 @@ const ALERT_CONTACT_INQUIRY_KEY = new RegExp(`^alert\\.contact_inquiry:(${UUID})
 // Phase 95 (plan 95-08, D-15): 'gnet.price:<bookingId>' is the first price job (enqueued by the gnet_intake_new
 // RPC); 'gnet.price:<bookingId>:u<epoch seconds>' is a re-price row of its own.
 const GNET_PRICE_KEY = new RegExp(`^gnet\\.price:(${UUID})(?::(u\\d{9,12}))?$`)
+
+// Phase 97 (plan 97-06): 'gnet.push:<bookingId>:s<epoch seconds>' is the status-push watchdog. The SQL functions
+// gnet_push_plan / gnet_push_manual_resend (migration 111, plan 97-01) build the key; the tag keeps a later plan
+// from colliding with an earlier, already completed row.
+const GNET_PUSH_KEY = new RegExp(`^gnet\\.push:(${UUID}):(s\\d{9,12})$`)
 
 const MAX_DELAY_SECONDS = 604_800 // QStash free plan max delay: 7 days
 
@@ -89,6 +95,8 @@ export function parseOutboxKey(key: string): ParsedOutboxKey | null {
   if (m) return { eventType: 'alert.contact_inquiry', aggregateId: m[1], leadStatus: null }
   m = GNET_PRICE_KEY.exec(key)
   if (m) return { eventType: 'gnet.price', aggregateId: m[1], leadStatus: null, tag: m[2] ?? null }
+  m = GNET_PUSH_KEY.exec(key)
+  if (m) return { eventType: 'gnet.push', aggregateId: m[1], leadStatus: null, tag: m[2] }
   return null
 }
 
@@ -97,6 +105,11 @@ export function gnetPriceKey(bookingId: string, repriceAtMs?: number): string {
   return repriceAtMs === undefined
     ? `gnet.price:${bookingId}`
     : `gnet.price:${bookingId}:u${Math.floor(repriceAtMs / 1000)}`
+}
+
+/** The TypeScript builder of the GNet push watchdog key (the SQL plan functions build the same shape). */
+export function gnetPushKey(bookingId: string, atMs: number): string {
+  return `gnet.push:${bookingId}:s${Math.floor(atMs / 1000)}`
 }
 
 /** The single builder of the custom-tour alert outbox key (the parser above is its only reader). */

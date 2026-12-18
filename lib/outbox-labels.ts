@@ -33,6 +33,8 @@ export function outboxEventLabel(eventType: string): string {
       return 'Contact form to Chatwoot'
     case 'gnet.price':
       return 'GNet price'
+    case 'gnet.push':
+      return 'GNet push'
     default:
       return eventType
   }
