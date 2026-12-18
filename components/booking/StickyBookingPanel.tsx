@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import { useMemo } from 'react'
 import { useBookingStore } from '@/lib/booking-store'
 import { trackMetaEvent } from '@/components/MetaPixel'
+import { toMinorUnits, trackOpenAiEvent } from '@/components/OpenAiAdsPixel'
 import { computeExtrasTotal } from '@/lib/extras'
 import RouteMap from '@/components/booking/RouteMap'
 import { estimateTravelMinutes } from '@/lib/travel-time'
@@ -152,6 +153,7 @@ export default function StickyBookingPanel() {
 
     // Meta Pixel InitiateCheckout (TRACK-02 — relocated from BookingWizard)
     trackMetaEvent('InitiateCheckout', { value: totalEur, currency, num_items: 1 })
+    trackOpenAiEvent('checkout_started', { type: 'contents', amount: toMinorUnits(totalEur), currency })
 
     // Advance the wizard
     useBookingStore.getState().nextStep()

@@ -7,6 +7,7 @@ import { useBookingStore } from '@/lib/booking-store'
 import { EXTRAS_CONFIG, computeExtrasTotal } from '@/lib/extras'
 import { eurToCzk, formatCZK } from '@/lib/currency'
 import { trackMetaEvent } from '@/components/MetaPixel'
+import { toMinorUnits, trackOpenAiEvent } from '@/components/OpenAiAdsPixel'
 import { VEHICLE_CLASS_KEY } from '@/types/booking'
 import type { Extras } from '@/types/booking'
 
@@ -263,6 +264,7 @@ export default function PriceSummary({ mobileOnly = false, desktopOnly = false }
               items: [{ item_id: vehicleClass, item_name: classLabel || vehicleClass, price: total, quantity: 1 }],
             })
             trackMetaEvent('InitiateCheckout', { value: total, currency, num_items: 1 })
+            trackOpenAiEvent('checkout_started', { type: 'contents', amount: toMinorUnits(total), currency })
             nextStep()
           }}
           disabled={!vehicleClass}
