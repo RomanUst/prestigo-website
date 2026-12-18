@@ -54,6 +54,12 @@ Not in this phase: the fleet directory and vehicle record (STAT-05), chauffeur d
 - No hard-coded prices in `app/` or `components/`.
 - Existing `gnettest` robot bookings stay in production data until sign-off.
 
+### Owner answers after research (2026-12-18)
+- **D-19:** Cancelling a partner trip that is already assigned or later: the office may still cancel it on our side. CANCEL is sent to GNet; if GNet refuses it (the docs say only the sender can cancel from ASSIGNED on), the booking shows a red marker with a plain message that GNet refused the cancel and the partner must cancel on their side. A refused cancel is not retried automatically. This refines D-01 for assigned-and-later trips.
+- **D-20:** D-10 reads as the first attempt plus 5 automatic retries one minute apart (up to 6 sends in total). After the fifth retry fails only the manual re-send remains.
+- **D-21:** Changing the agreed price after the trip has moved past CONFIRMED does not re-send the literal CONFIRMED code. The furthest code GNet already has is repeated with the new price (while the trip is only confirmed that code is CONFIRMED). Once the trip is completed the new price is stored only and nothing is sent.
+- **D-22:** The total confirmed in the "Close trip" dialog is stored in its own column (`gnet_bookings.closed_total_eur`); `agreed_amount_eur` keeps the agreed price and is not overwritten. This settles the last Discretion item below.
+
 ### Claude's Discretion
 - Whether retries ride the existing outbox + QStash dispatcher (`lib/outbox.ts`, as `gnet.price` does) or another scheduler — the Vercel crons run once a day, so a one-minute cadence needs QStash or similar.
 - How delivery is recorded per code (the current single `last_push_status` / `last_push_error` pair cannot express "furthest delivered", back-fill or several undelivered codes) and how the crash window between claim and push is closed.
