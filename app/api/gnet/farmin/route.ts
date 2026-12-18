@@ -232,6 +232,25 @@ export async function POST(req: Request): Promise<Response> {
       return businessFailure('Internal error (cancel)')
     }
 
+    // The partner cancelled on their side: close the exchange so nothing more is sent to GNet for this booking (D-17,
+    // STAT-02). Inside after() so the answer keeps its 3-second budget (RECV-02); the engine's own rule (a cancelled
+    // booking accepts only CANCEL or REJECT, migration 111) covers the gap until the stamp lands. A failed stamp or a
+    // missing request scope never changes the answer; the log carries the error code only.
+    try {
+      after(async () => {
+        try {
+          const { error } = await createSupabaseServiceClient().rpc('gnet_mark_partner_cancel', {
+            p_booking_id: existingGnet.booking_id,
+          })
+          if (error) console.error(`[gnet-farmin] partner cancel stamp failed code=${error.code ?? 'unknown'}`)
+        } catch {
+          console.error('[gnet-farmin] partner cancel stamp failed code=exception')
+        }
+      })
+    } catch {
+      console.warn('[gnet-farmin] after() unavailable, exchange not stamped')
+    }
+
     return Response.json(
       {
         success:       true,
