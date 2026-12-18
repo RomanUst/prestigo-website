@@ -64,7 +64,7 @@ type PartialBooking = {
   payment_amount_minor?: number | null
   payment_currency?: string | null
   // Phase 97 plan 10: the GNet snapshot of a partner row (only the push summary matters here)
-  gnet?: { push: unknown } | null
+  gnet?: Record<string, unknown> | null
   // Phase 96 plan 15: the office view of a partner reservation, attached to GNet rows only
   reservation?: {
     passengers: Array<{
