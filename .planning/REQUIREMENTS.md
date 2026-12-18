@@ -30,16 +30,16 @@
 
 ### Status updates (STAT)
 
-- [ ] **STAT-01**: Every dispatch step reaches GNet in order, with documented codes only and never backwards: CONFIRMED, ASSIGNED, EN_ROUTE, ON_LOCATION, PASSENGER_ON_BOARD, COMPLETE, CLOSE. *(FI-9, FI-10, FI-18)*
-- [ ] **STAT-02**: Nothing is sent to GNet after CANCEL, REJECT or CLOSE. *(FI-11, FI-24)*
+- [x] **STAT-01**: Every dispatch step reaches GNet in order, with documented codes only and never backwards: CONFIRMED, ASSIGNED, EN_ROUTE, ON_LOCATION, PASSENGER_ON_BOARD, COMPLETE, CLOSE. *(FI-9, FI-10, FI-18)*
+- [x] **STAT-02**: Nothing is sent to GNet after CANCEL, REJECT or CLOSE. *(FI-11, FI-24)*
 - [ ] **STAT-03**: CONFIRMED carries the agreed price, and the price's currency is unambiguous to the partner. *(FI-12)*
 - [ ] **STAT-04**: ASSIGNED carries the chauffeur's name and phone, and GNet can observe ASSIGNED before EN_ROUTE as two separate states. *(FI-13)*
 - [ ] **STAT-05**: Vehicle make, model, colour, plate and year come from a vehicle record linked to the assignment, not from a constant or a free-text field. *(FI-14)*
 - [ ] **STAT-06**: CLOSE carries charge lines (base fare and any extras such as waiting or parking) that add up to the total, and a corrected CLOSE can be sent again. *(FI-15)*
 - [ ] **STAT-07**: Changing the driver or the vehicle at any step sends the new chauffeur and vehicle to GNet. *(FI-16 — warning)*
 - [ ] **STAT-08**: The driver's position is sent to GNet from EN_ROUTE until PASSENGER_ON_BOARD, at most once per second and with gaps under two minutes. *(FI-17 — warning)*
-- [ ] **STAT-09**: Dispatch can decline a received reservation, and GNet receives REJECT with the reason. *(FI-18)*
-- [ ] **STAT-10**: A failed status push is visible on the booking in the admin, is retried automatically, can be re-sent by hand, and a GNet sign-in failure raises an operator alert. *(FI-9)*
+- [x] **STAT-09**: Dispatch can decline a received reservation, and GNet receives REJECT with the reason. *(FI-18)*
+- [x] **STAT-10**: A failed status push is visible on the booking in the admin, is retried automatically, can be re-sent by hand, and a GNet sign-in failure raises an operator alert. *(FI-9)*
 
 ### Partner changes and cancellations (CHG)
 
@@ -125,16 +125,16 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | NOTE-02 | Phase 96 | Complete |
 | MAP-01 | Phase 95 | Complete |
 | MAP-02 | Phase 95 | Complete |
-| STAT-01 | Phase 97 | Pending |
-| STAT-02 | Phase 97 | Pending |
+| STAT-01 | Phase 97 | Complete |
+| STAT-02 | Phase 97 | Complete |
 | STAT-03 | Phase 97 | Pending |
 | STAT-04 | Phase 98 | Pending |
 | STAT-05 | Phase 98 | Pending |
 | STAT-06 | Phase 98 | Pending |
 | STAT-07 | Phase 98 | Pending |
 | STAT-08 | Phase 101 | Pending |
-| STAT-09 | Phase 97 | Pending |
-| STAT-10 | Phase 97 | Pending |
+| STAT-09 | Phase 97 | Complete |
+| STAT-10 | Phase 97 | Complete |
 | CHG-01 | Phase 99 | Pending |
 | CHG-02 | Phase 99 | Pending |
 | CHG-03 | Phase 99 | Pending |

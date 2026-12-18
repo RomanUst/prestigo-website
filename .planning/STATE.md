@@ -5,17 +5,17 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Phase 97 context gathered
-last_updated: "2026-12-18T11:27:04.266Z"
+stopped_at: Completed 97-01-PLAN.md
+last_updated: "2026-12-18T12:31:04.120Z"
 last_activity: 2026-12-18
-last_activity_desc: Phase 96 complete, transitioned to Phase 97
-state_head: bafed605e6f6abbc87fa374b00daa13c0ed3b643
+last_activity_desc: Phase 97 execution started
+state_head: 16599a6b3314933683f60f1dc1e7f2cace0ff76c
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 50
-  completed_plans: 38
-  percent: 0
+  completed_plans: 39
+  percent: 13
 ---
 
 # Project State
@@ -25,16 +25,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 96 — Reservation Content — Passengers, Addresses, Stops & Notes
+**Current focus:** Phase 97 — Reliable Status Delivery
 
 ## Current Position
 
-Phase: 97 (Reliable Status Delivery) — READY TO EXECUTE
-Plan: Not started
+Phase: 97 (Reliable Status Delivery) — EXECUTING
+Plan: 2 of 12
 Status: Ready to execute
-Last activity: 2026-12-18 — Phase 96 complete, transitioned to Phase 97
+Last activity: 2026-12-18 — Phase 97 execution started
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [█░░░░░░░░░] 13%
 
 ## Accumulated Context
 
@@ -225,6 +225,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-21: landmark routable only with a city; calendar escapes < and > once and indents partner continuation lines; stripUnsafeText drops prototype keys
 - [Phase 96]: 96-22: partner UPDATE is one rpc gnet_apply_update call; any error, rejected call or unknown answer is 503 (retry); route writes nothing else; deploy waits for 96-24 SMOKE_OK_110
 - [Phase 96]: 96-23: note switch is one rpc('admin_set_note_visibility') call carrying the seen body; 409 note_changed reverts the switch; notes block keyed on booking id + text digest (visibility excluded); admin seat chip and board flag use effectivePassengerCount
+- [Phase 97]: 97-01: ledger rules live in Postgres (FOR UPDATE per booking, head-only claim, six sends then exhausted); gnet_close_trip plans CLOSE before storing closed_total_eur
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -415,9 +416,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T10:11:31.290Z
-Stopped at: Phase 97 context gathered
-Resume file: .planning/phases/97-reliable-status-delivery/97-CONTEXT.md
+Last session: 2026-12-18T12:31:03.965Z
+Stopped at: Completed 97-01-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -532,6 +533,7 @@ Resume file: .planning/phases/97-reliable-status-delivery/97-CONTEXT.md
 | Phase 96 P21 | 15min | 3 tasks | 8 files |
 | Phase 96 P22 | 12min | 2 tasks | 2 files |
 | Phase 96 P96-23 | 35min | 3 tasks | 8 files |
+| Phase 97 P01 | 45min | 3 tasks | 3 files |
 
 ## Operator Next Steps
 
