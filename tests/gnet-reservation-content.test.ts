@@ -248,8 +248,14 @@ describe('schema widening (RECV-04, Pitfall 2)', () => {
     expect(parse({ passengers: [{ phones: [{ number: '+420\r\nBcc: x' }] }] }).success).toBe(false)
   })
 
-  it('keeps the single-line and email checks on the other passenger texts', () => {
-    expect(parse({ passengers: [{ email: 'not-an-email' }] }).success).toBe(false)
+  it('keeps the single-line checks on the other passenger texts; a bad email is dropped, never stored', () => {
+    // A blank or invalid passenger email no longer refuses the reservation: the value is dropped (SEC-09 holds,
+    // because only a valid one-line address ever survives the schema).
+    for (const email of ['not-an-email', '', 'a@b.com\r\nBcc: x@y.com']) {
+      const result = parse({ passengers: [{ email }] })
+      expect(result.success).toBe(true)
+      if (result.success) expect(result.data.passengers?.[0]?.email).toBeUndefined()
+    }
     expect(parse({ passengers: [{ firstName: 'A\nB' }] }).success).toBe(false)
     expect(parse({ passengers: [{ middleName: 'A\nB' }] }).success).toBe(false)
   })
