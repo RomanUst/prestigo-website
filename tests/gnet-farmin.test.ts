@@ -385,6 +385,23 @@ describe('POST /api/gnet/farmin QUOTE through stops (RECV-06, Phase 95 D-17)', (
     expect(googleBody()).not.toHaveProperty('intermediates')
   })
 
+  it('quote stops (WR-09, D-12): a stop with a landmark and a city is priced through "landmark, city, country"', async () => {
+    stubGoogleDistance(150)
+    const body = await (await POST(makeReq(withStops([{ landmark: 'Old Town Square', city: 'Prague', country: 'CZ' }]), authed))).json()
+    expect(body.success).toBe(true)
+    expect(Number(body.totalAmount)).toBeGreaterThan(0)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(googleBody().intermediates).toEqual([{ address: 'Old Town Square, Prague, CZ' }])
+  })
+
+  it('quote stops (WR-09): a landmark without a city is refused and Google is not asked', async () => {
+    stubGoogleDistance(150)
+    const res = await POST(makeReq(withStops([{ landmark: 'Old Town Square' }]), authed))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: false, message: 'Price not available right now' })
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
   it('quote stops: a stop with no address, landmark or coordinates refuses the quote and Google is not asked', async () => {
     stubGoogleDistance(150)
     const res = await POST(makeReq(withStops([{ address: 'Karlovy Vary, Czechia' }, { specialInstructions: 'Wait here' }]), authed))
@@ -1977,6 +1994,22 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     expect(source).not.toContain('NOTES_MAX')
     expect(source).toContain("rpc('gnet_apply_update'")
     expect(source).not.toContain("rpc('gnet_write_content'")
+  })
+
+  it('update (WR-06): applyUpdate holds the one rpc call and none of the four separate UPDATE writes', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    const start = source.indexOf('const applyUpdate = async')
+    const end = source.indexOf('if (isUpdate) {', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const fn = source.slice(start, end)
+    expect(fn).toContain("rpc('gnet_apply_update'")
+    expect(fn).not.toContain("from('bookings')")
+    // The only gnet_bookings write left is the price state mark after a failed enqueue.
+    expect(fn.match(/\.update\(/g)).toHaveLength(1)
+    expect(fn).toContain("update({ price_calc_state: 'failed' })")
+    expect(fn.match(/\.from\('/g)).toEqual([".from('"])
+    expect(fn).toContain(".from('gnet_bookings')")
   })
 
   it('update: the route holds no Google or pricing code for UPDATE and no own Google helper', () => {
