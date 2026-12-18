@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-11-PLAN.md
-last_updated: "2026-12-18T13:21:40.913Z"
+stopped_at: Completed 97-07-PLAN.md
+last_updated: "2026-12-18T13:25:58.051Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 97a9290607d51e0b2267d5aa6ae0e47ef25e523a
+state_head: 88d53b4a566ade522e0b72529647160a916803e7
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 50
-  completed_plans: 45
+  completed_plans: 46
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 97 (Reliable Status Delivery) — EXECUTING
-Plan: 8 of 12
+Plan: 9 of 12
 Status: Ready to execute
 Last activity: 2026-12-18 — Phase 97 execution started
 
@@ -232,6 +232,7 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-05: partner cancel pushes CANCEL via after() with its own try/catch; Farm In partner CANCEL stamps PARTNER_CANCEL in after(), answer unchanged on failure
 - [Phase 97]: 97-06: gnet.push retry is flat (ledger next_attempt_at, fallback now+60s), never the outbox ladder; exhausted and refused complete the outbox row failed (push_exhausted, push_refused)
 - [Phase 97]: 97-11: exhausted alert fires from the record that made the row exhausted; sign-in alert claimed after the failure is recorded, detail is error class and code only
+- [Phase 97]: 97-07: driver change writes bookings.driver_id at every in-progress step and pushes an update; partner price repeats the furthest code (gnet_update), stored only once completed or closed
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -422,8 +423,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T13:21:40.713Z
-Stopped at: Completed 97-11-PLAN.md
+Last session: 2026-12-18T13:25:57.932Z
+Stopped at: Completed 97-07-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -546,6 +547,7 @@ Resume file: None
 | Phase 97 P05 | 25min | 3 tasks | 7 files |
 | Phase 97 P06 | 25min | 2 tasks | 8 files |
 | Phase 97 P11 | 20min | 2 tasks | 4 files |
+| Phase 97 P07 | 25min | 3 tasks | 7 files |
 
 ## Operator Next Steps
 
