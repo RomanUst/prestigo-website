@@ -4,7 +4,7 @@ import { NextResponse, after } from 'next/server'
 import { z } from 'zod'
 import { generateBookingReference } from '@/lib/booking-reference'
 import { eurToCzk, czkToEur } from '@/lib/currency'
-import { computeOutboundLegTotal } from '@/lib/server-pricing'
+import { computeOutboundLegTotal, computeReturnLegTotal } from '@/lib/server-pricing'
 import { computeExtrasTotal } from '@/lib/extras'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { dateDiffDays } from '@/lib/pricing'
@@ -462,6 +462,21 @@ export async function PATCH(request: Request) {
       )
     }
 
+    // A round trip is paid in advance as ONE payment for both legs. Each leg row keeps its share of it (amount_czk, the
+    // per-leg split columns, and on the outbound row the combined amount_eur): refunds and fees are split by those
+    // figures (lib/payments/pay-now.ts). An edit of one leg's vehicle or addresses therefore never changes the amount,
+    // and an operator amount is refused: writing it to one row would break the split of the shared payment.
+    const isRoundTripBooking = current.trip_type === 'round_trip'
+    if (isRoundTripBooking && hasPriceField && parsed.data.override_price === true) {
+      return NextResponse.json(
+        {
+          code: 'ROUND_TRIP_PRICE_FIXED',
+          error: 'A round trip is paid as one payment for both legs. Its price cannot be changed here; the address or vehicle can.',
+        },
+        { status: 422 },
+      )
+    }
+
     // Phase 91 Pitfall 10: the recompute below prices the vehicle, the route and the extras. It knows nothing of the
     // detour through the stops or of their waiting time, so repricing a booking that has stops would silently drop
     // what the client paid for them. The operator must set the price by hand (override_price, audited like every
@@ -529,7 +544,7 @@ export async function PATCH(request: Request) {
     // acknowledges it via override_price (the existing price-tolerance
     // escape hatch, audited the same way). Deactivating/regenerating the
     // Stripe link itself is tracked as follow-up — see 64-REVIEW-FIX.md CR-02.
-    if (hasPriceField && current.payment_link_url && !parsed.data.override_price) {
+    if (hasPriceField && current.payment_link_url && !parsed.data.override_price && !isRoundTripBooking) {
       return NextResponse.json(
         {
           error: 'This booking has a live payment link — its price cannot be edited without override_price, because the link would still charge the old amount',
@@ -575,7 +590,8 @@ export async function PATCH(request: Request) {
       // Effective trip inputs: submitted fields overlaid on the current row.
       const effectiveVehicleClass = parsed.data.vehicle_class ?? current.vehicle_class
       const effectiveDistanceKm = parsed.data.distance_km !== undefined ? parsed.data.distance_km : current.distance_km
-      const effectiveTripType = current.trip_type as 'transfer' | 'hourly' | 'daily'
+      // A round-trip row is one leg of the trip: it is priced as a transfer over its own origin and destination.
+      const effectiveTripType = (isRoundTripBooking ? 'transfer' : current.trip_type) as 'transfer' | 'hourly' | 'daily'
       const effectivePickupDate = (parsed.data.pickup_date ?? current.pickup_date) as string
       const effectivePickupTime = (parsed.data.pickup_time ?? current.pickup_time) as string | null
       const effectiveReturnDate = current.return_date as string | null
@@ -630,7 +646,9 @@ export async function PATCH(request: Request) {
         computedTotalEur = typeof current.amount_eur === 'number' ? current.amount_eur : czkToEur(tourAmountCzk)
       } else {
         const pricingRates = rates
-        const outboundLegEur = computeOutboundLegTotal(
+        // The return leg of a round trip has its own rule (return discount, no extras): lib/server-pricing.ts.
+        const isReturnLeg = isRoundTripBooking && current.leg === 'return'
+        const outboundLegEur = isReturnLeg ? 0 : computeOutboundLegTotal(
           effectiveVehicleClass,
           effectiveDistanceKm ?? null,
           effectiveHours,
@@ -659,7 +677,16 @@ export async function PATCH(request: Request) {
           },
         )
 
-        computedTotalEur = outboundLegEur + extrasEur
+        computedTotalEur = isReturnLeg
+          ? computeReturnLegTotal(
+              effectiveVehicleClass,
+              effectiveDistanceKm as number, // positive: checked above for a transfer
+              effectivePickupDate,
+              effectivePickupTime ?? '',
+              effectiveIsAirport,
+              pricingRates,
+            )
+          : outboundLegEur + extrasEur
       }
 
       const computedTotalCzk = eurToCzk(computedTotalEur)
@@ -678,7 +705,8 @@ export async function PATCH(request: Request) {
       // amount explicitly (override_price): an address fix or a vehicle edit alone never changes what the client pays.
       // Money WR-09: the same for a cash booking, whose amount is what the driver collects and the card can be charged (D-12).
       const agreedAmount = current.payment_mode === 'card_hold' || current.payment_mode === 'cash_guarantee'
-      const cardKeepsAgreed = agreedAmount && parsed.data.override_price !== true
+      // A round trip always keeps it: an operator amount was refused above (ROUND_TRIP_PRICE_FIXED).
+      const cardKeepsAgreed = isRoundTripBooking || (agreedAmount && parsed.data.override_price !== true)
       const cardExplicit = agreedAmount && parsed.data.override_price === true
 
       if (priceDiverges && !parsed.data.override_price && !cardKeepsAgreed) {
@@ -705,7 +733,8 @@ export async function PATCH(request: Request) {
         : priceDiverges || cardExplicit
           ? czkToEur(submittedAmountCzk)
           : computedTotalEur
-      if (cardKeepsAgreed && computedTotalCzk !== currentAmountCzk) {
+      // The note is the card booking's (a round trip has its own in the price review).
+      if (cardKeepsAgreed && !isRoundTripBooking && computedTotalCzk !== currentAmountCzk) {
         amountKept = {
           kind: 'amount_kept',
           currency: current.payment_currency === 'czk' ? 'czk' : 'eur',
