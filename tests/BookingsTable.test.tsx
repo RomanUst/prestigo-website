@@ -525,8 +525,12 @@ describe('Phase 51 — GNet UI', () => {
     })
   })
 
+  // Phase 97: a pending partner reservation is declined, not cancelled (Decline reservation replaces Cancel Booking), so the
+  // cancel dialog is exercised on a confirmed partner booking.
+  const confirmedGnetBooking: PartialBooking = { ...gnetBooking, status: 'confirmed' }
+
   it('cancel modal for GNet row does NOT contain "refund" text', async () => {
-    stubFetchWithBookings([gnetBooking])
+    stubFetchWithBookings([confirmedGnetBooking])
     const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
     renderWithPanel(<BookingsTable />)
 
@@ -556,7 +560,7 @@ describe('Phase 51 — GNet UI', () => {
   })
 
   it('cancel modal for GNet row contains "GNet partner" copy', async () => {
-    stubFetchWithBookings([gnetBooking])
+    stubFetchWithBookings([confirmedGnetBooking])
     const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
     renderWithPanel(<BookingsTable />)
 
@@ -579,7 +583,7 @@ describe('Phase 51 — GNet UI', () => {
   })
 
   it('cancel modal confirm button for GNet row reads "Cancel booking" and never offers a refund', async () => {
-    stubFetchWithBookings([gnetBooking])
+    stubFetchWithBookings([confirmedGnetBooking])
     const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
     renderWithPanel(<BookingsTable />)
 

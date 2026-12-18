@@ -745,8 +745,9 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         <BookingChangeHistory bookingId={booking.id} refreshKey={historyBump} />
       </div>
 
-      {/* Phase 97 (D-01): a pending partner reservation is declined, with a reason the partner reads, in place of Cancel */}
-      {isPendingGnet && (
+      {/* Phase 97 (D-01): a pending partner reservation is declined, with a reason the partner reads, in place of Cancel
+          (D-17: not once the exchange with the partner is closed) */}
+      {isPendingGnet && !booking.gnet?.push?.exchangeClosed && (
         <div style={{ marginTop: '16px' }}>
           <button
             type="button"
