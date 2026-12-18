@@ -9,8 +9,7 @@ const {
   stubSendDriverAssignmentEmail,
   stubSendDriverDeclineNotification,
   stubSendDriverAcceptedTripEmail,
-  stubPushGnetStatus,
-  stubPrestigoToGnetStatus,
+  stubPushGnetForTransition,
   supabaseAuthStub,
 } = vi.hoisted(() => {
   const supabaseAuthStub = {
@@ -26,18 +25,7 @@ const {
   const stubSendDriverAssignmentEmail = vi.fn().mockResolvedValue(undefined)
   const stubSendDriverDeclineNotification = vi.fn().mockResolvedValue(undefined)
   const stubSendDriverAcceptedTripEmail = vi.fn().mockResolvedValue('sent')
-  const stubPushGnetStatus = vi.fn().mockResolvedValue(undefined)
-  const stubPrestigoToGnetStatus = vi.fn().mockImplementation((status: string) => {
-    const map: Record<string, string> = {
-      confirmed: 'CONFIRMED',
-      assigned: 'ASSIGNED',
-      en_route: 'EN_ROUTE',
-      on_location: 'ON_LOCATION',
-      completed: 'COMPLETE',
-      cancelled: 'CANCEL',
-    }
-    return map[status] ?? null
-  })
+  const stubPushGnetForTransition = vi.fn().mockResolvedValue(undefined)
 
   return {
     stubGetAdminUser,
@@ -47,8 +35,7 @@ const {
     stubSendDriverAssignmentEmail,
     stubSendDriverDeclineNotification,
     stubSendDriverAcceptedTripEmail,
-    stubPushGnetStatus,
-    stubPrestigoToGnetStatus,
+    stubPushGnetForTransition,
     supabaseAuthStub,
   }
 })
@@ -87,9 +74,10 @@ vi.mock('@/lib/driver-accept-email', () => ({
   sendDriverAcceptedTripEmail: stubSendDriverAcceptedTripEmail,
 }))
 
-vi.mock('@/lib/gnet-client', () => ({
-  pushGnetStatus: stubPushGnetStatus,
-  prestigoToGnetStatus: stubPrestigoToGnetStatus,
+// The push helper is asserted at its seam (plan 97-12): how it talks to GNet is covered by
+// tests/gnet-push.test.ts and, after plan 97-04, tests/gnet-push-engine.test.ts.
+vi.mock('@/lib/gnet-push', () => ({
+  pushGnetForTransition: stubPushGnetForTransition,
 }))
 
 import { POST as assignPost } from '@/app/api/admin/bookings/[id]/assign/route'
@@ -135,18 +123,7 @@ beforeEach(() => {
   stubSendDriverAssignmentEmail.mockResolvedValue(undefined)
   stubSendDriverDeclineNotification.mockResolvedValue(undefined)
   stubSendDriverAcceptedTripEmail.mockResolvedValue('sent')
-  stubPushGnetStatus.mockResolvedValue(undefined)
-  stubPrestigoToGnetStatus.mockImplementation((status: string) => {
-    const map: Record<string, string> = {
-      confirmed: 'CONFIRMED',
-      assigned: 'ASSIGNED',
-      en_route: 'EN_ROUTE',
-      on_location: 'ON_LOCATION',
-      completed: 'COMPLETE',
-      cancelled: 'CANCEL',
-    }
-    return map[status] ?? null
-  })
+  stubPushGnetForTransition.mockResolvedValue(undefined)
 })
 
 describe('DRIVER-02: POST /api/admin/bookings/[id]/assign', () => {
@@ -704,7 +681,7 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
       p_source: 'admin_assign',
       p_patch: { driver_id: driverId },
     })
-    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+    expect(stubPushGnetForTransition).not.toHaveBeenCalled()
     const json = await res.json()
     expect(json.booking_status).toBe('assigned')
   })
@@ -750,56 +727,11 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     expect(res.status).toBe(201)
     expect(updateArgs[0]).toMatchObject({ driver_id: driverId })
     expect((updateArgs[0] as Record<string, unknown>).status).toBeUndefined()
-    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+    expect(stubPushGnetForTransition).not.toHaveBeenCalled()
   })
 
-  it('Test C: GNet first-assign push (D-05) — fires pushGnetStatus for gnet booking on first assign', async () => {
-    const mockDriver = { id: driverId, name: 'John Driver', email: 'driver@example.com' }
-    const mockBooking = {
-      id: bookingId, booking_reference: 'PRG-001', pickup_date: '2026-05-01', pickup_time: '10:00',
-      origin_address: 'Prague Airport', destination_address: 'Wenceslas Square',
-      client_first_name: 'Alice', client_last_name: 'Smith', client_phone: '+420123456789',
-      status: 'confirmed', booking_source: 'gnet',
-    }
-    const mockAssignment = { id: 'a1a2a3a4-0000-0000-0000-000000000001', driver_id: driverId, status: 'pending', token: assignmentToken, trip_token: tripToken }
-    const mockNotificationFlags = { notification_flags: { driver_assigned: false } }
-    const mockGnetRow = { id: 'g0000001-0000-4000-8000-000000000001', gnet_res_no: 'GR-123' }
-
-    // 87-07: the push claims the gnet_bookings row with update().eq().or().select()
-    const mockGnetClaimSelectFn = vi.fn().mockResolvedValue({ data: [mockGnetRow], error: null })
-    const mockNfSingleFn = vi.fn().mockResolvedValue({ data: mockNotificationFlags, error: null })
-    let callCount = 0
-    stubSupabaseFrom.mockImplementation((table: string) => {
-      callCount++
-      // The push runs in after() next to the handler, so its queries are matched by table.
-      if (callCount > 3 && table === 'pricing_globals') {
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: mockNfSingleFn }) }) }
-      }
-      if (callCount > 4 && (table === 'bookings' || table === 'drivers')) {
-        const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle }) }) }
-      }
-      if (callCount === 1) {
-        const singleFn = vi.fn().mockResolvedValue({ data: mockDriver, error: null })
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
-      } else if (callCount === 2) {
-        const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
-      } else if (callCount === 3) {
-        const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
-        return { insert: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }
-      } else if (callCount === 4) {
-        // after() starts sync execution: gnet_bookings claim update called before first await
-        return { update: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ or: vi.fn().mockReturnValue({ select: mockGnetClaimSelectFn }) }) }) }
-      } else if (callCount === 5) {
-        // notification_flags select (5d, main handler continues after after() suspends at first await)
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: mockNfSingleFn }) }) }
-      } else {
-        // callCount=6+: gnet_bookings update (after() continuation after pushGnetStatus resolves)
-        const eqFnUpdate = vi.fn().mockResolvedValue({ data: null, error: null })
-        return { update: vi.fn().mockReturnValue({ eq: eqFnUpdate }) }
-      }
-    })
+  it('Test C: GNet first-assign push (D-05) — schedules the push for assigned on a gnet booking, assign log prefix', async () => {
+    makeFullAssignMock({ status: 'confirmed', booking_source: 'gnet', amount_eur: 150 })
 
     const res = await assignPost(makeAssignRequest({ driver_id: driverId }), {
       params: Promise.resolve({ id: bookingId }),
@@ -807,8 +739,16 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     expect(res.status).toBe(201)
     // after() mock runs synchronously in test env — wait a tick
     await new Promise((r) => setTimeout(r, 10))
-    // GNet push MUST be called with gnet_res_no and 'ASSIGNED'
-    expect(stubPushGnetStatus).toHaveBeenCalledWith('GR-123', 'ASSIGNED', null, expect.any(Object))
+    expect(stubPushGnetForTransition).toHaveBeenCalledTimes(1)
+    expect(stubPushGnetForTransition).toHaveBeenCalledWith({
+      bookingId,
+      bookingSource: 'gnet',
+      status: 'assigned',
+      amountEur: 150,
+      logTag: '[assign:gnet-push]',
+    })
+    // a status transition, not a driver update
+    expect(stubPushGnetForTransition.mock.calls[0][0].kind).not.toBe('update')
   })
 
   it('87-03: first assign loses the compare-and-set — assignment kept, no GNet push, logged, 201 with the current status', async () => {
@@ -824,7 +764,7 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     const json = await res.json()
     expect(json.booking_status).toBe('cancelled')
     expect(json.assignment.driver_id).toBe(driverId)
-    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+    expect(stubPushGnetForTransition).not.toHaveBeenCalled()
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining('[assign] status changed concurrently'),
       expect.anything(),
@@ -832,17 +772,24 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     errorSpy.mockRestore()
   })
 
-  it('Test D: GNet reassign no push (D-07) — pushGnetStatus NOT called on reassign', async () => {
-    // booking status: 'assigned', booking_source: 'gnet' → reassign, no GNet push
-    // makeFullAssignMock handles the 5b-bis status fetch now
-    makeFullAssignMock({ status: 'assigned', booking_source: 'gnet' }, { includeBookingsUpdate: true })
+  it('Test D: GNet reassign (D-07) — one push of the current status as an update, assign reassign log prefix', async () => {
+    // booking status: 'assigned', booking_source: 'gnet' → reassign: the partner must see the new chauffeur
+    makeFullAssignMock({ status: 'assigned', booking_source: 'gnet', amount_eur: 150 }, { includeBookingsUpdate: true })
 
     const res = await assignPost(makeAssignRequest({ driver_id: driverId }), {
       params: Promise.resolve({ id: bookingId }),
     })
     expect(res.status).toBe(201)
     await new Promise((r) => setTimeout(r, 10))
-    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+    expect(stubPushGnetForTransition).toHaveBeenCalledTimes(1)
+    expect(stubPushGnetForTransition).toHaveBeenCalledWith({
+      bookingId,
+      bookingSource: 'gnet',
+      status: 'assigned',
+      amountEur: 150,
+      logTag: '[assign:gnet-reassign]',
+      kind: 'update',
+    })
   })
 
   it('Test E: disallowed transition — pending booking, assignment insert succeeds, status untouched', async () => {

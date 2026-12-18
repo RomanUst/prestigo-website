@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 const afterCallbacks: Array<() => unknown> = []
 
 const {
-  mockPushGnetStatus,
+  mockPushGnetForTransition,
   mockLogEmail,
   mockScheduleQStash,
   mockDeactivateLink,
@@ -18,11 +18,10 @@ const {
   mockRpc,
   mockEmitCompleted,
   mockSettleBooking,
-  mockGnetBookingsUpdate,
   mockGnetBookingsSelect,
   mockBuildPolicyBlock,
 } = vi.hoisted(() => ({
-  mockPushGnetStatus: vi.fn(),
+  mockPushGnetForTransition: vi.fn(),
   mockLogEmail: vi.fn(),
   mockScheduleQStash: vi.fn(),
   mockDeactivateLink: vi.fn(),
@@ -33,7 +32,6 @@ const {
   mockRpc: vi.fn(),
   mockEmitCompleted: vi.fn(),
   mockSettleBooking: vi.fn(),
-  mockGnetBookingsUpdate: vi.fn(),
   mockGnetBookingsSelect: vi.fn(),
   mockBuildPolicyBlock: vi.fn(),
 }))
@@ -43,10 +41,9 @@ async function flushAfterCallbacks() {
   await Promise.all(cbs.map(cb => cb()))
 }
 
-vi.mock('@/lib/gnet-client', async (importActual) => {
-  const actual = await importActual<typeof import('@/lib/gnet-client')>()
-  return { ...actual, pushGnetStatus: mockPushGnetStatus }
-})
+// The push helper is asserted at its seam (plan 97-12): how it talks to GNet is covered by
+// tests/gnet-push.test.ts and, after plan 97-04, tests/gnet-push-engine.test.ts.
+vi.mock('@/lib/gnet-push', () => ({ pushGnetForTransition: mockPushGnetForTransition }))
 
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: () => ({ from: mockSupabaseFrom, rpc: mockRpc }),
@@ -144,7 +141,6 @@ function buildSupabaseMock({
     }
     if (table === 'gnet_bookings') {
       return {
-        // 87-07: existence check after a zero-row claim
         // D-16 gate read: select('agreed_amount_eur') by booking_id
         select: (cols: string) => {
           mockGnetBookingsSelect(cols)
@@ -158,24 +154,6 @@ function buildSupabaseMock({
                       error: null,
                     },
             }),
-          }
-        },
-        update: (payload: unknown) => {
-          mockGnetBookingsUpdate(payload)
-          return {
-            // failure record by row id
-            eq: (col: string) => {
-              if (col === 'id') return Promise.resolve({ error: null })
-              // claim by booking_id: .or(filter).select('id, gnet_res_no') wins when the row exists
-              return {
-                or: () => ({
-                  select: async () => ({
-                    data: gnetData ? [{ id: gnetData.id, gnet_res_no: gnetData.gnet_res_no }] : [],
-                    error: null,
-                  }),
-                }),
-              }
-            },
           }
         },
       }
@@ -207,7 +185,7 @@ beforeEach(() => {
   mockSendConfirmed.mockResolvedValue(undefined)
   mockSendCancelled.mockResolvedValue(undefined)
   mockSendPostTrip.mockResolvedValue(undefined)
-  mockPushGnetStatus.mockResolvedValue(undefined)
+  mockPushGnetForTransition.mockResolvedValue(undefined)
   mockBuildPolicyBlock.mockResolvedValue('')
 })
 
@@ -412,11 +390,14 @@ describe('advanceBookingStatus — profile full (admin PATCH parity)', () => {
       profile: 'full',
     })
     await flushAfterCallbacks()
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', '120.00', expect.any(Object))
-    expect(mockGnetBookingsUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ last_push_status: 'ASSIGNED', last_push_error: null }),
-    )
+    expect(mockPushGnetForTransition).toHaveBeenCalledTimes(1)
+    expect(mockPushGnetForTransition).toHaveBeenCalledWith({
+      bookingId: BOOKING_ID,
+      bookingSource: 'gnet',
+      status: 'assigned',
+      amountEur: 120,
+      logTag: '[gnet-status-push]',
+    })
   })
 
   it('non-gnet booking never pushes to GNet', async () => {
@@ -429,7 +410,7 @@ describe('advanceBookingStatus — profile full (admin PATCH parity)', () => {
       profile: 'full',
     })
     await flushAfterCallbacks()
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     const gnetCalls = mockSupabaseFrom.mock.calls.filter(args => args[0] === 'gnet_bookings')
     expect(gnetCalls.length).toBe(0)
   })
@@ -479,7 +460,7 @@ describe('advanceBookingStatus — profile cancel-route', () => {
     expect(mockSendCancelled).not.toHaveBeenCalled()
     expect(mockDeactivateLink).not.toHaveBeenCalled()
     expect(mockScheduleQStash).not.toHaveBeenCalled()
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
   it('db error surfaces as db_error', async () => {
@@ -542,9 +523,7 @@ describe('advanceBookingStatus — profile assign-route', () => {
     expect(rpcPatch()).toEqual({ driver_id: DRIVER_ID })
   })
 
-  it('gnet booking: pushes ASSIGNED once after the write, with the assign log prefix on failure', async () => {
-    mockPushGnetStatus.mockRejectedValueOnce(new Error('GNet 503'))
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('gnet booking: schedules the push for assigned once after the write, with the assign log prefix', async () => {
     buildSupabaseMock({ bookingData: assignRow })
     await advanceBookingStatus({
       bookingId: BOOKING_ID,
@@ -556,19 +535,14 @@ describe('advanceBookingStatus — profile assign-route', () => {
       patch: { driver_id: DRIVER_ID },
     })
     await flushAfterCallbacks()
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', '120.00', expect.any(Object))
-    expect(errorSpy).toHaveBeenCalledWith(
-      '[assign:gnet-push] failed',
-      expect.objectContaining({ bookingId: BOOKING_ID, error: 'GNet 503' }),
-    )
-    // 87-07: claim sets the status, the failure record sets the error only
-    expect(mockGnetBookingsUpdate).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ last_push_status: 'ASSIGNED', last_push_error: null }),
-    )
-    expect(mockGnetBookingsUpdate).toHaveBeenNthCalledWith(2, { last_push_error: 'GNet 503' })
-    errorSpy.mockRestore()
+    expect(mockPushGnetForTransition).toHaveBeenCalledTimes(1)
+    expect(mockPushGnetForTransition).toHaveBeenCalledWith({
+      bookingId: BOOKING_ID,
+      bookingSource: 'gnet',
+      status: 'assigned',
+      amountEur: 120,
+      logTag: '[assign:gnet-push]',
+    })
   })
 
   it('non-gnet booking: no push, and no after() scheduled', async () => {
@@ -584,7 +558,7 @@ describe('advanceBookingStatus — profile assign-route', () => {
       patch: { driver_id: DRIVER_ID },
     })
     await flushAfterCallbacks()
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     expect(afterCallbacks.length).toBe(0)
   })
 
@@ -621,7 +595,7 @@ describe('advanceBookingStatus — profile assign-route', () => {
     })
     await flushAfterCallbacks()
     expect(result).toMatchObject({ ok: false, code: 'db_error' })
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 })
 
@@ -681,7 +655,7 @@ describe('advanceBookingStatus — compare-and-set (D-01, PAYF-02)', () => {
     expect(mockSendConfirmed).not.toHaveBeenCalled()
     expect(mockScheduleQStash).not.toHaveBeenCalled()
     expect(mockDeactivateLink).not.toHaveBeenCalled()
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     expect(mockEmitCompleted).not.toHaveBeenCalled()
   })
 
@@ -741,7 +715,7 @@ describe('advanceBookingStatus — compare-and-set (D-01, PAYF-02)', () => {
     })
     expect(mockRpc).not.toHaveBeenCalled()
     expect(mockLogEmail).not.toHaveBeenCalled()
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
   it('expectedFrom equal to the stored status proceeds to the RPC', async () => {
@@ -980,7 +954,7 @@ describe('D-16 price gate', () => {
     expect(mockRpc).not.toHaveBeenCalled()
     expect(afterCallbacks).toHaveLength(0)
     await flushAfterCallbacks()
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     expect(mockSendConfirmed).not.toHaveBeenCalled()
     expect(mockScheduleQStash).not.toHaveBeenCalled()
     expect(mockDeactivateLink).not.toHaveBeenCalled()
@@ -1045,7 +1019,7 @@ describe('D-16 price gate', () => {
     buildSupabaseMock({ bookingData: gnetPending })
     await advanceBookingStatus(confirmInput)
     await flushAfterCallbacks()
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     expect(mockSendConfirmed).not.toHaveBeenCalled()
     expect(mockLogEmail).not.toHaveBeenCalled()
   })
@@ -1133,7 +1107,7 @@ describe('advanceBookingStatus — profile payment-engine (Phase 88 card webhook
     expect(mockLogEmail).not.toHaveBeenCalled()
     expect(mockScheduleQStash).not.toHaveBeenCalled()
     expect(mockDeactivateLink).not.toHaveBeenCalled()
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
   it('a booking cancelled meanwhile is a conflict carrying the stored status (no RPC call)', async () => {

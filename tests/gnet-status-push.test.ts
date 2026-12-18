@@ -4,21 +4,19 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 const afterCallbacks: Array<() => Promise<void>> = []
 
 const {
-  mockPushGnetStatus,
+  mockPushGnetForTransition,
   mockGetAdminUser,
   mockLogEmail,
   mockScheduleQStash,
   mockAfter,
-  mockGnetBookingsUpdate,
   mockSupabaseFrom,
   mockRpc,
 } = vi.hoisted(() => ({
-  mockPushGnetStatus: vi.fn(),
+  mockPushGnetForTransition: vi.fn(),
   mockGetAdminUser: vi.fn(),
   mockLogEmail: vi.fn(),
   mockScheduleQStash: vi.fn(),
   mockAfter: vi.fn(),
-  mockGnetBookingsUpdate: vi.fn(),
   mockSupabaseFrom: vi.fn(),
   mockRpc: vi.fn(),
 }))
@@ -32,14 +30,11 @@ async function flushAfterCallbacks() {
   await Promise.all(cbs.map(cb => cb()))
 }
 
-vi.mock('@/lib/gnet-client', async (importActual) => {
-  const actual = await importActual<typeof import('@/lib/gnet-client')>()
-  return {
-    ...actual,
-    pushGnetStatus: mockPushGnetStatus,
-    // prestigoToGnetStatus: use real implementation (pure function)
-  }
-})
+// The push helper is asserted at its seam (plan 97-12): how it talks to GNet is covered by
+// tests/gnet-push.test.ts and, after plan 97-04, tests/gnet-push-engine.test.ts.
+vi.mock('@/lib/gnet-push', () => ({
+  pushGnetForTransition: mockPushGnetForTransition,
+}))
 
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: () => ({ from: mockSupabaseFrom, rpc: mockRpc }),
@@ -96,11 +91,8 @@ const bookingRow = {
 // D-16: confirming a GNet booking needs a price; a priced booking is what the office confirms
 const pricedPending = { ...bookingRow, amount_eur: 180 }
 
-const gnetRow = { id: GNET_ROW_UUID, gnet_res_no: 'RES-123' }
-
 function buildSupabaseMock({
   bookingData = bookingRow as typeof bookingRow | null,
-  gnetData = gnetRow as typeof gnetRow | null,
 } = {}) {
   // Phase 87-03: the status write is the advance_booking_status compare-and-set RPC.
   mockRpc.mockImplementation(async (_fn: string, args: Record<string, unknown>) => ({
@@ -110,25 +102,6 @@ function buildSupabaseMock({
   mockSupabaseFrom.mockImplementation((table: string) => {
     if (table === 'bookings') return {
       select: () => ({ eq: () => ({ single: async () => ({ data: bookingData, error: bookingData ? null : 'not found' }) }) }),
-    }
-    if (table === 'gnet_bookings') return {
-      // Phase 87-07: existence check after a zero-row claim
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: gnetData ? { id: gnetData.id } : null, error: null }) }) }),
-      update: (payload: Record<string, unknown>) => {
-        mockGnetBookingsUpdate(payload)
-        return {
-          // failure record by row id
-          eq: (col: string) => {
-            if (col === 'id') return Promise.resolve({ error: null })
-            // claim by booking_id: .or(filter).select('id, gnet_res_no') — wins when the row exists
-            return {
-              or: () => ({
-                select: async () => ({ data: gnetData ? [{ id: gnetData.id, gnet_res_no: gnetData.gnet_res_no }] : [], error: null }),
-              }),
-            }
-          },
-        }
-      },
     }
     if (table === 'pricing_globals') return {
       select: () => ({ eq: () => ({ single: async () => ({ data: { notification_flags: null }, error: null }) }) }),
@@ -157,210 +130,135 @@ beforeEach(() => {
   })
 })
 
-describe('GNet status push — STATUS-01..04 + guards', () => {
+function pushArgs(status: string) {
+  return {
+    bookingId: BOOKING_UUID,
+    bookingSource: 'gnet',
+    status,
+    logTag: '[gnet-status-push]',
+  }
+}
 
-  it('STATUS-01: confirmed status on GNet booking calls pushGnetStatus with CONFIRMED', async () => {
+describe('GNet status push — STATUS-01..04 + guards (asserted at the pushGnetForTransition seam)', () => {
+
+  it('STATUS-01: confirmed status on GNet booking schedules the push for confirmed, with the booking amount', async () => {
     buildSupabaseMock({ bookingData: pricedPending })
-    mockPushGnetStatus.mockResolvedValue(undefined)
+    mockPushGnetForTransition.mockResolvedValue(undefined)
 
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
-    const res = await PATCH(req)
+    const res = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' }))
     await flushAfterCallbacks()
 
     expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    // a priced booking goes out with its price from CONFIRMED on
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'CONFIRMED', '180.00', expect.any(Object))
+    expect(mockPushGnetForTransition).toHaveBeenCalledTimes(1)
+    expect(mockPushGnetForTransition).toHaveBeenCalledWith({ ...pushArgs('confirmed'), amountEur: 180 })
+    // a status transition is never an 'update' (no kind, or kind 'status')
+    expect(mockPushGnetForTransition.mock.calls[0][0].kind).not.toBe('update')
   })
 
-  it('STATUS-02: PATCH returns 200 ok:true even when pushGnetStatus throws', async () => {
+  it('STATUS-02: PATCH returns 200 ok:true even when the push rejects', async () => {
     buildSupabaseMock({ bookingData: pricedPending })
-    mockPushGnetStatus.mockRejectedValueOnce(new Error('GNet 503'))
+    mockPushGnetForTransition.mockRejectedValueOnce(new Error('GNet 503'))
 
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
-    const res = await PATCH(req)
-    await flushAfterCallbacks()
+    const res = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' }))
+    await flushAfterCallbacks().catch(() => undefined)
 
     expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body).toEqual({ ok: true })
+    expect(await res.json()).toEqual({ ok: true })
   })
 
-  it('STATUS-03 failure: gnet_bookings.update receives last_push_error with error message', async () => {
-    buildSupabaseMock({ bookingData: pricedPending })
-    mockPushGnetStatus.mockRejectedValueOnce(new Error('GNet timeout'))
-
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
-    await PATCH(req)
-    await flushAfterCallbacks()
-
-    // 87-07: claim (status CONFIRMED, error cleared) then the failure record (error only)
-    expect(mockGnetBookingsUpdate).toHaveBeenCalledTimes(2)
-    const claimPayload = mockGnetBookingsUpdate.mock.calls[0][0] as Record<string, unknown>
-    expect(claimPayload.last_push_status).toBe('CONFIRMED')
-    expect(claimPayload.last_push_error).toBeNull()
-    expect(typeof claimPayload.last_pushed_at).toBe('string')
-    const failPayload = mockGnetBookingsUpdate.mock.calls[1][0] as Record<string, unknown>
-    expect(failPayload).toEqual({ last_push_error: 'GNet timeout' })
-  })
-
-  it('STATUS-03 success: gnet_bookings.update receives last_push_error null', async () => {
-    buildSupabaseMock({ bookingData: pricedPending })
-    mockPushGnetStatus.mockResolvedValueOnce(undefined)
-
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
-    await PATCH(req)
-    await flushAfterCallbacks()
-
-    // 87-07: the single claim update carries the outcome (error null)
-    expect(mockGnetBookingsUpdate).toHaveBeenCalledTimes(1)
-    const updatePayload = mockGnetBookingsUpdate.mock.calls[0][0] as Record<string, unknown>
-    expect(updatePayload.last_push_status).toBe('CONFIRMED')
-    expect(updatePayload.last_push_error).toBeNull()
-    expect(typeof updatePayload.last_pushed_at).toBe('string')
-  })
-
-  it('STATUS-04 mapping: completed → COMPLETE', async () => {
+  it('STATUS-04 mapping: completed is handed to the push helper as completed', async () => {
     buildSupabaseMock({ bookingData: { ...bookingRow, status: 'confirmed' } })
-    mockPushGnetStatus.mockResolvedValueOnce(undefined)
+    mockPushGnetForTransition.mockResolvedValueOnce(undefined)
 
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'completed' })
-    await PATCH(req)
+    await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'completed' }))
     await flushAfterCallbacks()
 
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'COMPLETE', null, expect.any(Object))
-    // A finished trip is closed out right after COMPLETE.
-    expect(mockPushGnetStatus).toHaveBeenLastCalledWith('RES-123', 'CLOSE', null, expect.any(Object))
+    expect(mockPushGnetForTransition).toHaveBeenCalledWith(expect.objectContaining(pushArgs('completed')))
   })
 
-  it('STATUS-04 mapping: cancelled → CANCEL', async () => {
+  it('STATUS-04 mapping: cancelled is handed to the push helper as cancelled', async () => {
     buildSupabaseMock({ bookingData: { ...bookingRow, status: 'pending' } })
-    mockPushGnetStatus.mockResolvedValueOnce(undefined)
+    mockPushGnetForTransition.mockResolvedValueOnce(undefined)
 
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'cancelled' })
-    await PATCH(req)
+    await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'cancelled' }))
     await flushAfterCallbacks()
 
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'CANCEL', null, expect.any(Object))
+    expect(mockPushGnetForTransition).toHaveBeenCalledWith(expect.objectContaining(pushArgs('cancelled')))
   })
 
-  it('D-03 guard: non-GNet booking does NOT call pushGnetStatus', async () => {
+  it('D-03 guard: non-GNet booking does NOT call pushGnetForTransition', async () => {
     buildSupabaseMock({ bookingData: { ...bookingRow, booking_source: 'online' } })
 
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
-    const res = await PATCH(req)
+    const res = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' }))
     await flushAfterCallbacks()
 
     expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     // gnet_bookings table should NOT be queried
     const gnetCalls = (mockSupabaseFrom as ReturnType<typeof vi.fn>).mock.calls
       .filter((args: unknown[]) => args[0] === 'gnet_bookings')
     expect(gnetCalls.length).toBe(0)
   })
 
-  it('D-05 guard: missing gnet_bookings row does NOT call pushGnetStatus', async () => {
-    buildSupabaseMock({ bookingData: pricedPending, gnetData: null })
-
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
-    const res = await PATCH(req)
-    await flushAfterCallbacks()
-
-    expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
-    // 87-07: the claim is attempted but wins no row, so no failure/audit record follows
-    expect(mockGnetBookingsUpdate).toHaveBeenCalledTimes(1)
-  })
-
-  it('D-01 guard: unmapped status (pending) does NOT call pushGnetStatus', async () => {
+  it('D-01 guard: unmapped status (pending) has no GNet equivalent', async () => {
     // The VALID_TRANSITIONS map in route.ts does not allow transitions to 'pending'
     // so we test this via direct helper import instead
     const { prestigoToGnetStatus } = await import('@/lib/gnet-client')
     expect(prestigoToGnetStatus('pending')).toBeNull()
-    // Confirm pushGnetStatus not called when mapping returns null
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
-  it('Phase 52: confirmed → assigned triggers ASSIGNED push', async () => {
-    buildSupabaseMock({ bookingData: { ...bookingRow, status: 'confirmed', booking_source: 'gnet' } })
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'assigned' })
-    const res = await PATCH(req)
+  it.each([
+    ['confirmed', 'assigned'],
+    ['assigned', 'en_route'],
+    ['en_route', 'on_location'],
+    ['on_location', 'completed'],
+    ['on_location', 'on_board'],
+  ])('Phase 52: %s -> %s schedules the push for the new status', async (from, to) => {
+    buildSupabaseMock({ bookingData: { ...bookingRow, status: from, booking_source: 'gnet' } })
+    const res = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: to }))
     await flushAfterCallbacks()
     expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ASSIGNED', null, expect.any(Object))
-    expect(mockGnetBookingsUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ last_push_status: 'ASSIGNED', last_push_error: null }),
-    )
-  })
-
-  it('Phase 52: assigned → en_route triggers EN_ROUTE push', async () => {
-    buildSupabaseMock({ bookingData: { ...bookingRow, status: 'assigned', booking_source: 'gnet' } })
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'en_route' })
-    const res = await PATCH(req)
-    await flushAfterCallbacks()
-    expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'EN_ROUTE', null, expect.any(Object))
-  })
-
-  it('Phase 52: en_route → on_location triggers ON_LOCATION push', async () => {
-    buildSupabaseMock({ bookingData: { ...bookingRow, status: 'en_route', booking_source: 'gnet' } })
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'on_location' })
-    const res = await PATCH(req)
-    await flushAfterCallbacks()
-    expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'ON_LOCATION', null, expect.any(Object))
-  })
-
-  it('Phase 52: on_location → completed triggers COMPLETE push', async () => {
-    buildSupabaseMock({ bookingData: { ...bookingRow, status: 'on_location', booking_source: 'gnet' } })
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'completed' })
-    const res = await PATCH(req)
-    await flushAfterCallbacks()
-    expect(res.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'COMPLETE', null, expect.any(Object))
+    expect(mockPushGnetForTransition).toHaveBeenCalledTimes(1)
+    expect(mockPushGnetForTransition).toHaveBeenCalledWith(expect.objectContaining(pushArgs(to)))
   })
 
   it('Phase 52: invalid transition confirmed → en_route returns 422', async () => {
     buildSupabaseMock({ bookingData: { ...bookingRow, status: 'confirmed', booking_source: 'gnet' } })
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'en_route' })
-    const res = await PATCH(req)
+    const res = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'en_route' }))
     expect(res.status).toBe(422)
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
   it('Phase 52: backward transition assigned → confirmed returns 422', async () => {
     buildSupabaseMock({ bookingData: { ...bookingRow, status: 'assigned', booking_source: 'gnet' } })
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' })
-    const res = await PATCH(req)
+    const res = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'confirmed' }))
     expect(res.status).toBe(422)
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
-  it('87-03: a lost compare-and-set (409) pushes nothing to GNet and touches no gnet_bookings row', async () => {
+  it('87-03: a lost compare-and-set (409) schedules no push', async () => {
     buildSupabaseMock({ bookingData: { ...bookingRow, status: 'confirmed', booking_source: 'gnet' } })
     mockRpc.mockResolvedValue({ data: { applied: false, current_status: 'cancelled' }, error: null })
-    const req = makePatchRequest({ id: BOOKING_UUID, status: 'assigned' })
-    const res = await PATCH(req)
+    const res = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'assigned' }))
     await flushAfterCallbacks()
     expect(res.status).toBe(409)
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
-    expect(mockGnetBookingsUpdate).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
-  it('on_location -> on_board pushes PASSENGER_ON_BOARD (docs.grdd.dev status codes); 89-09: PATCH no_show is refused', async () => {
+  it('89-09: on_location -> on_board schedules the push; PATCH no_show is refused (WR-04)', async () => {
     buildSupabaseMock({ bookingData: { ...bookingRow, status: 'on_location', booking_source: 'gnet' } })
     const res1 = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'on_board' }))
     await flushAfterCallbacks()
     expect(res1.status).toBe(200)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-123', 'PASSENGER_ON_BOARD', null, expect.any(Object))
-    mockPushGnetStatus.mockClear()
+    expect(mockPushGnetForTransition).toHaveBeenCalledWith(expect.objectContaining(pushArgs('on_board')))
+    mockPushGnetForTransition.mockClear()
 
     // no_show now goes only through the no-show route (WR-04); PATCH answers use_no_show_route.
     const res2 = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'no_show' }))
     await flushAfterCallbacks()
     expect(res2.status).toBe(422)
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
 })
