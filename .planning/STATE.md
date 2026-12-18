@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-12-PLAN.md
-last_updated: "2026-12-18T12:40:54.624Z"
+stopped_at: Completed 97-04-PLAN.md
+last_updated: "2026-12-18T12:56:55.138Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 8cfcab877504123e80cbe2f89687bf5238271fd4
+state_head: 2b9bd7a342ffd7e5004fa93952997f28c5b30535
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 50
-  completed_plans: 41
+  completed_plans: 42
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 97 (Reliable Status Delivery) — EXECUTING
-Plan: 4 of 12
+Plan: 5 of 12
 Status: Ready to execute
 Last activity: 2026-12-18 — Phase 97 execution started
 
@@ -228,6 +228,7 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-01: ledger rules live in Postgres (FOR UPDATE per booking, head-only claim, six sends then exhausted); gnet_close_trip plans CLOSE before storing closed_total_eur
 - [Phase 97]: 97-02: price normalised once to toFixed(2); total and EUR base fee line share that string; no positive price means no fees
 - [Phase 97]: 97-12: pushGnetForTransition takes kind 'status'|'update' (force removed); caller tests assert at the push seam
+- [Phase 97]: 97-04: engine drain stop result follows the record result (exhausted once, failed always with nextAttemptAt, refused); price read at send time, caller amountEur unused
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -418,8 +419,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T12:40:54.484Z
-Stopped at: Completed 97-12-PLAN.md
+Last session: 2026-12-18T12:56:54.929Z
+Stopped at: Completed 97-04-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -538,6 +539,7 @@ Resume file: None
 | Phase 97 P01 | 45min | 3 tasks | 3 files |
 | Phase 97 P02 | 5min | 3 tasks | 6 files |
 | Phase 97 P12 | 15min | 2 tasks | 8 files |
+| Phase 97 P04 | 40min | 2 tasks | 4 files |
 
 ## Operator Next Steps
 
