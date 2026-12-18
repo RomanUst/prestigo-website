@@ -6,8 +6,11 @@
 
 const TOKEN_KEY = 'prestigo:gnet:token'
 const TOKEN_TTL = 3500 // seconds — 100s safety margin under GNet's 3600s TTL
-// Cut-off for each token request. Local on purpose: gnet-client imports this module, not the reverse.
-const GNET_TOKEN_TIMEOUT_MS = 10_000
+// Cut-off for each token request. Defined here on purpose: gnet-client imports this module, not the reverse.
+export const GNET_TOKEN_TIMEOUT_MS = 10_000
+// Cut-off for each Upstash call (cache read, cache write). A read that times out counts as a miss and a write that
+// times out falls back to the in-memory token, so the cache can slow a send by this long at most, never stall it.
+export const GNET_UPSTASH_TIMEOUT_MS = 3_000
 
 export type GnetTokenErrorCode =
   | 'MISSING_CREDENTIALS'
@@ -38,6 +41,7 @@ async function upstashGet(key: string): Promise<string | null> {
     const res = await fetch(`${url}/get/${encodeURIComponent(key)}`, {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(GNET_UPSTASH_TIMEOUT_MS),
     })
     if (!res.ok) return null
     const data = await res.json() as { result: string | null }
@@ -57,6 +61,7 @@ async function upstashSet(key: string, value: string, ttl: number): Promise<bool
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(['SET', key, value, 'EX', ttl]),
       cache: 'no-store',
+      signal: AbortSignal.timeout(GNET_UPSTASH_TIMEOUT_MS),
     })
     return res.ok
   } catch {

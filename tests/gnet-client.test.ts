@@ -8,6 +8,9 @@ vi.stubGlobal('fetch', mockFetch)
 
 vi.mock('@/lib/gnet-token', () => ({
   getGnetToken: mockGetGnetToken,
+  // the timeouts gnet-client folds into GNET_STATUS_PUSH_MAX_MS (same values as lib/gnet-token.ts)
+  GNET_TOKEN_TIMEOUT_MS: 10_000,
+  GNET_UPSTASH_TIMEOUT_MS: 3_000,
   GnetTokenError: class GnetTokenError extends Error {
     code: string
     constructor(code: string, message: string) {

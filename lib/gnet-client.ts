@@ -3,7 +3,7 @@
  * Server-only. Wraps providerUpdateStatusByTransactionId / ByResNo with typed errors and retry-on-401.
  */
 
-import { getGnetToken, GnetTokenError } from '@/lib/gnet-token'
+import { getGnetToken, GnetTokenError, GNET_TOKEN_TIMEOUT_MS, GNET_UPSTASH_TIMEOUT_MS } from '@/lib/gnet-token'
 import { GNET_PRICE_CURRENCY } from '@/lib/gnet-push-state'
 
 export type GnetStatus =
@@ -44,6 +44,18 @@ function gnetBaseUrl(): string {
 
 /** Every GNet request is cut off after this long, so a hung call never holds a lease or an invocation. */
 export const GNET_HTTP_TIMEOUT_MS = 10_000
+
+/**
+ * The longest one pushGnetStatus call can take, the sum of every bounded step on its worst path:
+ *  - 3 status POSTs (the first, the retry after a 401 with a forced token, the retry after a non-GUID 400 with a
+ *    forced token), each under GNET_HTTP_TIMEOUT_MS, body read included;
+ *  - 3 token fetches (the first token and the two forced ones), each a Gateway request then a Core request under
+ *    GNET_TOKEN_TIMEOUT_MS apiece, then the Upstash write of the new token under GNET_UPSTASH_TIMEOUT_MS;
+ *  - 1 Upstash cache read of the first token under GNET_UPSTASH_TIMEOUT_MS.
+ * GNET_PUSH_LEASE_SECONDS (lib/gnet-push-state.ts) must exceed this; tests/gnet-push-state.test.ts pins the margin.
+ */
+export const GNET_STATUS_PUSH_MAX_MS =
+  3 * GNET_HTTP_TIMEOUT_MS + 3 * (2 * GNET_TOKEN_TIMEOUT_MS + GNET_UPSTASH_TIMEOUT_MS) + GNET_UPSTASH_TIMEOUT_MS
 
 // docs.grdd.dev: the version path segment must be V1.
 const GNET_API_VERSION = 'V1'

@@ -51,11 +51,21 @@ export function isGnetPriceBearing(code: string): boolean {
 export const GNET_PUSH_MAX_AUTO_RETRIES = 5
 /** Delay between two automatic retries of the same message. */
 export const GNET_PUSH_RETRY_SECONDS = 60
-/** How long a claimed ledger row is ours before another worker may take it. */
-export const GNET_PUSH_LEASE_SECONDS = 45
+/**
+ * How long a claimed ledger row is ours before another worker may take it. It must cover the longest possible send,
+ * GNET_STATUS_PUSH_MAX_MS in lib/gnet-client.ts (102 s), plus the Supabase reads of the send context:
+ * tests/gnet-push-state.test.ts pins lease >= worst case + 30 s. It only decides when a crashed send may be claimed
+ * again; the retry cadence is GNET_PUSH_RETRY_SECONDS (D-10), and a result of a send whose lease did run out is
+ * ignored by the database (migration 112, p_lease_until).
+ */
+export const GNET_PUSH_LEASE_SECONDS = 150
 /** Pause between two messages of one reservation, so GNet sees them in order. */
 export const GNET_PUSH_SEND_GAP_MS = 1000
-/** The watchdog looks for stuck rows this often. */
+/**
+ * The watchdog looks for stuck rows this often.
+ * Paired value: the same 60 seconds is written as `interval '60 seconds'` in gnet_push_plan (migration 112) and in
+ * gnet_push_manual_resend (migration 111). Change them together.
+ */
 export const GNET_PUSH_WATCHDOG_SECONDS = 60
 /** Sign-in failures are alerted at most once per this window. */
 export const GNET_AUTH_ALERT_WINDOW_SECONDS = 3600
