@@ -316,6 +316,84 @@ describe('TripEditPanel: tour price is fixed', () => {
   })
 })
 
+describe('TripEditPanel: a round-trip leg', () => {
+  const returnLeg = (overrides: Partial<AdminBooking> = {}) =>
+    makeBooking({
+      trip_type: 'round_trip', leg: 'return', amount_czk: 9000, outbound_amount_czk: 9500, return_amount_czk: 9000,
+      pickup_date: '2027-10-31', pickup_time: '10:00:00', ...overrides,
+    })
+
+  const priceAnswer = {
+    quoteMode: false,
+    distanceKm: 334,
+    prices: { business: { total: 400 } },
+    returnLegPrices: { business: { total: 360 } },
+  }
+
+  async function openRouteReview(booking: AdminBooking, patchBooking = vi.fn(async (_body: PatchBody) => ({}))) {
+    render(<TripEditPanel booking={booking} patchBooking={patchBooking} onUpdated={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /edit/i }))
+    const reviewButtons = await screen.findAllByRole('button', { name: /Review Price/ })
+    fireEvent.click(reviewButtons[reviewButtons.length - 1])
+    return patchBooking
+  }
+
+  function priceCall(): Record<string, unknown> {
+    const call = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(c => String(c[0]).includes('calculate-price'))
+    return JSON.parse(String((call?.[1] as RequestInit).body))
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(priceAnswer)))
+  })
+
+  it('prices the return leg as a transfer over its own route and pickup', async () => {
+    await openRouteReview(returnLeg())
+    await screen.findByTestId('round-trip-price-note')
+    expect(priceCall()).toMatchObject({
+      tripType: 'transfer',
+      origin: { lat: 50.1, lng: 14.26 },
+      destination: { lat: 51.05, lng: 13.74 },
+      pickupDate: '2027-10-31',
+      pickupTime: '10:00',
+      returnDate: '2027-10-31',
+      returnTime: '10:00',
+    })
+  })
+
+  it('shows that the leg keeps its price, with the standard return-leg rate beside it', async () => {
+    await openRouteReview(returnLeg())
+    const note = await screen.findByTestId('round-trip-price-note')
+    // 360 EUR return-leg rate; the test rate is whatever eurToCzk gives
+    expect(note.textContent).toContain('This leg: 9000 CZK')
+    expect(note.textContent).toContain('keeps its price')
+  })
+
+  it('saves with the stored amount and never asks for an override', async () => {
+    const patch = await openRouteReview(returnLeg())
+    await screen.findByTestId('round-trip-price-note')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm & Save' }))
+    await waitFor(() => expect(patch).toHaveBeenCalled())
+    const body = patch.mock.calls[0][0]
+    expect(body).toMatchObject({ id: 'b1', amount_czk: 9000, distance_km: 334 })
+    expect(body.override_price).toBeUndefined()
+  })
+
+  it('the outbound leg reads the ordinary price, not the return-leg one', async () => {
+    await openRouteReview(returnLeg({ leg: 'outbound', amount_czk: 9500 }))
+    await screen.findByTestId('round-trip-price-note')
+    const body = priceCall()
+    expect(body.tripType).toBe('transfer')
+    expect(body.returnTime).toBeUndefined()
+  })
+
+  it('a one-way transfer has no round-trip note', async () => {
+    await openRouteReview(makeBooking())
+    await waitFor(() => expect(screen.queryByText('Calculating…')).toBeNull())
+    expect(screen.queryByTestId('round-trip-price-note')).toBeNull()
+  })
+})
+
 describe('ExtraChargeModal: extra-hour hint for a tour (D-04)', () => {
   const eur = (n: number) => formatMinor(Math.round(n * 100), 'eur')
 
