@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
 import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, GnetAddressParts, GnetAirportLine, hasGnetNotes, notesTextDigest } from './gnet/GnetBookingBits'
 import { GnetPushBlock } from './gnet/GnetPushBlock'
+import { GnetDeclineDialog } from './gnet/GnetDeclineDialog'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -131,7 +132,10 @@ interface BookingDetailPanelProps {
 
 export function BookingDetailPanel({ booking, moves, onPatched, onSearchReference, refreshSignal = 0, onDirtyChange }: BookingDetailPanelProps) {
   const bookingId = booking.id
-  const transitions = UI_TRANSITIONS[booking.status] ?? []
+  // Phase 97 (D-01): a pending partner reservation is declined with a reason, never cancelled, so the select offers no 'cancelled'.
+  const isPendingGnet = booking.booking_source === 'gnet' && booking.status === 'pending'
+  const transitions = (UI_TRANSITIONS[booking.status] ?? []).filter((s) => !(isPendingGnet && s === 'cancelled'))
+  const [declineOpen, setDeclineOpen] = useState(false)
   const tour = tourDisplay(booking)
   // Phase 96 (D-01): a partner reservation with passenger rows shows every passenger in one full-width block, in place
   // of the single count cell and the single Phone cell. Without rows the existing cells stay.
@@ -741,8 +745,44 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         <BookingChangeHistory bookingId={booking.id} refreshKey={historyBump} />
       </div>
 
+      {/* Phase 97 (D-01): a pending partner reservation is declined, with a reason the partner reads, in place of Cancel */}
+      {isPendingGnet && (
+        <div style={{ marginTop: '16px' }}>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setDeclineOpen(true) }}
+            style={{
+              border: '1px solid var(--anthracite-light)',
+              background: 'transparent',
+              color: 'var(--warmgrey)',
+              fontFamily: 'var(--font-montserrat)',
+              fontSize: '11px',
+              fontWeight: 500,
+              letterSpacing: '3px',
+              textTransform: 'uppercase',
+              padding: '0 24px',
+              minHeight: '44px',
+              borderRadius: '2px',
+              cursor: 'pointer',
+            }}
+          >
+            Decline reservation
+          </button>
+          <GnetDeclineDialog
+            bookingId={booking.id}
+            bookingReference={booking.booking_reference}
+            open={declineOpen}
+            onClose={() => setDeclineOpen(false)}
+            onDeclined={(push) => {
+              setDeclineOpen(false)
+              onPatched(booking.id, { status: 'cancelled', ...(booking.gnet ? { gnet: { ...booking.gnet, push } } : {}) })
+            }}
+          />
+        </div>
+      )}
+
       {/* Cancel Booking button — only for cancellable statuses */}
-      {(booking.status === 'pending' || booking.status === 'confirmed') && (
+      {!isPendingGnet && (booking.status === 'pending' || booking.status === 'confirmed') && (
         <div style={{ marginTop: '16px' }}>
           <button
             onClick={(e) => { e.stopPropagation(); moves.openCancel(booking) }}

@@ -99,8 +99,10 @@ describe('GnetDeclineDialog', () => {
     const props = renderDecline()
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'no_vehicle' } })
     fireEvent.change(screen.getByLabelText('Comment for the partner (optional)'), { target: { value: 'Fully booked' } })
-    fireEvent.click(confirmButton())
-    fireEvent.click(confirmButton())
+    const confirm = confirmButton()
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    expect(confirm.disabled).toBe(true)
     expect(mockFetch).toHaveBeenCalledTimes(1)
     const [url, init] = mockFetch.mock.calls[0]
     expect(url).toBe('/api/admin/bookings/b1/gnet-decline')
@@ -222,6 +224,15 @@ function fakeMoves(overrides: Partial<BookingMovesApi> = {}): BookingMovesApi {
   }
 }
 
+// The panel has more than one select (driver assignment); the status select is the one with a "Change from" placeholder.
+function statusOptions(): (string | null)[] {
+  const select = screen
+    .getAllByRole('combobox')
+    .find((el) => within(el).queryAllByRole('option').some((o) => (o.textContent ?? '').startsWith('Change from')))
+  expect(select).toBeTruthy()
+  return within(select as HTMLElement).getAllByRole('option').map((o) => o.textContent)
+}
+
 function stubPanelFetch() {
   mockFetch.mockImplementation((url: string) => {
     if (typeof url === 'string' && url.endsWith('/gnet-decline')) {
@@ -246,8 +257,7 @@ describe('BookingDetailPanel - Decline reservation for a pending GNet booking', 
     render(<BookingDetailPanel booking={makeGnetBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
     expect(screen.getByRole('button', { name: 'Decline reservation' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Cancel Booking' })).toBeNull()
-    const select = screen.getByRole('combobox') as HTMLSelectElement
-    const options = within(select).getAllByRole('option').map((o) => o.textContent)
+    const options = statusOptions()
     expect(options).toContain('Confirmed')
     expect(options).not.toContain('Cancelled')
   })
@@ -269,7 +279,7 @@ describe('BookingDetailPanel - Decline reservation for a pending GNet booking', 
     )
     expect(screen.getByRole('button', { name: 'Cancel Booking' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Decline reservation' })).toBeNull()
-    const options = within(screen.getByRole('combobox')).getAllByRole('option').map((o) => o.textContent)
+    const options = statusOptions()
     expect(options).toContain('Cancelled')
   })
 
