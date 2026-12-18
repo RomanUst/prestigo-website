@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-16-PLAN.md
-last_updated: "2026-12-18T15:49:30.098Z"
+stopped_at: Completed 97-17-PLAN.md
+last_updated: "2026-12-18T15:56:36.730Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 536ddc5ad4903d0e1017bcf4052826cead1eb763
+state_head: 3bc51c9df03373c5c314a30af4ce000ec66ec595
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 55
-  completed_plans: 53
+  completed_plans: 54
   percent: 13
 ---
 
@@ -240,6 +240,7 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-14: record fenced by the claim's lease_until (untouched string token); engine fails closed on a claim without one; lease 150 s over a 102 s bounded worst case
 - [Phase 97]: 97-16: a failed plan is retried 3x, then queued as a gnet.push p/d re-plan row; a duplicate key counts as queued; only an enqueue error or exception mails the operator (not_queued)
 - [Phase 97]: 97-16: loadPushDetails throws on bookings/drivers read errors so the attempt fails and the watchdog retries (WR-06)
+- [Phase 97]: 97-17: a Core login outage is NETWORK_ERROR/PARSE_ERROR (retried, no sign-in alert); missing GNET_GRIDDID is MISSING_CONFIG with its own mail wording; sendGnetPushAlert reports success and an unsent sign-in mail releases the throttle window
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -430,8 +431,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T15:49:29.959Z
-Stopped at: Completed 97-16-PLAN.md
+Last session: 2026-12-18T15:56:36.619Z
+Stopped at: Completed 97-17-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -561,6 +562,7 @@ Resume file: None
 | Phase 97 P13 | 25min | 3 tasks | 6 files |
 | Phase 97 P14 | 30min | 3 tasks | 13 files |
 | Phase 97 P16 | 25min | 3 tasks | 9 files |
+| Phase 97 P17 | 30min | 3 tasks | 9 files |
 
 ## Operator Next Steps
 

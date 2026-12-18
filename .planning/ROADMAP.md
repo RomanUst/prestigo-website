@@ -271,7 +271,7 @@ Plans:
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
   6. Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone to GNet at once (driver part of FI-16, D-08).
 
-**Plans**: 15/17 plans executed (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
+**Plans**: 16/17 plans executed (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
 
 Plans:
 
@@ -308,7 +308,7 @@ Plans:
 - [x] 97-16-PLAN.md — A failed plan call is retried and re-planned through the gnet.push carrier (WR-05); a failed read never sends a code without the chauffeur (WR-06)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 97-17-PLAN.md — Operator alerts tell the truth and never vanish: Core outage is not a refusal, missing settings have their own wording (WR-08); unsent alerts release the window and leave a log line (WR-09)
+- [x] 97-17-PLAN.md — Operator alerts tell the truth and never vanish: Core outage is not a refusal, missing settings have their own wording (WR-08); unsent alerts release the window and leave a log line (WR-09)
 
 **Security-relevant**: no — no new public surface; the GNet token and credentials stay in env.
 **Planning notes**: `lib/gnet-push.ts` claims a status then pushes (at-most-once per status) and records `last_push_error`, which the code comment says is never surfaced to the admin and never retried; the sign-in path is `lib/gnet-token.ts` (getToken2, then the Core login `legacy` token). Decide whether retries ride the existing scheduler (QStash / cron) or a new one.
@@ -504,7 +504,7 @@ Plans:
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
-| 97. Reliable Status Delivery | v6.0 | 15/17 | In Progress|  |
+| 97. Reliable Status Delivery | v6.0 | 16/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
