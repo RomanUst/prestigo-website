@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-14-PLAN.md
-last_updated: "2026-12-18T15:41:19.524Z"
+stopped_at: Completed 97-16-PLAN.md
+last_updated: "2026-12-18T15:49:30.098Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 6c8d5eebf4a1cbbb33ff86ba6c07c3a0061d0176
+state_head: 536ddc5ad4903d0e1017bcf4052826cead1eb763
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 55
-  completed_plans: 52
+  completed_plans: 53
   percent: 13
 ---
 
@@ -238,6 +238,8 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-10: list/board markers show only fixed labels and the preset decline reason; board flags only for failed push and refused cancel; partner-price note follows gnet_update
 - [Phase 97]: 97-13: gnet_push_plan step (f) counts sending rows as the furthest code; failed send behind a live CANCEL/REJECT is superseded; claim of a cancelled booking hands out only CANCEL/REJECT (migration 112)
 - [Phase 97]: 97-14: record fenced by the claim's lease_until (untouched string token); engine fails closed on a claim without one; lease 150 s over a 102 s bounded worst case
+- [Phase 97]: 97-16: a failed plan is retried 3x, then queued as a gnet.push p/d re-plan row; a duplicate key counts as queued; only an enqueue error or exception mails the operator (not_queued)
+- [Phase 97]: 97-16: loadPushDetails throws on bookings/drivers read errors so the attempt fails and the watchdog retries (WR-06)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -428,8 +430,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T15:41:19.359Z
-Stopped at: Completed 97-14-PLAN.md
+Last session: 2026-12-18T15:49:29.959Z
+Stopped at: Completed 97-16-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -558,6 +560,7 @@ Resume file: None
 | Phase 97 P10 | 20min | 3 tasks | 6 files |
 | Phase 97 P13 | 25min | 3 tasks | 6 files |
 | Phase 97 P14 | 30min | 3 tasks | 13 files |
+| Phase 97 P16 | 25min | 3 tasks | 9 files |
 
 ## Operator Next Steps
 

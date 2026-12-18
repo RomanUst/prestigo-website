@@ -271,7 +271,7 @@ Plans:
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
   6. Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone to GNet at once (driver part of FI-16, D-08).
 
-**Plans**: 14/17 plans executed (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
+**Plans**: 15/17 plans executed (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
 
 Plans:
 
@@ -305,7 +305,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 97-15-PLAN.md — [BLOCKING, not autonomous] Apply migration 112 live: decision checkpoint, grants, md5 parity, 112 smoke, 111 smoke re-run, deploy order
-- [ ] 97-16-PLAN.md — A failed plan call is retried and re-planned through the gnet.push carrier (WR-05); a failed read never sends a code without the chauffeur (WR-06)
+- [x] 97-16-PLAN.md — A failed plan call is retried and re-planned through the gnet.push carrier (WR-05); a failed read never sends a code without the chauffeur (WR-06)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 97-17-PLAN.md — Operator alerts tell the truth and never vanish: Core outage is not a refusal, missing settings have their own wording (WR-08); unsent alerts release the window and leave a log line (WR-09)
@@ -504,7 +504,7 @@ Plans:
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
-| 97. Reliable Status Delivery | v6.0 | 14/17 | In Progress|  |
+| 97. Reliable Status Delivery | v6.0 | 15/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
