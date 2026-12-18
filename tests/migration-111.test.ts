@@ -309,7 +309,7 @@ describe('111 task 1: gnet_push_record', () => {
   })
 
   it('locks the booking row, then updates only a row that is still sending', () => {
-    expect(body).toMatch(/FROM public\.gnet_bookings g\s+WHERE g\.booking_id = v_row\.booking_id\s+FOR UPDATE;/)
+    expect(body).toMatch(/FROM public\.gnet_bookings g\s+WHERE g\.booking_id = v_booking_id\s+FOR UPDATE;/)
     expect(flatBody).toMatch(/v_row\.state <> 'sending'/)
   })
 
