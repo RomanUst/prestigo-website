@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createFakeDriverCabinetDb, type FakeDriverCabinetDb } from './helpers/fake-driver-cabinet-db'
+import { createFakeReservationDb } from './helpers/fake-reservation-db'
 
 // Phase 94 plan 94-07 (DCAB-05, DCAB-09; D-01, D-11, D-12, D-15): one ride of the cabinet.
 
@@ -316,12 +317,11 @@ function tripProps(extra: Partial<TripScreenProps> = {}): TripScreenProps {
       origin: { lat: 50.1, lng: 14.26 },
       destination: { lat: 50.08, lng: 14.42 },
       passengerName: 'Alice Smith',
-      passengerPhone: '+420123456789',
+      reservation: { ok: false },
       vehicleLabel: 'Business Class',
       vehicleInfo: 'Black Mercedes E-Class',
       driverName: 'John Driver',
       flight: null,
-      clientNotes: null,
       distanceKm: 12.4,
       landing: null,
       freeWaitUntil: null,
@@ -385,6 +385,32 @@ describe('TripScreen driver fee row (D-11)', () => {
 describe('TripScreenForToken options', () => {
   const selects: string[] = []
 
+  // The assignment join is a stub; every other table (the reservation content the loader reads) is a recording fake.
+  function clientFor(rowOf: () => ReturnType<typeof stubRow>, record?: string[]) {
+    const row = rowOf()
+    const reservationDb = createFakeReservationDb({
+      bookings: { rows: [{ ...row.bookings, client_phone: '+420123456789', passengers: 1, booked_minutes: null }] },
+      booking_passengers: { rows: [] },
+      booking_notes: { rows: [] },
+      booking_location_parts: { rows: [] },
+    })
+    reservationDbs.push(reservationDb)
+    return {
+      client: {
+        from: (table: string) => {
+          if (table !== 'driver_assignments') return reservationDb.client.from(table)
+          return {
+            select: (cols: string) => {
+              record?.push(cols)
+              return { eq: () => ({ single: async () => ({ data: rowOf(), error: null }) }) }
+            },
+          }
+        },
+      },
+    }
+  }
+  const reservationDbs: Array<ReturnType<typeof createFakeReservationDb>> = []
+
   function stubRow() {
     return {
       id: aid(1),
@@ -406,7 +432,6 @@ describe('TripScreenForToken options', () => {
         destination_lng: 14.42,
         client_first_name: 'Alice',
         client_last_name: 'Smith',
-        client_phone: '+420123456789',
         flight_number: null,
         flight_iata: null,
         special_requests: null,
@@ -430,20 +455,12 @@ describe('TripScreenForToken options', () => {
 
   beforeEach(() => {
     selects.length = 0
+    reservationDbs.length = 0
     h.getStartGate.mockResolvedValue({ unlocksAtMs: null, open: true })
     h.getNoShowView.mockResolvedValue({ noShowAvailableAt: null, noShowRequestedAt: null })
     h.loadStopsSafe.mockResolvedValue([])
     h.getNoShowThresholds.mockResolvedValue({ airportMin: 60, cityMin: 15 })
-    h.db = {
-      client: {
-        from: () => ({
-          select: (cols: string) => {
-            selects.push(cols)
-            return { eq: () => ({ single: async () => ({ data: stubRow(), error: null }) }) }
-          },
-        }),
-      },
-    }
+    h.db = clientFor(stubRow, selects)
   })
 
   it('without showDriverFee the select has no price column and no driverFee / backHref reaches the screen', async () => {
@@ -473,16 +490,41 @@ describe('TripScreenForToken options', () => {
     expect(String(el.props.driverFee)).toMatch(/2\s?500/)
   })
 
+  it('the cabinet ride reads passenger data only through the gated loader: no phone column, a reservation prop, a lead label (96-11)', async () => {
+    const Loader = await loader()
+    // The window now ends at pickup + booked duration + 12 h (WR-02), so the clock is pinned inside it: 20 minutes
+    // before the 2026-11-27 10:30 Prague pickup.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.parse('2026-11-27T09:10:00Z'))
+    let el: {
+      props: { trip: { passengerName: string; reservation: { ok: boolean; passengers: Array<{ name: string | null; phones?: string[] }> } } }
+    }
+    try {
+      el = (await Loader({ token: tok(1), backHref: '/driver/rides', showDriverFee: true })) as typeof el
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(selects[0]).not.toMatch(/client_phone/)
+    expect(el.props.trip.passengerName).toBe('Alice Smith')
+    expect(el.props.trip.reservation.ok).toBe(true)
+    // the clock is inside the window, so the lead's stored number is on the view
+    expect(el.props.trip.reservation.passengers).toEqual([{ name: 'Alice Smith', phones: ['+420123456789'] }])
+    expect('passengerPhone' in el.props.trip).toBe(false)
+  })
+
+  it('an ended link in the cabinet never reads the reservation content (T-96-33)', async () => {
+    const row = stubRow()
+    row.bookings.driver_id = OTHER
+    h.db = clientFor(() => row)
+    const Loader = await loader()
+    await Loader({ token: tok(1), backHref: '/driver/rides' })
+    expect(reservationDbs.every((db) => db.queries.length === 0)).toBe(true)
+  })
+
   it('showDriverFee on a booking without a fee passes null', async () => {
     const row = stubRow()
     row.bookings.driver_price_czk = 0
-    h.db = {
-      client: {
-        from: () => ({
-          select: () => ({ eq: () => ({ single: async () => ({ data: row, error: null }) }) }),
-        }),
-      },
-    }
+    h.db = clientFor(() => row)
     const Loader = await loader()
     const el = (await Loader({ token: tok(1), showDriverFee: true })) as { props: Record<string, unknown> }
     expect(el.props.driverFee).toBeNull()
@@ -492,13 +534,7 @@ describe('TripScreenForToken options', () => {
     const row = stubRow()
     row.bookings.status = 'on_board'
     row.bookings.driver_id = OTHER
-    h.db = {
-      client: {
-        from: () => ({
-          select: () => ({ eq: () => ({ single: async () => ({ data: row, error: null }) }) }),
-        }),
-      },
-    }
+    h.db = clientFor(() => row)
     const Loader = await loader()
     const cabinet = (await Loader({ token: tok(1), backHref: '/driver/rides', showDriverFee: true })) as {
       type: unknown

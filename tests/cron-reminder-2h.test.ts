@@ -31,6 +31,14 @@ vi.mock('@/lib/payments/emails/policy-block', () => ({
   buildPolicyBlockHtml: mockBuildPolicyBlock,
 }))
 
+// Plan 96-05: the real driver reminder builder renders the booking the cron hands over (Resend is stubbed).
+const { resendSend } = vi.hoisted(() => ({ resendSend: vi.fn() }))
+vi.mock('resend', () => ({
+  Resend: function MockResend() {
+    return { emails: { send: resendSend } }
+  },
+}))
+
 vi.mock('@/lib/email-log', () => ({
   logEmail: mockLogEmail,
 }))
@@ -281,5 +289,59 @@ describe('NOTIF-05/DRIVER-07: 2h QStash reminder', () => {
     mockLogEmail.mockResolvedValue(false)
     await POST(makeRequest())
     expect(mockBuildPolicyBlock).not.toHaveBeenCalled()
+  })
+
+  // Plan 96-05 (D-06, RECV-04): a driver reminder carries date, route and reference only.
+  it('the driver reminder gets no client name or phone and renders with no PASSENGER section', async () => {
+    const mockSingleWithDriver = vi.fn().mockResolvedValue({ data: BOOKING_WITH_DRIVER, error: null })
+    const mockEqWithDriver = vi.fn().mockReturnValue({ single: mockSingleWithDriver })
+    const selectSpy = vi.fn().mockReturnValue({ eq: mockEqWithDriver })
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'pricing_globals') {
+        const single = vi.fn().mockResolvedValue({ data: PRICING_GLOBALS_FLAGS_ON, error: null })
+        const eq = vi.fn().mockReturnValue({ single })
+        return { select: vi.fn().mockReturnValue({ eq }) }
+      }
+      if (table === 'bookings') return { select: selectSpy }
+      return {}
+    })
+    const res = await POST(makeRequest())
+    expect(res.status).toBe(200)
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+    const arg = mockSendDriverReminderEmail.mock.calls[0][0]
+    expect(arg).not.toHaveProperty('client_first_name')
+    expect(arg).not.toHaveProperty('client_last_name')
+    expect(arg).not.toHaveProperty('client_phone')
+    expect(JSON.stringify(arg)).not.toMatch(/Jane|Smith|\+420987654321/)
+
+    // Render it with the real builder: no PASSENGER heading, no name, no phone.
+    process.env.RESEND_API_KEY = 're_test_key'
+    resendSend.mockResolvedValue({ data: { id: 'x' }, error: null })
+    const actual = await vi.importActual<typeof import('@/lib/email')>('@/lib/email')
+    await actual.sendDriverReminderEmail(arg, '2h')
+    const html = String(resendSend.mock.calls[0][0].html)
+    expect(html).not.toContain('PASSENGER')
+    expect(html).not.toMatch(/Jane|Smith|\+420987654321/)
+    expect(html).toContain(arg.booking_reference)
+    expect(html).toContain('Passenger details are in the app. Phone numbers appear one hour before pickup.')
+  })
+
+  it('the bookings query no longer selects the client name or phone', async () => {
+    const mockSingleWithDriver = vi.fn().mockResolvedValue({ data: BOOKING_WITH_DRIVER, error: null })
+    const mockEqWithDriver = vi.fn().mockReturnValue({ single: mockSingleWithDriver })
+    const selectSpy = vi.fn().mockReturnValue({ eq: mockEqWithDriver })
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'pricing_globals') {
+        const single = vi.fn().mockResolvedValue({ data: PRICING_GLOBALS_FLAGS_ON, error: null })
+        const eq = vi.fn().mockReturnValue({ single })
+        return { select: vi.fn().mockReturnValue({ eq }) }
+      }
+      if (table === 'bookings') return { select: selectSpy }
+      return {}
+    })
+    await POST(makeRequest())
+    const columns = String(selectSpy.mock.calls[0][0])
+    expect(columns).not.toMatch(/client_first_name|client_last_name|client_phone/)
+    expect(columns).toContain('client_email')
   })
 })

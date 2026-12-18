@@ -63,6 +63,13 @@ const { stubLoadStops, stubAttachStops } = vi.hoisted(() => ({
   stubAttachStops: vi.fn(),
 }))
 
+// Phase 96 (RECV-04): the office reservation content loader is replaced by a stub that passes the rows through.
+const { stubAttachReservation } = vi.hoisted(() => ({ stubAttachReservation: vi.fn() }))
+
+vi.mock('@/lib/reservation-content', () => ({
+  attachReservationContent: stubAttachReservation,
+}))
+
 vi.mock('@/lib/booking-stops', () => ({
   loadStopsByBookingIds: stubLoadStops,
   attachStops: stubAttachStops,
@@ -331,6 +338,7 @@ beforeEach(() => {
   // Phase 91: no stops by default; a test that needs stops overrides these.
   stubLoadStops.mockResolvedValue(new Map())
   stubAttachStops.mockImplementation(async (rows: Array<{ id: string }>) => rows.map((row) => ({ ...row, stops: [] })))
+  stubAttachReservation.mockImplementation(async (rows: unknown[]) => rows)
 
   // Default rpc: returns empty result set (used by GET handler via admin_search_bookings)
   supabaseServiceStub.rpc.mockResolvedValue({
@@ -2566,6 +2574,31 @@ describe('GET /api/admin/bookings — stops and landing (Phase 91, STOP-04)', ()
     expect(json).toMatchObject({ total: 2, page: 0, limit: 20 })
   })
 
+  it('attaches the office reservation content to the stops-enriched rows (Phase 96, RECV-04)', async () => {
+    const rpcRows = [
+      { id: 'g1', booking_source: 'gnet' },
+      { id: 's1', booking_source: 'online' },
+    ]
+    supabaseServiceStub.rpc.mockResolvedValue({ data: [{ rows: rpcRows, total_count: 2 }], error: null })
+    const reservation = { passengers: [{ position: 1, firstName: 'Anna', middleName: null, lastName: 'Smith', email: null, phones: ['+420111'] }], nameSign: null, locationParts: { pickup: null, dropoff: null }, notes: [] }
+    stubAttachReservation.mockImplementation(async (rows: Array<{ id: string; booking_source?: string }>) =>
+      rows.map((row) => (row.booking_source === 'gnet' ? { ...row, reservation } : row)),
+    )
+
+    const res = await GET(makeRequest())
+    const json = await res.json()
+
+    expect(res.status).toBe(200)
+    // it runs last in the chain: it receives the output of attachStops (and attachGnetInfo, which passes site rows through)
+    expect(stubAttachReservation).toHaveBeenCalledTimes(1)
+    expect(stubAttachReservation.mock.calls[0][0]).toEqual([
+      { id: 'g1', booking_source: 'gnet', stops: [] },
+      { id: 's1', booking_source: 'online', stops: [] },
+    ])
+    expect(json.bookings[0].reservation).toEqual(reservation)
+    expect(json.bookings[1]).not.toHaveProperty('reservation')
+  })
+
   it('answers the existing 500 DB read failed shape when the stops read fails, and logs no address', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     supabaseServiceStub.rpc.mockResolvedValue({ data: [{ rows: [{ id: 'b1' }], total_count: 1 }], error: null })
@@ -2629,6 +2662,23 @@ describe('PATCH /api/admin/bookings — booking with stops (Phase 91, Pitfall 10
     expect(res.status).toBe(422)
     expect(await res.json()).toEqual({ error: 'stops_edit_unsupported' })
     expect(updateFn).not.toHaveBeenCalled()
+  })
+
+  // Phase 96 (RESEARCH Pitfall 4): partner stops now exist for GNet bookings. The route has no GNet refusal: trip-field
+  // edits of a booking_source 'gnet' booking are local-only (comment at the "GNet guard" in route.ts). A trip edit that
+  // carries no price field never reaches the stops check, so partner stops cannot trip stops_edit_unsupported there.
+  it('a pickup_time edit of a GNet booking that has stops is applied locally, never reaches stops_edit_unsupported and pushes nothing to GNet', async () => {
+    const gnetRow = { ...mockCurrentTripEditBooking, booking_source: 'gnet' }
+    stubLoadStops.mockResolvedValue(new Map([[bookingId, [STOP_KARLOVY_VARY, STOP_PILSEN]]]))
+    const { updateFn } = wireChains(gnetRow)
+
+    const res = await PATCH(makePatchRequest({ id: bookingId, pickup_time: '11:00' }))
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).not.toEqual({ error: 'stops_edit_unsupported' })
+    expect(updateFn).toHaveBeenCalledWith({ pickup_time: '11:00' })
+    expect(stubLoadStops).not.toHaveBeenCalled()
+    expect(stubPushGnetStatus).not.toHaveBeenCalled()
   })
 
   it('accepts the same edit with override_price true (the existing override path, audited)', async () => {

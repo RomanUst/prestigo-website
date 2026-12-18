@@ -96,11 +96,15 @@ vi.mock('resend', () => ({
 }))
 
 import { POST as respondPost } from '@/app/api/driver/respond/route'
+import { createHash } from 'node:crypto'
 import {
   buildDriverAcceptedEmailHtml,
+  sendClientReminderEmail,
   sendDriverAssignmentEmail,
+  sendDriverReminderEmail,
   type DriverAcceptedEmailData,
   type DriverAssignmentEmailData,
+  type ReminderEmailBooking,
 } from '@/lib/email'
 import goldenAssignment from './fixtures/driver-assignment-email-golden.json'
 
@@ -209,8 +213,12 @@ describe('87-15 tracer: accept -> one email with the order details and the trip 
     expect(arg.html).toContain('PRG-20260501-ABCDEF')
     expect(arg.html).toContain('Prague Airport, Terminal 2')
     expect(arg.html).toContain('Hotel Alcron, Stepanska 40')
-    expect(arg.html).toContain('Jan')
-    expect(arg.html).toContain('Novak')
+    // D-06 (96-05): the client's name, phone, notes, counts and flight never reach the driver.
+    expectNoClientData(arg.html as string, arg.subject as string)
+    expect(arg.html).not.toContain('Jan')
+    expect(arg.html).not.toContain('Novak')
+    expect(arg.html).not.toContain('+420123456789')
+    expect(arg.html).toContain(APP_LINE)
     expect(arg.html).toContain(`href="https://rideprestigo.com/driver/trip/${tripToken}"`)
   })
 
@@ -261,6 +269,24 @@ describe('87-15 tracer: accept -> one email with the order details and the trip 
     expect(state.joinSelects).toHaveLength(1)
     expect(state.joinSelects[0]).not.toMatch(/amount_(eur|czk)/)
     expect(state.joinSelects[0]).toContain('driver_price_czk')
+  })
+
+  it('never selects a client contact or note column (D-06, 96-05)', async () => {
+    await accept()
+    expect(state.joinSelects).toHaveLength(1)
+    expect(state.joinSelects[0]).not.toMatch(
+      /client_first_name|client_last_name|client_phone|client_email|passengers|luggage|flight_number|special_requests/,
+    )
+  })
+
+  it('a hostile client on the booking row never reaches the accepted email', async () => {
+    state.joinRow = joinRow(
+      {},
+      { client_first_name: HOSTILE.first, client_last_name: HOSTILE.last, client_phone: HOSTILE.phone, special_requests: HOSTILE.notes },
+    )
+    await accept()
+    const arg = sendStub.mock.calls[0][0]
+    expectNoClientData(arg.html as string, arg.subject as string)
   })
 })
 
@@ -401,36 +427,82 @@ const BASE_ASSIGNMENT: DriverAssignmentEmailData = {
   pickupTime: '14:00',
   originAddress: 'Prague Airport',
   destinationAddress: 'Hotel Alcron',
-  passengerFirstName: 'Jan',
-  passengerLastName: 'Novak',
-  passengerPhone: '+420123456789',
   driverPriceCzk: 2000,
   acceptUrl: 'https://rideprestigo.com/driver/response?token=a',
   declineUrl: 'https://rideprestigo.com/driver/response?token=d',
   tripUrl: 'https://rideprestigo.com/driver/trip/t',
 }
 
-describe('87-15 assignment email stays byte-identical after the shared rows refactor', () => {
-  // The fixture was captured from sendDriverAssignmentEmail BEFORE the refactor.
+const APP_LINE = 'Passenger details are in the app. Phone numbers appear one hour before pickup.'
+
+// Plan 96-05 (D-06, RECV-04): no client data in any driver email. These tokens are the hostile client values used below.
+const HOSTILE = {
+  first: 'Zed',
+  last: '<b>Hostile</b>',
+  phone: '+420 999 111',
+  notes: 'Gate 4',
+}
+const CLIENT_ROW_LABELS = ['Passenger', 'Passengers', 'Passenger Phone', 'Luggage', 'Flight', 'Notes']
+
+function expectNoClientData(html: string, subject?: string) {
+  for (const needle of [HOSTILE.first, 'Hostile', HOSTILE.phone, HOSTILE.notes, 'OK123', 'Child seat']) {
+    expect(html).not.toContain(needle)
+    if (subject !== undefined) expect(subject).not.toContain(needle)
+  }
+  for (const label of CLIENT_ROW_LABELS) {
+    expect(html).not.toContain(`>${label}</td>`)
+  }
+  expect(html).not.toMatch(/>\s*PASSENGER\s*</)
+}
+
+describe('96-05 assignment email carries date, route and fee only (golden HTML)', () => {
+  // The fixture was regenerated for plan 96-05: only the Passenger and Passenger Phone rows are gone and the app line is added.
   async function assignmentHtml(overrides: Partial<DriverAssignmentEmailData>): Promise<string> {
     sendStub.mockClear()
     await sendDriverAssignmentEmail({ ...BASE_ASSIGNMENT, ...overrides })
     return sendStub.mock.calls[0][0].html as string
   }
 
-  it('fee + no notes', async () => {
+  it('fee', async () => {
     expect(await assignmentHtml({})).toBe(goldenAssignment.full)
   })
-  it('no fee + notes needing escaping', async () => {
-    expect(await assignmentHtml({ driverPriceCzk: null, specialRequests: 'Child <seat> & "luggage"' })).toBe(
-      goldenAssignment.noFeeNotes,
-    )
-  })
-  it('fee + notes', async () => {
-    expect(await assignmentHtml({ specialRequests: 'Wait at arrivals' })).toBe(goldenAssignment.feeNotes)
-  })
-  it('no fee + no notes', async () => {
+  it('no fee', async () => {
     expect(await assignmentHtml({ driverPriceCzk: null })).toBe(goldenAssignment.bare)
+  })
+
+  it('a hostile client in the booking never reaches the html or the subject (extra runtime fields are ignored)', async () => {
+    sendStub.mockClear()
+    await sendDriverAssignmentEmail({
+      ...BASE_ASSIGNMENT,
+      // Simulates a caller that still passes the removed fields: they must not render.
+      ...({
+        passengerFirstName: HOSTILE.first,
+        passengerLastName: HOSTILE.last,
+        passengerPhone: HOSTILE.phone,
+        specialRequests: HOSTILE.notes,
+      } as object),
+    })
+    const arg = sendStub.mock.calls[0][0]
+    expectNoClientData(arg.html as string, arg.subject as string)
+    expect(arg.subject).toBe('Trip assignment: PRG-20260415-ABCDEF - 15 April 2026 at 14:00')
+  })
+
+  it('keeps the reference, date, time, pickup, drop-off and fee and adds the app line once', async () => {
+    const html = await assignmentHtml({})
+    expect(html).toContain('PRG-20260415-ABCDEF')
+    expect(html).toContain('15 April 2026 at 14:00')
+    expect(html).toContain('>From</td>')
+    expect(html).toContain('Prague Airport')
+    expect(html).toContain('>To</td>')
+    expect(html).toContain('Hotel Alcron')
+    expect(html).toContain('>Your Fee</td>')
+    expect(html.split(APP_LINE)).toHaveLength(2)
+  })
+
+  it('a hostile address still renders as escaped text', async () => {
+    const html = await assignmentHtml({ originAddress: '<script>1</script>' })
+    expect(html).toContain('&lt;script&gt;1&lt;/script&gt;')
+    expect(html).not.toContain('<script>1</script>')
   })
 })
 
@@ -442,14 +514,7 @@ const FULL_ACCEPT: DriverAcceptedEmailData = {
   pickupTime: '10:00',
   originAddress: 'Prague Airport, Terminal 2',
   destinationAddress: 'Hotel Alcron',
-  passengerFirstName: 'Jan',
-  passengerLastName: 'Novak',
-  passengerPhone: '+420123456789',
   vehicleClass: 'business_van',
-  passengers: 4,
-  luggage: 5,
-  flightNumber: 'OK123',
-  specialRequests: 'Child seat please',
   driverPriceCzk: 2000,
   tripUrl: 'https://rideprestigo.com/driver/trip/tok',
 }
@@ -457,32 +522,41 @@ const FULL_ACCEPT: DriverAcceptedEmailData = {
 const MINIMAL_ACCEPT: DriverAcceptedEmailData = {
   ...FULL_ACCEPT,
   destinationAddress: null,
-  passengerPhone: null,
   vehicleClass: null,
-  passengers: null,
-  luggage: null,
-  flightNumber: null,
-  specialRequests: null,
   driverPriceCzk: null,
 }
+
+/** The removed client fields, as a caller that still passes them would (they must never render). */
+const LEGACY_CLIENT_FIELDS = {
+  passengerFirstName: HOSTILE.first,
+  passengerLastName: HOSTILE.last,
+  passengerPhone: HOSTILE.phone,
+  passengers: 3,
+  luggage: 2,
+  flightNumber: 'OK123',
+  specialRequests: HOSTILE.notes,
+} as object
 
 const ANY_ENTITY = /&(?:#\d+|[A-Za-z][A-Za-z0-9]*);/g
 
 describe('87-15 accept email content', () => {
-  it('shows every order detail, the OPEN TRIP anchor and none of the assignment-only text', () => {
+  it('shows the date, route, vehicle, fee and the OPEN TRIP anchor, and none of the client data or assignment-only text', () => {
     const html = buildDriverAcceptedEmailHtml(FULL_ACCEPT)
     expect(html).toContain('PRG-20260501-ABCDEF')
     expect(html).toContain('1 May 2026 at 10:00')
-    for (const label of ['From', 'To', 'Passenger', 'Passenger Phone', 'Vehicle', 'Passengers', 'Luggage', 'Flight', 'Notes', 'Your Fee']) {
+    for (const label of ['From', 'To', 'Vehicle', 'Your Fee']) {
       expect(html).toContain(`>${label}</td>`)
+    }
+    for (const label of CLIENT_ROW_LABELS) {
+      expect(html).not.toContain(`>${label}</td>`)
     }
     expect(html).toContain('Prague Airport, Terminal 2')
     expect(html).toContain('Hotel Alcron')
-    expect(html).toContain('Jan Novak')
-    expect(html).toContain('+420123456789')
     expect(html).toContain('Business Van')
-    expect(html).toContain('OK123')
-    expect(html).toContain('Child seat please')
+    for (const gone of ['Jan', 'Novak', '+420123456789', 'OK123', 'Child seat please']) {
+      expect(html).not.toContain(gone)
+    }
+    expect(html).toContain(APP_LINE)
     expect(html).toContain('href="https://rideprestigo.com/driver/trip/tok"')
     expect(html).toContain('OPEN TRIP')
     for (const gone of ['ACCEPT TRIP', 'DECLINE TRIP', '48 hours']) {
@@ -500,25 +574,29 @@ describe('87-15 accept email content', () => {
     expect(acceptFee).toBe(assignmentFee)
   })
 
-  it('omits optional rows when their values are null and renders a null destination as "As directed"', () => {
+  it('omits the optional rows when their values are null and renders a null destination as "As directed"', () => {
     const html = buildDriverAcceptedEmailHtml(MINIMAL_ACCEPT)
-    for (const label of ['Passenger Phone', 'Vehicle', 'Passengers', 'Luggage', 'Flight', 'Notes', 'Your Fee']) {
+    for (const label of ['Vehicle', 'Your Fee']) {
       expect(html).not.toContain(`>${label}</td>`)
     }
     expect(html).toContain('As directed')
   })
 
-  it('escapes user-supplied values', () => {
-    const html = buildDriverAcceptedEmailHtml({ ...FULL_ACCEPT, passengerFirstName: '<b>&"x' })
+  it('escapes the values that remain, and a hostile client name never renders', () => {
+    const html = buildDriverAcceptedEmailHtml({
+      ...FULL_ACCEPT,
+      ...LEGACY_CLIENT_FIELDS,
+      originAddress: '<b>&"x',
+    })
     expect(html).toContain('&lt;b&gt;&amp;&quot;x')
     expect(html).not.toContain('<b>&"x')
+    expectNoClientData(html)
   })
 
   it('uses no HTML entity other than &amp; &lt; &gt; &quot; &#39;', () => {
     const html = buildDriverAcceptedEmailHtml({
       ...FULL_ACCEPT,
-      passengerFirstName: "O'Neil & <Sons>",
-      specialRequests: 'say "hi"',
+      originAddress: "O'Neil & <Sons> \"hi\"",
     })
     const allowed = new Set(['&amp;', '&lt;', '&gt;', '&quot;', '&#39;'])
     const entities = html.match(ANY_ENTITY) ?? []
@@ -595,5 +673,65 @@ describe('91-14 driver emails show landing, pickup and the stops', () => {
     sendStub.mockClear()
     await sendDriverAssignmentEmail({ ...BASE_ASSIGNMENT, bookingId })
     expect(sendStub.mock.calls[0][0].html).toBe(goldenAssignment.full)
+  })
+})
+
+// ─── Plan 96-05: driver reminders (24 h, 2 h) and the client reminder that stays as it was ───────────────
+
+const REMINDER_BOOKING: ReminderEmailBooking = {
+  booking_reference: 'PRG-1',
+  pickup_date: '2026-04-15',
+  pickup_time: '14:00',
+  origin_address: 'Prague Airport',
+  destination_address: 'Hotel Alcron',
+  vehicle_class: 'business',
+  client_email: 'c@example.com',
+  driver_name: 'Petr',
+  driver_email: 'p@example.com',
+  driver_vehicle_info: 'E-Class 1AB',
+}
+
+describe('96-05 driver reminder emails carry no client data', () => {
+  it.each(['24h', '2h'] as const)('%s: no PASSENGER section, name, phone or notes, and the app line is present', async (horizon) => {
+    sendStub.mockClear()
+    await sendDriverReminderEmail(
+      {
+        ...REMINDER_BOOKING,
+        // A caller that still passes the removed fields: they must not render.
+        ...({ client_first_name: HOSTILE.first, client_last_name: HOSTILE.last, client_phone: HOSTILE.phone } as object),
+      },
+      horizon,
+    )
+    const arg = sendStub.mock.calls[0][0]
+    const html = arg.html as string
+    expectNoClientData(html, arg.subject as string)
+    expect(html).not.toContain('PASSENGER')
+    expect(html).not.toContain('Not provided')
+    expect(html).toContain(APP_LINE)
+    expect(html).toContain('PRG-1')
+    expect(html).toContain('15 April 2026 at 14:00')
+    expect(html).toContain('Prague Airport')
+    expect(html).toContain('Hotel Alcron')
+    expect(arg.subject).toBe('Trip reminder — PRG-1')
+  })
+
+  it('a hostile address is escaped in the reminder', async () => {
+    sendStub.mockClear()
+    await sendDriverReminderEmail({ ...REMINDER_BOOKING, origin_address: '<script>1</script>' }, '24h')
+    const html = sendStub.mock.calls[0][0].html as string
+    expect(html).toContain('&lt;script&gt;1&lt;/script&gt;')
+    expect(html).not.toContain('<script>1</script>')
+  })
+
+  // SHA-256 of the client reminder HTML captured before plan 96-05: only the driver reminder loses the passenger block.
+  it.each([
+    ['24h', '78572da1a65513e5e9298550f19b0f51b4a675346552740cff08547bd9baab9b'],
+    ['2h', '2eb5350eaa8206e6ccf24242a0caf38df84d0f04b945b7a4783243e65116e659'],
+  ] as const)('the client %s reminder is byte-identical to before this change', async (horizon, sha) => {
+    sendStub.mockClear()
+    await sendClientReminderEmail(REMINDER_BOOKING, horizon)
+    const html = sendStub.mock.calls[0][0].html as string
+    expect(createHash('sha256').update(html).digest('hex')).toBe(sha)
+    expect(html).not.toContain(APP_LINE)
   })
 })

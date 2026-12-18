@@ -22,6 +22,7 @@ import { buildPolicySnapshot, getCancellationPolicy } from '@/lib/cancellation-s
 import { buildPolicyBlockHtml } from '@/lib/payments/emails/policy-block'
 import { attachStops, loadStopsByBookingIds } from '@/lib/booking-stops'
 import { attachGnetInfo } from '@/lib/gnet-booking-info'
+import { attachReservationContent } from '@/lib/reservation-content'
 import { LANDING_OFFSETS, pickupFromLanding } from '@/lib/airport-pickup'
 
 // The status change itself (VALID_TRANSITIONS check, write, side effects) lives in
@@ -324,7 +325,9 @@ export async function GET(request: Request) {
   let bookings: unknown[]
   try {
     // Phase 95: GNet rows also carry their intake snapshot (requested type, mapping, partner). Never throws.
-    bookings = await attachGnetInfo(await attachStops(rpcRows))
+    // Phase 96 (RECV-04): GNet rows also carry the office reservation content (every passenger and phone, the name
+    // sign, the address parts, the notes). Admin-guarded above; never throws, rows come back unchanged on a read failure.
+    bookings = await attachReservationContent(await attachGnetInfo(await attachStops(rpcRows)))
   } catch (stopsError) {
     console.error('[admin/bookings.GET] stops read failed:', stopsError instanceof Error ? stopsError.message : 'unknown')
     return NextResponse.json({ error: 'DB read failed' }, { status: 500 })

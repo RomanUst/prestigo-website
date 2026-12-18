@@ -46,6 +46,14 @@ vi.mock('@/lib/payments/emails/policy-block', () => ({
   buildPolicyBlockHtml: mockBuildPolicyBlock,
 }))
 
+// Plan 96-05: the real driver reminder builder renders the booking the cron hands over (Resend is stubbed).
+const { resendSend } = vi.hoisted(() => ({ resendSend: vi.fn() }))
+vi.mock('resend', () => ({
+  Resend: function MockResend() {
+    return { emails: { send: resendSend } }
+  },
+}))
+
 vi.mock('@/lib/email-log', () => ({
   logEmail: mockLogEmail,
 }))
@@ -266,5 +274,37 @@ describe('NOTIF-04/DRIVER-06: 24h reminder cron', () => {
     for (const col of ['locale', 'cancel_policy_version', 'cancel_policy', 'pickup_utc', 'payment_mode', 'amount_eur']) {
       expect(columns).toContain(col)
     }
+  })
+
+  // Plan 96-05 (D-06, RECV-04): a driver reminder carries date, route and reference only.
+  it('the driver reminder gets no client name or phone and renders with no PASSENGER section', async () => {
+    mockLimit.mockResolvedValue({ data: [BOOKING_WITH_DRIVER], error: null })
+    const res = await GET(makeRequest('Bearer test-cron-secret'))
+    expect(res.status).toBe(200)
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+    const arg = mockSendDriverReminderEmail.mock.calls[0][0]
+    expect(arg).not.toHaveProperty('client_first_name')
+    expect(arg).not.toHaveProperty('client_last_name')
+    expect(arg).not.toHaveProperty('client_phone')
+    expect(JSON.stringify(arg)).not.toMatch(/John|Doe|\+420123456789/)
+
+    // Render it with the real builder: no PASSENGER heading, no name, no phone.
+    process.env.RESEND_API_KEY = 're_test_key'
+    resendSend.mockResolvedValue({ data: { id: 'x' }, error: null })
+    const actual = await vi.importActual<typeof import('@/lib/email')>('@/lib/email')
+    await actual.sendDriverReminderEmail(arg, '24h')
+    const html = String(resendSend.mock.calls[0][0].html)
+    expect(html).not.toContain('PASSENGER')
+    expect(html).not.toMatch(/John|Doe|\+420123456789/)
+    expect(html).toContain(arg.booking_reference)
+    expect(html).toContain('Passenger details are in the app. Phone numbers appear one hour before pickup.')
+  })
+
+  it('the bookings query no longer selects the client name or phone', async () => {
+    
+    await GET(makeRequest('Bearer test-cron-secret'))
+    const columns = String(mockSelect.mock.calls[0][0])
+    expect(columns).not.toMatch(/client_first_name|client_last_name|client_phone/)
+    expect(columns).toContain('client_email')
   })
 })

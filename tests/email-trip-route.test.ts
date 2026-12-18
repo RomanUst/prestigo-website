@@ -102,14 +102,7 @@ const ACCEPTED_DATA: DriverAcceptedEmailData = {
   pickupTime: '14:30',
   originAddress: 'A',
   destinationAddress: 'B',
-  passengerFirstName: 'J',
-  passengerLastName: 'N',
-  passengerPhone: '+420',
   vehicleClass: 'business',
-  passengers: 2,
-  luggage: 1,
-  flightNumber: 'OK1',
-  specialRequests: null,
   driverPriceCzk: 2000,
   tripUrl: 'https://x/y',
 }
@@ -122,11 +115,7 @@ const ASSIGN_DATA: DriverAssignmentEmailData = {
   pickupTime: '14:30',
   originAddress: 'A',
   destinationAddress: 'B',
-  passengerFirstName: 'J',
-  passengerLastName: 'N',
-  passengerPhone: '+420',
   driverPriceCzk: 2000,
-  specialRequests: null,
   acceptUrl: 'https://x/a',
   declineUrl: 'https://x/d',
   tripUrl: 'https://x/t',
@@ -134,11 +123,13 @@ const ASSIGN_DATA: DriverAssignmentEmailData = {
 
 // SHA-256 of the HTML produced by lib/email.ts BEFORE plan 91-14, for the inputs above (a booking without landing and
 // stops). A change here means a booking without stops no longer renders byte-identical mail.
+// `accepted` and `assign` were re-captured for plan 96-05 (D-06): the client rows are gone and the app line is added.
+// `status` and `client` are the client-facing mails and are unchanged.
 const BASELINE = {
   status: '1e31c6446661ec1c8acf324081d6e762044da2ba0acbef472224d42e9ae3035e',
   client: '4a61a6ed990d273242bf080a9ebb10ad70f29aff3848047455921479041e333d',
-  accepted: '7a8fbaa57deb21a971049b32ac7cfc58902920d77ff529e58d88d2976aee0b3c',
-  assign: 'a00483696647087ec89456aa19b0da40c411446b28ba458f872937b110cef73f',
+  accepted: 'b72d21c98e238ffeafebc74db31cde90ae1a0d9066d51c991b6c3876f8b71041',
+  assign: '0d22d3f79d7eca53826faa828aab8a1f6062db53230debec6feeaff27cdaac7d',
 }
 
 // The manager alert text of EMAIL_DATA before plan 91-14.

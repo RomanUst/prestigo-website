@@ -6,6 +6,8 @@
 
 export type GnetLocationLike = {
   address?: string
+  /** A named place without a street address (Phase 96, WR-09). Routable only together with a city. */
+  landmark?: string
   lat?: string
   lon?: string
   locationType?: string

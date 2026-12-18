@@ -288,6 +288,7 @@ describe.each([
         blocks: 2,
         feePerBlockEur: 12,
         feeEur: 24,
+        parts: null,
       },
     ])
 

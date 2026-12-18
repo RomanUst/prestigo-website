@@ -1,5 +1,6 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import type { PricedStop } from '@/lib/stops'
+import type { LocationPartsView } from '@/lib/reservation-content'
 
 /**
  * Phase 91 (STOP-04, Pitfalls 5 and 9): the stops of a booking, stored with the price snapshot taken at checkout and
@@ -20,15 +21,38 @@ export interface BookingStop {
   blocks: number
   feePerBlockEur: number | null
   feeEur: number
+  /**
+   * Phase 96 (RECV-05): the address parts of a partner stop, null when none was stored. Optional so older producers
+   * of BookingStop keep compiling. booking_stops.note is never mapped here (stop notes live in booking_notes).
+   */
+  parts?: LocationPartsView | null
 }
 
 /** Ids per `in` filter, so a long list never builds an oversized request URL. */
 const ID_CHUNK = 200
 
 const STOP_COLUMNS =
-  'booking_id, position, address, lat, lng, wait_minutes, free_minutes, blocks, fee_per_block_eur, fee_eur'
+  'booking_id, position, address, lat, lng, wait_minutes, free_minutes, blocks, fee_per_block_eur, fee_eur, ' +
+  'line, city, state, postcode, country, airport_iata, airline_code, flight_number, landmark'
 
 const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v))
+const textOrNull = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
+
+/** The nine part columns of a stop row; null when every one of them is empty. */
+function stopParts(raw: Record<string, unknown>): LocationPartsView | null {
+  const parts: LocationPartsView = {
+    line: textOrNull(raw.line),
+    city: textOrNull(raw.city),
+    state: textOrNull(raw.state),
+    postcode: textOrNull(raw.postcode),
+    country: textOrNull(raw.country),
+    airportIata: textOrNull(raw.airport_iata),
+    airlineCode: textOrNull(raw.airline_code),
+    flightNumber: textOrNull(raw.flight_number),
+    landmark: textOrNull(raw.landmark),
+  }
+  return Object.values(parts).every((v) => v === null) ? null : parts
+}
 
 /**
  * Replaces ALL stops of a booking with the priced ones: delete by booking id, then insert when the list is not empty.
@@ -78,7 +102,7 @@ export async function loadStopsByBookingIds(ids: ReadonlyArray<string>): Promise
       .in('booking_id', chunk)
       .order('position', { ascending: true })
     if (error) throw new Error('booking stops read failed')
-    for (const raw of (data ?? []) as Array<Record<string, unknown>>) {
+    for (const raw of (data ?? []) as unknown as Array<Record<string, unknown>>) {
       const bookingId = String(raw.booking_id)
       const stop: BookingStop = {
         position: Number(raw.position),
@@ -90,6 +114,7 @@ export async function loadStopsByBookingIds(ids: ReadonlyArray<string>): Promise
         blocks: Number(raw.blocks),
         feePerBlockEur: numOrNull(raw.fee_per_block_eur),
         feeEur: Number(raw.fee_eur),
+        parts: stopParts(raw),
       }
       const list = byBooking.get(bookingId)
       if (list) list.push(stop)

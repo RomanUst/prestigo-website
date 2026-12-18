@@ -43,8 +43,27 @@ import InvalidTripLinkView from '@/app/(internal)/driver/trip/[token]/InvalidTri
 import { BUSINESS_TEL_URL, BUSINESS_PHONE_DISPLAY } from '@/lib/contact-channels'
 import TripScreen, { type TripScreenProps } from '@/app/(internal)/driver/trip/[token]/TripScreen'
 import SlideToAdvance from '@/app/(internal)/driver/trip/[token]/SlideToAdvance'
+import type { DriverReservationView } from '@/lib/reservation-content'
 
 const TOKEN = 'a0000004-0000-4000-8000-000000000004'
+
+// Phase 96 (96-11): the one gated driver view. By default the phone window is open and Alice has one number.
+type OkReservation = Extract<DriverReservationView, { ok: true }>
+function makeReservation(overrides: Partial<OkReservation> = {}): OkReservation {
+  return {
+    ok: true,
+    isPartner: false,
+    passengers: [{ name: 'Alice Smith', phones: ['+420123456789'] }],
+    hasPhones: true,
+    phonesUnlockAt: null,
+    nameSign: null,
+    passengerCount: 1,
+    notes: [],
+    airport: { pickup: null, dropoff: null },
+    bookedMinutes: null,
+    ...overrides,
+  }
+}
 
 function makeProps(
   overrides: Partial<TripScreenProps['view']> = {},
@@ -62,12 +81,11 @@ function makeProps(
       origin: { lat: 50.1, lng: 14.26 },
       destination: { lat: 50.08, lng: 14.42 },
       passengerName: 'Alice Smith',
-      passengerPhone: '+420123456789',
+      reservation: makeReservation(),
       vehicleLabel: 'Business Class',
       vehicleInfo: 'Black Mercedes E-Class',
       driverName: 'John Driver',
       flight: null,
-      clientNotes: null,
       distanceKm: 12.4,
       landing: null,
       freeWaitUntil: null,
@@ -837,14 +855,15 @@ describe('TripScreen: passenger card, map and navigation (D-18)', () => {
     expect(screen.getByText('Alice Smith')).toBeInTheDocument()
     expect(screen.queryByText('+420123456789')).not.toBeInTheDocument()
     expect(screen.queryByText(/Business Class/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Call passenger' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Message passenger' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Call / })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Message / })).not.toBeInTheDocument()
   })
 
   it('expanded: passenger name and phone, booking, driver, vehicle class and vehicle rows', () => {
     render(<TripScreen {...makeProps()} />)
     openSheet()
-    expect(screen.getAllByText('Passenger')).toHaveLength(2)
+    expect(screen.getAllByText('Passenger')).toHaveLength(1)
+    expect(screen.getByText('Passengers')).toBeInTheDocument()
     expect(screen.getAllByText('Alice Smith')).toHaveLength(2)
     expect(screen.getByText('+420123456789')).toBeInTheDocument()
     expect(screen.getByText('PRG-100')).toBeInTheDocument()
@@ -867,33 +886,204 @@ describe('TripScreen: passenger card, map and navigation (D-18)', () => {
     expect(screen.queryByText('Vehicle')).not.toBeInTheDocument()
   })
 
-  it('renders Call and Message passenger links with aria-labels and 48px targets', () => {
+  it('renders one SMS and one Call link per number with named aria-labels and 48px targets (D-01)', () => {
     render(<TripScreen {...makeProps()} />)
     openSheet()
-    const call = screen.getByRole('link', { name: 'Call passenger' })
+    const call = screen.getByRole('link', { name: 'Call Alice Smith, +420123456789' })
     expect(call).toHaveAttribute('href', 'tel:+420123456789')
     expect(call).toHaveStyle({ minWidth: '48px', minHeight: '48px' })
-    const sms = screen.getByRole('link', { name: 'Message passenger' })
+    expect(call).toHaveAttribute('data-driver-focus')
+    const sms = screen.getByRole('link', { name: 'Message Alice Smith, +420123456789' })
     expect(sms).toHaveAttribute('href', 'sms:+420123456789')
     expect(sms).toHaveStyle({ minWidth: '48px', minHeight: '48px' })
+    expect(screen.getByTestId('driver-passengers')).toBeInTheDocument()
   })
 
-  it.each([null, '', '   '])('renders no Call or Message link when the phone is %j', (phone) => {
+  it('a passenger whose name is missing gets Call {number} / Message {number}', () => {
     const props = makeProps()
-    props.trip.passengerPhone = phone
+    props.trip.reservation = makeReservation({ passengers: [{ name: null, phones: ['+420 111 222 333'] }] })
     render(<TripScreen {...props} />)
     openSheet()
-    expect(screen.queryByRole('link', { name: 'Call passenger' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Message passenger' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Call +420 111 222 333' })).toHaveAttribute('href', 'tel:+420111222333')
+    expect(screen.getByRole('link', { name: 'Message +420 111 222 333' })).toHaveAttribute('href', 'sms:+420111222333')
+    expect(screen.getByText('Name not given')).toBeInTheDocument()
   })
 
   it('strips spaces and punctuation from the tel: and sms: number', () => {
     const props = makeProps()
-    props.trip.passengerPhone = '+420 123-456 789'
+    props.trip.reservation = makeReservation({ passengers: [{ name: 'Alice Smith', phones: ['+420 123-456 789'] }] })
     render(<TripScreen {...props} />)
     openSheet()
-    expect(screen.getByRole('link', { name: 'Call passenger' })).toHaveAttribute('href', 'tel:+420123456789')
-    expect(screen.getByRole('link', { name: 'Message passenger' })).toHaveAttribute('href', 'sms:+420123456789')
+    expect(screen.getByRole('link', { name: /^Call Alice Smith/ })).toHaveAttribute('href', 'tel:+420123456789')
+    expect(screen.getByRole('link', { name: /^Message Alice Smith/ })).toHaveAttribute('href', 'sms:+420123456789')
+    expect(screen.getByText('+420 123-456 789')).toBeInTheDocument()
+  })
+
+  it('one row per number, each with its own pair, for every passenger (zero-one-many)', () => {
+    const props = makeProps()
+    props.trip.reservation = makeReservation({
+      passengerCount: 2,
+      passengers: [
+        { name: 'Eva Stone', phones: ['+420111111111', '+420222222222'] },
+        { name: 'Adam Stone', phones: ['+420333333333'] },
+      ],
+    })
+    render(<TripScreen {...props} />)
+    openSheet()
+    expect(screen.getAllByRole('link', { name: /^Call / })).toHaveLength(3)
+    expect(screen.getAllByRole('link', { name: /^Message / })).toHaveLength(3)
+    expect(screen.getByRole('link', { name: 'Call Eva Stone, +420222222222' })).toHaveAttribute('href', 'tel:+420222222222')
+    expect(screen.getByText('2 passengers')).toBeInTheDocument()
+  })
+
+  it('before the window (no phones key): no number, no tel: or sms: link, one hint line (D-05, T-96-22)', () => {
+    const props = makeProps()
+    props.trip.reservation = makeReservation({
+      passengers: [{ name: 'Eva Stone' }, { name: 'Adam Stone' }],
+      passengerCount: 2,
+      hasPhones: true,
+      phonesUnlockAt: '13:30',
+    })
+    const { container } = render(<TripScreen {...props} />)
+    openSheet()
+    expect(container.querySelector('a[href^="tel:"], a[href^="sms:"]')).toBeNull()
+    expect(container.innerHTML).not.toMatch(/\+420|tel:|sms:/)
+    const hint = screen.getByTestId('driver-phone-hint')
+    expect(hint).toHaveTextContent('Phone appears at 13:30, one hour before pickup.')
+    expect(screen.getAllByText(/Phone appears at/)).toHaveLength(1)
+    expect(screen.queryByText('Phone not given')).not.toBeInTheDocument()
+  })
+
+  it('a passenger with phones [] inside the window shows Phone not given and no buttons (D-04)', () => {
+    const props = makeProps()
+    props.trip.reservation = makeReservation({
+      passengerCount: 2,
+      passengers: [
+        { name: 'Eva Stone', phones: ['+420111111111'] },
+        { name: 'Adam Stone', phones: [] },
+      ],
+    })
+    render(<TripScreen {...props} />)
+    openSheet()
+    expect(screen.getAllByText('Phone not given')).toHaveLength(1)
+    expect(screen.getAllByRole('link', { name: /^Call / })).toHaveLength(1)
+    expect(screen.queryByText(/No phone number was given/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['inside the window', null],
+    ['before the window', '13:30'],
+  ])('hasPhones false %s: the office line, no hint, no buttons (D-04)', (_label, unlock) => {
+    const props = makeProps()
+    props.trip.reservation = makeReservation({
+      passengers: unlock === null ? [{ name: 'Alice Smith', phones: [] }] : [{ name: 'Alice Smith' }],
+      hasPhones: false,
+      phonesUnlockAt: null,
+    })
+    render(<TripScreen {...props} />)
+    openSheet()
+    expect(screen.getByText('No phone number was given. Contact the office.')).toBeInTheDocument()
+    expect(screen.queryByText(/Phone appears at/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^(Call|Message) / })).not.toBeInTheDocument()
+  })
+
+  it('a loader failure ({ ok: false }) keeps the lead name, shows no number and a status line (fail closed)', () => {
+    const props = makeProps()
+    props.trip.reservation = { ok: false }
+    const { container } = render(<TripScreen {...props} />)
+    openSheet()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('Passenger details could not be loaded. Contact the office.')
+    expect(screen.getAllByText('Alice Smith')).toHaveLength(2)
+    expect(container.innerHTML).not.toMatch(/\+420|tel:|sms:/)
+    expect(screen.queryByText(/Phone appears at|No phone number was given/)).not.toBeInTheDocument()
+  })
+
+  it('the name sign shows in its own box with its caption, inner spaces kept, pre-wrap, never truncated (D-02)', () => {
+    const props = makeProps()
+    props.trip.reservation = makeReservation({ nameSign: '  Mr  SMITH  ' })
+    render(<TripScreen {...props} />)
+    openSheet()
+    const sign = screen.getByTestId('driver-name-sign')
+    expect(sign.textContent).toBe('  Mr  SMITH  ')
+    expect(sign).toHaveStyle({ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 'var(--driver-fs-heading)' })
+    expect(sign.style.textOverflow).toBe('')
+    expect(screen.getByText('Name sign')).toBeInTheDocument()
+  })
+
+  it('no name sign renders no box and no caption', () => {
+    render(<TripScreen {...makeProps()} />)
+    openSheet()
+    expect(screen.queryByTestId('driver-name-sign')).not.toBeInTheDocument()
+    expect(screen.queryByText('Name sign')).not.toBeInTheDocument()
+  })
+
+  it('the count line sits beside the Passengers caption: 1 passenger / N passengers', () => {
+    const one = render(<TripScreen {...makeProps()} />)
+    openSheet()
+    expect(screen.getByText('1 passenger')).toBeInTheDocument()
+    one.unmount()
+    const props = makeProps()
+    props.trip.reservation = makeReservation({ passengerCount: 5 })
+    render(<TripScreen {...props} />)
+    openSheet()
+    expect(screen.getByText('5 passengers')).toBeInTheDocument()
+  })
+
+  it('the card above the map shows the server label with +N and never a stored number', () => {
+    const props = makeProps()
+    props.trip.passengerName = 'Anna Novak +4'
+    props.trip.reservation = makeReservation({ passengerCount: 5, passengers: [{ name: 'Anna Novak' }], hasPhones: true, phonesUnlockAt: '13:30' })
+    const { container } = render(<TripScreen {...props} />)
+    expect(screen.getByText('Anna Novak +4')).toBeInTheDocument()
+    expect(container.textContent).not.toMatch(/\d{6,}/)
+    // collapsed: the passenger block is not in the markup at all
+    expect(screen.queryByTestId('driver-passengers')).not.toBeInTheDocument()
+  })
+
+  it('partner text is rendered as text: a hostile name and name sign create no element (T-96-34)', () => {
+    const hostile = '<img src=x onerror=alert(1)>'
+    const props = makeProps()
+    props.trip.reservation = makeReservation({ nameSign: hostile, passengers: [{ name: hostile, phones: ['+420123456789'] }] })
+    const { container } = render(<TripScreen {...props} />)
+    openSheet()
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByTestId('driver-name-sign').textContent).toBe(hostile)
+    expect(screen.getAllByText(hostile).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('narrow screen: several passengers, two numbers each and a 300-character name sign wrap instead of overflowing', () => {
+    const props = makeProps()
+    const long = 'W'.repeat(300)
+    props.trip.reservation = makeReservation({
+      nameSign: long,
+      passengerCount: 3,
+      passengers: ['Eva', 'Adam', 'Mia'].map((n, i) => ({
+        name: `${n} ${'Stonehouse'.repeat(3)}`,
+        phones: [`+42011111111${i}`, `+42022222222${i}`],
+      })),
+    })
+    render(
+      <div style={{ width: 320 }}>
+        <TripScreen {...props} />
+      </div>,
+    )
+    openSheet()
+    const block = screen.getByTestId('driver-passengers')
+    expect(block).toHaveStyle({ minWidth: '0' })
+    const sign = screen.getByTestId('driver-name-sign')
+    expect(sign).toHaveStyle({ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' })
+    const links = screen.getAllByRole('link', { name: /^(Call|Message) / })
+    expect(links).toHaveLength(12)
+    for (const link of links) expect(link).toHaveStyle({ minWidth: '48px', minHeight: '48px' })
+    // every number row is a wrapping flex row whose number can shrink and break
+    for (const link of links) {
+      const row = link.parentElement as HTMLElement
+      expect(row).toHaveStyle({ display: 'flex', flexWrap: 'wrap', minWidth: '0' })
+      const number = row.querySelector('p') as HTMLElement
+      expect(number).toHaveStyle({ minWidth: '0', overflowWrap: 'anywhere' })
+    }
+    expect(block.contains(links[0]!)).toBe(true)
   })
 
   it('a long passenger name is a single ellipsised line in the card above the map', () => {
@@ -1220,10 +1410,10 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     render(<TripScreen {...makeProps()} />)
     swipe(handle(), 400, 360)
     expect(handle()).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getAllByText('Passenger')).toHaveLength(2)
+    expect(screen.getByText('Passengers')).toBeInTheDocument()
     swipe(handle(), 360, 400)
     expect(handle()).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getAllByText('Passenger')).toHaveLength(1)
+    expect(screen.queryByText('Passengers')).not.toBeInTheDocument()
   })
 
   it('a swipe up on the pickup time row opens the details too', () => {
@@ -1289,7 +1479,7 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     expect(ref).toHaveStyle({ fontVariantNumeric: 'tabular-nums' })
   })
 
-  it('Flight and Notes from the client rows render only when present', async () => {
+  it('the Flight row renders only when present and there is no Notes from the client row any more', async () => {
     const user = userEvent.setup()
     const { unmount } = render(<TripScreen {...makeProps()} />)
     await user.click(handle())
@@ -1298,13 +1488,178 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     unmount()
 
     const props = makeProps()
-    props.trip = { ...props.trip, flight: 'OK 123', clientNotes: 'Two large suitcases' }
+    props.trip = { ...props.trip, flight: 'OK 123' }
     render(<TripScreen {...props} />)
     await user.click(handle())
     expect(screen.getByText('Flight')).toBeInTheDocument()
     expect(screen.getByText('OK 123')).toBeInTheDocument()
-    expect(screen.getByText('Notes from the client')).toBeInTheDocument()
-    expect(screen.getByText('Two large suitcases')).toBeInTheDocument()
+    expect(screen.queryByText('Notes from the client')).not.toBeInTheDocument()
+  })
+
+  it('renders one captioned row per driver-visible note, after the stops and before Note for the office', async () => {
+    const user = userEvent.setup()
+    const props = makeProps()
+    props.trip = {
+      ...props.trip,
+      stops: [{ position: 2, address: 'Plzen', waitMinutes: 0, lat: null, lng: null }],
+      reservation: makeReservation({
+        isPartner: true,
+        notes: [
+          { scope: 'trip', stopPosition: null, body: 'Gate 4' },
+          { scope: 'stop', stopPosition: 2, body: 'Bags' },
+          { scope: 'driver', stopPosition: null, body: 'Call on arrival' },
+          { scope: 'other', stopPosition: null, body: 'Side door' },
+        ],
+      }),
+    }
+    const { container } = render(<TripScreen {...props} />)
+    await user.click(handle())
+    const captions = ['Trip note', 'Stop 2 note', 'Driver note', 'Other note']
+    for (const caption of captions) expect(screen.getByText(caption)).toBeInTheDocument()
+    for (const body of ['Gate 4', 'Bags', 'Call on arrival', 'Side door']) expect(screen.getByText(body)).toBeInTheDocument()
+    const text = container.textContent ?? ''
+    const order = ['Plzen', ...captions, 'Note for the office'].map((t) => text.indexOf(t))
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(screen.queryByText('Notes from the client')).not.toBeInTheDocument()
+  })
+
+  it('no driver-visible notes render no note rows; a loader error renders none either', async () => {
+    const user = userEvent.setup()
+    const empty = render(<TripScreen {...makeProps()} />)
+    await user.click(handle())
+    expect(empty.container.textContent ?? '').not.toMatch(/Trip note|Pickup note|Drop-off note|Stop \d+ note|Driver note|Other note/)
+    empty.unmount()
+
+    const props = makeProps()
+    props.trip = { ...props.trip, reservation: { ok: false } }
+    const failed = render(<TripScreen {...props} />)
+    await user.click(handle())
+    expect(failed.container.textContent ?? '').not.toMatch(/Trip note|Pickup note|Drop-off note|Stop \d+ note|Driver note|Other note/)
+    expect(screen.getByLabelText('Note for the office')).toBeInTheDocument()
+  })
+
+  describe('Phase 96 (RECV-05, RECV-06, RECV-07, D-12..D-15): stops, hourly line, airport lines', () => {
+    const stops = [
+      { position: 1, address: 'Karlovy Vary', waitMinutes: 45, lat: null, lng: null },
+      { position: 2, address: 'Plzen', waitMinutes: 0, lat: null, lng: null },
+    ]
+
+    it('a partner booking shows Stop 1, Stop 2 in stored order with the address and no waiting or wait text', async () => {
+      const user = userEvent.setup()
+      const props = makeProps()
+      props.trip = { ...props.trip, stops, isPartner: true }
+      const { container } = render(<TripScreen {...props} />)
+      await user.click(handle())
+      expect(screen.getByText('Stop 1')).toBeInTheDocument()
+      expect(screen.getByText('Stop 2')).toBeInTheDocument()
+      const text = container.textContent ?? ''
+      expect(text).not.toMatch(/no waiting|wait \d+ min|waiting included|fee/i)
+      expect(text.indexOf('Karlovy Vary')).toBeLessThan(text.indexOf('Plzen'))
+    })
+
+    it('a site booking keeps wait 45 min / no waiting', async () => {
+      const user = userEvent.setup()
+      const props = makeProps()
+      props.trip = { ...props.trip, stops }
+      render(<TripScreen {...props} />)
+      await user.click(handle())
+      expect(screen.getByText('wait 45 min')).toBeInTheDocument()
+      expect(screen.getByText('no waiting')).toBeInTheDocument()
+    })
+
+    it('zero stops render no Stop rows', async () => {
+      const user = userEvent.setup()
+      render(<TripScreen {...makeProps()} />)
+      await user.click(handle())
+      expect(screen.queryByText(/^Stop \d+$/)).not.toBeInTheDocument()
+    })
+
+    it('an hourly booking shows the line under the pickup time, collapsed too; none for a transfer or a tour', async () => {
+      const props = makeProps()
+      props.trip = { ...props.trip, hourly: { duration: '2 h 30 min' } }
+      const first = render(<TripScreen {...props} />)
+      const line = screen.getByTestId('driver-hourly-line')
+      expect(line).toHaveTextContent('Hourly trip \u00b7 2 h 30 min')
+      expect(line).toHaveStyle({ fontWeight: 500, overflowWrap: 'anywhere' })
+      first.unmount()
+
+      const unknown = makeProps()
+      unknown.trip = { ...unknown.trip, hourly: { duration: null } }
+      const second = render(<TripScreen {...unknown} />)
+      expect(screen.getByTestId('driver-hourly-line')).toHaveTextContent(/^Hourly trip$/)
+      second.unmount()
+
+      const plain = render(<TripScreen {...makeProps()} />)
+      expect(screen.queryByTestId('driver-hourly-line')).not.toBeInTheDocument()
+      plain.unmount()
+
+      const tour = makeProps()
+      tour.trip = { ...tour.trip, hourly: { duration: '3 h' }, tour: { title: 'Day trip: Dresden', hoursText: null } }
+      render(<TripScreen {...tour} />)
+      expect(screen.queryByTestId('driver-hourly-line')).not.toBeInTheDocument()
+      expect(screen.getByTestId('driver-tour-line')).toBeInTheDocument()
+    })
+
+    it('an airport leg shows Airport and its line directly under that address, outside the clamp, also collapsed', async () => {
+      const user = userEvent.setup()
+      const props = makeProps()
+      props.trip = { ...props.trip, reservation: makeReservation({ airport: { pickup: 'PRG \u00b7 LH 1234', dropoff: null } }) }
+      render(<TripScreen {...props} />)
+      const line = screen.getByTestId('driver-airport-line-pickup')
+      expect(line).toHaveTextContent('Airport')
+      expect(line).toHaveTextContent('PRG \u00b7 LH 1234')
+      expect(line.className).not.toContain('driver-address-clamp')
+      expect(line.closest('.driver-address-clamp')).toBeNull()
+      expect(screen.getByText('Prague Airport')).toHaveClass('driver-address-clamp')
+      expect(screen.queryByTestId('driver-airport-line-dropoff')).not.toBeInTheDocument()
+      // directly under the pickup address row: the same list item
+      expect(line.closest('li')).toHaveTextContent('Prague Airport')
+      await user.click(handle())
+      expect(screen.getByTestId('driver-airport-line-pickup')).toBeInTheDocument()
+    })
+
+    it('when the airport line carries the flight the Flight row is not rendered; without it, or without a flight in the line, it stays', async () => {
+      const user = userEvent.setup()
+      const withLine = makeProps()
+      withLine.trip = { ...withLine.trip, flight: 'LH 1234', reservation: makeReservation({ airport: { pickup: 'PRG \u00b7 LH 1234', dropoff: null } }) }
+      const first = render(<TripScreen {...withLine} />)
+      await user.click(handle())
+      expect(screen.queryByText('Flight')).not.toBeInTheDocument()
+      first.unmount()
+
+      const codeOnly = makeProps()
+      codeOnly.trip = { ...codeOnly.trip, flight: 'LH 1234', reservation: makeReservation({ airport: { pickup: 'PRG', dropoff: null } }) }
+      const second = render(<TripScreen {...codeOnly} />)
+      await user.click(handle())
+      expect(screen.getByText('Flight')).toBeInTheDocument()
+      second.unmount()
+
+      const none = makeProps()
+      none.trip = { ...none.trip, flight: 'OK 123' }
+      render(<TripScreen {...none} />)
+      await user.click(handle())
+      expect(screen.getByText('Flight')).toBeInTheDocument()
+    })
+
+    it('a stop with an airport line shows it under the stop address', async () => {
+      const user = userEvent.setup()
+      const props = makeProps()
+      props.trip = { ...props.trip, isPartner: true, stops: [{ position: 1, address: 'Vienna', waitMinutes: 0, lat: null, lng: null, airport: 'VIE' }] }
+      render(<TripScreen {...props} />)
+      await user.click(handle())
+      const line = screen.getByTestId('driver-airport-line-stop-1')
+      expect(line).toHaveTextContent('Airport')
+      expect(line).toHaveTextContent('VIE')
+    })
+
+    it('a 300-character airport line wraps instead of scrolling sideways', async () => {
+      const long = 'PRG \u00b7 ' + 'X'.repeat(300)
+      const props = makeProps()
+      props.trip = { ...props.trip, reservation: makeReservation({ airport: { pickup: long, dropoff: null } }) }
+      render(<TripScreen {...props} />)
+      expect(screen.getByText(long)).toHaveStyle({ overflowWrap: 'anywhere' })
+    })
   })
 
   it('addresses clamp to 2 lines only while the sheet is collapsed', async () => {
@@ -1384,13 +1739,16 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     expect(screen.getByRole('button', { name: 'Send note' })).toBeEnabled()
   })
 
-  it('a 2000-character note and a long client note wrap (overflow-wrap) instead of scrolling sideways', async () => {
+  it('a 2000-character note and a long partner note wrap (overflow-wrap, pre-wrap) instead of scrolling sideways', async () => {
     const user = userEvent.setup()
     const props = makeProps()
-    props.trip = { ...props.trip, clientNotes: 'W'.repeat(400) }
+    props.trip = {
+      ...props.trip,
+      reservation: makeReservation({ notes: [{ scope: 'trip', stopPosition: null, body: 'W'.repeat(300) }] }),
+    }
     render(<TripScreen {...props} />)
     await user.click(handle())
-    expect(screen.getByText('W'.repeat(400))).toHaveStyle({ overflowWrap: 'anywhere' })
+    expect(screen.getByText('W'.repeat(300))).toHaveStyle({ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' })
     const area = screen.getByLabelText('Note for the office')
     expect(area).toHaveStyle({ width: '100%', boxSizing: 'border-box' })
     fireEvent.change(area, { target: { value: 'n'.repeat(2000) } })

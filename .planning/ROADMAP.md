@@ -216,7 +216,44 @@ Plans:
   4. An hourly reservation shows its booked duration to dispatch and to the driver (supports FI-9).
   5. Trip, pickup, drop-off and each stop note appear each in its own field; the driver note is visible to the driver in the cabinet and on the trip sheet, and the affiliate note only to the office (FI-7).
 
-**Plans**: TBD
+**Plans**: 24/24 plans executed
+
+Plans:
+- [x] 96-19-PLAN.md
+- [x] 96-20-PLAN.md
+- [x] 96-21-PLAN.md
+- [x] 96-22-PLAN.md
+- [x] 96-23-PLAN.md
+- [x] 96-24-PLAN.md
+
+**Wave 1**
+- [x] 96-01-PLAN.md — Migration 109: gnet_write_content, note visibility and context, booked_minutes, intake calls the writer, erasure extended, smoke
+- [x] 96-02-PLAN.md — Farm In schema moved to lib and widened; pure reservation-content mapper (passengers, parts, stops, notes, minutes)
+- [x] 96-03-PLAN.md — Display rules: 1-hour phone window, honest placeholders, seat limit, booked duration, airport line, note captions
+- [x] 96-04-PLAN.md — Distance and starting price through stops (gnet.price job, Google Routes intermediates)
+- [x] 96-05-PLAN.md — Driver emails carry only date, time, route, fee and reference (D-06, all five emails)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 96-06-PLAN.md — [BLOCKING] Apply migration 109 to production and run the smoke (orchestrator)
+- [x] 96-07-PLAN.md — Farm In NEW/UPDATE write reservation content; QUOTE through stops; TypeScript/SQL contract test
+- [x] 96-08-PLAN.md — Server loaders: gated driver view (phones from pickup - 1 h, driver-visible notes only), office view, stop parts
+- [x] 96-09-PLAN.md — D-11 backfill statement generator (same mapper, guarded SQL, no secrets)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 96-10-PLAN.md — Admin booking view: every passenger, name sign, seat marker, honest placeholders, booked duration
+- [x] 96-11-PLAN.md — Driver trip sheet and cabinet: every passenger, phones only from one hour before pickup
+- [x] 96-12-PLAN.md — Legacy driver accept page through the gated loader; cabinet lists without placeholders
+- [x] 96-13-PLAN.md — Office calendar: passengers, name sign, duration and each note on labelled lines (D-07)
+- [x] 96-14-PLAN.md — [BLOCKING] Re-parse unfinished GNet bookings live (D-11, orchestrator) and post-deploy checklist
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 96-15-PLAN.md — Dispatch board and bookings list: lead passenger +N, Over seat limit flag
+- [x] 96-16-PLAN.md — Partner notes block with per-note Show to driver switch and audited PATCH route
+- [x] 96-17-PLAN.md — Driver: partner notes, stops in order without waiting text, hourly duration, airport line
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 96-18-PLAN.md — Admin address parts disclosure, airport line and partner stops without waiting columns
+
 **UI hint**: yes
 **Security-relevant**: no — but partner-supplied text is untrusted: render it as plain text only, as the driver note already is.
 **Planning notes**: Today only the first passenger is stored (`client_*` columns), addresses are one text line, stops and the three note kinds are folded into one `special_requests` text capped at 1000 characters. Stops should reuse `booking_stops` (v5.0 migration 089) rather than a second table; partner trips take no per-stop waiting fee (they skip every money path).
@@ -250,7 +287,7 @@ Plans:
 
 **Plans**: TBD
 **UI hint**: yes
-**Planning notes**: Today the vehicle sent to GNet is built from a model-by-class constant, a fixed colour and `drivers.vehicle_info` free text matched against a plate pattern; CLOSE carries one all-inclusive line. Assignment goes through `app/api/admin/bookings/[id]/assign/route.ts`. Check GNet's documented fee types for waiting and parking before fixing the line codes.
+**Planning notes**: Today the vehicle sent to GNet is built from a model-by-class constant, a fixed colour and `drivers.vehicle_info` free text matched against a plate pattern; CLOSE carries one all-inclusive line. Assignment goes through `app/api/admin/bookings/[id]/assign/route.ts`. Check GNet's documented fee types for waiting and parking before fixing the line codes. Owner input 2026-12-16 (Phase 96 discussion): the vehicle is its own record, separate from the driver — a car is either tied to one driver or used in turn by several drivers; and time actually spent at partner stops is charged as a closing line (96 D-13).
 
 ### Phase 99: Partner Updates & Cancellations
 
@@ -427,7 +464,7 @@ Plans:
 | 93. Day Trips & Custom Tours | v5.0 | 35/35 | Complete | 2026-11-30 |
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
-| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 0/0 | Not started | - |
+| 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 0/0 | Not started | - |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
@@ -451,3 +488,6 @@ v3.0 tech debt, deferred by owner decision 2026-09-27 until Anthropic API credit
 - [ ] **999.10 Chatwoot webhook reconcile job (D-21)** — periodic job that lists recently created and resolved Chatwoot conversations and re-enqueues hook.chat_intake / hook.chat_resolve rows for events Chatwoot's at-most-once account webhook lost; manual recovery is in infra/vps/runbooks/inbound-webhooks.md until then
 - [ ] **999.11 Phase 83 review follow-ups** — open warnings from 83-REVIEW.md / 83-REVIEW-DISPOSITION.md: first WR-06 (erasure treats a Note-stream 403 as "no notes", uncounted) and WR-02 (concurrent intake/contact/sync can create a duplicate EspoCRM Contact outside the registry — erasure would miss it); then WR-01 (label between intake retries leaves an orphan Lead), WR-03 (lost conversion Note → Phase 85 counts), WR-04 (Chatwoot rotate loses events until redeploy), WR-05 (visitor Markdown in CRM fields), WR-07 (no cap on deadline reschedules), IN-01..05; plus the D-01 edge: a widget visitor whose email belongs to a site login account is classed as a stranger (identity not linked to user_id)
 - [ ] **999.12 Phase 79 Instagram + Facebook channels (resume)** — SOC-01/02 not started; depends on 999.9 (the shared "Prestigo Messaging" Meta app, 78 D-01). Open questions for discuss: create the app inside 79 vs wait for 78, App Review / Advanced Access + business verification (chelautotrans s.r.o.), Instagram Login vs Page-linked Instagram channel, single reply surface + labels/routing. Deferred by owner 2026-11-02
+- [ ] **999.13 Invoices and tax documents (faktury)** — generate and issue invoices from the admin for bookings and partner accounts (today: no PDF library in the repo, invoices are made by hand via HTML → headless Chrome → PDF and sent with Resend; reverse-charge VAT cases exist). Open questions for discuss: who gets one (site clients, corporate accounts, GNet partners), numbering series, VAT handling, automatic vs on request, storage and re-issue. Owner priority, raised 2026-12-16 in the Phase 96 discussion
+- [ ] **999.14 Client email when the driver accepts (site bookings)** — once the assigned driver accepts, the site (non-GNet) client automatically gets an email with the booking, the driver and the car; the template already exists as a hand-run script (`scripts/email-templates/driver-assigned.mjs`, untracked in the main checkout). Needs the car as a real record (Phase 98 fleet directory) to state the vehicle reliably; client-locale wording ties to 999.2. Owner priority, raised 2026-12-16 in the Phase 96 discussion
+- [ ] **999.15 Name sign for every booking, with send to tablet** — a name board for all bookings (not only GNet, where Phase 96 shows the partner's name sign as text) that the driver can push to a tablet. Raised by the owner 2026-12-16 in the Phase 96 discussion
