@@ -410,7 +410,7 @@ describe('111 task 2: gnet_decline_reservation', () => {
 
   it('moves pending to cancelled through advance_booking_status with source admin_gnet_decline', () => {
     expect(flatBody).toContain(
-      "public.advance_booking_status( p_booking_id, 'pending', 'cancelled', 'admin', p_actor_id, 'admin_gnet_decline', '{}'::jsonb )",
+      "public.advance_booking_status(p_booking_id, 'pending', 'cancelled', 'admin', p_actor_id, 'admin_gnet_decline', '{}'::jsonb)",
     )
   })
 
@@ -471,7 +471,7 @@ describe('111 task 2: gnet_push_manual_resend', () => {
 
   it('has the contract signature and the hardening', () => {
     expect(body.length).toBeGreaterThan(700)
-    expect(flatBody).toContain('gnet_push_manual_resend( p_booking_id uuid )')
+    expect(flatBody).toContain('gnet_push_manual_resend(p_booking_id uuid)')
     expect(body).toContain('SECURITY DEFINER')
     expect(body).toContain("SET search_path = ''")
     expect(body).toMatch(/FROM public\.gnet_bookings g\s+WHERE g\.booking_id = p_booking_id\s+FOR UPDATE;/)
@@ -497,7 +497,7 @@ describe('111 task 2: gnet_mark_partner_cancel', () => {
 
   it('stamps PARTNER_CANCEL only on an open exchange and supersedes the open rows', () => {
     expect(body.length).toBeGreaterThan(300)
-    expect(flatBody).toContain('gnet_mark_partner_cancel( p_booking_id uuid )')
+    expect(flatBody).toContain('gnet_mark_partner_cancel(p_booking_id uuid)')
     expect(body).toContain('RETURNS boolean')
     expect(body).toContain('SECURITY DEFINER')
     expect(body).toContain("SET search_path = ''")
@@ -514,7 +514,7 @@ describe('111 task 2: gnet_claim_auth_alert', () => {
 
   it('is a compare-and-set on integration_config key gnet_auth_alert_at', () => {
     expect(body.length).toBeGreaterThan(300)
-    expect(flatBody).toContain('gnet_claim_auth_alert( p_window_seconds integer )')
+    expect(flatBody).toContain('gnet_claim_auth_alert(p_window_seconds integer)')
     expect(body).toContain('RETURNS boolean')
     expect(body).toContain('SECURITY DEFINER')
     expect(body).toContain("SET search_path = ''")

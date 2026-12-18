@@ -528,3 +528,272 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_push_record(uuid, text, text, integer, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_push_record(uuid, text, text, integer, integer) TO service_role;
+
+-- == 7. gnet_decline_reservation ======================================================================================
+-- The office declines a received reservation that is still pending (D-01..D-04, STAT-09). One transaction: the booking
+-- moves pending -> cancelled through the one status writer (source admin_gnet_decline, the status log records the actor),
+-- the decline columns are stored, and one REJECT row is planned. Nothing is written before advance_booking_status
+-- applied, so a lost race leaves no half-declined booking. A decline is final: any second decline is refused.
+-- The comment is stored as plain text (trimmed, at most 300 characters); the partner-facing sentence is composed in
+-- TypeScript (plan 97-02 declineProviderNote).
+CREATE OR REPLACE FUNCTION public.gnet_decline_reservation(
+  p_booking_id  uuid,
+  p_reason_code text,
+  p_comment     text,
+  p_actor_id    text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_closed_at   timestamptz;
+  v_declined_at timestamptz;
+  v_status      text;
+  v_ref         text;
+  v_adv         jsonb;
+  v_plan        jsonb;
+BEGIN
+  SELECT g.exchange_closed_at, g.declined_at INTO v_closed_at, v_declined_at
+    FROM public.gnet_bookings g
+   WHERE g.booking_id = p_booking_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'not_gnet', 'booking_reference', NULL, 'watchdog_key', NULL);
+  END IF;
+  IF v_closed_at IS NOT NULL THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'exchange_closed', 'booking_reference', NULL, 'watchdog_key', NULL);
+  END IF;
+  IF v_declined_at IS NOT NULL THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'already_declined', 'booking_reference', NULL, 'watchdog_key', NULL);
+  END IF;
+  IF p_reason_code IS NULL OR p_reason_code NOT IN ('no_vehicle', 'outside_area', 'class_unavailable', 'too_late', 'other') THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'bad_reason', 'booking_reference', NULL, 'watchdog_key', NULL);
+  END IF;
+
+  SELECT b.status, b.booking_reference INTO v_status, v_ref
+    FROM public.bookings b WHERE b.id = p_booking_id FOR UPDATE;
+  IF v_status IS DISTINCT FROM 'pending' THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'not_pending', 'booking_reference', v_ref, 'watchdog_key', NULL);
+  END IF;
+
+  v_adv := public.advance_booking_status(p_booking_id, 'pending', 'cancelled', 'admin', p_actor_id, 'admin_gnet_decline', '{}'::jsonb);
+  IF COALESCE((v_adv ->> 'applied')::boolean, false) IS NOT TRUE THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'not_pending', 'booking_reference', v_ref, 'watchdog_key', NULL);
+  END IF;
+
+  UPDATE public.gnet_bookings g
+     SET declined_at = now(),
+         decline_reason_code = p_reason_code,
+         decline_comment = NULLIF(left(btrim(p_comment), 300), '')
+   WHERE g.booking_id = p_booking_id;
+
+  v_plan := public.gnet_push_plan(p_booking_id, 'REJECT', 'status', jsonb_build_object('reason_code', p_reason_code));
+
+  RETURN jsonb_build_object(
+    'status', 'declined',
+    'reason', NULL,
+    'booking_reference', v_ref,
+    'watchdog_key', v_plan ->> 'watchdog_key'
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_decline_reservation(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_decline_reservation(uuid, text, text, text) TO service_role;
+
+-- == 8. gnet_close_trip ===============================================================================================
+-- The office closes a completed partner trip (D-13, D-14, D-22). The total confirmed in the dialog goes into its own
+-- column closed_total_eur; the agreed partner price is left alone. Plans one CLOSE row carrying the total. Refused when
+-- the exchange is over, the total is not a positive amount up to 100000, the booking is not completed, or a CLOSE is
+-- already on its way.
+CREATE OR REPLACE FUNCTION public.gnet_close_trip(
+  p_booking_id uuid,
+  p_total_eur  numeric
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_closed_at timestamptz;
+  v_status    text;
+  v_plan      jsonb;
+BEGIN
+  SELECT g.exchange_closed_at INTO v_closed_at
+    FROM public.gnet_bookings g
+   WHERE g.booking_id = p_booking_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'not_gnet', 'closed_total_eur', NULL, 'watchdog_key', NULL);
+  END IF;
+  IF v_closed_at IS NOT NULL THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'exchange_closed', 'closed_total_eur', NULL, 'watchdog_key', NULL);
+  END IF;
+  IF p_total_eur IS NULL OR round(p_total_eur, 2) <= 0 OR round(p_total_eur, 2) > 100000 THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'bad_total', 'closed_total_eur', NULL, 'watchdog_key', NULL);
+  END IF;
+
+  SELECT b.status INTO v_status FROM public.bookings b WHERE b.id = p_booking_id;
+  IF v_status IS DISTINCT FROM 'completed' THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'not_completed', 'closed_total_eur', NULL, 'watchdog_key', NULL);
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.gnet_status_pushes s
+     WHERE s.booking_id = p_booking_id
+       AND s.kind = 'status'
+       AND s.code = 'CLOSE' AND s.state <> 'superseded'
+  ) THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', 'already_closing', 'closed_total_eur', NULL, 'watchdog_key', NULL);
+  END IF;
+
+  v_plan := public.gnet_push_plan(
+    p_booking_id, 'CLOSE', 'status', jsonb_build_object('total_eur', round(p_total_eur, 2)::text)
+  );
+  IF COALESCE((v_plan ->> 'planned')::integer, 0) = 0 THEN
+    RETURN jsonb_build_object('status', 'refused', 'reason', v_plan ->> 'reason', 'closed_total_eur', NULL, 'watchdog_key', NULL);
+  END IF;
+
+  UPDATE public.gnet_bookings g
+     SET closed_total_eur = round(p_total_eur, 2)
+   WHERE g.booking_id = p_booking_id;
+
+  RETURN jsonb_build_object(
+    'status', 'planned',
+    'reason', NULL,
+    'closed_total_eur', round(p_total_eur, 2),
+    'watchdog_key', v_plan ->> 'watchdog_key'
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_close_trip(uuid, numeric) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_close_trip(uuid, numeric) TO service_role;
+
+-- == 9. gnet_push_manual_resend =======================================================================================
+-- "Send again" (D-12): every undelivered code goes out again, in order, and a delivered row is never touched. Failed,
+-- exhausted and refused rows (a refused CANCEL included: D-19 forbids only automatic retries) and sending rows whose lease
+-- expired are set back to pending with a fresh attempt budget. A fresh watchdog is enqueued so a failed manual attempt
+-- gets its own automatic retries.
+CREATE OR REPLACE FUNCTION public.gnet_push_manual_resend(p_booking_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_closed_at timestamptz;
+  v_reset     integer;
+  v_pending   integer;
+  v_open      integer;
+  v_key       text;
+BEGIN
+  SELECT g.exchange_closed_at INTO v_closed_at
+    FROM public.gnet_bookings g
+   WHERE g.booking_id = p_booking_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'no_row', 'reset', 0, 'open', 0, 'watchdog_key', NULL);
+  END IF;
+  IF v_closed_at IS NOT NULL THEN
+    RETURN jsonb_build_object('status', 'closed', 'reset', 0, 'open', 0, 'watchdog_key', NULL);
+  END IF;
+
+  UPDATE public.gnet_status_pushes s
+     SET state = 'pending', failed_attempts = 0, next_attempt_at = NULL, lease_until = NULL, last_error = NULL
+   WHERE s.booking_id = p_booking_id
+     AND (s.state IN ('failed', 'exhausted', 'refused')
+          OR (s.state = 'sending' AND (s.lease_until IS NULL OR s.lease_until <= now())));
+  GET DIAGNOSTICS v_reset = ROW_COUNT;
+
+  SELECT count(*) FILTER (WHERE s.state = 'pending'),
+         count(*) FILTER (WHERE s.state IN ('pending', 'sending', 'failed', 'exhausted', 'refused'))
+    INTO v_pending, v_open
+    FROM public.gnet_status_pushes s
+   WHERE s.booking_id = p_booking_id;
+
+  IF v_reset = 0 AND v_pending = 0 THEN
+    RETURN jsonb_build_object('status', 'nothing', 'reset', 0, 'open', v_open, 'watchdog_key', NULL);
+  END IF;
+
+  v_key := 'gnet.push:' || p_booking_id::text || ':s' || floor(extract(epoch from now()))::bigint::text;
+  PERFORM public.outbox_enqueue(
+    'gnet.push', 'booking', p_booking_id, v_key, now() + interval '60 seconds'
+  );
+  RETURN jsonb_build_object('status', 'queued', 'reset', v_reset, 'open', v_open, 'watchdog_key', v_key);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_push_manual_resend(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_push_manual_resend(uuid) TO service_role;
+
+-- == 10. gnet_mark_partner_cancel =====================================================================================
+-- The partner cancelled on their side (Farm In CANCEL branch, plan 97-05): the exchange is over without anything of ours
+-- being delivered. Stamps PARTNER_CANCEL on an open exchange and supersedes the open rows (D-17). Returns true when it
+-- closed the exchange, false when it was already closed or the booking has no gnet_bookings row.
+CREATE OR REPLACE FUNCTION public.gnet_mark_partner_cancel(p_booking_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_closed_at timestamptz;
+BEGIN
+  SELECT g.exchange_closed_at INTO v_closed_at
+    FROM public.gnet_bookings g
+   WHERE g.booking_id = p_booking_id
+     FOR UPDATE;
+  IF NOT FOUND OR v_closed_at IS NOT NULL THEN
+    RETURN false;
+  END IF;
+
+  UPDATE public.gnet_bookings g
+     SET exchange_closed_at = now(), exchange_closed_code = 'PARTNER_CANCEL'
+   WHERE g.booking_id = p_booking_id
+     AND g.exchange_closed_at IS NULL;
+
+  UPDATE public.gnet_status_pushes s
+     SET state = 'superseded', lease_until = NULL, next_attempt_at = NULL
+   WHERE s.booking_id = p_booking_id
+     AND s.state IN ('pending', 'sending', 'failed', 'exhausted', 'refused');
+
+  RETURN true;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_mark_partner_cancel(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_mark_partner_cancel(uuid) TO service_role;
+
+-- == 11. gnet_claim_auth_alert ========================================================================================
+-- Throttle for the "GNet refused our sign-in" operator email (D-11): a compare-and-set on one integration_config row, so
+-- many instances send at most one alert per window. Returns true when this call won the window.
+CREATE OR REPLACE FUNCTION public.gnet_claim_auth_alert(p_window_seconds integer)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_key text;
+BEGIN
+  IF p_window_seconds IS NULL OR p_window_seconds <= 0 THEN
+    RAISE EXCEPTION 'gnet_claim_auth_alert: window must be positive';
+  END IF;
+
+  INSERT INTO public.integration_config AS ic (key, value, updated_at)
+  VALUES ('gnet_auth_alert_at', now()::text, now())
+  ON CONFLICT (key) DO UPDATE
+     SET value = EXCLUDED.value, updated_at = now()
+   WHERE ic.updated_at < now() - make_interval(secs => p_window_seconds)
+  RETURNING ic.key INTO v_key;
+
+  RETURN v_key IS NOT NULL;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_claim_auth_alert(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_claim_auth_alert(integer) TO service_role;
