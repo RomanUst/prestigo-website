@@ -10,7 +10,7 @@ vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: vi.fn(() => ({ from: fromMock })),
 }))
 
-import { attachGnetInfo } from '@/lib/gnet-booking-info'
+import { attachGnetInfo, summarizeGnetPush, type GnetLedgerSummaryRow } from '@/lib/gnet-booking-info'
 import { gnetDisplay, type AdminBooking } from '@/components/admin/bookingTypes'
 
 function wireQuery(result: { data: unknown; error: { message: string } | null }) {
@@ -171,5 +171,177 @@ describe('gnetDisplay', () => {
   it('falls back to the raw class when the label is unknown', () => {
     const r = gnetDisplay(d({ vehicle_class: 'limo', gnet: snap('X', 'business', true) }))
     expect(r.dispatchedLabel).toBe('limo')
+  })
+})
+
+// == Phase 97: the push summary =====================================================================================
+
+const NO_GNET_STATE = {
+  exchange_closed_at: null,
+  exchange_closed_code: null,
+  declined_at: null,
+  decline_reason_code: null,
+  decline_comment: null,
+  closed_total_eur: null,
+  agreed_amount_eur: null,
+}
+
+function ledgerRow(over: Partial<GnetLedgerSummaryRow> & { seq: number; code: string }): GnetLedgerSummaryRow {
+  return {
+    kind: 'status',
+    state: 'pending',
+    failed_attempts: 0,
+    last_error: null,
+    last_attempt_at: null,
+    next_attempt_at: null,
+    delivered_at: null,
+    ...over,
+  }
+}
+
+describe('summarizeGnetPush', () => {
+  it('a delivered CONFIRMED, a failed ASSIGNED (2 failed attempts) and a pending EN_ROUTE', () => {
+    const s = summarizeGnetPush({
+      rows: [
+        ledgerRow({ seq: 1, code: 'CONFIRMED', state: 'delivered', delivered_at: '2026-12-18T09:00:00Z' }),
+        ledgerRow({
+          seq: 2,
+          code: 'ASSIGNED',
+          state: 'failed',
+          failed_attempts: 2,
+          last_error: 'GNet answered 500',
+          last_attempt_at: '2026-12-18T09:05:00Z',
+          next_attempt_at: '2026-12-18T09:06:00Z',
+        }),
+        ledgerRow({ seq: 3, code: 'EN_ROUTE' }),
+      ],
+      gnet: NO_GNET_STATE,
+      booking: { status: 'assigned', amount_eur: 80 },
+    })
+    expect(s.furthestDelivered).toBe('CONFIRMED')
+    expect(s.lastDelivered).toEqual({ code: 'CONFIRMED', at: '2026-12-18T09:00:00Z' })
+    expect(s.failed).toEqual({
+      code: 'ASSIGNED',
+      at: '2026-12-18T09:05:00Z',
+      error: 'GNet answered 500',
+      nextAttemptAt: '2026-12-18T09:06:00Z',
+      retriesLeft: 4,
+      exhausted: false,
+    })
+    expect(s.waiting).toBe(2)
+    expect(s.canResend).toBe(true)
+    expect(s.refusedCancel).toBeNull()
+    expect(s.exchangeClosed).toBeNull()
+    expect(s.declined).toBeNull()
+    expect(s.awaitingClose).toBe(false)
+    expect(s.closeRequested).toBe(false)
+  })
+
+  it('no ledger rows: the empty summary', () => {
+    const s = summarizeGnetPush({ rows: [], gnet: NO_GNET_STATE, booking: { status: 'confirmed', amount_eur: 80 } })
+    expect(s.furthestDelivered).toBeNull()
+    expect(s.lastDelivered).toBeNull()
+    expect(s.failed).toBeNull()
+    expect(s.waiting).toBe(0)
+    expect(s.canResend).toBe(false)
+  })
+
+  it('an exhausted head has no retries left and its error is cut to 200 characters', () => {
+    const s = summarizeGnetPush({
+      rows: [
+        ledgerRow({ seq: 1, code: 'CONFIRMED', state: 'exhausted', failed_attempts: 6, last_error: 'x'.repeat(400) }),
+      ],
+      gnet: NO_GNET_STATE,
+      booking: { status: 'confirmed', amount_eur: 80 },
+    })
+    expect(s.failed?.exhausted).toBe(true)
+    expect(s.failed?.retriesLeft).toBe(0)
+    expect(s.failed?.error).toHaveLength(200)
+  })
+
+  it('a refused CANCEL is reported apart from a failure and still counts as waiting', () => {
+    const s = summarizeGnetPush({
+      rows: [
+        ledgerRow({ seq: 1, code: 'CONFIRMED', state: 'delivered', delivered_at: '2026-12-18T08:00:00Z' }),
+        ledgerRow({ seq: 2, code: 'CANCEL', state: 'refused', last_error: 'not allowed', last_attempt_at: '2026-12-18T09:00:00Z' }),
+      ],
+      gnet: NO_GNET_STATE,
+      booking: { status: 'cancelled', amount_eur: 80 },
+    })
+    expect(s.refusedCancel).toEqual({ at: '2026-12-18T09:00:00Z', error: 'not allowed' })
+    expect(s.failed).toBeNull()
+    expect(s.waiting).toBe(1)
+    expect(s.canResend).toBe(true)
+  })
+
+  it('a closed exchange: closed line data, nothing to resend even with open rows', () => {
+    const s = summarizeGnetPush({
+      rows: [ledgerRow({ seq: 1, code: 'CONFIRMED', state: 'failed', failed_attempts: 1 })],
+      gnet: { ...NO_GNET_STATE, exchange_closed_at: '2026-12-18T12:00:00Z', exchange_closed_code: 'CLOSE' },
+      booking: { status: 'completed', amount_eur: 80 },
+    })
+    expect(s.exchangeClosed).toEqual({ code: 'CLOSE', at: '2026-12-18T12:00:00Z' })
+    expect(s.canResend).toBe(false)
+    expect(s.awaitingClose).toBe(false)
+  })
+
+  it('a completed booking with an open exchange awaits close; the prefill is the agreed price, else the booking amount', () => {
+    const rows = [ledgerRow({ seq: 1, code: 'COMPLETE', state: 'delivered', delivered_at: '2026-12-18T10:00:00Z' })]
+    const withAgreed = summarizeGnetPush({
+      rows,
+      gnet: { ...NO_GNET_STATE, agreed_amount_eur: '72.89' as unknown as number },
+      booking: { status: 'completed', amount_eur: 80 },
+    })
+    expect(withAgreed.awaitingClose).toBe(true)
+    expect(withAgreed.closePrefillEur).toBe(72.89)
+    const without = summarizeGnetPush({ rows, gnet: NO_GNET_STATE, booking: { status: 'completed', amount_eur: 80 } })
+    expect(without.closePrefillEur).toBe(80)
+    const none = summarizeGnetPush({ rows, gnet: NO_GNET_STATE, booking: { status: 'completed', amount_eur: null } })
+    expect(none.closePrefillEur).toBeNull()
+  })
+
+  it('closeRequested follows a live CLOSE row; a superseded one does not count', () => {
+    const live = summarizeGnetPush({
+      rows: [ledgerRow({ seq: 1, code: 'CLOSE', state: 'pending' })],
+      gnet: NO_GNET_STATE,
+      booking: { status: 'completed', amount_eur: 80 },
+    })
+    expect(live.closeRequested).toBe(true)
+    const gone = summarizeGnetPush({
+      rows: [ledgerRow({ seq: 1, code: 'CLOSE', state: 'superseded' })],
+      gnet: NO_GNET_STATE,
+      booking: { status: 'completed', amount_eur: 80 },
+    })
+    expect(gone.closeRequested).toBe(false)
+  })
+
+  it('a decline carries reason, comment and time', () => {
+    const s = summarizeGnetPush({
+      rows: [ledgerRow({ seq: 1, code: 'REJECT', state: 'delivered', delivered_at: '2026-12-18T09:00:00Z' })],
+      gnet: {
+        ...NO_GNET_STATE,
+        declined_at: '2026-12-18T08:59:00Z',
+        decline_reason_code: 'no_vehicle',
+        decline_comment: 'Fully booked',
+        exchange_closed_at: '2026-12-18T09:00:00Z',
+        exchange_closed_code: 'REJECT',
+      },
+      booking: { status: 'cancelled', amount_eur: 80 },
+    })
+    expect(s.declined).toEqual({ reasonCode: 'no_vehicle', comment: 'Fully booked', at: '2026-12-18T08:59:00Z' })
+    expect(s.furthestDelivered).toBeNull()
+  })
+
+  it('an update row never counts as the furthest delivered status code', () => {
+    const s = summarizeGnetPush({
+      rows: [
+        ledgerRow({ seq: 1, code: 'ASSIGNED', state: 'delivered', delivered_at: '2026-12-18T09:00:00Z' }),
+        ledgerRow({ seq: 2, code: 'ASSIGNED', kind: 'update', state: 'pending' }),
+      ],
+      gnet: NO_GNET_STATE,
+      booking: { status: 'assigned', amount_eur: 80 },
+    })
+    expect(s.furthestDelivered).toBe('ASSIGNED')
+    expect(s.waiting).toBe(1)
   })
 })
