@@ -180,6 +180,11 @@ export interface GnetPushLedger {
   }>
   /** Wins the sign-in alert window (gnet_claim_auth_alert): true for at most one caller per window. */
   claimAuthAlert(windowSeconds: number): Promise<boolean>
+  /**
+   * Frees the sign-in alert window after the caller that won it could not send the mail (plan 97-17, WR-09): deletes
+   * the integration_config row 'gnet_auth_alert_at', so the next sign-in failure claims and tries again. Never throws.
+   */
+  releaseAuthAlert(): Promise<void>
 }
 
 /** Everything the engine reads at send time to build one message. */
@@ -203,17 +208,21 @@ export interface GnetPushEngineDeps {
   loadContext?: (bookingId: string) => Promise<GnetSendContext | null>
   sleep?: (ms: number) => Promise<void>
   publish?: typeof publishOutboxDispatch
-  /** Operator alerts (D-11). Default: sendGnetPushAlert. A stub replaces one without touching the other. */
+  /**
+   * Operator alerts (D-11). Default: sendGnetPushAlert. A stub replaces one without touching the other. Each resolves
+   * true only when the mail was sent (plan 97-17, WR-09): anything else is logged, and a sign-in mail that was not
+   * sent frees the one-hour window again.
+   */
   alerts?: {
     exhausted?: (data: {
       bookingReference: string
       code: GnetPushCode
       lastError: string | null
       attempts: number
-    }) => Promise<void>
-    signin?: (detail: string, cause: GnetSigninCause) => Promise<void>
+    }) => Promise<boolean>
+    signin?: (detail: string, cause: GnetSigninCause) => Promise<boolean>
     /** The re-plan row could not be written either (plan 97-16, WR-05). `code` is a GNet code or 'UPDATE'. */
-    notQueued?: (data: { bookingReference: string; code: string }) => Promise<void>
+    notQueued?: (data: { bookingReference: string; code: string }) => Promise<boolean>
   }
   /** Writes the re-plan outbox row when the plan RPC failed (WR-05). Default: enqueueOutboxEventOutcome. */
   enqueue?: typeof enqueueOutboxEventOutcome
@@ -324,6 +333,18 @@ export function createGnetPushLedger(): GnetPushLedger {
         return false
       }
       return data === true
+    },
+
+    async releaseAuthAlert() {
+      try {
+        const svc = createSupabaseServiceClient()
+        const { error } = await svc.from('integration_config').delete().eq('key', 'gnet_auth_alert_at')
+        if (error) {
+          console.error(`[gnet-push] sign-in alert window release failed${error.code ? ` (${error.code})` : ''}`)
+        }
+      } catch (err) {
+        console.error(`[gnet-push] sign-in alert window release failed error=${errorClass(err)}`)
+      }
     },
   }
 }
@@ -514,8 +535,15 @@ async function alertExhausted(
       deps?.alerts?.exhausted ??
       ((data: Parameters<NonNullable<NonNullable<GnetPushEngineDeps['alerts']>['exhausted']>>[0]) =>
         sendGnetPushAlert({ kind: 'exhausted', ...data }))
-    await send({ bookingReference, code: input.code, lastError: input.lastError, attempts: input.attempts })
+    const sent = await send({
+      bookingReference,
+      code: input.code,
+      lastError: input.lastError,
+      attempts: input.attempts,
+    })
+    if (sent !== true) console.error(`[gnet-push] exhausted alert not sent booking=${input.bookingId} code=${input.code}`)
   } catch (err) {
+    console.error(`[gnet-push] exhausted alert not sent booking=${input.bookingId} code=${input.code}`)
     console.error(`[gnet-push] exhausted alert failed booking=${input.bookingId} error=${errorClass(err)}`)
   }
 }
@@ -539,8 +567,10 @@ async function alertNotQueued(
     const send =
       deps?.alerts?.notQueued ??
       ((data: { bookingReference: string; code: string }) => sendGnetPushAlert({ kind: 'not_queued', ...data }))
-    await send({ bookingReference, code: input.code })
+    const sent = await send({ bookingReference, code: input.code })
+    if (sent !== true) console.error(`[gnet-push] not_queued alert not sent booking=${input.bookingId} code=${input.code}`)
   } catch (err) {
+    console.error(`[gnet-push] not_queued alert not sent booking=${input.bookingId} code=${input.code}`)
     console.error(`[gnet-push] not-queued alert failed booking=${input.bookingId} error=${errorClass(err)}`)
   }
 }
@@ -552,20 +582,32 @@ function signinDetail(err: unknown): string {
 }
 
 /**
- * GNet refused our sign-in (D-11a): tell the operator at once, at most once per window across every
- * instance (gnet_claim_auth_alert is a database compare-and-set). Runs after the failure was recorded,
- * so the row is retried like any transient failure (D-10). Never throws and never changes the drain result.
+ * GNet refused our sign-in, or a setting it needs is missing (D-11a): tell the operator at once, at most once per
+ * window across every instance (gnet_claim_auth_alert is a database compare-and-set). Runs after the failure was
+ * recorded, so the row is retried like any transient failure (D-10). The window is held only by a mail that was
+ * sent: when the send did not resolve true (false, or a throw), the winner frees the window again
+ * (ledger.releaseAuthAlert) so the next failure, a retry a minute later, tries the mail again (plan 97-17, WR-09).
+ * Never throws and never changes the drain result.
  */
 async function alertSignin(deps: GnetPushEngineDeps | undefined, ledger: GnetPushLedger, err: unknown): Promise<void> {
+  let won = false
   try {
     if (!(await ledger.claimAuthAlert(GNET_AUTH_ALERT_WINDOW_SECONDS))) return
+    won = true
     const send =
       deps?.alerts?.signin ??
       ((detail: string, cause: GnetSigninCause) => sendGnetPushAlert({ kind: 'signin', detail, cause }))
-    await send(signinDetail(err), signinCause(err))
+    if ((await send(signinDetail(err), signinCause(err))) === true) return
   } catch (e) {
     console.error(`[gnet-push] sign-in alert failed error=${errorClass(e)}`)
   }
+  if (!won) return
+  try {
+    await ledger.releaseAuthAlert()
+  } catch {
+    // releaseAuthAlert never throws; a stub might. The window then simply runs out in an hour.
+  }
+  console.error('[gnet-push] sign-in alert not sent, window released')
 }
 
 // == Drain ===========================================================================================================

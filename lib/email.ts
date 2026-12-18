@@ -905,16 +905,21 @@ export async function sendGnetNewPartnerAlert(data: {
  *    was not told and nothing will retry; `code` is the GNet status code, or 'UPDATE' for a driver or price change.
  * Every interpolated value is flattened to one line (also in the subject), so a value cannot add a line or a
  * header. The sign-in detail is the error class and code only, never a token, password or env value.
- * Never throws; the log carries the error name only.
+ * Never throws; the log carries the error name only. Resolves true only when Resend accepted the mail (plan 97-17,
+ * review WR-09): a missing MANAGER_EMAIL (logged as an error), a Resend error and an exception all resolve false,
+ * so the caller can tell a mail that never left from one that did.
  */
 export async function sendGnetPushAlert(
   data:
     | { kind: 'signin'; detail: string; cause?: 'refused' | 'credentials_missing' | 'griddid_missing' }
     | { kind: 'exhausted'; bookingReference: string; code: string; lastError: string | null; attempts: number }
     | { kind: 'not_queued'; bookingReference: string; code: string },
-): Promise<void> {
+): Promise<boolean> {
   const manager = process.env.MANAGER_EMAIL
-  if (!manager) return
+  if (!manager) {
+    console.error(`[email] MANAGER_EMAIL not set, GNet push alert not sent kind=${data.kind}`)
+    return false
+  }
 
   const oneLine = (v: string | null | undefined) => (v ?? '').replace(/[\r\n]+/g, ' ').trim()
   const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim()
@@ -976,10 +981,15 @@ export async function sendGnetPushAlert(
       subject,
       text,
     })
-    if (error) console.error('Resend GNet push alert error:', error.name ?? 'unknown')
+    if (error) {
+      console.error('Resend GNet push alert error:', error.name ?? 'unknown')
+      return false
+    }
+    return true
   } catch {
     console.error('Resend GNet push alert exception')
     // Non-fatal — do not throw
+    return false
   }
 }
 

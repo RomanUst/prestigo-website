@@ -261,6 +261,35 @@ describe('createGnetPushLedger RPC wiring', () => {
   })
 })
 
+// == Review WR-09: the sign-in alert window is released with a single filtered delete =================================
+
+describe('createGnetPushLedger.releaseAuthAlert (plan 97-17, WR-09)', () => {
+  it("deletes only the integration_config row 'gnet_auth_alert_at'", async () => {
+    const eq = vi.fn().mockResolvedValue({ error: null })
+    const del = vi.fn().mockReturnValue({ eq })
+    mockFrom.mockReturnValue({ delete: del })
+
+    await createGnetPushLedger().releaseAuthAlert()
+
+    expect(mockFrom).toHaveBeenCalledTimes(1)
+    expect(mockFrom).toHaveBeenCalledWith('integration_config')
+    expect(del).toHaveBeenCalledTimes(1)
+    expect(eq).toHaveBeenCalledWith('key', 'gnet_auth_alert_at')
+  })
+
+  it('an error answer or a throw is logged and never rethrown', async () => {
+    const eq = vi.fn().mockResolvedValueOnce({ error: { code: '42501' } }).mockRejectedValueOnce(new Error('socket hang up'))
+    mockFrom.mockReturnValue({ delete: vi.fn().mockReturnValue({ eq }) })
+    const ledger = createGnetPushLedger()
+
+    await expect(ledger.releaseAuthAlert()).resolves.toBeUndefined()
+    await expect(ledger.releaseAuthAlert()).resolves.toBeUndefined()
+
+    expect(errSpy).toHaveBeenCalledTimes(2)
+    expect(String(errSpy.mock.calls[0][0])).toContain('[gnet-push] sign-in alert window release failed')
+  })
+})
+
 // == Review WR-06: a failed read while building the message is a failed attempt =====================================
 
 describe('review WR-06: booking read error is a failed attempt, never a send without the chauffeur', () => {

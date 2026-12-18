@@ -108,6 +108,8 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
     claim: [] as string[],
     record: [] as Array<{ id: string; result: string; error: string | null }>,
     claimAuthAlert: [] as number[],
+    /** One entry per releaseAuthAlert call (plan 97-17). */
+    releaseAuthAlert: [] as true[],
   }
 
   /** When the sign-in alert window was last won (the integration_config row 'gnet_auth_alert_at'), ms. */
@@ -361,6 +363,12 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
       if (authAlertAtMs !== null && authAlertAtMs >= nowMs - windowSeconds * 1000) return false
       authAlertAtMs = nowMs
       return true
+    },
+
+    /** The service client deleting the integration_config row 'gnet_auth_alert_at': the next claim wins again. */
+    async releaseAuthAlert() {
+      calls.releaseAuthAlert.push(true)
+      authAlertAtMs = null
     },
   }
 

@@ -19,7 +19,7 @@ vi.mock('resend', () => ({
 process.env.RESEND_API_KEY = 're_test_key'
 
 import { sendGnetPushAlert } from '@/lib/email'
-import { drainGnetPushes, type GnetPushEngineDeps } from '@/lib/gnet-push'
+import { drainGnetPushes, pushGnetForTransition, type GnetPushEngineDeps } from '@/lib/gnet-push'
 import { GnetClientError, pushGnetStatus } from '@/lib/gnet-client'
 import { GnetTokenError } from '@/lib/gnet-token'
 import { GNET_AUTH_ALERT_WINDOW_SECONDS } from '@/lib/gnet-push-state'
@@ -51,8 +51,9 @@ afterEach(() => {
 
 function setup(d: LedgerDouble, send: NonNullable<GnetPushEngineDeps['send']>) {
   const alerts = {
-    exhausted: vi.fn().mockResolvedValue(undefined),
-    signin: vi.fn().mockResolvedValue(undefined),
+    exhausted: vi.fn().mockResolvedValue(true),
+    signin: vi.fn().mockResolvedValue(true),
+    notQueued: vi.fn().mockResolvedValue(true),
   }
   const deps: GnetPushEngineDeps = {
     ledger: d.ledger,
@@ -189,17 +190,22 @@ describe('sendGnetPushAlert, exhausted kind', () => {
     expect(mail.text.split('\n').some((l) => l.startsWith('Injected:') || l.startsWith('Bcc:'))).toBe(false)
   })
 
-  it('sends nothing without MANAGER_EMAIL', async () => {
-    delete process.env.MANAGER_EMAIL
-    await sendGnetPushAlert(data)
-    expect(sendStub).not.toHaveBeenCalled()
+  it('returns true when Resend accepted the mail', async () => {
+    await expect(sendGnetPushAlert(data)).resolves.toBe(true)
   })
 
-  it('never throws on a Resend error or exception', async () => {
+  it('a missing MANAGER_EMAIL is logged as an error and returns false, nothing is sent (WR-09)', async () => {
+    delete process.env.MANAGER_EMAIL
+    await expect(sendGnetPushAlert(data)).resolves.toBe(false)
+    expect(sendStub).not.toHaveBeenCalled()
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('MANAGER_EMAIL not set, GNet push alert not sent kind=exhausted'))
+  })
+
+  it('returns false and never throws on a Resend error or exception', async () => {
     sendStub.mockResolvedValueOnce({ data: null, error: { name: 'rate_limit', message: 'x' } })
-    await expect(sendGnetPushAlert(data)).resolves.toBeUndefined()
+    await expect(sendGnetPushAlert(data)).resolves.toBe(false)
     sendStub.mockRejectedValueOnce(new Error('network'))
-    await expect(sendGnetPushAlert(data)).resolves.toBeUndefined()
+    await expect(sendGnetPushAlert(data)).resolves.toBe(false)
   })
 })
 
@@ -236,13 +242,16 @@ describe('sendGnetPushAlert, not_queued kind (review WR-05)', () => {
     expect(mail.text.split('\n').some((l) => l.startsWith('Bcc:') || l.startsWith('X:'))).toBe(false)
   })
 
-  it('sends nothing without MANAGER_EMAIL and never throws on a Resend error', async () => {
+  it('returns true on success; without MANAGER_EMAIL it logs and returns false; a Resend failure returns false', async () => {
+    await expect(sendGnetPushAlert(data)).resolves.toBe(true)
+    sendStub.mockClear()
     delete process.env.MANAGER_EMAIL
-    await sendGnetPushAlert(data)
+    await expect(sendGnetPushAlert(data)).resolves.toBe(false)
     expect(sendStub).not.toHaveBeenCalled()
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('MANAGER_EMAIL not set, GNet push alert not sent kind=not_queued'))
     process.env.MANAGER_EMAIL = 'office@example.com'
     sendStub.mockRejectedValueOnce(new Error('network'))
-    await expect(sendGnetPushAlert(data)).resolves.toBeUndefined()
+    await expect(sendGnetPushAlert(data)).resolves.toBe(false)
   })
 })
 
@@ -375,6 +384,96 @@ describe('sign-in alert (D-11a)', () => {
     }
     expect(alerts.exhausted).toHaveBeenCalledTimes(1)
     expect(alerts.signin).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('an alert that was not sent (review WR-09)', () => {
+  const loggedLines = (): string[] => (errSpy.mock.calls as unknown[][]).map((c) => String(c[0]))
+
+  it.each([
+    ['resolves false', (f: ReturnType<typeof vi.fn>) => f.mockResolvedValue(false)],
+    ['throws', (f: ReturnType<typeof vi.fn>) => f.mockRejectedValue(new Error('mail down'))],
+  ])('a sign-in mail that was not sent releases the window (send %s) and the next failure tries again', async (_n, arrange) => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const send = vi.fn().mockRejectedValue(new GnetTokenError('AUTH_FAILED', 'rejected'))
+    const { deps, alerts } = setup(d, send)
+    arrange(alerts.signin)
+
+    await drainGnetPushes(d.bookingId, { source: 'after', deps })
+    expect(alerts.signin).toHaveBeenCalledTimes(1)
+    expect(d.calls.releaseAuthAlert).toHaveLength(1)
+    expect(loggedLines().some((l: string) => l.includes('sign-in alert not sent, window released'))).toBe(true)
+
+    // a minute later the window is free again: the retry claims and tries the mail again
+    d.advance(61_000)
+    alerts.signin.mockResolvedValue(true)
+    await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(alerts.signin).toHaveBeenCalledTimes(2)
+    expect(d.calls.releaseAuthAlert).toHaveLength(1)
+  })
+
+  it('a sign-in alert that resolves true still holds the window for the hour', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const send = vi.fn().mockRejectedValue(new GnetTokenError('AUTH_FAILED', 'rejected'))
+    const { deps, alerts } = setup(d, send)
+
+    await drainGnetPushes(d.bookingId, { source: 'after', deps })
+    d.advance(61_000)
+    await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+
+    expect(alerts.signin).toHaveBeenCalledTimes(1)
+    expect(d.calls.releaseAuthAlert).toHaveLength(0)
+  })
+
+  it('a release that fails changes nothing for the drain', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const send = vi.fn().mockRejectedValue(new GnetTokenError('AUTH_FAILED', 'rejected'))
+    const { deps, alerts } = setup(d, send)
+    alerts.signin.mockResolvedValue(false)
+    vi.spyOn(d.ledger, 'releaseAuthAlert').mockRejectedValue(new Error('db down'))
+    const r = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+    expect(r.stop.reason).toBe('failed')
+  })
+
+  it('an exhausted alert that resolves false logs one line with the booking id and the code; the result is unchanged', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const { deps, alerts } = setup(d, vi.fn().mockRejectedValue(new Error('GNet down')))
+    alerts.exhausted.mockResolvedValue(false)
+
+    let last
+    for (let n = 1; n <= 6; n += 1) {
+      last = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+      d.advance(61_000)
+    }
+
+    expect(last?.stop.reason).toBe('exhausted')
+    expect(last?.stop.exhausted).toBe(true)
+    const lines = loggedLines().filter((l: string) => l.includes('exhausted alert not sent'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toBe(`[gnet-push] exhausted alert not sent booking=${d.bookingId} code=CONFIRMED`)
+  })
+
+  it('a not_queued alert that resolves false logs one line with the booking id', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const { deps, alerts } = setup(d, vi.fn())
+    alerts.notQueued.mockResolvedValue(false)
+    deps.loadBookingReference = vi.fn().mockResolvedValue('PRG-1')
+    deps.ledger = { ...d.ledger, plan: vi.fn().mockRejectedValue(new Error('db down')) }
+    deps.enqueue = vi.fn().mockResolvedValue('error')
+
+    await pushGnetForTransition(
+      { bookingId: d.bookingId, bookingSource: 'gnet', status: 'cancelled', amountEur: 120, logTag: '[t]' },
+      deps,
+    )
+
+    expect(alerts.notQueued).toHaveBeenCalledTimes(1)
+    const lines = loggedLines().filter((l: string) => l.includes('not_queued alert not sent'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toBe(`[gnet-push] not_queued alert not sent booking=${d.bookingId} code=CANCEL`)
   })
 })
 
@@ -529,12 +628,15 @@ describe('sendGnetPushAlert, signin kind', () => {
     expect(text.split('\n').some((l) => l.startsWith('Bcc:'))).toBe(false)
   })
 
-  it('sends nothing without MANAGER_EMAIL and never throws', async () => {
+  it('returns true on success; without MANAGER_EMAIL it logs and returns false and never throws', async () => {
+    await expect(sendGnetPushAlert({ kind: 'signin', detail: 'x' })).resolves.toBe(true)
+    sendStub.mockClear()
     delete process.env.MANAGER_EMAIL
-    await expect(sendGnetPushAlert({ kind: 'signin', detail: 'x' })).resolves.toBeUndefined()
+    await expect(sendGnetPushAlert({ kind: 'signin', detail: 'x' })).resolves.toBe(false)
     expect(sendStub).not.toHaveBeenCalled()
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('MANAGER_EMAIL not set, GNet push alert not sent kind=signin'))
     process.env.MANAGER_EMAIL = 'office@example.com'
     sendStub.mockRejectedValueOnce(new Error('network'))
-    await expect(sendGnetPushAlert({ kind: 'signin', detail: 'x' })).resolves.toBeUndefined()
+    await expect(sendGnetPushAlert({ kind: 'signin', detail: 'x' })).resolves.toBe(false)
   })
 })
