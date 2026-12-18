@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-09-PLAN.md
-last_updated: "2026-12-18T14:07:21.702Z"
+stopped_at: Completed 97-10-PLAN.md
+last_updated: "2026-12-18T14:15:14.128Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 8596377f4cf952bf949d90a7bf50108ee3b9d9a7
+state_head: 0caef816de310eadfef70c2790ca8fed8fbb3dbe
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 50
-  completed_plans: 49
+  completed_plans: 50
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 97 (Reliable Status Delivery) — EXECUTING
-Plan: 11 of 12
+Plan: 12 of 12
 Status: Ready to execute
 Last activity: 2026-12-18 — Phase 97 execution started
 
@@ -235,6 +235,7 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-07: driver change writes bookings.driver_id at every in-progress step and pushes an update; partner price repeats the furthest code (gnet_update), stored only once completed or closed
 - [Phase 97]: 97-08: decline refusals are 422 with the reason as error, except already_declined (409); Close never writes agreed_amount_eur; partnerVersusOursLine is null for off-chain booking statuses
 - [Phase 97]: 97-09: Decline reservation replaces Cancel Booking for a pending GNet booking; Send again and Close trip patch the row with the returned push summary
+- [Phase 97]: 97-10: list/board markers show only fixed labels and the preset decline reason; board flags only for failed push and refused cancel; partner-price note follows gnet_update
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -425,8 +426,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T14:07:21.161Z
-Stopped at: Completed 97-09-PLAN.md
+Last session: 2026-12-18T14:15:13.975Z
+Stopped at: Completed 97-10-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -552,6 +553,7 @@ Resume file: None
 | Phase 97 P07 | 25min | 3 tasks | 7 files |
 | Phase 97 P08 | 25min | 3 tasks | 10 files |
 | Phase 97 P09 | 25min | 3 tasks | 7 files |
+| Phase 97 P10 | 20min | 3 tasks | 6 files |
 
 ## Operator Next Steps
 

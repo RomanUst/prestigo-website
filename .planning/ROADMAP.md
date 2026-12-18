@@ -271,7 +271,7 @@ Plans:
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
   6. Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone to GNet at once (driver part of FI-16, D-08).
 
-**Plans**: 11/12 plans executed
+**Plans**: 12/12 plans executed
 
 Plans:
 
@@ -293,7 +293,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [x] 97-09-PLAN.md — Booking view: GNet exchange block, Send again, Decline reservation dialog, Close trip dialog
-- [ ] 97-10-PLAN.md — Markers in the bookings list and on the dispatch board; partner-price save note
+- [x] 97-10-PLAN.md — Markers in the bookings list and on the dispatch board; partner-price save note
 
 **Security-relevant**: no — no new public surface; the GNet token and credentials stay in env.
 **Planning notes**: `lib/gnet-push.ts` claims a status then pushes (at-most-once per status) and records `last_push_error`, which the code comment says is never surfaced to the admin and never retried; the sign-in path is `lib/gnet-token.ts` (getToken2, then the Core login `legacy` token). Decide whether retries ride the existing scheduler (QStash / cron) or a new one.
@@ -489,7 +489,7 @@ Plans:
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
-| 97. Reliable Status Delivery | v6.0 | 11/12 | In Progress|  |
+| 97. Reliable Status Delivery | v6.0 | 12/12 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
