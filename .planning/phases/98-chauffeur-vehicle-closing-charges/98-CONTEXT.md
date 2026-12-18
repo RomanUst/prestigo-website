@@ -57,6 +57,7 @@ Not in this phase: partner UPDATE/CANCEL handling (99), evidence view and exchan
 - **D-25:** On an upgrade the waiting rate is the rate of the class the partner booked, not the class of the vehicle that drove.
 - **D-26:** Stop-mark positions are stored for all bookings with stops, with no automatic purge. They are erased only by a client erasure request (the erasure function nulls the coordinates).
 - **D-27:** The new free-minute settings (15 normal / 60 airport, D-18) are their own pair of admin settings, separate from the existing no-show waiting pair (30 / 60).
+- **D-05 as applied in the UI-SPEC:** every not-yet-started trip with the switched-off vehicle loses driver AND vehicle, with no exception. A trip that was `assigned` goes back to `confirmed`; a trip that is still pending or unpaid keeps its status. Trips already en route or later are left untouched and flagged.
 - **D-28:** Migration numbers: prod and `origin/main` end at 112 (two files share 112) as of 2026-12-19; this phase starts at 113. Re-check prod `list_migrations` right before applying.
 - **D-20 as refined by research:** GNet documents no fee code for waiting. The lines use `type: EXTRA_SERVICE`, `code: waiting` held in constants, the base line keeps `CHARGE` / `base`; the owner asks support@grdd.net which type and code GNet expects, and the constants change if the answer differs.
 
