@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
 
 // Phase 97 plan 97-01: comment-stripped text contract of migration 111 (gnet_status_pushes): the per-code delivery
@@ -542,5 +544,109 @@ describe('111 task 2: grants and uses of the plan function', () => {
   it('routes decline and close through gnet_push_plan', () => {
     expect(bodyIn(m111, 'gnet_decline_reservation')).toContain('public.gnet_push_plan(')
     expect(bodyIn(m111, 'gnet_close_trip')).toContain('public.gnet_push_plan(')
+  })
+})
+
+// ---- Task 3: backfill of the existing GNet bookings and the rolled-back smoke ------------------------------------
+
+describe('111 task 3: gnet_push_backfill_legacy', () => {
+  const body = bodyIn(m111, 'gnet_push_backfill_legacy')
+  const flatBody = norm(body)
+
+  it('is a SECURITY DEFINER integer function with an empty search_path and the usual grants', () => {
+    expect(body.length).toBeGreaterThan(1200)
+    expect(flatBody).toContain('gnet_push_backfill_legacy()')
+    expect(body).toContain('RETURNS integer')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+    expect(hasRevokeGrant(m111, 'gnet_push_backfill_legacy()')).toBe(true)
+  })
+
+  it('touches only open exchanges that have no ledger row yet', () => {
+    expect(flatBody).toContain('g.exchange_closed_at IS NULL')
+    expect(flatBody).toMatch(/NOT EXISTS \( SELECT 1 FROM public\.gnet_status_pushes p WHERE p\.booking_id = g\.booking_id \)/)
+  })
+
+  it('keeps the rank of last_push_status without an error and one rank less with an error', () => {
+    expect(flatBody).toMatch(/last_push_error IS NOT NULL THEN v_rank := v_rank - 1/)
+    expect(flatBody).toContain('public.gnet_push_chain_rank(r.last_push_status)')
+  })
+
+  it('counts CLOSE as delivered after COMPLETE without an error and stamps CLOSE', () => {
+    expect(flatBody).toMatch(/r\.last_push_status = 'COMPLETE'[\s\S]*v_rank := 7/)
+    expect(body).toContain("'CLOSE'")
+  })
+
+  it('inserts CANCEL or NO_SHOW as one delivered row and stamps the exchange', () => {
+    expect(flatBody).toContain("r.last_push_status IN ('CANCEL', 'NO_SHOW')")
+    expect(flatBody).toContain("'delivered'")
+  })
+
+  it('closes the exchange of a completed, cancelled or no_show booking at last_pushed_at', () => {
+    expect(flatBody).toContain("r.booking_status IN ('completed', 'cancelled', 'no_show')")
+    expect(flatBody).toContain('COALESCE(r.last_pushed_at, now())')
+  })
+
+  it('runs once at the end of the migration', () => {
+    expect(m111.trimEnd().endsWith('SELECT public.gnet_push_backfill_legacy();')).toBe(true)
+  })
+})
+
+describe('111 task 3: the rolled-back smoke', () => {
+  const smoke = (() => {
+    try {
+      return readFileSync(
+        join(process.cwd(), '.planning', 'phases', '97-reliable-status-delivery', '97-01-smoke-111.sql'),
+        'utf8',
+      )
+    } catch {
+      return ''
+    }
+  })()
+
+  it('ends in a rollback with the success token and names a failure token', () => {
+    expect(smoke).toContain("RAISE EXCEPTION 'SMOKE_OK_111 %'")
+    expect(smoke).toContain('SMOKE_FAIL_111')
+    expect(smoke.trimEnd().endsWith('END $$;')).toBe(true)
+  })
+
+  it('calls every function of the migration', () => {
+    for (const fn of [
+      'gnet_push_plan',
+      'gnet_push_claim',
+      'gnet_push_record',
+      'gnet_push_manual_resend',
+      'gnet_decline_reservation',
+      'gnet_close_trip',
+      'gnet_mark_partner_cancel',
+      'gnet_claim_auth_alert',
+      'gnet_push_backfill_legacy',
+    ]) {
+      expect(smoke, fn).toContain(`public.${fn}(`)
+    }
+  })
+
+  it('names every proof step', () => {
+    for (const step of [
+      'plan_one',
+      'step_back',
+      'head_only',
+      'retry_wait',
+      'cap_six',
+      'resend_keeps_delivered',
+      'reject_final',
+      'close_once',
+      'cancel_refused',
+      'partner_cancel',
+      'alert_throttle',
+      'backfill',
+    ]) {
+      expect(smoke, step).toContain(step)
+    }
+  })
+
+  it('uses only throwaway data', () => {
+    expect(smoke).toContain('example.invalid')
+    expect(smoke).toContain('SMOKE-97')
   })
 })
