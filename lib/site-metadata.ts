@@ -60,6 +60,8 @@ export const siteMetadata: Metadata = {
   },
   other: {
     'facebook-domain-verification': 'ka67mchks8rv6d7vd0mxut21zt3lc5',
+    // ChatGPT business profile (chatgpt.com/business-hub) ownership check.
+    'business-profile-verification': 'RXD1_kULGkUAeURaGJx5j-O6avTTWjC33WFB3jcGTQY',
   },
   robots: {
     index: true,
