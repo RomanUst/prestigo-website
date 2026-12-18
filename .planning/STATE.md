@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-20-PLAN.md
-last_updated: "2026-12-17T21:02:31.239Z"
+stopped_at: Completed 96-21-PLAN.md
+last_updated: "2026-12-18T06:10:50.700Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: 0facc2b19aca80213b4d4c6a91511f8259bd5f6a
+state_head: 6f43937bc3b678d8dcf42cb4a1983e43dc0ceb7d
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 38
-  completed_plans: 34
+  completed_plans: 35
   percent: 13
 ---
 
@@ -222,6 +222,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-18: address-parts chevron turns via scoped style on details[open] (inline style cannot see native open state); partner stops use their own TripRouteSection branch, site branch untouched
 - [Phase 96]: 96-19: partner UPDATE text the booking did not hold is stored hidden (R5, open question Q1); passenger erasure match erases the whole booking (Q3)
 - [Phase 96]: 96-20: phone window follows gnet_bookings.pickup_tz; numbers close on terminal status and at pickup + booked duration + 12 h (PHONE_TRAIL_MS, open question Q2); driver count = max(stated, rows); accept page refuses a replaced driver (null booking driver stays valid)
+- [Phase 96]: 96-21: landmark routable only with a city; calendar escapes < and > once and indents partner continuation lines; stripUnsafeText drops prototype keys
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -412,8 +413,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-17T21:02:31.148Z
-Stopped at: Completed 96-20-PLAN.md
+Last session: 2026-12-18T06:10:50.601Z
+Stopped at: Completed 96-21-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -526,6 +527,7 @@ Resume file: None
 | Phase 96 P18 | 12min | 2 tasks | 6 files |
 | Phase 96 P19 | 25min | 3 tasks | 4 files |
 | Phase 96 P20 | 20min | 3 tasks | 9 files |
+| Phase 96 P21 | 15min | 3 tasks | 8 files |
 
 ## Operator Next Steps
 
