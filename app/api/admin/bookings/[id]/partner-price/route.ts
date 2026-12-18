@@ -128,7 +128,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       status,
       amountEur,
       logTag: '[partner-price:gnet-push]',
-      force: true,
+      kind: 'update',
     }),
   )
 

@@ -94,7 +94,7 @@ describe('PATCH /api/admin/bookings/[id]/partner-price', () => {
     expect(afterCallbacks).toHaveLength(1)
     await afterCallbacks[0]()
     expect(mockPush).toHaveBeenCalledWith(
-      expect.objectContaining({ bookingId: ID, bookingSource: 'gnet', status: 'confirmed', force: true }),
+      expect.objectContaining({ bookingId: ID, bookingSource: 'gnet', status: 'confirmed', kind: 'update' }),
     )
   })
 
@@ -103,6 +103,6 @@ describe('PATCH /api/admin/bookings/[id]/partner-price', () => {
     const res = await PATCH(req({ amount_eur: 88.84 }), params)
     expect(res.status).toBe(200)
     await afterCallbacks[0]()
-    expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed', force: true }))
+    expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed', kind: 'update' }))
   })
 })

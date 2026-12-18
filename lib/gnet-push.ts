@@ -114,10 +114,15 @@ export async function pushGnetForTransition(input: {
   status: string
   amountEur: unknown
   logTag: string
-  /** Send again even when this status was already pushed (the agreed price changed). */
-  force?: boolean
+  /**
+   * 'status' (default): a status transition. 'update': a driver or agreed-price change; the current
+   * status goes out again even when it was already pushed. Plan 97-04 makes 'update' repeat the
+   * furthest code GNet already has (D-08, D-21).
+   */
+  kind?: 'status' | 'update'
 }): Promise<void> {
-  const { bookingId, bookingSource, status, amountEur, logTag, force = false } = input
+  const { bookingId, bookingSource, status, amountEur, logTag, kind = 'status' } = input
+  const force = kind === 'update'
 
   if (bookingSource !== 'gnet') return
   const gnetStatus = prestigoToGnetStatus(status)

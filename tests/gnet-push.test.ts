@@ -237,7 +237,7 @@ describe('pushGnetForTransition — claim-then-push (D-04, DRV-05)', () => {
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
   })
 
-  it('force: the same status goes out again, with the agreed price ahead of the booking amount', async () => {
+  it('kind update: the same status goes out again, with the agreed price ahead of the booking amount', async () => {
     const row = { ...freshRow(), last_push_status: 'CONFIRMED', last_push_error: null }
     installMock(row)
     mockFrom.mockImplementation(() => ({
@@ -254,7 +254,7 @@ describe('pushGnetForTransition — claim-then-push (D-04, DRV-05)', () => {
     mockPushGnetStatus.mockResolvedValue(undefined)
 
     await pushGnetForTransition({
-      bookingId: BOOKING_ID, bookingSource: 'gnet', status: 'confirmed', amountEur: 76, logTag: '[test-push]', force: true,
+      bookingId: BOOKING_ID, bookingSource: 'gnet', status: 'confirmed', amountEur: 76, logTag: '[test-push]', kind: 'update',
     })
 
     expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-1', 'CONFIRMED', '72.89', expect.any(Object))

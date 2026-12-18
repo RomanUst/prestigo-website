@@ -149,7 +149,7 @@ export async function POST(
             status: 'assigned',
             amountEur: booking.amount_eur,
             logTag: '[assign:gnet-reassign]',
-            force: true,
+            kind: 'update',
           }),
         )
       }
