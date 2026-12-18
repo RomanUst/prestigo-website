@@ -27,6 +27,7 @@ import { deliverErasure, type ErasureStripe } from '@/lib/erasure'
 import { deliverNoShowAlert, type NoShowAlertDeps } from '@/lib/noshow-alert'
 import { deliverCustomTourAlert, type CustomTourAlertDeps } from '@/lib/custom-tour-alert'
 import { deliverContactInquiryToChatwoot, type ContactInquiryChatwootDeps } from '@/lib/contact-inquiry-chatwoot'
+import { deliverChangeRequestToChatwoot, type ChangeRequestChatwootDeps } from '@/lib/change-request-chatwoot'
 import { deliverGnetPrice, type GnetPriceDeps } from '@/lib/gnet-price-deliver'
 import type { ErasureStore } from '@/lib/erasure-store'
 import {
@@ -73,6 +74,8 @@ export interface DispatchDeps {
   /** Phase 93 (plan 93-30): custom-tour alert store and operations conversation; undefined = Supabase / env. */
   customTourAlert?: CustomTourAlertDeps
   contactInquiry?: ContactInquiryChatwootDeps
+  /** Manage-link change request -> Chatwoot conversation; undefined = Supabase store and the operator mail. */
+  changeRequest?: ChangeRequestChatwootDeps
   /** Phase 95 (plan 95-08): GNet price job store, distance and pricing; undefined = Supabase / Google / admin rates. */
   gnetPrice?: GnetPriceDeps
 }
@@ -108,6 +111,7 @@ function resolveDeps(deps: Partial<DispatchDeps>): DispatchDeps {
     noShowAlert: deps.noShowAlert,
     customTourAlert: deps.customTourAlert,
     contactInquiry: deps.contactInquiry,
+    changeRequest: deps.changeRequest,
     gnetPrice: deps.gnetPrice,
   }
 }
@@ -247,6 +251,16 @@ async function handleClaimed(row: OutboxRow, d: DispatchDeps): Promise<DispatchR
     if (!d.chatwootConfig || !d.chatwoot) return breaker(row, 'chatwoot_unconfigured', d)
     try {
       return await deliverContactInquiryToChatwoot(row, d, d.contactInquiry)
+    } catch (err) {
+      return handleFailure(row, err, d)
+    }
+  }
+
+  // Manage-link change request -> a conversation in the Chatwoot email inbox. No config gate here: a client is
+  // waiting for an answer, so the handler mails the operator instead when Chatwoot is missing or stays down.
+  if (row.event_type === 'alert.change_request') {
+    try {
+      return await deliverChangeRequestToChatwoot(row, d, d.changeRequest)
     } catch (err) {
       return handleFailure(row, err, d)
     }
