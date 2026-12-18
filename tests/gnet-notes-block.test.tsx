@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
-import { GnetNotesBlock, hasGnetNotes } from '@/components/admin/gnet/GnetBookingBits'
+import { GnetNotesBlock, hasGnetNotes, notesTextDigest } from '@/components/admin/gnet/GnetBookingBits'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 
 const mockFetch = vi.fn()
@@ -226,5 +226,75 @@ describe('GnetNotesBlock - the partner changed the note (409, CR-01)', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Could not change visibility. Try again.'))
     fireEvent.click(sw)
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+})
+
+
+describe('notesTextDigest', () => {
+  const base = [note('trip'), note('stop', { stopPosition: 1 }), note('other', { context: 'DISPATCH' })]
+
+  it('is a stable short hex string', () => {
+    const d = notesTextDigest(base)
+    expect(d).toMatch(/^[0-9a-f]{1,8}$/)
+    expect(notesTextDigest(base)).toBe(d)
+    expect(notesTextDigest([])).toMatch(/^[0-9a-f]{1,8}$/)
+  })
+
+  it('changes when a body, a context, a scope, a stop position or the order changes', () => {
+    const d = notesTextDigest(base)
+    expect(notesTextDigest([note('trip', { body: 'other text' }), base[1], base[2]])).not.toBe(d)
+    expect(notesTextDigest([base[0], base[1], note('other', { context: 'OTHER' })])).not.toBe(d)
+    expect(notesTextDigest([note('pickup'), base[1], base[2]])).not.toBe(d)
+    expect(notesTextDigest([base[0], note('stop', { stopPosition: 2 }), base[2]])).not.toBe(d)
+    expect(notesTextDigest([base[1], base[0], base[2]])).not.toBe(d)
+    expect(notesTextDigest(base.slice(0, 2))).not.toBe(d)
+  })
+
+  it('does not change when only the visibility changes', () => {
+    const flipped = base.map((n) => ({ ...n, visibleToDriver: !n.visibleToDriver }))
+    expect(notesTextDigest(flipped)).toBe(notesTextDigest(base))
+  })
+
+  it('does not collide when text moves across a field boundary', () => {
+    expect(notesTextDigest([note('trip', { body: 'ab', context: 'c' })])).not.toBe(
+      notesTextDigest([note('trip', { body: 'a', context: 'bc' })]),
+    )
+  })
+})
+
+describe('GnetNotesBlock - onVisibilityChange', () => {
+  it('is called once after a 200 with the scope, the stop position and the new state', async () => {
+    mockFetch.mockResolvedValue(ok)
+    const onVisibilityChange = vi.fn()
+    render(
+      <GnetNotesBlock
+        booking={booking([note('stop', { stopPosition: 2, visibleToDriver: false })])}
+        onVisibilityChange={onVisibilityChange}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('gnet-note-switch-b1-stop-2'))
+    await waitFor(() => expect(onVisibilityChange).toHaveBeenCalledTimes(1))
+    expect(onVisibilityChange).toHaveBeenCalledWith({ scope: 'stop', stopPosition: 2, visible: true })
+  })
+
+  it('is not called after a failure or a 409', async () => {
+    const onVisibilityChange = vi.fn()
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({}) })
+    render(<GnetNotesBlock booking={booking([note('driver')])} onVisibilityChange={onVisibilityChange} />)
+    const sw = screen.getByTestId('gnet-note-switch-b1-driver')
+    fireEvent.click(sw)
+    await waitFor(() => expect(screen.getByRole('alert')).toBeDefined())
+    fireEvent.click(sw)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/partner changed/))
+    expect(onVisibilityChange).not.toHaveBeenCalled()
+  })
+
+  it('works without the callback', async () => {
+    mockFetch.mockResolvedValue(ok)
+    render(<GnetNotesBlock booking={booking([note('driver')])} />)
+    fireEvent.click(screen.getByTestId('gnet-note-switch-b1-driver'))
+    await waitFor(() => expect(screen.getByTestId('gnet-notes-live-b1').textContent).not.toBe(''))
   })
 })

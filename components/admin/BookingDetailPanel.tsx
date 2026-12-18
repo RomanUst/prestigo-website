@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
-import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, GnetAddressParts, GnetAirportLine, hasGnetNotes } from './gnet/GnetBookingBits'
+import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, GnetAddressParts, GnetAirportLine, hasGnetNotes, notesTextDigest } from './gnet/GnetBookingBits'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -167,6 +167,26 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
   useEffect(() => {
     onPatchedRef.current = onPatched
   })
+
+  // WR-04: after the office's switch is saved, patch the list row's reservation notes so reopening the booking shows the
+  // switch in its true state. Reads the latest booking through a ref: two quick switches on different notes must not
+  // overwrite each other with notes from the render they were clicked in.
+  const bookingRef = useRef(booking)
+  useEffect(() => {
+    bookingRef.current = booking
+  })
+  const onNoteVisibilityChange = useCallback(
+    (change: { scope: string; stopPosition: number | null; visible: boolean }) => {
+      const current = bookingRef.current
+      const reservation = current.reservation
+      if (!reservation) return
+      const notes = reservation.notes.map((n) =>
+        n.scope === change.scope && n.stopPosition === change.stopPosition ? { ...n, visibleToDriver: change.visible } : n,
+      )
+      onPatchedRef.current(current.id, { reservation: { ...reservation, notes } })
+    },
+    [],
+  )
 
   const flushNotes = useCallback(async (value: string) => {
     setNotesSaving('saving')
@@ -455,7 +475,11 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
                   <span style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' }}>
                     The driver sees only the notes that are switched on.
                   </span>
-                  <GnetNotesBlock key={booking.id} booking={booking} />
+                  <GnetNotesBlock
+                    key={`${booking.id}:${notesTextDigest(booking.reservation?.notes ?? [])}`}
+                    booking={booking}
+                    onVisibilityChange={onNoteVisibilityChange}
+                  />
                 </div>
               }
             />

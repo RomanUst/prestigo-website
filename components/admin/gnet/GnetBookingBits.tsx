@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { BadgeShell } from '../StatusBadge'
 import { errorStyle } from '../adminFieldStyles'
 import { ChevronRight } from 'lucide-react'
-import { gnetDisplay, type AdminBooking, type AdminLocationParts } from '../bookingTypes'
+import { gnetDisplay, type AdminBooking, type AdminLocationParts, type AdminReservationContent } from '../bookingTypes'
 import {
   DISPLAY_NOTE_SCOPES,
   NAME_NOT_GIVEN,
@@ -376,6 +376,27 @@ function blockNotes(booking: Pick<AdminBooking, 'reservation'>) {
   )
 }
 
+/**
+ * A short stable digest of the note TEXT of a reservation: scope, stop position, context and body of every note, in
+ * order (32-bit FNV-1a, hex). The visibility flag is left out on purpose: the panel keys the notes block with it, so the
+ * office's own switch must not remount the block (its announcement stays), while a partner change of text or position
+ * does (WR-04). A partner UPDATE only changes a note's visibility together with its text or position (plan 96-19).
+ */
+export function notesTextDigest(notes: ReadonlyArray<Pick<AdminReservationContent['notes'][number], 'scope' | 'stopPosition' | 'context' | 'body'>>): string {
+  let h = 0x811c9dc5
+  const feed = (text: string) => {
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i)
+      h = Math.imul(h, 0x01000193)
+    }
+  }
+  for (const n of notes) {
+    // unit and record separators keep text from sliding across a field boundary
+    feed(`${n.scope}\u001f${n.stopPosition ?? ''}\u001f${n.context ?? ''}\u001f${n.body}\u001e`)
+  }
+  return (h >>> 0).toString(16)
+}
+
 /** True when the booking has at least one partner note row for the Partner notes block (a legacy booking has none). */
 export function hasGnetNotes(booking: Pick<AdminBooking, 'booking_source' | 'reservation'>): boolean {
   return booking.booking_source === 'gnet' && blockNotes(booking).length > 0
@@ -389,7 +410,14 @@ export function hasGnetNotes(booking: Pick<AdminBooking, 'booking_source' | 'res
  * PATCH /api/admin/bookings/{id}/notes; while it runs the control is disabled, a failure reverts it. Partner text is
  * React text, never markup (T-96-29). Renders nothing without notes.
  */
-export function GnetNotesBlock({ booking }: { booking: Pick<AdminBooking, 'id' | 'reservation'> }) {
+export function GnetNotesBlock({
+  booking,
+  onVisibilityChange,
+}: {
+  booking: Pick<AdminBooking, 'id' | 'reservation'>
+  /** Called once after a switch was saved (HTTP 200), never after a failure or a 409, so the list row can follow (WR-04). */
+  onVisibilityChange?: (change: { scope: string; stopPosition: number | null; visible: boolean }) => void
+}) {
   const [rows, setRows] = useState<NoteRow[]>(() =>
     sortNotesForDisplay(blockNotes(booking)).map((n) => ({
       scope: n.scope as DisplayNoteScope,
@@ -434,6 +462,7 @@ export function GnetNotesBlock({ booking }: { booking: Pick<AdminBooking, 'id' |
       }
       if (!res.ok) throw new Error('patch failed')
       patchRow(key, { pending: false })
+      onVisibilityChange?.({ scope: row.scope, stopPosition: row.scope === 'stop' ? row.stopPosition : null, visible: next })
       const caption = noteCaption(row.scope, row.stopPosition, 'office', row.context)
       setAnnouncement(`${caption} is now ${next ? 'shown to' : 'hidden from'} the driver.`)
     } catch {

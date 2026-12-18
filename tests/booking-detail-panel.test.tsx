@@ -1000,6 +1000,92 @@ describe('BookingPanelProvider', () => {
       })
     })
 
+    describe('partner note switch state (Phase 96, WR-04)', () => {
+      const noteRow = (scope: string, over: Record<string, unknown> = {}) => ({
+        scope,
+        stopPosition: null,
+        body: `${scope} body`,
+        visibleToDriver: true,
+        context: null,
+        ...over,
+      })
+      const resv = (notes: unknown[]) =>
+        ({ passengers: [], nameSign: null, locationParts: { pickup: null, dropoff: null }, notes }) as unknown as AdminBooking['reservation']
+      const gbooking = (notes: unknown[]) =>
+        makeBooking({ booking_source: 'gnet', gnet: gnetSnap(), reservation: resv(notes) })
+
+      it('a successful switch patches the list row notes through onPatched, same order, one flag flipped', async () => {
+        stubFetch()
+        const onPatched = vi.fn()
+        const notes = [noteRow('trip'), noteRow('stop', { stopPosition: 1 }), noteRow('driver')]
+        render(<BookingDetailPanel booking={gbooking(notes)} moves={fakeMoves()} onPatched={onPatched} />)
+        fireEvent.click(screen.getByTestId('gnet-note-switch-b1-stop-1'))
+        await waitFor(() => expect(onPatched).toHaveBeenCalledTimes(1))
+        const [id, patch] = onPatched.mock.calls[0]
+        expect(id).toBe('b1')
+        expect(patch.reservation.notes).toEqual([
+          noteRow('trip'),
+          noteRow('stop', { stopPosition: 1, visibleToDriver: false }),
+          noteRow('driver'),
+        ])
+        expect(patch.reservation.passengers).toEqual([])
+      })
+
+      it('a failed switch reports nothing to the list', async () => {
+        const onPatched = vi.fn()
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) }))
+        render(<BookingDetailPanel booking={gbooking([noteRow('driver')])} moves={fakeMoves()} onPatched={onPatched} />)
+        fireEvent.click(screen.getByTestId('gnet-note-switch-b1-driver'))
+        await waitFor(() => expect(screen.getByTestId('gnet-note-error-b1-driver')).toBeDefined())
+        expect(onPatched).not.toHaveBeenCalledWith('b1', expect.objectContaining({ reservation: expect.anything() }))
+      })
+
+      it('the office switch re-rendered back as the patched booking keeps the block mounted and its announcement', async () => {
+        stubFetch()
+        const notes = [noteRow('driver')]
+        const view = render(<BookingDetailPanel booking={gbooking(notes)} moves={fakeMoves()} onPatched={vi.fn()} />)
+        fireEvent.click(screen.getByTestId('gnet-note-switch-b1-driver'))
+        await waitFor(() =>
+          expect(screen.getByTestId('gnet-notes-live-b1').textContent).toBe('Driver note is now hidden from the driver.'),
+        )
+        view.rerender(
+          <BookingDetailPanel booking={gbooking([noteRow('driver', { visibleToDriver: false })])} moves={fakeMoves()} onPatched={vi.fn()} />,
+        )
+        expect(screen.getByTestId('gnet-notes-live-b1').textContent).toBe('Driver note is now hidden from the driver.')
+        expect((screen.getByTestId('gnet-note-switch-b1-driver') as HTMLInputElement).checked).toBe(false)
+      })
+
+      it('a booking whose note text changed re-seeds the block with the new body and the server switch state', async () => {
+        stubFetch()
+        const view = render(<BookingDetailPanel booking={gbooking([noteRow('driver')])} moves={fakeMoves()} onPatched={vi.fn()} />)
+        fireEvent.click(screen.getByTestId('gnet-note-switch-b1-driver'))
+        await waitFor(() => expect(screen.getByTestId('gnet-notes-live-b1').textContent).not.toBe(''))
+        expect(screen.getByText('driver body')).toBeDefined()
+
+        view.rerender(
+          <BookingDetailPanel
+            booking={gbooking([noteRow('driver', { body: 'New partner text', visibleToDriver: false })])}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.getByText('New partner text')).toBeDefined()
+        expect(screen.queryByText('driver body')).toBeNull()
+        expect((screen.getByTestId('gnet-note-switch-b1-driver') as HTMLInputElement).checked).toBe(false)
+        expect(screen.getByTestId('gnet-notes-live-b1').textContent).toBe('')
+      })
+
+      it('mounting the panel again with the patched row shows the switch in the patched state', () => {
+        const first = render(<BookingDetailPanel booking={gbooking([noteRow('driver')])} moves={fakeMoves()} onPatched={vi.fn()} />)
+        expect((screen.getByTestId('gnet-note-switch-b1-driver') as HTMLInputElement).checked).toBe(true)
+        first.unmount()
+        render(
+          <BookingDetailPanel booking={gbooking([noteRow('driver', { visibleToDriver: false })])} moves={fakeMoves()} onPatched={vi.fn()} />,
+        )
+        expect((screen.getByTestId('gnet-note-switch-b1-driver') as HTMLInputElement).checked).toBe(false)
+      })
+    })
+
     describe('passengers block (Phase 96, D-01)', () => {
       const reservation = (over: Record<string, unknown> = {}) => ({
         passengers: [
