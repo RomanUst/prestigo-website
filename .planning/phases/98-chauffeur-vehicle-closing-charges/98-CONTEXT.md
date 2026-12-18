@@ -51,6 +51,15 @@ Not in this phase: partner UPDATE/CANCEL handling (99), evidence view and exchan
 - **D-21:** After CLOSE was delivered the office can correct base fare and minutes and send CLOSE again, any number of times, for 30 days after the first delivered CLOSE. After that the action disappears and the exchange is closed for good. A corrected CLOSE is the one allowed message after the exchange has ended (exception to 97 D-17); nothing else is sent. — **Reversibility:** costly — it opens the terminal rule of the Phase 97 ledger (migrations 111/112, live) for one code and needs a new migration plus the test double.
 - **D-22:** The GNet block of the booking lists every CLOSE that was sent: date, who sent it, the lines and the total. The latest one is marked as the one in force.
 
+### Owner answers after research (2026-12-19)
+- **D-23:** Client reminder emails (24 h and 2 h) are sent for bookings in status `confirmed` AND `assigned`, so the vehicle line of D-12 reaches the client. More clients get reminders than today; that is intended.
+- **D-24:** Pickup waiting (D-18) is counted from the scheduled pickup time only, never from the driver's arrival. Owner: the driver has no right to be late and must be on site 5–10 minutes before the start. A late "on location" mark does not move the start of the count.
+- **D-25:** On an upgrade the waiting rate is the rate of the class the partner booked, not the class of the vehicle that drove.
+- **D-26:** Stop-mark positions are stored for all bookings with stops, with no automatic purge. They are erased only by a client erasure request (the erasure function nulls the coordinates).
+- **D-27:** The new free-minute settings (15 normal / 60 airport, D-18) are their own pair of admin settings, separate from the existing no-show waiting pair (30 / 60).
+- **D-28:** Migration numbers: prod and `origin/main` end at 112 (two files share 112) as of 2026-12-19; this phase starts at 113. Re-check prod `list_migrations` right before applying.
+- **D-20 as refined by research:** GNet documents no fee code for waiting. The lines use `type: EXTRA_SERVICE`, `code: waiting` held in constants, the base line keeps `CHARGE` / `base`; the owner asks support@grdd.net which type and code GNet expects, and the constants change if the answer differs.
+
 ### Carried forward (locked earlier — not re-discussed)
 - The driver change after ASSIGNED already reaches GNet (97 D-08); CLOSE is an office action, never automatic (97 D-13); "awaiting close" marker (97 D-15); no CLOSE after NO_SHOW (97 D-16).
 - Each code reaches GNet once, in order; failed pushes retry and can be re-sent by hand (97 D-07, D-10, D-12).
