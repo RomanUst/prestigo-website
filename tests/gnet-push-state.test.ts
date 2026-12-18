@@ -6,6 +6,8 @@ import {
   GNET_TERMINAL_CODES,
   GNET_PUSH_MAX_AUTO_RETRIES,
   GNET_PUSH_RETRY_SECONDS,
+  GNET_PUSH_LEASE_SECONDS,
+  GNET_PUSH_WATCHDOG_SECONDS,
   GNET_PRICE_CURRENCY,
   gnetChainRank,
   isGnetChainCode,
@@ -24,6 +26,8 @@ import {
   GNET_PUSH_MARKER_LABELS,
   type GnetPushSummary,
 } from '@/lib/gnet-push-state'
+import { GNET_HTTP_TIMEOUT_MS, GNET_STATUS_PUSH_MAX_MS } from '@/lib/gnet-client'
+import { GNET_TOKEN_TIMEOUT_MS, GNET_UPSTASH_TIMEOUT_MS } from '@/lib/gnet-token'
 
 describe('push codes and ranks', () => {
   it('lists ten push codes in the documented order', () => {
@@ -62,6 +66,29 @@ describe('push codes and ranks', () => {
     expect(GNET_PUSH_MAX_AUTO_RETRIES).toBe(5)
     expect(GNET_PUSH_RETRY_SECONDS).toBe(60)
     expect(GNET_PRICE_CURRENCY).toBe('EUR')
+  })
+})
+
+describe('the lease covers the worst-case send (WR-03)', () => {
+  it('keeps the retry cadence: first attempt plus five retries, one minute apart (D-10, D-20)', () => {
+    expect(GNET_PUSH_RETRY_SECONDS).toBe(60)
+    expect(GNET_PUSH_MAX_AUTO_RETRIES).toBe(5)
+    expect(GNET_PUSH_WATCHDOG_SECONDS).toBe(60)
+  })
+
+  it('is 150 seconds', () => {
+    expect(GNET_PUSH_LEASE_SECONDS).toBe(150)
+  })
+
+  it('one pushGnetStatus call is bounded: 3 POSTs, 3 token fetches (Gateway then Core, each written to Upstash), 1 cache read', () => {
+    expect(GNET_STATUS_PUSH_MAX_MS).toBe(
+      3 * GNET_HTTP_TIMEOUT_MS + 3 * (2 * GNET_TOKEN_TIMEOUT_MS + GNET_UPSTASH_TIMEOUT_MS) + GNET_UPSTASH_TIMEOUT_MS,
+    )
+    expect(GNET_STATUS_PUSH_MAX_MS).toBe(102_000)
+  })
+
+  it('is longer than the worst case plus 30 seconds for the Supabase reads of the send context', () => {
+    expect(GNET_PUSH_LEASE_SECONDS * 1000).toBeGreaterThanOrEqual(GNET_STATUS_PUSH_MAX_MS + 30_000)
   })
 })
 

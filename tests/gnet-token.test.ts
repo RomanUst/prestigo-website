@@ -252,3 +252,73 @@ describe('getGnetToken', () => {
     await expect(getGnetToken(true)).rejects.toThrow('core login fetch failed')
   })
 })
+
+// ── Plan 97-14 (WR-03): no step of a send is unbounded, the Upstash calls included ──────────────────────────────
+
+describe('Upstash calls are bounded', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.stubGlobal('fetch', mockFetch)
+  })
+
+  async function freshModule() {
+    vi.resetModules()
+    vi.stubEnv('GNET_UID', 'test-uid')
+    vi.stubEnv('GNET_PW', 'test-pw')
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://test.upstash.io')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'test-upstash-token')
+    return import('@/lib/gnet-token')
+  }
+
+  it('exports the two timeouts: 10 s for a token request, 3 s for an Upstash call', async () => {
+    const mod = await freshModule()
+    expect(mod.GNET_TOKEN_TIMEOUT_MS).toBe(10_000)
+    expect(mod.GNET_UPSTASH_TIMEOUT_MS).toBe(3_000)
+  })
+
+  it('the cache read and the cache write each carry an AbortSignal', async () => {
+    const fetchStub = vi.fn()
+      .mockResolvedValueOnce(upstashGetMiss())
+      .mockResolvedValueOnce(gnetAuthOk('tok-1234'))
+      .mockResolvedValueOnce(upstashSetOk())
+    vi.stubGlobal('fetch', fetchStub)
+    const { getGnetToken } = await freshModule()
+
+    await expect(getGnetToken()).resolves.toBe('tok-1234')
+
+    const get = fetchStub.mock.calls[0] as unknown as [string, RequestInit]
+    const set = fetchStub.mock.calls[2] as unknown as [string, RequestInit]
+    expect(get[0]).toContain('/get/')
+    expect(get[1].signal).toBeInstanceOf(AbortSignal)
+    expect(set[1].method).toBe('POST')
+    expect(set[1].signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('a cache read that times out counts as a miss and the token is fetched', async () => {
+    const fetchStub = vi.fn()
+      .mockRejectedValueOnce(new DOMException('The operation timed out.', 'TimeoutError'))
+      .mockResolvedValueOnce(gnetAuthOk('tok-5678'))
+      .mockResolvedValueOnce(upstashSetOk())
+    vi.stubGlobal('fetch', fetchStub)
+    const { getGnetToken } = await freshModule()
+
+    await expect(getGnetToken()).resolves.toBe('tok-5678')
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+  })
+
+  it('a cache write that times out falls back to the in-memory token', async () => {
+    const fetchStub = vi.fn()
+      .mockResolvedValueOnce(upstashGetMiss())
+      .mockResolvedValueOnce(gnetAuthOk('tok-9012'))
+      .mockRejectedValueOnce(new DOMException('The operation timed out.', 'TimeoutError'))
+      .mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'))
+    vi.stubGlobal('fetch', fetchStub)
+    const { getGnetToken } = await freshModule()
+
+    await expect(getGnetToken()).resolves.toBe('tok-9012')
+    // the next call finds the token in memory although the cache read keeps timing out
+    await expect(getGnetToken()).resolves.toBe('tok-9012')
+    expect(fetchStub).toHaveBeenCalledTimes(4)
+  })
+})
