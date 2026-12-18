@@ -6,7 +6,7 @@
  * NO_SHOW after ON_LOCATION, CANCEL/REJECT superseding, update rows), gnet_push_claim (head of the
  * booking's open rows only; busy / not_due / exhausted / refused), gnet_push_record (failure cap,
  * `exhausted` true only on the transition, next_attempt_at NULL once exhausted, end of the exchange,
- * the legacy last_push_* summary). The live proof of the SQL is the plan 97-01 smoke; this double only
+ * the legacy last_push_* summary), gnet_claim_auth_alert (one win per window). The live proof of the SQL is the plan 97-01 smoke; this double only
  * lets the TypeScript engine be tested against the same rules. Each function runs synchronously inside
  * its async wrapper, so it is atomic the way the FOR UPDATE lock makes the SQL one.
  *
@@ -103,7 +103,11 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
     plan: [] as Array<{ bookingId: string; target: GnetPushCode | null; kind: 'status' | 'update'; extras?: Record<string, unknown> }>,
     claim: [] as string[],
     record: [] as Array<{ id: string; result: string; error: string | null }>,
+    claimAuthAlert: [] as number[],
   }
+
+  /** When the sign-in alert window was last won (the integration_config row 'gnet_auth_alert_at'), ms. */
+  let authAlertAtMs: number | null = null
 
   const nowIso = () => new Date(nowMs).toISOString()
   const isoPlus = (secs: number) => new Date(nowMs + secs * 1000).toISOString()
@@ -291,6 +295,15 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
       gnet.lastPushError = input.result === 'delivered' ? null : (input.error === null ? null : input.error.slice(0, 400))
       gnet.lastPushedAt = nowIso()
       return { state: row.state, failedAttempts: row.failed_attempts, exhausted, closed, nextAttemptAt: row.next_attempt_at }
+    },
+
+    /** gnet_claim_auth_alert: true when no alert was won within the window; the win stamps the clock. */
+    async claimAuthAlert(windowSeconds) {
+      calls.claimAuthAlert.push(windowSeconds)
+      if (windowSeconds <= 0) throw new Error('gnet_claim_auth_alert: window must be positive')
+      if (authAlertAtMs !== null && authAlertAtMs >= nowMs - windowSeconds * 1000) return false
+      authAlertAtMs = nowMs
+      return true
     },
   }
 

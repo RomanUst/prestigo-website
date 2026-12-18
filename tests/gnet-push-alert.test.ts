@@ -49,7 +49,7 @@ afterEach(() => {
   else process.env.GNET_PW = savedPw
 })
 
-function setup(d: LedgerDouble, send: ReturnType<typeof vi.fn>) {
+function setup(d: LedgerDouble, send: NonNullable<GnetPushEngineDeps['send']>) {
   const alerts = {
     exhausted: vi.fn().mockResolvedValue(undefined),
     signin: vi.fn().mockResolvedValue(undefined),

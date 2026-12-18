@@ -12,6 +12,7 @@ import { publishOutboxDispatch } from '@/lib/outbox'
 import { sendGnetPushAlert } from '@/lib/email'
 import {
   DECLINE_REASON_CODES,
+  GNET_AUTH_ALERT_WINDOW_SECONDS,
   GNET_PUSH_LEASE_SECONDS,
   GNET_PUSH_MAX_AUTO_RETRIES,
   GNET_PUSH_RETRY_SECONDS,
@@ -151,6 +152,8 @@ export interface GnetPushLedger {
     retrySeconds: number
     maxAutoRetries: number
   }): Promise<{ state: string; failedAttempts: number; exhausted: boolean; closed: boolean; nextAttemptAt: string | null }>
+  /** Wins the sign-in alert window (gnet_claim_auth_alert): true for at most one caller per window. */
+  claimAuthAlert(windowSeconds: number): Promise<boolean>
 }
 
 /** Everything the engine reads at send time to build one message. */
@@ -264,6 +267,16 @@ export function createGnetPushLedger(): GnetPushLedger {
         closed: r.closed === true,
         nextAttemptAt: typeof r.next_attempt_at === 'string' ? r.next_attempt_at : null,
       }
+    },
+
+    async claimAuthAlert(windowSeconds) {
+      const svc = createSupabaseServiceClient()
+      const { data, error } = await svc.rpc('gnet_claim_auth_alert', { p_window_seconds: windowSeconds })
+      if (error) {
+        console.error(`[gnet-push] gnet_claim_auth_alert failed${error.code ? ` (${error.code})` : ''}`)
+        return false
+      }
+      return data === true
     },
   }
 }
@@ -424,6 +437,27 @@ async function alertExhausted(
   }
 }
 
+/** The error class and code only: never the message, which could carry upstream text. */
+function signinDetail(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code
+  return typeof code === 'string' ? `${errorClass(err)} ${code}` : errorClass(err)
+}
+
+/**
+ * GNet refused our sign-in (D-11a): tell the operator at once, at most once per window across every
+ * instance (gnet_claim_auth_alert is a database compare-and-set). Runs after the failure was recorded,
+ * so the row is retried like any transient failure (D-10). Never throws and never changes the drain result.
+ */
+async function alertSignin(deps: GnetPushEngineDeps | undefined, ledger: GnetPushLedger, err: unknown): Promise<void> {
+  try {
+    if (!(await ledger.claimAuthAlert(GNET_AUTH_ALERT_WINDOW_SECONDS))) return
+    const send = deps?.alerts?.signin ?? ((detail: string) => sendGnetPushAlert({ kind: 'signin', detail }))
+    await send(signinDetail(err))
+  } catch (e) {
+    console.error(`[gnet-push] sign-in alert failed error=${errorClass(e)}`)
+  }
+}
+
 // == Drain ===========================================================================================================
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -468,6 +502,7 @@ export async function drainGnetPushes(
       sends += 1
 
       let failure: { kind: 'signin' | 'refused' | 'transient'; message: string } | null = null
+      let failureError: unknown = null
       try {
         const ctx = await loadContext(bookingId)
         if (!ctx) throw new Error('gnet_bookings row not found')
@@ -475,6 +510,7 @@ export async function drainGnetPushes(
         await send(ctx.gnetResNo, req.status, req.totalAmount, req.details)
       } catch (err) {
         failure = classifyGnetPushError(err, row.code)
+        failureError = err
         console.error(
           `[gnet-push] send failed booking=${bookingId} code=${row.code} kind=${row.kind} source=${source} error=${errorClass(err)}`,
         )
@@ -496,6 +532,8 @@ export async function drainGnetPushes(
           attempts: rec.failedAttempts,
         })
       }
+
+      if (failure !== null && failure.kind === 'signin') await alertSignin(deps, ledger, failureError)
 
       if (failure === null) {
         if (rec.state === 'delivered') sent.push(row.code)
