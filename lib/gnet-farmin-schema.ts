@@ -108,14 +108,18 @@ export type GnetPayload = z.infer<typeof GnetPayloadSchema>
 // intake raise and GNet retry the same payload for ever (T-96-05). A valid surrogate pair (emoji) is kept.
 const UNSAFE_TEXT = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
 
-/** Deep copy of `value` with U+0000 and lone surrogates removed from every string (keys included). */
+/** Deep copy of `value` with U+0000 and lone surrogates removed from every string (keys included); prototype keys are dropped. */
 export function stripUnsafeText(value: unknown): unknown {
   if (typeof value === 'string') return value.replace(UNSAFE_TEXT, '')
   if (Array.isArray(value)) return value.map(stripUnsafeText)
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {}
     for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
-      out[key.replace(UNSAFE_TEXT, '')] = stripUnsafeText(inner)
+      const clean = key.replace(UNSAFE_TEXT, '')
+      // IN-01: assigning '__proto__' on a plain object calls the prototype setter, so its values would sit on the
+      // prototype, invisible to Object.keys and JSON.stringify. 'constructor' and 'prototype' are dropped with it.
+      if (clean === '__proto__' || clean === 'constructor' || clean === 'prototype') continue
+      out[clean] = stripUnsafeText(inner)
     }
     return out
   }

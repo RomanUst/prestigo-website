@@ -140,6 +140,46 @@ describe('text safety (T-96-05)', () => {
     expect(input.a).toBe('x\u0000')
   })
 
+  // IN-01 (T-96-67): a '__proto__' key must never move values onto a prototype of the copy.
+  it('stripUnsafeText drops an own __proto__ key; the copy keeps Object.prototype and no inherited value', () => {
+    const out = stripUnsafeText(JSON.parse('{"__proto__":{"transactionId":"T1"},"a":1}')) as Record<string, unknown>
+    expect(Object.keys(out)).toEqual(['a'])
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(out.transactionId).toBeUndefined()
+  })
+
+  it('stripUnsafeText drops __proto__, constructor and prototype keys at every depth, also inside arrays', () => {
+    const input = JSON.parse(
+      '{"x":{"__proto__":{"p":1},"constructor":{"c":1},"prototype":{"q":1},"keep":"v"},' +
+        '"list":[{"__proto__":{"z":1},"ok":2}]}',
+    )
+    const out = stripUnsafeText(input) as { x: Record<string, unknown>; list: Array<Record<string, unknown>> }
+    expect(out.x).toEqual({ keep: 'v' })
+    expect(Object.keys(out.x)).toEqual(['keep'])
+    expect(Object.getPrototypeOf(out.x)).toBe(Object.prototype)
+    expect(out.list).toEqual([{ ok: 2 }])
+    expect(Object.getPrototypeOf(out.list[0])).toBe(Object.prototype)
+    expect(JSON.stringify(out)).toBe('{"x":{"keep":"v"},"list":[{"ok":2}]}')
+  })
+
+  it('stripUnsafeText drops a prototype key hidden by a NUL character (the check runs on the cleaned key)', () => {
+    // JSON text with the escape sequence \u0000, so the parsed key really contains a NUL
+    const input = JSON.parse('{"__pro\\u0000to__":{"transactionId":"T1"},"b":2}')
+    expect(Object.keys(input)[0]).toContain('\u0000')
+    const out = stripUnsafeText(input) as Record<string, unknown>
+    expect(Object.keys(out)).toEqual(['b'])
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(out.transactionId).toBeUndefined()
+  })
+
+  it('stripUnsafeText still copies other keys such as __proto__x or protos unchanged', () => {
+    expect(stripUnsafeText({ __proto__x: 1, constructors: 2, prototypes: 3 })).toEqual({
+      __proto__x: 1,
+      constructors: 2,
+      prototypes: 3,
+    })
+  })
+
   it('clampText clamps 120 emoji to 100 code points without a lone surrogate', () => {
     const clamped = clampText('\u{1F600}'.repeat(120), 100) as string
     expect(Array.from(clamped)).toHaveLength(100)
