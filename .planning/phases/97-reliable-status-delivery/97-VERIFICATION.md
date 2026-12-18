@@ -1,7 +1,7 @@
 ---
 phase: 97-reliable-status-delivery
 verified: 2026-12-18T22:45:00Z
-status: human_needed
+status: passed
 score: 6/6 must-haves verified
 covered_files:
   - ".planning/phases/97-reliable-status-delivery/97-01-PLAN.md"
@@ -68,7 +68,13 @@ covered_files:
   - "supabase/migrations/112_gnet_push_review_fixes.sql"
 covered_digest: "v2:sha256:40c626b26d5ebd77a1372200d03e075513df489410bd2eed8c1fe9184256fe03"
 behavior_unverified: 0
-overrides_applied: 0
+overrides_applied: 1
+overrides:
+  - item: "Human verification items 1 to 5 (robot pass, CANCEL probe, browser check, post-deploy database steps with the first live push, sign-in alert)"
+    decision: "Deferred to deploy day, phase closed"
+    by: owner
+    date: 2026-12-18
+    reason: "None of the five can be run before the Phase 97 code is deployed (branch not pushed, no PR). Automated verification is 6/6, migrations 111 and 112 are live and smoke-proven. The items are carried in 97-UAT.md under Deferred with the order to run them in"
 re_verification:
   previous_status: gaps_found
   previous_score: 4/6
@@ -101,7 +107,7 @@ human_verification:
 
 **Phase Goal:** Every dispatch step reaches GNet exactly once, in order and with documented codes only; the agreed price travels with CONFIRMED; dispatch can reject a reservation; and a failed push is visible, retried and re-sendable.
 **Verified:** 2026-12-18T22:45:00Z
-**Status:** human_needed (no gaps left in the code or the live schema; what remains can only be done by the owner after the deploy)
+**Status:** passed by owner override, 2026-12-18: the five human checks are deferred to deploy day (97-UAT.md). Verifier result was human_needed (no gaps left in the code or the live schema; what remains can only be done by the owner after the deploy)
 **Re-verification:** Yes, after gap closure (plans 97-13..97-17; previous result gaps_found 4/6)
 
 ## Goal Achievement

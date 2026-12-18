@@ -21,7 +21,7 @@
 
 - [x] **Phase 95: Reliable Intake & Partner Mapping** - A reservation is accepted exactly once, answered inside 3 seconds, kept at the pickup's local time and tied to the right vehicle class and partner account, all managed from the admin; ships the milestone's database change set (completed 2026-12-16)
 - [x] **Phase 96: Reservation Content — Passengers, Addresses, Stops & Notes** - Dispatch and the driver see every passenger, structured addresses, ordered stops, the hourly duration and each partner note in its own field (completed 2026-12-18)
-- [ ] **Phase 97: Reliable Status Delivery** - Every dispatch step reaches GNet once, in order, with the agreed price on confirm; dispatch can reject a reservation; failed pushes are visible, retried and re-sendable
+- [x] **Phase 97: Reliable Status Delivery** - Every dispatch step reaches GNet once, in order, with the agreed price on confirm; dispatch can reject a reservation; failed pushes are visible, retried and re-sendable (completed 2026-12-18)
 - [ ] **Phase 98: Chauffeur, Vehicle & Closing Charges** - ASSIGNED carries the chauffeur, the vehicle comes from a fleet directory, CLOSE carries charge lines that add up, and a change of driver or vehicle reaches GNet
 - [ ] **Phase 99: Partner Updates & Cancellations** - A partner UPDATE is applied to every field and a CANCEL gets an honest answer; the driver and the calendar follow
 - [ ] **Phase 100: Certification Tooling & Evidence** - Test reservations are flagged and kept out of stats, calendar and driver alerts; every booking shows the evidence GNet asks for and a log of the exchange with GNet
@@ -271,7 +271,7 @@ Plans:
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
   6. Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone to GNet at once (driver part of FI-16, D-08).
 
-**Plans**: 17/17 plans executed (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
+**Plans**: 17/17 plans complete (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
 
 Plans:
 
