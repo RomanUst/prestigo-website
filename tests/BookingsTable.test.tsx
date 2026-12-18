@@ -63,6 +63,8 @@ type PartialBooking = {
   cancel_policy?: unknown
   payment_amount_minor?: number | null
   payment_currency?: string | null
+  // Phase 97 plan 10: the GNet snapshot of a partner row (only the push summary matters here)
+  gnet?: { push: unknown } | null
   // Phase 96 plan 15: the office view of a partner reservation, attached to GNet rows only
   reservation?: {
     passengers: Array<{
@@ -522,6 +524,39 @@ describe('Phase 51 — GNet UI', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('gnet-badge-mobile-gnet-test-1')).toBeDefined()
+    })
+  })
+
+  // Phase 97 plan 10 (D-09, STAT-10): a failed push shows a red marker beside the status on desktop and on the mobile card.
+  const failedPushSummary = {
+    furthestDelivered: null, lastDelivered: null, refusedCancel: null, waiting: 1, exchangeClosed: null, declined: null,
+    awaitingClose: false, closeRequested: false, closePrefillEur: null, canResend: true,
+    failed: { code: 'ASSIGNED', at: null, error: 'boom', nextAttemptAt: null, retriesLeft: 1, exhausted: false },
+  }
+
+  it('desktop: a failed push shows the red marker beside the status; a row without push shows none', async () => {
+    stubFetchWithBookings([
+      { ...gnetBooking, gnet: { push: failedPushSummary } },
+      { ...gnetBooking, id: 'gnet-test-2', booking_reference: 'PRE-GNET-2', gnet: { push: null } },
+    ])
+    const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
+    renderWithPanel(<BookingsTable />)
+    await waitFor(() => {
+      expect(screen.getByTestId('gnet-push-marker-push_failed-gnet-test-1')).toBeDefined()
+    })
+    expect(screen.getByTestId('gnet-push-marker-push_failed-gnet-test-1').textContent).toBe('GNet push failed')
+    expect(screen.queryByTestId('gnet-push-marker-push_failed-gnet-test-2')).toBeNull()
+  })
+
+  it('mobile: a failed push shows the red marker on the card', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 375, writable: true })
+    window.dispatchEvent(new Event('resize'))
+    stubFetchWithBookings([{ ...gnetBooking, gnet: { push: failedPushSummary } }])
+    const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
+    renderWithPanel(<BookingsTable />)
+    // The table and the card list are both in the DOM (CSS picks one), so the marker appears once in each.
+    await waitFor(() => {
+      expect(screen.getAllByTestId('gnet-push-marker-push_failed-gnet-test-1').length).toBe(2)
     })
   })
 
