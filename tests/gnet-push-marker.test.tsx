@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { GnetPushMarker } from '@/components/admin/gnet/GnetPushMarker'
+import { flagsOf } from '@/components/admin/dispatch/BoardCard'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import { DECLINE_REASON_CODES, DECLINE_REASON_LABELS, type GnetPushSummary } from '@/lib/gnet-push-state'
 
@@ -129,5 +130,56 @@ describe('GnetPushMarker - failed push (tracer)', () => {
     )
     expect(screen.queryByTestId('gnet-push-marker-push_failed-b1')).toBeNull()
     expect(screen.getByTestId('gnet-push-marker-cancel_refused-b1')).toBeDefined()
+  })
+})
+
+// Task 2: the dispatch board card flags a failed push or a refused cancel, nothing else of the exchange.
+describe('flagsOf - GNet push flags on the board card', () => {
+  const board = (push: GnetPushSummary | null, source: 'gnet' | 'online' = 'gnet') =>
+    ({
+      id: 'g1',
+      booking_source: source,
+      status: 'assigned',
+      vehicle_class: 'business_van',
+      passengers: 2,
+      payment_mode: null,
+      payment_state: null,
+      no_show_requested_at: null,
+      fee_case_status: null,
+      reservation: null,
+      gnet: {
+        requested_vehicle_type: 'SUV',
+        mapped_vehicle_class: 'business_van',
+        mapping_exact: false,
+        price_calc_state: 'done',
+        partner: null,
+        push,
+      },
+    }) as unknown as AdminBooking
+
+  it('adds gnet-push-failed directly after the gnet flag, before Substitution', () => {
+    const flags = flagsOf(board(basePush({ failed: failed() })))
+    expect(flags.map(f => f.key)).toEqual(['gnet', 'gnet-push-failed', 'gnet-substitution'])
+    expect(flags[1].label).toBe('GNet push failed')
+  })
+
+  it('adds gnet-cancel-refused for a refused cancel', () => {
+    const flags = flagsOf(board(basePush({ refusedCancel: { at: null, error: null } })))
+    expect(flags.map(f => f.key)).toEqual(['gnet', 'gnet-cancel-refused', 'gnet-substitution'])
+    expect(flags[1].label).toBe('GNet refused cancel')
+  })
+
+  it('adds no flag for awaiting close or declined, and none without a push summary', () => {
+    const quiet = flagsOf(board(basePush({ awaitingClose: true, declined: { reasonCode: 'other', comment: null, at: 'x' } })))
+    expect(quiet.map(f => f.key)).toEqual(['gnet', 'gnet-substitution'])
+    expect(flagsOf(board(null)).map(f => f.key)).toEqual(['gnet', 'gnet-substitution'])
+    expect(flagsOf(board(basePush({ failed: failed() }), 'online')).map(f => f.key)).toEqual([])
+  })
+
+  it('renders the chip only (no GNet error text) in the flag node', () => {
+    const flags = flagsOf(board(basePush({ failed: failed() })))
+    render(<>{flags[1].node}</>)
+    expect(screen.getByTestId('gnet-push-marker-push_failed-g1').textContent).toBe('GNet push failed')
+    expect(document.body.textContent).not.toContain('secret')
   })
 })
