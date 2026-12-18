@@ -1,7 +1,7 @@
 ---
 phase: 96-reservation-content-passengers-addresses-stops-notes
 verified: 2026-12-18T08:00:00Z
-status: human_needed
+status: passed
 score: 8/8 must-haves verified
 covered_files:
   - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-01-PLAN.md
@@ -88,7 +88,17 @@ covered_files:
   - supabase/migrations/110_gnet_content_review_fixes.sql
 covered_digest: "v2:sha256:a61be410ecb45365789cfdb6d34c136cb78fc921e7bcb5870d47f971fc463117"
 behavior_unverified: 0
-overrides_applied: 0
+overrides_applied: 1
+overrides:
+  - item: "Human verification items 1 (GNet test reservation with every note context, then a partner UPDATE), 2 (one-stop distance against Google Maps) and 3 (phone window on a real driver device)"
+    decision: "Deferred, phase closed"
+    by: owner
+    date: 2026-12-18
+    reason: "A real partner reservation cannot be requested only for a check; the code is deployed (PR #187), migrations 109 and 110 are live and smoke-proven, automated verification is 8/8. The three items are carried in 96-UAT.md under Deferred and can be run with the GNet Integration Robot or a site TEST booking"
+human_verification_results:
+  verified: 2026-12-18
+  deploy: "pass - PR #187 merged (ab1d7ded), Vercel production deployment successful; home and locale pages 200; Farm In POST and the notes PATCH answer 401 without credentials"
+  post_deploy: "pass - live function signatures re-checked before the PR; P1 to P5 of 96-14-LIVE-APPLY.md run, all zero rows (no open GNet booking), POST_DEPLOY and CLEAR_LEGACY done"
 re_verification:
   previous_status: gaps_found
   previous_score: 7/8

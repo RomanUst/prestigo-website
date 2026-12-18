@@ -46,7 +46,7 @@ scratch_deleted=yes
 
 ## Post-deploy (run right after the production deploy of Phase 96)
 
-POST_DEPLOY: pending deploy
+POST_DEPLOY: done
 
 A GNet booking accepted or updated by the old route between this run and the deploy still carries its notes only in
 the old text. These steps move it to the new fields. Run them from the phase worktree, in this order.
@@ -74,7 +74,7 @@ P4. Re-check with execute_sql: count open GNet bookings (status not cancelled, c
 P5. Delete the post-deploy scratchpad file and record `post_deploy_scratch_deleted=yes`. Once P1 to P5 are done after
     the deploy, whoever runs them changes the two pending lines to `POST_DEPLOY: done` and `CLEAR_LEGACY: done`.
 
-CLEAR_LEGACY: pending deploy
+CLEAR_LEGACY: done
 
 Manual checks from 96-VALIDATION.md, all pending until after the deploy:
 
@@ -82,3 +82,22 @@ Manual checks from 96-VALIDATION.md, all pending until after the deploy:
   rows (assumptions A1, A3, A5).
 - pending: the routed distance of a one-stop trip compared with Google Maps (assumption A2).
 - pending: phones appear on a real device from pickup minus 60 minutes (D-05).
+
+### Post-deploy run, 2026-12-18
+
+Run by the orchestrator right after the production deploy of Phase 96 (PR #187, merge commit ab1d7ded, Vercel
+production deployment successful). Ids and counts only.
+
+- P1: the post-deploy SELECT returned no row (production has 21 GNet bookings, none open). `POST_DEPLOY_ROWS=0`
+- P2: `--refresh` on the empty export: `mode=refresh rows=0 statements=0 skipped=0`, the `--emit-sql` output was empty,
+  nothing was sent to the database. `BACKFILL_RERUN_APPLIED rows=0 skipped=0`
+- P3: `--clear-legacy` on the same export answered `nothing to clear`; no UPDATE was run. `CLEAR_LEGACY_APPLIED rows=0`
+- P4: `legacy_text_after=0`, `content_missing_after_deploy=0`. BACKFILL_TOUCHED_IDS is empty, so there was no touched id
+  to confirm.
+- P5: the scratchpad files were deleted. `post_deploy_scratch_deleted=yes`
+
+Production smoke after the deploy: the home page and a locale page answer 200; `POST /api/gnet/farmin` and
+`PATCH /api/admin/bookings/{id}/notes` without credentials answer 401.
+
+The three manual checks above stay pending: they need a real GNet test reservation and a real driver device
+(tracked in `96-UAT.md`).
