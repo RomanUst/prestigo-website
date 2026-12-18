@@ -897,9 +897,11 @@ export async function sendGnetNewPartnerAlert(data: {
 }
 
 /**
- * Phase 97 (D-11): the two operator alerts of the GNet push engine. Goes to MANAGER_EMAIL only, plain text.
+ * Phase 97 (D-11): the operator alerts of the GNet push engine. Goes to MANAGER_EMAIL only, plain text.
  *  - 'exhausted': the automatic retries of one code for one booking stopped (the sixth failed attempt).
  *  - 'signin': GNet refused our sign-in; the caller throttles this to one per hour.
+ *  - 'not_queued' (plan 97-16, WR-05): the plan failed and the re-plan row could not be written either, so GNet
+ *    was not told and nothing will retry; `code` is the GNet status code, or 'UPDATE' for a driver or price change.
  * Every interpolated value is flattened to one line (also in the subject), so a value cannot add a line or a
  * header. The sign-in detail is the error class and code only, never a token, password or env value.
  * Never throws; the log carries the error name only.
@@ -907,7 +909,8 @@ export async function sendGnetNewPartnerAlert(data: {
 export async function sendGnetPushAlert(
   data:
     | { kind: 'signin'; detail: string }
-    | { kind: 'exhausted'; bookingReference: string; code: string; lastError: string | null; attempts: number },
+    | { kind: 'exhausted'; bookingReference: string; code: string; lastError: string | null; attempts: number }
+    | { kind: 'not_queued'; bookingReference: string; code: string },
 ): Promise<void> {
   const manager = process.env.MANAGER_EMAIL
   if (!manager) return
@@ -926,6 +929,21 @@ export async function sendGnetPushAlert(
       `Last error: ${oneLine(data.lastError) || 'none recorded'}`,
       '',
       'Open the booking and press Send again once GNet is reachable.',
+      '',
+      `${base}/admin/bookings?search=${encodeURIComponent(reference)}`,
+    ].join('\n')
+  } else if (data.kind === 'not_queued') {
+    const reference = oneLine(data.bookingReference)
+    const code = oneLine(data.code)
+    subject = `GNet status not queued: ${reference}`
+    const what =
+      code === 'UPDATE'
+        ? `The driver or price change of booking ${reference}`
+        : `The ${code} status of booking ${reference}`
+    text = [
+      `${what} could not be queued for GNet because the database did not answer. GNet has not been told and nothing will retry it.`,
+      '',
+      'Tell the partner on GNet directly. A driver or price change can also be saved again in the admin once it works.',
       '',
       `${base}/admin/bookings?search=${encodeURIComponent(reference)}`,
     ].join('\n')

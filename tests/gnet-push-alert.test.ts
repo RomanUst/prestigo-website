@@ -203,6 +203,49 @@ describe('sendGnetPushAlert, exhausted kind', () => {
   })
 })
 
+describe('sendGnetPushAlert, not_queued kind (review WR-05)', () => {
+  const data = { kind: 'not_queued' as const, bookingReference: 'PRG-1', code: 'CANCEL' }
+
+  it('sends one plain-text mail to MANAGER_EMAIL naming the booking and the status code', async () => {
+    await sendGnetPushAlert(data)
+    expect(sendStub).toHaveBeenCalledTimes(1)
+    const mail = sendStub.mock.calls[0][0] as Record<string, unknown>
+    expect(mail.subject).toBe('GNet status not queued: PRG-1')
+    expect(mail.to).toEqual(['office@example.com'])
+    expect(mail).not.toHaveProperty('html')
+    const text = mail.text as string
+    expect(text).toContain(
+      'The CANCEL status of booking PRG-1 could not be queued for GNet because the database did not answer. GNet has not been told and nothing will retry it.',
+    )
+    expect(text).toContain('Tell the partner on GNet directly. A driver or price change can also be saved again in the admin once it works.')
+    expect(text).toContain('https://rideprestigo.com/admin/bookings?search=PRG-1')
+  })
+
+  it('code UPDATE uses the driver-or-price wording', async () => {
+    await sendGnetPushAlert({ ...data, code: 'UPDATE' })
+    const text = (sendStub.mock.calls[0][0] as { text: string }).text
+    expect(text).toContain(
+      'The driver or price change of booking PRG-1 could not be queued for GNet because the database did not answer. GNet has not been told and nothing will retry it.',
+    )
+  })
+
+  it('CR/LF in the reference arrives on one line, in the subject too', async () => {
+    await sendGnetPushAlert({ ...data, bookingReference: 'PRG-1\r\nBcc: evil@example.com', code: 'CANCEL\nX: y' })
+    const mail = sendStub.mock.calls[0][0] as { subject: string; text: string }
+    expect(mail.subject).not.toMatch(/[\r\n]/)
+    expect(mail.text.split('\n').some((l) => l.startsWith('Bcc:') || l.startsWith('X:'))).toBe(false)
+  })
+
+  it('sends nothing without MANAGER_EMAIL and never throws on a Resend error', async () => {
+    delete process.env.MANAGER_EMAIL
+    await sendGnetPushAlert(data)
+    expect(sendStub).not.toHaveBeenCalled()
+    process.env.MANAGER_EMAIL = 'office@example.com'
+    sendStub.mockRejectedValueOnce(new Error('network'))
+    await expect(sendGnetPushAlert(data)).resolves.toBeUndefined()
+  })
+})
+
 describe('sign-in alert (D-11a)', () => {
   it('a GnetTokenError AUTH_FAILED claims the alert once and sends the sign-in alert with the class and code', async () => {
     const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })

@@ -8,11 +8,12 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-const { mockPushGnetStatus, mockRpc, mockFrom, mockPublish } = vi.hoisted(() => ({
+const { mockPushGnetStatus, mockRpc, mockFrom, mockPublish, mockEnqueue } = vi.hoisted(() => ({
   mockPushGnetStatus: vi.fn(),
   mockRpc: vi.fn(),
   mockFrom: vi.fn(),
   mockPublish: vi.fn(),
+  mockEnqueue: vi.fn(),
 }))
 
 vi.mock('@/lib/gnet-client', async (importActual) => {
@@ -24,21 +25,29 @@ vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: () => ({ rpc: mockRpc, from: mockFrom }),
 }))
 
-vi.mock('@/lib/outbox', () => ({ publishOutboxDispatch: mockPublish }))
+vi.mock('@/lib/outbox', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/outbox')>()),
+  publishOutboxDispatch: mockPublish,
+  enqueueOutboxEventOutcome: mockEnqueue,
+}))
 
 import { createGnetPushLedger, drainGnetPushes, pushGnetForTransition, type GnetSendContext } from '@/lib/gnet-push'
 
 const BOOKING_ID = 'a1b2c3d4-e5f6-4789-a1b2-c3d4e5f6a7b8'
 
 function push(status: string, bookingSource: string | null = 'gnet', kind?: 'status' | 'update') {
-  return pushGnetForTransition({
-    bookingId: BOOKING_ID,
-    bookingSource,
-    status,
-    amountEur: 120,
-    logTag: '[test-push]',
-    kind,
-  })
+  return pushGnetForTransition(
+    {
+      bookingId: BOOKING_ID,
+      bookingSource,
+      status,
+      amountEur: 120,
+      logTag: '[test-push]',
+      kind,
+    },
+    // The plan retry waits 500 ms between attempts; the tests do not.
+    { sleep: async () => undefined },
+  )
 }
 
 let errSpy: ReturnType<typeof vi.spyOn>
@@ -46,6 +55,7 @@ let errSpy: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   vi.clearAllMocks()
   mockPublish.mockResolvedValue(true)
+  mockEnqueue.mockResolvedValue('inserted')
   errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -68,23 +78,31 @@ describe('pushGnetForTransition entry guards', () => {
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
   })
 
-  it('an RPC error never rejects into the caller and sends nothing', async () => {
+  it('an RPC error never rejects into the caller: the plan is tried three times, then one re-plan row is queued', async () => {
     mockRpc.mockResolvedValue({ data: null, error: { code: '57014', message: 'db down' } })
 
     await expect(push('en_route')).resolves.toBeUndefined()
 
-    expect(mockRpc).toHaveBeenCalledTimes(1)
-    expect(mockRpc.mock.calls[0][0]).toBe('gnet_push_plan')
+    expect(mockRpc).toHaveBeenCalledTimes(3)
+    expect(mockRpc.mock.calls.every((c) => c[0] === 'gnet_push_plan')).toBe(true)
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
-    expect(mockPublish).not.toHaveBeenCalled()
-    expect(errSpy).toHaveBeenCalledTimes(1)
-    expect(String(errSpy.mock.calls[0][0])).toContain('[test-push] plan failed')
+    expect(mockEnqueue).toHaveBeenCalledTimes(1)
+    expect(mockEnqueue.mock.calls[0][0]).toMatchObject({
+      eventType: 'gnet.push',
+      aggregateType: 'booking',
+      aggregateId: BOOKING_ID,
+    })
+    expect((mockEnqueue.mock.calls[0][0] as { idempotencyKey: string }).idempotencyKey).toMatch(/:p\d{10}$/)
+    expect(mockPublish).toHaveBeenCalledTimes(1)
+    const planFailed = errSpy.mock.calls.map((c: unknown[]) => String(c[0])).filter((l: string) => l.includes('[test-push] plan failed'))
+    expect(planFailed).toHaveLength(3)
   })
 
   it('an RPC that throws never rejects either', async () => {
     mockRpc.mockRejectedValue(new Error('socket hang up'))
     await expect(push('en_route')).resolves.toBeUndefined()
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockEnqueue).toHaveBeenCalledTimes(1)
   })
 
   it('kind update plans with a null target', async () => {

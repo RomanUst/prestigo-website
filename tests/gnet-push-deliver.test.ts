@@ -480,6 +480,7 @@ describe("review WR-05: a re-plan row re-plans before it drains", () => {
     const { store, deps } = replanDeps(dbl, vi.fn(async () => ({})), P_KEY)
     deps.gnetPush.engine = {
       ...deps.gnetPush.engine,
+      loadReplanState: async () => ({ bookingSource: 'gnet', status: 'cancelled', declined: false }),
       ledger: {
         ...dbl.ledger,
         plan: async () => {
@@ -489,7 +490,6 @@ describe("review WR-05: a re-plan row re-plans before it drains", () => {
         },
       },
     } as any
-    deps.gnetPush.engine.loadReplanState = async () => ({ bookingSource: 'gnet', status: 'cancelled', declined: false })
 
     const result = await dispatchOutboxKey(P_KEY, deps)
     expect(result.outcome).toBe('rescheduled')

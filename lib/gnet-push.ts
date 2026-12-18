@@ -8,7 +8,7 @@ import {
   type GnetVehicle,
 } from '@/lib/gnet-client'
 import { GnetTokenError } from '@/lib/gnet-token'
-import { publishOutboxDispatch } from '@/lib/outbox'
+import { enqueueOutboxEventOutcome, gnetPushReplanKey, publishOutboxDispatch } from '@/lib/outbox'
 import { sendGnetPushAlert } from '@/lib/email'
 import {
   DECLINE_REASON_CODES,
@@ -38,6 +38,11 @@ const FLEET_COLOUR = 'Black'
 
 // drivers.vehicle_info is free text; it is sent as the plate only when it looks like one.
 const PLATE_RE = /^[A-Z0-9][A-Z0-9 -]{3,11}$/i
+
+/** The plan RPC is tried this many times before a re-plan row is queued instead (WR-05). */
+export const GNET_PUSH_PLAN_ATTEMPTS = 3
+/** Wait between two plan attempts. */
+export const GNET_PUSH_PLAN_RETRY_MS = 500
 
 /** A drain claims at most this many rows in one run; the watchdog re-drives anything left. */
 const MAX_CLAIMS_PER_DRAIN = 10
@@ -206,7 +211,11 @@ export interface GnetPushEngineDeps {
       attempts: number
     }) => Promise<void>
     signin?: (detail: string) => Promise<void>
+    /** The re-plan row could not be written either (plan 97-16, WR-05). `code` is a GNet code or 'UPDATE'. */
+    notQueued?: (data: { bookingReference: string; code: string }) => Promise<void>
   }
+  /** Writes the re-plan outbox row when the plan RPC failed (WR-05). Default: enqueueOutboxEventOutcome. */
+  enqueue?: typeof enqueueOutboxEventOutcome
   /** Reads bookings.booking_reference for the exhausted alert. Default: the service client. */
   loadBookingReference?: (bookingId: string) => Promise<string | null>
   /**
@@ -499,6 +508,31 @@ async function alertExhausted(
   }
 }
 
+/**
+ * Not even the re-plan row could be written (the database does not answer): tell the operator once, naming the
+ * booking (its reference, or its id when the reference cannot be read) and the code GNet was not told about
+ * ('UPDATE' for a driver or price change). Never throws and never changes the caller's outcome.
+ */
+async function alertNotQueued(
+  deps: GnetPushEngineDeps | undefined,
+  input: { bookingId: string; code: string },
+): Promise<void> {
+  try {
+    let bookingReference = input.bookingId
+    try {
+      bookingReference = (await (deps?.loadBookingReference ?? loadBookingReference)(input.bookingId)) ?? input.bookingId
+    } catch {
+      // the booking id still names the booking
+    }
+    const send =
+      deps?.alerts?.notQueued ??
+      ((data: { bookingReference: string; code: string }) => sendGnetPushAlert({ kind: 'not_queued', ...data }))
+    await send({ bookingReference, code: input.code })
+  } catch (err) {
+    console.error(`[gnet-push] not-queued alert failed booking=${input.bookingId} error=${errorClass(err)}`)
+  }
+}
+
 /** The error class and code only: never the message, which could carry upstream text. */
 function signinDetail(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code
@@ -692,6 +726,52 @@ export async function replanGnetPush(
   return ledger.plan({ bookingId, target, kind: 'status' })
 }
 
+/**
+ * Every plan attempt failed: hand the re-plan to the watchdog (plan 97-16, WR-05). One gnet.push row keyed p (a
+ * status) or d (an update), available one retry interval from now, published with that delay; its handler plans
+ * again from the booking's own state. 'duplicate' (the key exists: two failed plans of one kind in the same second)
+ * counts as queued, since the call that inserted the row published it. Only an error or an exception reaches the
+ * operator. Never throws.
+ */
+async function queueReplan(
+  bookingId: string,
+  kind: 'status' | 'update',
+  target: GnetPushCode | null,
+  logTag: string,
+  deps: GnetPushEngineDeps | undefined,
+): Promise<void> {
+  const now = Date.now()
+  const key = gnetPushReplanKey(bookingId, kind, now)
+  let outcome: 'inserted' | 'duplicate' | 'error'
+  try {
+    outcome = await (deps?.enqueue ?? enqueueOutboxEventOutcome)({
+      eventType: 'gnet.push',
+      aggregateType: 'booking',
+      aggregateId: bookingId,
+      idempotencyKey: key,
+      availableAt: new Date(now + GNET_PUSH_RETRY_SECONDS * 1000),
+    })
+  } catch {
+    outcome = 'error'
+  }
+
+  if (outcome === 'inserted') {
+    try {
+      await (deps?.publish ?? publishOutboxDispatch)(key, { delaySeconds: GNET_PUSH_RETRY_SECONDS, dedupSuffix: 'p' })
+    } catch {
+      // publishOutboxDispatch never throws; a stub might. The row is due anyway and the sweep re-arms it.
+    }
+    console.log(`${logTag} plan queued for retry booking=${bookingId} key=${key}`)
+    return
+  }
+  if (outcome === 'duplicate') {
+    console.log(`${logTag} plan already queued booking=${bookingId} key=${key}`)
+    return
+  }
+  console.error(`${logTag} plan not queued booking=${bookingId} target=${target ?? 'update'}`)
+  await alertNotQueued(deps, { bookingId, code: target ?? 'UPDATE' })
+}
+
 // == Entry point =====================================================================================================
 
 /**
@@ -711,10 +791,12 @@ export async function replanGnetPush(
  * the office. COMPLETE is sent alone: CLOSE, the final charge, goes out only from the Close trip
  * action of the office.
  *
- * Accepted case: when the plan call itself fails (the database unreachable right after the status was
- * written) one line '<logTag> plan failed' is logged and nothing is armed. The next transition's
- * back-fill re-plans a missed chain code; a missed CANCEL or NO_SHOW is not re-planned automatically
- * and is visible only in that log line.
+ * A failed plan (the database unreachable right after the status was written, WR-05) is not the end of
+ * the code: the plan is tried GNET_PUSH_PLAN_ATTEMPTS times, GNET_PUSH_PLAN_RETRY_MS apart, each failure
+ * logged as '<logTag> plan failed'. When all fail, one gnet.push row keyed p (status) or d (update) is
+ * queued and published delayed; its handler re-plans from the booking's own state (replanGnetPush), so a
+ * lost CANCEL or NO_SHOW still reaches GNet. When even that write fails, the operator is emailed (kind
+ * 'not_queued') with the booking and the code. The caller is never blocked or thrown into.
  *
  * Returns without any query when the booking is not a GNet booking or the Prestigo status has no GNet
  * equivalent. The price is not taken from the caller: it is read from the booking at send time.
@@ -748,11 +830,20 @@ export async function pushGnetForTransition(
 
   try {
     const ledger = deps?.ledger ?? createGnetPushLedger()
-    let plan: { planned: number; reason: string | null; watchdogKey: string | null }
-    try {
-      plan = await ledger.plan({ bookingId, target, kind })
-    } catch (err) {
-      console.error(`${logTag} plan failed booking=${bookingId} target=${target ?? 'update'} error=${errorClass(err)}`)
+    const sleep = deps?.sleep ?? defaultSleep
+    let plan: { planned: number; reason: string | null; watchdogKey: string | null } | null = null
+    for (let attempt = 1; attempt <= GNET_PUSH_PLAN_ATTEMPTS && plan === null; attempt += 1) {
+      try {
+        plan = await ledger.plan({ bookingId, target, kind })
+      } catch (err) {
+        console.error(
+          `${logTag} plan failed booking=${bookingId} target=${target ?? 'update'} attempt=${attempt} error=${errorClass(err)}`,
+        )
+        if (attempt < GNET_PUSH_PLAN_ATTEMPTS) await sleep(GNET_PUSH_PLAN_RETRY_MS)
+      }
+    }
+    if (plan === null) {
+      await queueReplan(bookingId, kind, target, logTag, deps)
       return
     }
     await deliverPlannedGnetPushes(bookingId, plan.watchdogKey, 'after', { ...deps, ledger })

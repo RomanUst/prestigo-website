@@ -13,6 +13,8 @@ import {
   pushGnetForTransition,
   deliverPlannedGnetPushes,
   drainGnetPushes,
+  GNET_PUSH_PLAN_ATTEMPTS,
+  GNET_PUSH_PLAN_RETRY_MS,
   buildGnetPushRequest,
   classifyGnetPushError,
   type GnetLedgerRow,
@@ -152,27 +154,154 @@ describe('engine tracer: a confirmed partner booking reaches GNet as one priced 
     expect(result.stop.code).toBe('CONFIRMED')
     expect(result.stop.nextAttemptAt).toEqual(expect.any(String))
   })
+})
 
-  it('a failing plan RPC is logged as one line, creates no row and no watchdog, and never rejects', async () => {
+describe('review WR-05: a failed plan is retried, then queued as a re-plan row', () => {
+  /** A ledger whose plan always throws. */
+  function brokenLedger(d: LedgerDouble): GnetPushLedger {
+    return { ...d.ledger, plan: vi.fn().mockRejectedValue(new Error('db down')), claim: vi.fn() }
+  }
+
+  function replanSetup(d: LedgerDouble, over: Partial<GnetPushEngineDeps> = {}) {
+    const enqueue = vi.fn().mockResolvedValue('inserted')
+    const notQueued = vi.fn().mockResolvedValue(undefined)
+    const loadBookingReference = vi.fn().mockResolvedValue('PRG-20990510-AAAAAA')
+    const base = setup(d, {
+      ledger: brokenLedger(d),
+      enqueue: enqueue as unknown as GnetPushEngineDeps['enqueue'],
+      alerts: { notQueued },
+      loadBookingReference,
+      ...over,
+    })
+    return { ...base, enqueue, notQueued, loadBookingReference }
+  }
+
+  it('the constants are three attempts, 500 ms apart', () => {
+    expect(GNET_PUSH_PLAN_ATTEMPTS).toBe(3)
+    expect(GNET_PUSH_PLAN_RETRY_MS).toBe(500)
+  })
+
+  it('a plan that throws twice and then answers is planned on the third attempt: drained, nothing enqueued', async () => {
     const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
-    const broken: GnetPushLedger = {
-      ...d.ledger,
-      plan: vi.fn().mockRejectedValue(new Error('db down')),
-      claim: vi.fn(),
-    }
-    const { deps, send, publish } = setup(d, { ledger: broken })
+    const realPlan = d.ledger.plan.bind(d.ledger)
+    const plan = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('db down'))
+      .mockRejectedValueOnce(new Error('db down'))
+      .mockImplementation(realPlan)
+    const { deps, send, sleep, enqueue } = replanSetup(d, { ledger: { ...d.ledger, plan } })
 
-    await expect(push(d, deps, 'confirmed')).resolves.toBeUndefined()
+    await push(d, deps, 'confirmed')
 
-    expect(broken.claim).not.toHaveBeenCalled()
-    expect(publish).not.toHaveBeenCalled()
+    expect(plan).toHaveBeenCalledTimes(3)
+    expect(sleep).toHaveBeenCalledTimes(2)
+    expect(sleep).toHaveBeenNthCalledWith(1, GNET_PUSH_PLAN_RETRY_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(enqueue).not.toHaveBeenCalled()
+  })
+
+  it("a plan that always fails queues a re-plan row: three attempts, one gnet.push row keyed :p, published delayed, no send", async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, booking: { status: 'cancelled' } })
+    const { deps, send, sleep, publish, enqueue, notQueued } = replanSetup(d)
+
+    await expect(push(d, deps, 'cancelled')).resolves.toBeUndefined()
+
+    expect(deps.ledger!.plan).toHaveBeenCalledTimes(3)
+    expect(sleep).toHaveBeenCalledTimes(2)
+    expect(sleep).toHaveBeenNthCalledWith(1, 500)
+    expect(sleep).toHaveBeenNthCalledWith(2, 500)
+    const planFailed = errSpy.mock.calls.map((c: unknown[]) => String(c[0])).filter((l: string) => l.includes('plan failed'))
+    expect(planFailed).toHaveLength(3)
+    expect(planFailed[0].startsWith(TAG)).toBe(true)
+    expect(planFailed[0]).toContain(d.bookingId)
+    expect(planFailed[0]).toContain('CANCEL')
+
+    expect(enqueue).toHaveBeenCalledTimes(1)
+    const arg = enqueue.mock.calls[0][0] as { eventType: string; aggregateType: string; aggregateId: string; idempotencyKey: string; availableAt: Date }
+    expect(arg.eventType).toBe('gnet.push')
+    expect(arg.aggregateType).toBe('booking')
+    expect(arg.aggregateId).toBe(d.bookingId)
+    expect(arg.idempotencyKey).toMatch(new RegExp(`^gnet\\.push:${d.bookingId}:p\\d{10}$`))
+    expect(arg.availableAt.getTime() - Date.now()).toBeGreaterThan(55_000)
+    expect(arg.availableAt.getTime() - Date.now()).toBeLessThanOrEqual(60_000)
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(publish).toHaveBeenCalledWith(arg.idempotencyKey, { delaySeconds: 60, dedupSuffix: 'p' })
+
+    expect(deps.ledger!.claim).not.toHaveBeenCalled()
     expect(send).not.toHaveBeenCalled()
-    expect(errSpy).toHaveBeenCalledTimes(1)
-    const line = String(errSpy.mock.calls[0][0])
-    expect(line.startsWith(TAG)).toBe(true)
-    expect(line).toContain('plan failed')
-    expect(line).toContain(d.bookingId)
-    expect(line).toContain('CONFIRMED')
+    expect(notQueued).not.toHaveBeenCalled()
+  })
+
+  it('kind update queues a key ending in :d<epoch>', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const { deps, enqueue } = replanSetup(d)
+
+    await push(d, deps, 'assigned', { kind: 'update' })
+
+    expect(enqueue).toHaveBeenCalledTimes(1)
+    expect((enqueue.mock.calls[0][0] as { idempotencyKey: string }).idempotencyKey).toMatch(/:d\d{10}$/)
+  })
+
+  it("a duplicate re-plan key counts as queued: no alert, no second publish, one 'plan already queued' line", async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const enqueue = vi.fn().mockResolvedValue('duplicate')
+    const { deps, publish, notQueued } = replanSetup(d, { enqueue: enqueue as unknown as GnetPushEngineDeps['enqueue'] })
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    await push(d, deps, 'cancelled')
+
+    expect(notQueued).not.toHaveBeenCalled()
+    expect(publish).not.toHaveBeenCalled()
+    const lines = [...errSpy.mock.calls, ...logSpy.mock.calls].map((c) => String(c[0]))
+    expect(lines.filter((l) => l.includes('plan already queued'))).toHaveLength(1)
+    logSpy.mockRestore()
+  })
+
+  for (const [label, enqueue] of [
+    ["'error'", vi.fn().mockResolvedValue('error')],
+    ['a throw', vi.fn().mockRejectedValue(new Error('boom'))],
+  ] as const) {
+    it(`an enqueue answering ${label} emails the operator once with the reference and the code`, async () => {
+      const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+      const { deps, notQueued, publish } = replanSetup(d, { enqueue: enqueue as unknown as GnetPushEngineDeps['enqueue'] })
+
+      await expect(push(d, deps, 'cancelled')).resolves.toBeUndefined()
+
+      expect(notQueued).toHaveBeenCalledTimes(1)
+      expect(notQueued).toHaveBeenCalledWith({ bookingReference: 'PRG-20990510-AAAAAA', code: 'CANCEL' })
+      expect(publish).not.toHaveBeenCalled()
+    })
+  }
+
+  it("an update that cannot be queued is reported with code 'UPDATE'", async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const { deps, notQueued } = replanSetup(d, { enqueue: vi.fn().mockResolvedValue('error') as unknown as GnetPushEngineDeps['enqueue'] })
+
+    await push(d, deps, 'assigned', { kind: 'update' })
+
+    expect(notQueued).toHaveBeenCalledWith({ bookingReference: 'PRG-20990510-AAAAAA', code: 'UPDATE' })
+  })
+
+  it('when the reference cannot be read the alert names the booking id', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const { deps, notQueued } = replanSetup(d, {
+      enqueue: vi.fn().mockResolvedValue('error') as unknown as GnetPushEngineDeps['enqueue'],
+      loadBookingReference: vi.fn().mockRejectedValue(new Error('db down')),
+    })
+
+    await push(d, deps, 'cancelled')
+
+    expect(notQueued).toHaveBeenCalledWith({ bookingReference: d.bookingId, code: 'CANCEL' })
+  })
+
+  it('an alert that throws never rejects into the caller', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const { deps } = replanSetup(d, {
+      enqueue: vi.fn().mockResolvedValue('error') as unknown as GnetPushEngineDeps['enqueue'],
+      alerts: { notQueued: vi.fn().mockRejectedValue(new Error('mail down')) },
+    })
+
+    await expect(push(d, deps, 'cancelled')).resolves.toBeUndefined()
   })
 })
 
