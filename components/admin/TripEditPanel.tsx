@@ -148,6 +148,9 @@ interface PriceReviewState {
 // Phase 93 (Pitfall 4): same wording as the server's TOUR_PRICE_FIXED answer (93-06).
 const TOUR_PRICE_NOTE = 'Tour prices are fixed. Use Override price to change this booking.'
 
+// Same rule as the server's ROUND_TRIP_PRICE_FIXED answer: one payment covers both legs, so a leg edit keeps the amount.
+const ROUND_TRIP_PRICE_NOTE = 'Round trip: both legs were paid as one payment, so this leg keeps its price. Only the address or vehicle changes. Collect any difference separately.'
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 const editInputStyle: React.CSSProperties = {
@@ -358,6 +361,10 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
   const hasStops = (booking.stops?.length ?? 0) > 0
   // Phase 93 (Pitfall 4): a day trip has a fixed price; no standard rate exists to recompute, only an operator override.
   const isTour = booking.trip_type === 'tour'
+  // A round-trip row is one leg: it has an origin and a destination like a transfer, and its price is never edited here.
+  const isRoundTrip = booking.trip_type === 'round_trip'
+  const hasDestination = booking.trip_type === 'transfer' || isRoundTrip
+  const isReturnLeg = isRoundTrip && booking.leg === 'return'
   const landingHint = landingPickupHint(booking)
   // Phase 88: what the edit did to the card payment (price raised / lowered, hold released).
   const [paymentNote, setPaymentNote] = useState<string | null>(null)
@@ -442,14 +449,16 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
     })
     const origin = originPlace ?? (booking.origin_lat != null && booking.origin_lng != null
       ? { lat: booking.origin_lat, lng: booking.origin_lng } : null)
-    const destination = booking.trip_type === 'transfer'
+    const destination = hasDestination
       ? (destinationPlace ?? (booking.destination_lat != null && booking.destination_lng != null
         ? { lat: booking.destination_lat, lng: booking.destination_lng } : null))
       : null
-    if (!origin || (booking.trip_type === 'transfer' && !destination)) {
+    if (!origin || (hasDestination && !destination)) {
       setPriceReview(prev => prev ? { ...prev, status: 'error', errorMessage: 'Missing address coordinates — re-select the address.' } : prev)
       return
     }
+    const legPickupDate = fields.pickup_date || booking.pickup_date
+    const legPickupTime = (fields.pickup_time || booking.pickup_time || '').slice(0, 5) || null
     try {
       const res = await fetch('/api/calculate-price', {
         method: 'POST',
@@ -457,17 +466,20 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
         body: JSON.stringify({
           origin: { lat: origin.lat, lng: origin.lng },
           destination: destination ? { lat: destination.lat, lng: destination.lng } : null,
-          tripType: booking.trip_type,
+          // A round-trip leg is priced as a transfer over its own route. The return leg sends its own pickup as the
+          // return date and time, so the answer carries the discounted return-leg price (returnLegPrices).
+          tripType: isRoundTrip ? 'transfer' : booking.trip_type,
           hours: booking.hours ?? 2,
-          pickupDate: fields.pickup_date || booking.pickup_date,
-          returnDate: booking.return_date,
-          pickupTime: fields.pickup_time || booking.pickup_time,
+          pickupDate: legPickupDate,
+          returnDate: isReturnLeg ? legPickupDate : booking.return_date,
+          pickupTime: legPickupTime,
+          ...(isReturnLeg ? { returnTime: legPickupTime } : {}),
           isAirport: false,
         }),
       })
       const data = await res.json()
       const vcKey = vehicleClass === 'first_class' ? 'first_class' : vehicleClass === 'business_van' ? 'business_van' : 'business'
-      const priceEur = data?.prices?.[vcKey]?.total
+      const priceEur = (isReturnLeg ? data?.returnLegPrices : data?.prices)?.[vcKey]?.total
       if (data?.quoteMode || !priceEur) {
         setPriceReview(prev => prev ? { ...prev, status: 'error', errorMessage: 'Could not calculate a price for this route/vehicle — try again or enter an amount manually.' } : prev)
         return
@@ -476,18 +488,18 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
       // 88-REVIEW A-WR-11: a card booking is charged its stored amount after the trip. The standard rate above knows no
       // promo code, so the review starts from the agreed price; only an amount the operator enters changes it.
       // Phase 91: the same for a booking with stops, whose recompute leaves out the detour and the waiting.
-      const startValue = booking.payment_mode === 'card_hold' || hasStops ? booking.amount_czk : newAmountCzk
+      const startValue = booking.payment_mode === 'card_hold' || hasStops || isRoundTrip ? booking.amount_czk : newAmountCzk
       setPriceReview(prev => prev ? {
         ...prev, status: 'ready', newAmountCzk, distanceKm: data.distanceKm ?? null, overrideValue: String(startValue),
       } : prev)
     } catch {
       setPriceReview(prev => prev ? { ...prev, status: 'error', errorMessage: 'Price calculation failed.' } : prev)
     }
-  }, [booking, isTour, hasStops, originPlace, destinationPlace, vehicleClass, fields.pickup_date, fields.pickup_time])
+  }, [booking, isTour, isRoundTrip, isReturnLeg, hasDestination, hasStops, originPlace, destinationPlace, vehicleClass, fields.pickup_date, fields.pickup_time])
 
   const confirmPriceReview = useCallback(async () => {
     if (!priceReview) return
-    const amount = Math.round(Number(priceReview.overrideValue))
+    const amount = isRoundTrip ? booking.amount_czk : Math.round(Number(priceReview.overrideValue))
     if (!Number.isFinite(amount) || amount <= 0) {
       setPriceReview(prev => prev ? { ...prev, errorMessage: 'Enter a valid amount.' } : prev)
       return
@@ -501,7 +513,7 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
       if (destinationPlace) { patch.destination_address = destinationPlace.address; patch.destination_lat = destinationPlace.lat; patch.destination_lng = destinationPlace.lng }
       if (priceReview.distanceKm !== null) patch.distance_km = priceReview.distanceKm
     }
-    if (priceReview.overrideActive || priceReview.mismatch) patch.override_price = true
+    if (!isRoundTrip && (priceReview.overrideActive || priceReview.mismatch)) patch.override_price = true
 
     setPaymentNote(null)
     try {
@@ -533,7 +545,7 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
         setPriceReview(prev => prev ? { ...prev, status: 'ready', errorMessage: tripEditErrorText(err, 'Save failed.') } : prev)
       }
     }
-  }, [priceReview, booking.id, booking.vehicle_class, vehicleClass, originPlace, destinationPlace, patchBooking, onUpdated])
+  }, [priceReview, booking.id, booking.vehicle_class, booking.amount_czk, isRoundTrip, vehicleClass, originPlace, destinationPlace, patchBooking, onUpdated])
 
   const confirmDisabled = priceReview
     ? priceReview.status === 'saving' || (!!priceReview.mismatch && !priceReview.overrideAcknowledged) || (isTour && !priceReview.overrideActive)
@@ -746,7 +758,7 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
                   ariaLabel="Edit pickup address"
                   neverDisabled
                 />
-                {booking.trip_type === 'transfer' && (
+                {hasDestination && (
                   <div style={{ marginTop: 16 }}>
                     <AddressInput
                       label="Destination address"
@@ -795,7 +807,16 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
 
                   {priceReview.newAmountCzk !== null && (
                     <>
-                      {!isTour && (
+                      {isRoundTrip && (
+                        <div data-testid="round-trip-price-note" style={{ fontSize: 11, fontFamily: 'var(--font-montserrat)', color: 'var(--warmgrey)', marginTop: 16 }}>
+                          {ROUND_TRIP_PRICE_NOTE}
+                          <div style={{ marginTop: 4 }}>
+                            This leg: {booking.amount_czk} CZK · Standard rate for the new details: {priceReview.newAmountCzk} CZK
+                          </div>
+                        </div>
+                      )}
+
+                      {!isTour && !isRoundTrip && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 16, fontSize: 13, fontFamily: 'var(--font-montserrat)' }}>
                           <span style={{ color: 'var(--warmgrey)' }}>{priceReview.oldAmountCzk} CZK</span>
                           <span style={{ color: 'var(--warmgrey)' }}>→</span>
@@ -846,7 +867,7 @@ export function TripEditPanel({ booking, patchBooking, onUpdated, onEditOpenChan
                         </div>
                       )}
 
-                      <div style={{ marginTop: 16 }}>
+                      <div style={{ marginTop: 16, display: isRoundTrip ? 'none' : undefined }}>
                         <div style={editHeaderLabelStyle}>Override Amount (CZK)</div>
                         <input
                           type="number"
