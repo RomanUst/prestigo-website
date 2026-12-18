@@ -938,6 +938,25 @@ describe('DispatchBoard - reservation passengers and seat limit (Phase 96 plan 1
     expect(screen.getByTestId('board-gnet-over-capacity-g1')).toBeDefined()
   })
 
+  it('uses the larger of the stated count and the passenger rows for the flag and its title (WR-05)', () => {
+    const rowsOf = (n: number) =>
+      reservation(Array.from({ length: n }, (_, i) => person(i + 1, `First${i + 1}`, `Last${i + 1}`)))
+    // stated 1, five rows, 3-seat class: flagged, and the title counts five
+    const over = gnetBooking({ passengers: 1, vehicle_class: 'business', reservation: rowsOf(5) })
+    expect(flagsOf(over).map(f => f.key)).toEqual(['gnet', 'gnet-over-capacity'])
+    render(<FlagRow flags={flagsOf(over)} />)
+    const chip = screen.getByTestId('board-gnet-over-capacity-g1')
+    expect(chip.getAttribute('title')).toBe(overCapacityHelper(5, 'business'))
+    expect(chip.getAttribute('title')).toContain('More passengers than seats: 5 passengers')
+    // the stated count alone still counts when it is the larger one
+    expect(flagsOf(gnetBooking({ passengers: 4, reservation: rowsOf(2) })).map(f => f.key)).toContain('gnet-over-capacity')
+    // rows that fit the seats, or no rows at all, behave as before
+    expect(flagsOf(gnetBooking({ passengers: 1, reservation: rowsOf(3) })).map(f => f.key)).toEqual(['gnet'])
+    expect(flagsOf(gnetBooking({ passengers: 3, reservation: null })).map(f => f.key)).toEqual(['gnet'])
+    // a site booking never shows it, even with many rows
+    expect(flagsOf(makeBooking({ id: 's1', passengers: 1, reservation: rowsOf(9) })).map(f => f.key)).toEqual([])
+  })
+
   it('collapses the fourth flag into +1 whose title names Over seat limit', async () => {
     await renderBoard([
       gnetBooking({

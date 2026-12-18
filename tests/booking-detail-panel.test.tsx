@@ -1172,6 +1172,48 @@ describe('BookingPanelProvider', () => {
         expect(screen.queryByText(/More passengers than seats/)).toBeNull()
       })
 
+      it('five listed passengers with a stated count of 1 in a 3-seat class show 5 passengers, the chip and its helper (WR-05)', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 1, vehicle_class: 'business', gnet: gnetSnap(), reservation: reservation({ passengers: rows(5) }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const block = screen.getByTestId('gnet-passengers-b1')
+        expect(within(block).getByText('5 passengers')).toBeDefined()
+        expect(screen.getByTestId('gnet-over-capacity-b1').textContent).toContain('Over seat limit')
+        expect(screen.getByTestId('gnet-over-capacity-helper-b1').textContent).toMatch(/^More passengers than seats: 5 passengers/)
+        // five rows, all named: nothing to flag as a mismatch
+        expect(screen.queryByTestId('gnet-passenger-mismatch-b1')).toBeNull()
+      })
+
+      it('a stated count of 4 with two named rows in a 3-seat class shows the chip, 4 passengers and the mismatch line (WR-05)', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 4, vehicle_class: 'business', gnet: gnetSnap(), reservation: reservation({ passengers: rows(2) }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        const block = screen.getByTestId('gnet-passengers-b1')
+        expect(within(block).getByText('4 passengers')).toBeDefined()
+        expect(screen.getByTestId('gnet-over-capacity-b1')).toBeDefined()
+        expect(screen.getByTestId('gnet-passenger-mismatch-b1').textContent).toBe('4 passengers, 2 named.')
+      })
+
+      it('the mismatch line counts the effective figure when the rows outnumber the stated count (WR-05)', () => {
+        render(
+          <BookingDetailPanel
+            booking={makeBooking({ booking_source: 'gnet', passengers: 1, vehicle_class: 'business_van', gnet: gnetSnap(), reservation: reservation({ passengers: rows(5, 3) }) })}
+            moves={fakeMoves()}
+            onPatched={vi.fn()}
+          />,
+        )
+        expect(screen.getByTestId('gnet-passenger-mismatch-b1').textContent).toBe('5 passengers, 3 named.')
+        expect(screen.queryByTestId('gnet-over-capacity-b1')).toBeNull()
+      })
+
       it('never shows the chip for a site booking, however many passengers', () => {
         render(<BookingDetailPanel booking={makeBooking({ passengers: 9 })} moves={fakeMoves()} onPatched={vi.fn()} />)
         expect(screen.queryByTestId('gnet-over-capacity-b1')).toBeNull()

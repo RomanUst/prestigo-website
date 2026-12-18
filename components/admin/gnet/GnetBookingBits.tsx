@@ -10,6 +10,7 @@ import {
   OVER_CAPACITY_LABEL,
   PHONE_NOT_GIVEN,
   countMismatchLabel,
+  effectivePassengerCount,
   isOverCapacity,
   noteCaption,
   overCapacityHelper,
@@ -72,14 +73,17 @@ const PASSENGER_COLLAPSE_AFTER = 6
 
 /** The helper sentence of the seat limit marker, or null when the booking is within its seats (D-03). */
 function seatLimitHelper(
-  booking: Pick<AdminBooking, 'booking_source' | 'vehicle_class' | 'passengers'>,
+  booking: Pick<AdminBooking, 'booking_source' | 'vehicle_class' | 'passengers' | 'reservation'>,
 ): string | null {
+  // The larger of the stated count and the listed passenger rows, the figure the driver loader uses too (WR-05, D-03):
+  // a partner that omits the count but lists five people still gets the marker.
+  const effective = effectivePassengerCount(booking.passengers, booking.reservation?.passengers.length ?? 0)
   const over = isOverCapacity({
     bookingSource: booking.booking_source,
     vehicleClass: booking.vehicle_class,
-    passengerCount: booking.passengers,
+    passengerCount: effective,
   })
-  return over ? overCapacityHelper(booking.passengers, booking.vehicle_class) : null
+  return over ? overCapacityHelper(effective, booking.vehicle_class) : null
 }
 
 /**
@@ -91,7 +95,7 @@ export function GnetOverCapacityChip({
   booking,
   withHelper = false,
 }: {
-  booking: Pick<AdminBooking, 'id' | 'booking_source' | 'vehicle_class' | 'passengers'>
+  booking: Pick<AdminBooking, 'id' | 'booking_source' | 'vehicle_class' | 'passengers' | 'reservation'>
   withHelper?: boolean
 }) {
   const helper = seatLimitHelper(booking)
@@ -128,7 +132,8 @@ export function GnetPassengersBlock({
 
   const nameSign = booking.reservation?.nameSign ?? null
   const named = passengers.filter((p) => passengerDisplayName(p) !== null).length
-  const mismatch = countMismatchLabel(booking.passengers, named)
+  const effective = effectivePassengerCount(booking.passengers, passengers.length)
+  const mismatch = countMismatchLabel(effective, named)
   const collapsible = passengers.length > PASSENGER_COLLAPSE_AFTER
   const shown = collapsible && !expanded ? passengers.slice(0, PASSENGER_COLLAPSE_AFTER) : passengers
   const hidden = passengers.length - PASSENGER_COLLAPSE_AFTER
@@ -137,7 +142,7 @@ export function GnetPassengersBlock({
     <div data-testid={`gnet-passengers-${booking.id}`} style={{ display: 'flex', flexDirection: 'column', gap: '16px', ...wrapText }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-          <span style={{ color: 'var(--admin-text)' }}>{passengerCountLabel(booking.passengers)}</span>
+          <span style={{ color: 'var(--admin-text)' }}>{passengerCountLabel(effective)}</span>
           <GnetOverCapacityChip booking={booking} withHelper />
         </div>
         {mismatch && (

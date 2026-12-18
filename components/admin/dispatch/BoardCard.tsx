@@ -15,6 +15,7 @@ import { collapseFlags, pickupLabel } from './boardModel'
 import {
   OVER_CAPACITY_LABEL,
   clientNameDisplay,
+  effectivePassengerCount,
   isOverCapacity,
   leadPassengerLabel,
   overCapacityHelper,
@@ -277,12 +278,14 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
     }
     // Phase 96 (D-03): more passengers than the live class seats. Derived at render, never stored, so a class change
     // sets or clears it at once. The helper sentence is the chip title.
-    if (isOverCapacity({ bookingSource: b.booking_source, vehicleClass: b.vehicle_class, passengerCount: b.passengers })) {
+    // WR-05: the count is the larger of the stated figure and the listed passenger rows, as the driver loader reads it.
+    const seated = effectivePassengerCount(b.passengers, b.reservation?.passengers.length ?? 0)
+    if (isOverCapacity({ bookingSource: b.booking_source, vehicleClass: b.vehicle_class, passengerCount: seated })) {
       flags.push({
         key: 'gnet-over-capacity',
         label: OVER_CAPACITY_LABEL,
         node: (
-          <span data-testid={`board-gnet-over-capacity-${b.id}`} title={overCapacityHelper(b.passengers, b.vehicle_class)}>
+          <span data-testid={`board-gnet-over-capacity-${b.id}`} title={overCapacityHelper(seated, b.vehicle_class)}>
             <BadgeShell family="amber" label={OVER_CAPACITY_LABEL} />
           </span>
         ),
