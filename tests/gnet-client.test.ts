@@ -21,7 +21,7 @@ vi.mock('@/lib/gnet-token', () => ({
 process.env.GNET_API_URL = 'https://api.test.grdd.net'
 process.env.GNET_GRIDDID = 'prestigo-test'
 
-import { pushGnetStatus, gnetBaseFee, GnetClientError, type GnetStatus } from '@/lib/gnet-client'
+import { pushGnetStatus, gnetBaseFee, GNET_HTTP_TIMEOUT_MS, GnetClientError, type GnetStatus } from '@/lib/gnet-client'
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -396,5 +396,28 @@ describe('pushGnetStatus: REJECT', () => {
     for (const s of ['pending', 'confirmed', 'cancelled', 'no_show', 'declined', 'rejected', 'reject', 'REJECT']) {
       expect(prestigoToGnetStatus(s)).not.toBe('REJECT')
     }
+  })
+})
+
+// ── Phase 97: 10-second timeout on the push (STAT-10, RESEARCH C5) ───────────
+
+describe('pushGnetStatus: timeout', () => {
+  it('exports a 10 second timeout and passes an abort signal to fetch', async () => {
+    expect(GNET_HTTP_TIMEOUT_MS).toBe(10_000)
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(new Response('"OK"', { status: 200 }))
+    await pushGnetStatus('RES', 'CANCEL', null, {})
+    const [, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('maps a timeout to NETWORK_ERROR with a fixed message', async () => {
+    mockGetGnetToken.mockResolvedValue('secret-tok-xyz')
+    mockFetch.mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'))
+    const err = await pushGnetStatus('RES', 'CANCEL', null, {}).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(GnetClientError)
+    expect((err as GnetClientError).code).toBe('NETWORK_ERROR')
+    expect((err as GnetClientError).message).not.toContain('secret-tok-xyz')
+    expect((err as GnetClientError).message).not.toContain('api.test.grdd.net')
   })
 })

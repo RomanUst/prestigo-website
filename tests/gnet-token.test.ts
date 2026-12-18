@@ -201,4 +201,54 @@ describe('getGnetToken', () => {
       'GNet login failed: getToken2 answered "Unauthorized"; core login returned 401 "Unauthorized"',
     )
   })
+
+  it('passes a 10 second abort signal to the Gateway token request', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    const fetchStub = vi.fn(async () => new Response(JSON.stringify({ token: 'gw-1234' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchStub)
+    const { getGnetToken } = await import('@/lib/gnet-token')
+    await expect(getGnetToken(true)).resolves.toBe('gw-1234')
+    const [, init] = fetchStub.mock.calls[0] as unknown as [string, RequestInit]
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('passes an abort signal to the core token request too', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    const fetchStub = vi.fn(async (url: string) =>
+      String(url).includes('getToken2')
+        ? new Response(JSON.stringify('Unauthorized'), { status: 200 })
+        : new Response(JSON.stringify({ success: true, legacy: 'legacy-123' }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchStub)
+    const { getGnetToken } = await import('@/lib/gnet-token')
+    await getGnetToken(true)
+    const [, init] = fetchStub.mock.calls[1] as unknown as [string, RequestInit]
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('a timed-out Gateway request is a NETWORK_ERROR token failure, no unhandled rejection', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new DOMException('The operation timed out.', 'TimeoutError')
+    }))
+    const { getGnetToken, GnetTokenError: FreshError } = await import('@/lib/gnet-token')
+    const err = await getGnetToken(true).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(FreshError)
+    expect((err as GnetTokenError).code).toBe('NETWORK_ERROR')
+    expect((err as Error).message).not.toContain('test-pw')
+  })
+
+  it('a timed-out core request ends as an AUTH_FAILED reason, not a hang', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('getToken2')) return new Response(JSON.stringify('Unauthorized'), { status: 200 })
+      throw new DOMException('The operation timed out.', 'TimeoutError')
+    }))
+    const { getGnetToken } = await import('@/lib/gnet-token')
+    await expect(getGnetToken(true)).rejects.toThrow('core login fetch failed')
+  })
 })

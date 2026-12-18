@@ -42,6 +42,9 @@ function gnetBaseUrl(): string {
   return base.replace(/\/$/, '')
 }
 
+/** Every GNet request is cut off after this long, so a hung call never holds a lease or an invocation. */
+export const GNET_HTTP_TIMEOUT_MS = 10_000
+
 // docs.grdd.dev: the version path segment must be V1.
 const GNET_API_VERSION = 'V1'
 
@@ -191,6 +194,7 @@ async function postOnce(
       },
       body: JSON.stringify(buildStatusBody(gnetResNo, status, totalAmount, griddID, details)),
       cache: 'no-store',
+      signal: AbortSignal.timeout(GNET_HTTP_TIMEOUT_MS),
     })
   } catch (err) {
     throw new GnetClientError('NETWORK_ERROR', 'GNet status push fetch failed', undefined, err)

@@ -6,6 +6,8 @@
 
 const TOKEN_KEY = 'prestigo:gnet:token'
 const TOKEN_TTL = 3500 // seconds — 100s safety margin under GNet's 3600s TTL
+// Cut-off for each token request. Local on purpose: gnet-client imports this module, not the reverse.
+const GNET_TOKEN_TIMEOUT_MS = 10_000
 
 export type GnetTokenErrorCode =
   | 'MISSING_CREDENTIALS'
@@ -85,6 +87,7 @@ async function fetchGatewayToken(uid: string, pw: string): Promise<{ token: stri
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid, pw }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(GNET_TOKEN_TIMEOUT_MS),
     })
   } catch (err) {
     throw new GnetTokenError('NETWORK_ERROR', 'GNet auth fetch failed', err)
@@ -124,6 +127,7 @@ async function fetchCoreLegacyToken(uid: string, pw: string): Promise<{ token: s
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid, pw }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(GNET_TOKEN_TIMEOUT_MS),
     })
     status = res.status
     body = await res.json()
