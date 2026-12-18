@@ -33,14 +33,15 @@ result: [pending]
 
 ### 4. Deploy gate and post-deploy steps
 expected: Before the PR the three live function signatures are re-checked (96-24 deploy gate); after the production deploy, steps P1 to P5 of 96-14-LIVE-APPLY.md are run and POST_DEPLOY and CLEAR_LEGACY are set to done.
-result: [pending]
+result: pass
+evidence: live signatures re-checked before PR #187; deployed 2026-12-18 (merge ab1d7ded); P1-P5 recorded in 96-14-LIVE-APPLY.md (all zero rows), POST_DEPLOY and CLEAR_LEGACY set to done
 
 ## Summary
 
 total: 4
-passed: 0
+passed: 1
 issues: 0
-pending: 4
+pending: 3
 skipped: 0
 blocked: 0
 
