@@ -1,9 +1,43 @@
 ---
 phase: 97-reliable-status-delivery
-verified: 2026-12-18T16:00:00Z
-status: gaps_found
-score: 4/6 must-haves verified
+verified: 2026-12-18T22:45:00Z
+status: human_needed
+score: 6/6 must-haves verified
 covered_files:
+  - ".planning/phases/97-reliable-status-delivery/97-01-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-01-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-02-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-02-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-03-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-03-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-04-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-04-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-05-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-05-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-06-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-06-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-07-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-07-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-08-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-08-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-09-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-09-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-10-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-10-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-11-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-11-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-12-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-12-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-13-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-13-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-14-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-14-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-15-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-15-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-16-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-16-SUMMARY.md"
+  - ".planning/phases/97-reliable-status-delivery/97-17-PLAN.md"
+  - ".planning/phases/97-reliable-status-delivery/97-17-SUMMARY.md"
   - "app/api/admin/bookings/[id]/assign/route.ts"
   - "app/api/admin/bookings/[id]/gnet-close/route.ts"
   - "app/api/admin/bookings/[id]/gnet-decline/route.ts"
@@ -31,186 +65,214 @@ covered_files:
   - "lib/outbox.ts"
   - "lib/payments/cancel.ts"
   - "supabase/migrations/111_gnet_status_pushes.sql"
-covered_digest: "v2:sha256:2af7edc5805b78a3e4875356889bcb181bac64802d83f44cce3bc3f14e84d6df"
+  - "supabase/migrations/112_gnet_push_review_fixes.sql"
+covered_digest: "v2:sha256:40c626b26d5ebd77a1372200d03e075513df489410bd2eed8c1fe9184256fe03"
 behavior_unverified: 0
 overrides_applied: 0
-gaps:
-  - truth: "SC1 and SC2: every dispatch step reaches GNet in order and never an earlier code; once a trip is cancelled, rejected or closed nothing more is sent (holds for step back, double click, replay and terminal codes; fails when a row is being sent at the moment the plan runs)"
-    status: partial
-    reason: "gnet_push_plan and gnet_push_record treat a row in state 'sending' as neither delivered nor open. CR-01 (confirmed by my own trace of the SQL): an 'update' planned while a later code (for example EN_ROUTE) is being sent repeats the older furthest-DELIVERED code (ASSIGNED) behind it, so GNet receives EN_ROUTE then ASSIGNED. WR-01 (confirmed in SQL): a send that fails after CANCEL/REJECT was planned goes back to 'failed' with a lower seq than the CANCEL, so the obsolete code is retried ahead of the CANCEL. Both break the phase's own invariant ('never backwards', 'nothing more after cancel') on a concurrency path that no test or smoke token exercises, and the ledger double copies the same rule."
-    artifacts:
-      - path: "supabase/migrations/111_gnet_status_pushes.sql"
-        issue: "lines 223-245: step (f) selects the code to repeat from state='delivered' only and the 'covered by open row' check ignores 'sending'; lines 489-502: gnet_push_record sets a failed row back to 'failed' even when a later CANCEL/REJECT row exists"
-      - path: "tests/helpers/gnet-ledger-double.ts"
-        issue: "mirrors the same rule (lines ~167-176), so tests cannot catch it"
-    missing:
-      - "New migration 112 (111 is live, so CREATE OR REPLACE FUNCTION, not an edit of 111): step (f) of gnet_push_plan counts state IN ('delivered','sending') for the code to repeat; gnet_push_record supersedes a 'failed' result when a later live CANCEL/REJECT row exists (REVIEW CR-01 and WR-01 give the SQL)"
-      - "Same rule in tests/helpers/gnet-ledger-double.ts, one engine test and one smoke token for 'update planned while a later status row is sending' and 'send fails after CANCEL planned'"
-      - "Recommended in the same migration (cheap, same functions): WR-02 claim-side rule for a cancelled booking, WR-03 lease fence (return lease_until from claim, require it in record)"
-deferred: []
+re_verification:
+  previous_status: gaps_found
+  previous_score: 4/6
+  gaps_closed:
+    - "SC1 (CR-01): an update planned while a later status row is being sent now repeats that in-flight code behind it, never an older delivered one (migration 112, gnet_push_plan step f counts state IN ('delivered','sending'))"
+    - "SC2 (WR-01): a send that fails after CANCEL or REJECT was planned is superseded, never retried ahead of it (migration 112, gnet_push_record)"
+    - "SC2 (WR-02, recommended): gnet_push_claim reads bookings.status and hands out only CANCEL or REJECT for a cancelled booking, so the ledger is safe without the best-effort partner-cancel stamp"
+    - "Exactly once (WR-03, recommended): the record is fenced by the claim's lease_until; the lease is 150 s over a computed 102 s worst-case send; a NULL or non-positive lease is refused (IN-05)"
+  gaps_remaining: []
+  regressions: []
 human_verification:
   - test: "Owner-run GNet Integration Robot pass after the production deploy: FI-9 (full lifecycle, press Close trip within the step window), FI-10, FI-11, FI-12, FI-18 (one step-skip scenario and one decline scenario), FI-24"
     expected: "All six checks Pass; back-filled codes in a burst (1 s apart) are accepted; CLOSE arrives only after Close trip; CONFIRMED carries totalAmount plus the EUR fee line; REJECT carries the decline phrase in providerNote"
-    why_human: "The robot runs on GNet's side. Nothing was sent to the real GNet in this phase (orchestrator evidence). The wire format, the REJECT-by-providerNote carrier, the repeated-code update for a driver change and GNet's acceptance of back-fill bursts are assumptions until the robot answers"
+    why_human: "The robot runs on GNet's side and nothing has been sent to the real GNet in this phase. The wire format, the REJECT-by-providerNote carrier, the repeated-code update for a driver or price change and GNet's acceptance of back-fill bursts are assumptions until the robot answers. The success criteria name these robot checks; they can only be graded after the deploy"
   - test: "Owner-run probe: cancel an assigned gnettest trip from the admin and record GNet's answer to CANCEL"
     expected: "Either GNet accepts it, or it refuses with a 4xx other than 401/408/429 and the booking shows the red 'GNet refused the cancel' line with no automatic retry"
-    why_human: "RESEARCH A6: the HTTP form of a refusal is an assumption; classifyGnetPushError treats only a CANCEL answered 4xx (not 401/408/429) as refused"
+    why_human: "The HTTP form of a refusal is an assumption (RESEARCH A6); classifyGnetPushError treats only a CANCEL answered 4xx (not 401/408/429) as refused"
   - test: "Browser check of the admin screens on the deployed build: booking view GNet exchange block (failure line, Next attempt, Send again), Decline reservation dialog on a pending partner booking, Close trip dialog on a completed one, red markers in the bookings list and on the dispatch board, partner-price save note"
-    expected: "Each element appears under the conditions in 97-CONTEXT D-09/D-12/D-15/D-17; no raw error codes beyond the known ones (REVIEW IN-02)"
+    expected: "Each element appears under the conditions in 97-CONTEXT D-09/D-12/D-15/D-17"
     why_human: "Nothing was checked in a browser; the component tests run in jsdom with mocked fetch"
-  - test: "Post-deploy: run select public.gnet_push_backfill_legacy(); re-run the drift query (97-03-LIVE-APPLY.md checklist a, b); force one failed push on a gnettest booking and watch the QStash watchdog retry one minute later"
-    expected: "Drift query returns zero rows; the failed row shows 'Next attempt at', the retry fires about 60 s later, the sixth failure stops retries and sends the operator email once"
-    why_human: "The retry carrier is QStash (outbox gnet.push). It cannot be fired from here and the phase code is not deployed"
-  - test: "Provoke a GNet sign-in refusal (wrong GNET_PW in a preview or owner-run script) once"
-    expected: "One email 'GNet sign-in refused' to MANAGER_EMAIL, not more than one per hour"
-    why_human: "Needs live Resend, MANAGER_EMAIL and the GNet login; review WR-08/WR-09 say the alert can be wrongly worded or lost (see warnings)"
+  - test: "Post-deploy (deploy only a commit that contains plan 97-14): run select public.gnet_push_backfill_legacy(); re-run the drift query (97-03-LIVE-APPLY.md checklist a, b). Then push one real status on a gnettest booking and check its ledger row; then force one failed push and watch the QStash watchdog"
+    expected: "Drift query returns zero rows. The first real push ends in state 'delivered' within seconds, no row stays 'sending', and the function log has no '[gnet-push] stale record ignored' or 'claim without lease_until' line (this is the first end-to-end run of the lease token through supabase-js and PostgREST). The failed row shows 'Next attempt at', the retry fires about 60 s later, the sixth failure stops retries and sends the operator email once"
+    why_human: "The engine has never run against the live database: the lease fence is proven in SQL (smoke tokens claim_returns_lease, fenced_record_applied) and at the RPC seam with a mock, not through the real client. The retry carrier is QStash (outbox gnet.push) and cannot be fired from here"
+  - test: "Provoke a GNet sign-in refusal once (wrong GNET_PW in an owner-run script or a preview)"
+    expected: "One email 'GNet sign-in refused' to MANAGER_EMAIL, not more than one per hour; a Core login outage (5xx or timeout) sends no sign-in email"
+    why_human: "Needs live Resend, MANAGER_EMAIL and the GNet login"
 ---
 
 # Phase 97: Reliable Status Delivery - Verification Report
 
 **Phase Goal:** Every dispatch step reaches GNet exactly once, in order and with documented codes only; the agreed price travels with CONFIRMED; dispatch can reject a reservation; and a failed push is visible, retried and re-sendable.
-**Verified:** 2026-12-18
-**Status:** gaps_found (one root-cause gap, one migration to close it; everything else present, wired and tested; live robot evidence still outstanding)
-**Re-verification:** No, initial verification
+**Verified:** 2026-12-18T22:45:00Z
+**Status:** human_needed (no gaps left in the code or the live schema; what remains can only be done by the owner after the deploy)
+**Re-verification:** Yes, after gap closure (plans 97-13..97-17; previous result gaps_found 4/6)
 
 ## Goal Achievement
 
-The ledger design is real and it works for the cases the phase names. Migration 111 is in the tree and (orchestrator evidence) live with function bodies equal by md5, grants and RLS checked, 33-token rolled-back smoke ending SMOKE_OK_111. The engine, outbox watchdog, three office routes, alerts and admin UI exist, are substantive and are wired end to end. The one thing that does not hold is the "never backwards, nothing after cancel" guarantee under a concurrency window: rows in state `sending` are invisible to the plan, which the code review flagged as CR-01 and WR-01 and which I confirmed by tracing the SQL myself (below).
+Both failed truths are closed. I read migration 112 and the engine, not the summaries, and traced the two races the previous report confirmed:
+
+- **CR-01** (ASSIGNED delivered, EN_ROUTE being sent, office changes the driver). `gnet_push_plan` step (f) now picks the code to repeat from status rows in state `delivered` or `sending` (112:84-91), finds EN_ROUTE, and inserts the update row with code EN_ROUTE and a higher seq. GNet receives EN_ROUTE, then EN_ROUTE with the new chauffeur. A `sending` row does not cover the update (its message was built before the change); `pending`, `failed` and `exhausted` rows still do (112:95-101).
+- **WR-01** (ASSIGNED being sent, office cancels, the send fails). `gnet_push_record` turns the failed result into `superseded` when a live CANCEL or REJECT status row with a higher seq exists (112:366-385), and the drain claims again (lib/gnet-push.ts:731), so CANCEL is the next code out. The obsolete code is never retried.
+
+The two recommended fixes are in the same migration: the claim reads `bookings.status` and supersedes every head of a cancelled booking that is not a CANCEL/REJECT row or a send under a live lease (112:234-253, WR-02), and the record is applied only to the claim it belongs to (`p_lease_until`, 112:352-364, WR-03).
 
 ### Observable Truths (ROADMAP success criteria, the contract)
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | A trip reaches GNet as CONFIRMED, ASSIGNED, EN_ROUTE, ON_LOCATION, PASSENGER_ON_BOARD, COMPLETE, CLOSE in order, documented codes only; a step back or fast double click never sends an earlier or duplicate code (FI-9, FI-10, FI-18) | PARTIAL (gap) | VERIFIED for the named cases: `gnet_push_plan` (111:164-326) serialises on `FOR UPDATE` of the gnet_bookings row, plans nothing when target rank <= furthest planned rank (111:289), back-fills missing chain rows in rank order (111:295-303); partial unique index `gnet_status_pushes_once` (111:98) makes a second live row per (booking, code) impossible; `gnet_push_claim` hands out only the lowest-seq open row (111:363-367), a leased `sending` row answers `busy`. Codes come only from `prestigoToGnetStatus` + the ledger CHECK list (10 codes) and a parity test ties SQL and TS lists. CLOSE goes out only from `gnet_close_trip` (owner decision D-13; no mapping from a booking status to CLOSE). FAILS for the concurrency window: an `update` planned while a later row is `sending` repeats the older code behind it (CR-01, see Gaps). Tests: tests/gnet-push-engine.test.ts, migration-111.test.ts, gnet-status-push.test.ts all pass (23 files, 802 tests, run by me) |
-| 2 | Once cancelled, rejected or closed nothing more is sent, whoever changes it afterwards (FI-11, FI-24) | PARTIAL (gap) | VERIFIED: plan answers `exchange_closed` when `exchange_closed_at` is set (111:205); record sets it and supersedes every open row in the same transaction on delivered CANCEL/REJECT/NO_SHOW/CLOSE (111:477-487); plan status gate: cancelled books accept only CANCEL/REJECT, no_show only NO_SHOW, completed refuses updates (111:211-221); admin cancel pushes CANCEL (lib/payments/cancel.ts:483), partner CANCEL stamps the exchange closed (`gnet_mark_partner_cancel`, farmin route:242). FAILS in two narrow windows: WR-01 (an in-flight send that then fails is retried ahead of CANCEL) and WR-02 (the partner-cancel stamp is best effort inside `after()` and the claim reads no booking status). See Gaps and Warnings |
-| 3 | CONFIRMED carries the agreed price with a currency GNet reads unambiguously (FI-12) | VERIFIED | `buildGnetPushRequest` reads `agreed_amount_eur` (positive) else `bookings.amount_eur` at send time, on the seven chain codes only (gnet-push.ts); `buildStatusBody` sends `totalAmount` plus `fees[]` with the base line `{type:'CHARGE', code:'base', fee, currency:'EUR'}` equal to the total to the cent and never a price without the EUR line (gnet-client.ts:~150-165). tests/gnet-client.test.ts passes. Whether GNet's robot reads this form is a human item (FI-12 live) |
-| 4 | Dispatch declines a received reservation with a reason; GNet receives REJECT with that reason | VERIFIED | `gnet_decline_reservation` (111:553-612): refuses non-pending, already declined, bad reason; moves pending -> cancelled through `advance_booking_status`, stores `declined_at/decline_reason_code/decline_comment`, plans one REJECT, all in one transaction. Route `gnet-decline/route.ts`: admin guard, UUID, strict zod, plain-text comment, audit row, REJECT drained in `after()`. `buildGnetPushRequest` sends `providerNote = declineProviderNote(reason, comment)` and no chauffeur/vehicle/price for REJECT. UI: `GnetDeclineDialog` wired in BookingDetailPanel, Cancel hidden for a pending partner booking. Tests admin-gnet-decline, gnet-push-dialogs pass |
-| 5 | A failed push shows on the booking (what failed, when), is retried automatically and can be re-sent by hand; a sign-in failure alerts the operator (FI-9 keeps passing under failures) | VERIFIED (warnings WR-03..WR-09) | Failure recorded per row (`gnet_push_record`: `failed_attempts`, `last_error`, `next_attempt_at`, six sends then `exhausted`); `summarizeGnetPush` feeds `GnetPushBlock` ("X did not reach GNet. Failed at ... Next attempt at ... N retries left"), `GnetPushMarker` in BookingsTable and BoardCard; `gnet.push` outbox watchdog is armed on every plan (111:316-321 `outbox_enqueue`, live smoke token `watchdog`), handled before the CRM gate in lead-sync.ts, flat 60 s reschedule in gnet-push-deliver.ts, exhausted -> `failed` outbox row with hint; `gnet-resend` route + `gnet_push_manual_resend` reset undelivered rows only (delivered never touched); `sendGnetPushAlert` for exhausted and for sign-in with `gnet_claim_auth_alert` (hourly compare-and-set). Tests gnet-push-deliver, gnet-push-alert, admin-gnet-resend, gnet-push-status-block pass |
-| 6 | Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone at once (driver part of FI-16, D-08) | VERIFIED (affected by CR-01 only in the same race) | assign/route.ts:134-165: reassign branch now covers assigned and en_route/on_location/on_board, writes `bookings.driver_id`, then `pushGnetForTransition(kind:'update')`; the plan repeats the furthest delivered chain code, never after the exchange closed, never for a completed booking; the row reads chauffeur and vehicle fresh at send time (`loadPushDetails`). tests/admin-assign-gnet.test.ts passes. WR-11 (no compare-and-set on the status read) is a warning |
+| 1 | A trip reaches GNet as CONFIRMED, ASSIGNED, EN_ROUTE, ON_LOCATION, PASSENGER_ON_BOARD, COMPLETE, CLOSE in order, documented codes only; a step back or fast double click never sends an earlier or duplicate code (FI-9, FI-10, FI-18) | VERIFIED (was PARTIAL) | Everything verified before still holds: per-booking `FOR UPDATE` mutex, step-back and replay refused (112:147-150), back-fill in rank order (112:154-162), partial unique index `gnet_status_pushes_once` (111:98-100), head-only claim (112:237-241). The sending window is closed (CR-01 above). Behavioural evidence: engine tests "update planned while a later status row is sending goes out as EN_ROUTE behind it, never ASSIGNED" and "price change while CONFIRMED is being sent..." (tests/gnet-push-engine.test.ts:715, 741) pass; live SQL smoke tokens `update_repeats_sending`, `update_behind_sending`, `price_while_confirm_sending`, `sending_does_not_cover_pending_does` (97-15-LIVE-APPLY.md). The robot Pass is a human item |
+| 2 | Once cancelled, rejected or closed nothing more is sent, whoever changes it afterwards (FI-11, FI-24) | VERIFIED (was PARTIAL) | Plan refuses on `exchange_closed_at` (112:64-66) and on the booking status gate (112:70-80); a delivered CANCEL/REJECT/NO_SHOW/CLOSE closes the exchange and supersedes every open row in the same transaction (112:393-403). WR-01 and WR-02 closed (above). Behavioural evidence: engine tests "send fails after CANCEL planned: the failed code is superseded and CANCEL goes out in the same drain", "...the retries and the exhausted alert are for CANCEL, never ASSIGNED", "send fails after REJECT planned", four "cancelled booking hands out only CANCEL or REJECT" cases (tests/gnet-push-engine.test.ts:783-948) pass; live smoke tokens `cancel_behind_sending`, `busy_not_superseded`, `failed_superseded_by_cancel`, `cancel_next`, `claim_skips_cancelled` |
+| 3 | CONFIRMED carries the agreed price with a currency GNet reads unambiguously (FI-12) | VERIFIED (regression check) | `buildGnetPushRequest` (lib/gnet-push.ts:420-450) and `buildStatusBody` (lib/gnet-client.ts:153-184) unchanged in substance: price on the seven chain codes only, never without the EUR `fees[]` line. New since last time: a price change while the first CONFIRMED is in flight is planned as a second CONFIRMED instead of being dropped (smoke token `price_while_confirm_sending`). tests/gnet-client.test.ts passes |
+| 4 | Dispatch declines a received reservation with a reason; GNet receives REJECT with that reason | VERIFIED (regression check) | `gnet_decline_reservation` (111:539-601), its md5 unchanged live (97-15 table); route and dialog untouched since the last verification (no diff). The new claim rule lets a REJECT head through for a cancelled booking (112:246-247). tests admin-gnet-decline, gnet-push-dialogs pass |
+| 5 | A failed push shows on the booking (what failed, when), is retried automatically and can be re-sent by hand; a sign-in failure alerts the operator | VERIFIED (regression check, stronger than before) | Ledger failure fields, `summarizeGnetPush`, block and markers unchanged. Changed and re-read: a failed plan call is retried three times and then queued as a re-plan row (lib/gnet-push.ts:887-904, 792-829; handler lib/gnet-push-deliver.ts:84-99) so a lost CANCEL or NO_SHOW still goes out (WR-05); a failed read of the booking or driver fails the attempt instead of sending without the chauffeur (lib/gnet-push.ts:68, 88, WR-06); a Core login outage is no longer reported as a refusal (lib/gnet-token.ts, WR-08); an alert that was not sent frees the hourly window and leaves a log line (lib/gnet-push.ts:592-611, lib/email.ts, WR-09). tests gnet-push-deliver, gnet-push-alert, gnet-token, admin-gnet-resend, gnet-push-status-block pass |
+| 6 | Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone at once (driver part of FI-16, D-08) | VERIFIED (regression check) | assign/route.ts:134-165 unchanged; the `update` plan now also works while the furthest code is still on the wire (CR-01). tests/admin-assign-gnet.test.ts passes |
 
-**Score:** 4/6 truths fully verified (3, 4, 5, 6); truths 1 and 2 hold for every case the roadmap names but share one confirmed root-cause defect. 0 truths are left PRESENT_BEHAVIOR_UNVERIFIED by my own accounting: the ordering/cancel invariants are exercised by named tests (engine tests on the ledger double) and by the live rolled-back SQL smoke; what no test exercises is the `sending` window, which is the gap.
+**Score:** 6/6 truths verified (0 present, behaviour-unverified). The ordering and cancellation invariants of truths 1 and 2 are exercised by named engine tests that I ran, on a ledger double that I compared line by line with the 112 SQL, and by the live rolled-back SQL smoke. What a 6/6 does not certify: GNet's own grading. The robot checks named in SC1, SC2, SC3 and SC5 have not run, because the code is not deployed; they are listed under Human Verification.
 
-### Gaps: confirmed root cause (CR-01 + WR-01)
+### Advisory (New Scope, Unevidenced)
 
-I read the SQL, not the report.
-
-CR-01 trace: ASSIGNED `delivered`, EN_ROUTE `sending`. Office changes driver. `gnet_push_plan(kind='update')` step (f) looks for the furthest `delivered` chain row, finds ASSIGNED; the open-row guard checks `pending/failed/exhausted` only, EN_ROUTE is `sending`, so an `update` row with code ASSIGNED and a higher seq is inserted. After EN_ROUTE delivers, the claim hands out the update row and `buildGnetPushRequest` sends `status: ASSIGNED`. GNet receives EN_ROUTE then ASSIGNED. Confirmed real.
-
-WR-01 trace: CANCEL planned supersedes `pending/failed/exhausted` rows and leaves a `sending` row (111:258-261). If that send fails, `gnet_push_record` writes state `failed` with a lower seq than CANCEL, so it is the head again and the obsolete code is retried first; at exhaustion CANCEL is stuck behind it. Confirmed real.
-
-Severity weighed against the goal: the window is the length of one in-flight send (about one second when GNet is healthy, up to the 10 s timeouts times retries when it is slow), it needs a concurrent office edit, and none of the six named robot scenarios hits it. But the phase goal is literally "exactly once, in order" and the criterion says "never", the fix is a small additive migration, and 111 is already live so it cannot be folded into 111 afterwards without a new migration. I count it as the one gap that blocks "phase goal achieved"; it does not block deploying the code, because the damage in the window is a repeated earlier code on an update, not a lost status.
-
-### Warnings from 97-REVIEW.md, weighed against the code (none blocks by itself)
-
-| ID | My reading after reading the cited code | Effect on goal |
-|----|------------------------------------------|----------------|
-| WR-02 | Real. `gnet_push_claim` (111:336-407) never reads `bookings.status`; the partner-cancel stamp is one attempt inside `after()` (farmin route:238-252). Needs a failed stamp to matter | SC2 hole only if the stamp fails; fix with migration 112 |
-| WR-03 | Real. Lease 45 s (gnet-push-state.ts) vs a send that can run about 60 s (token 20 s + POST 10 s + forced token 20 s + POST 10 s, no timeout on Upstash calls); `gnet_push_record` checks only `state='sending'`, not who claimed. Consequence is a duplicate send of the same code under a GNet slowdown | Weakens "exactly once" to at-least-once in a pathological case (the engine header already says at-least-once in the crash window). Fence it in 112 |
-| WR-04 | Real. No `maxDuration` on the routes that drain; a drain is up to 10 sends. A killed function leaves a `sending` row that the lease and watchdog recover | Robustness |
-| WR-05 | Real and acknowledged in the code comment. A failed `plan` call right after a CANCEL/NO_SHOW write loses it with no retry and no marker. Needs the database to fail between two adjacent calls | Narrow; SC5 "visible and retried" does not cover a failure before the ledger row exists. Worth fixing before certification |
-| WR-06 | Real. `loadPushDetails` swallows read errors, so a transient read failure can send ASSIGNED without the chauffeur and the ledger then records it delivered | Real data-loss path for the driver data; narrow |
-| WR-07 | Real, not yet live (about 27 GNet bookings today); the ledger read has no paging | Future |
-| WR-08 | Real. A Core-login outage is worded as "GNet refused our sign-in; check GNET_UID/GNET_PW" | Alert still fires, wrong advice; SC5 alert wording only |
-| WR-09 | Real. `sendGnetPushAlert` returns silently without MANAGER_EMAIL and a failed send still holds the hourly window. MANAGER_EMAIL is used by other alerts so it is set in production | Alert reliability |
-| WR-10 | Real. Declining a pending booking with an offered driver sends no "trip cancelled" email to that driver | Outside the GNet-delivery goal, user-visible |
-| WR-11 | Real, same pattern as before the phase, now reachable mid-trip | Robustness |
-| IN-01..IN-09 | Cosmetic or cleanup; IN-08 (partner CANCEL writes `bookings.status` directly) predates the phase and contradicts the milestone rule "single writer", noted for Phase 99 | None |
-
-Review disposition file (97-REVIEW-DISPOSITION.md): all 21 findings still `open`. That is accurate against the tree.
+None. No new finding of this pass was rated a blocker, so nothing was downgraded. The new warnings are in Anti-Patterns below.
 
 ### Required Artifacts
 
 | Artifact | Expected | Status | Details |
 |----------|----------|--------|---------|
-| `supabase/migrations/111_gnet_status_pushes.sql` | ledger, 10 functions, backfill | VERIFIED | 898 lines, all functions SECURITY DEFINER with empty search_path, REVOKE from PUBLIC/anon/authenticated, GRANT service_role; live md5 parity and grants per 97-03-LIVE-APPLY.md (orchestrator evidence) |
-| `lib/gnet-push.ts` | delivery engine over the ledger | VERIFIED | plan/claim/send/record, classification, alerts, never throws into the caller |
-| `lib/gnet-push-state.ts` | shared vocabulary and display helpers | VERIFIED | codes, retry constants, decline phrases, markers |
-| `lib/gnet-push-deliver.ts` | `gnet.push` outbox handler | VERIFIED | wired in lead-sync.ts before the CRM gate; key parser and label in outbox.ts / outbox-labels.ts |
-| `lib/gnet-client.ts` | EUR fee line, REJECT note, timeout | VERIFIED | 10 s `AbortSignal.timeout` on every call; token calls also 10 s |
-| `lib/gnet-booking-info.ts` | push summary on list/board rows | VERIFIED | `attachGnetInfo` -> `summarizeGnetPush`; used by bookings and dispatch routes |
-| three admin routes (`gnet-resend`, `gnet-decline`, `gnet-close`) | office actions | VERIFIED | guard order 401/403/400/422, body cap, strict zod |
-| `components/admin/gnet/*` | block, markers, two dialogs | VERIFIED (jsdom only) | imported by BookingDetailPanel, BookingsTable, BoardCard |
-| `tests/helpers/gnet-ledger-double.ts` | in-memory ledger | VERIFIED but looser than SQL (IN-04) and copies the CR-01/WR-01 rule |
+| `supabase/migrations/112_gnet_push_review_fixes.sql` | CREATE OR REPLACE of plan, claim, record with the four fixes | VERIFIED | 447 lines; only the three functions, each SECURITY DEFINER with an empty search_path, REVOKE from PUBLIC/anon/authenticated and GRANT to service_role with the exact signature; the five-argument `gnet_push_record` is dropped before the six-argument one is created. The md5 of each body, recomputed by me from the file, equals the "live md5" column of 97-15-LIVE-APPLY.md (1b7c15d4..., 8b4a2e82..., 5e68a666...) |
+| `supabase/migrations/111_gnet_status_pushes.sql` | unchanged (live) | VERIFIED | `git hash-object` = ef8c793b6508b2c8c99d4dd6e3dca87f23c1f217 (the value the gap plans pin); no commit touched it since the previous verification; the md5 of the seven functions 112 leaves alone, recomputed from the file, equals the 97-15 table |
+| `.planning/phases/97-reliable-status-delivery/97-13-smoke-112.sql` | rolled-back smoke with one token per rule | VERIFIED | 18 tokens appended in the source, each behind an assertion that matches its name (read in full); ends in `RAISE EXCEPTION 'SMOKE_OK_112 %'` |
+| `97-15-LIVE-APPLY.md` | live evidence | VERIFIED (as a document) | contains the `SMOKE_OK_112` line with the same 18 tokens in source order, the `SMOKE_OK_111` line with 33 tokens (same list as 97-03-LIVE-APPLY.md:134), grants for the three functions, `old_overload_dropped=true`, cleanup counts. I have no database access; the live facts themselves are the orchestrator's |
+| `lib/gnet-push.ts` | engine with fenced record, re-plan, honest alerts | VERIFIED | 910 lines, read in full; wired from five callers and three routes |
+| `lib/gnet-push-deliver.ts` | `gnet.push` handler incl. re-plan rows | VERIFIED | p and d tags re-plan before draining; wired in lib/lead-sync.ts:180 before the CRM gate |
+| `lib/outbox.ts` | key parser accepts s, p, d tags; outcome-returning enqueue | VERIFIED | `enqueueOutboxEvent` keeps its boolean contract for the four older callers |
+| `tests/helpers/gnet-ledger-double.ts` | follows 111 as replaced by 112 | VERIFIED | step f, claim loop, WR-01 supersede, lease token and stale answer mirror the SQL |
+| `tests/migration-112.test.ts` | text contract of 112 | VERIFIED | passes; includes "differs from the 111 body in step (f) only" for the plan |
 
 ### Key Link Verification
 
 | From | To | Via | Status |
 |------|----|-----|--------|
-| booking-status-service, driver-trip-step, payments/cancel, assign, partner-price | `pushGnetForTransition` | `kind: 'status' | 'update'` contract | WIRED (grep, all five callers) |
-| `pushGnetForTransition` | `gnet_push_plan` RPC | `createGnetPushLedger().plan` | WIRED; argument and result keys match the SQL |
-| plan | `outbox_enqueue('gnet.push', ...)` | key `gnet.push:<id>:s<epoch>` | WIRED; key regex in outbox.ts equals the SQL key; live smoke token `watchdog` |
-| `gnet.push` row | `drainGnetPushes` | lead-sync -> `deliverGnetPush` | WIRED |
-| decline / close / resend routes | `gnet_decline_reservation` / `gnet_close_trip` / `gnet_push_manual_resend` | rpc | WIRED |
-| farmin CANCEL branch | `gnet_mark_partner_cancel` | rpc inside `after()` | WIRED, best effort (WR-02) |
-| list/board/dispatch API | UI | `attachGnetInfo` -> `booking.gnet.push` -> `GnetPushBlock`/`GnetPushMarker` | WIRED |
+| `gnet_push_claim` | engine record call | `row.lease_until` returned inside the row object (112:286), passed back untouched as `p_lease_until` (lib/gnet-push.ts:307, 690); a claim without a token is never sent (lib/gnet-push.ts:660-663) | WIRED; seam test tests/gnet-push.test.ts:203 |
+| `gnet_push_record` superseded answer | next claim | drain falls through and claims again (lib/gnet-push.ts:731) | WIRED |
+| `pushGnetForTransition` plan failure | `gnet.push` re-plan row | `queueReplan` -> `enqueueOutboxEventOutcome` -> `publishOutboxDispatch` (lib/gnet-push.ts:792-829) | WIRED |
+| re-plan row | `replanGnetPush` | tag p or d in `parseOutboxKey` (lib/outbox.ts:60, 100) -> lib/gnet-push-deliver.ts:84-97 | WIRED |
+| booking-status-service, driver-trip-step, payments/cancel, assign, partner-price | `pushGnetForTransition` | unchanged call sites | WIRED (grep, all five) |
+| decline / close / resend routes | their RPCs and `deliverPlannedGnetPushes` | unchanged | WIRED |
+| list / board / booking view | `attachGnetInfo` -> `GnetPushBlock` / `GnetPushMarker` | unchanged | WIRED |
 
 ### Data-Flow Trace (Level 4)
 
-| Artifact | Variable | Source | Real data | Status |
-|----------|----------|--------|-----------|--------|
-| GnetPushBlock | `booking.gnet.push` | `readLedgerRows` over `gnet_status_pushes` + gnet_bookings state columns | yes (no paging, WR-07) | FLOWING |
-| REJECT body | `providerNote` | `gnet_bookings.decline_*` read at send time | yes | FLOWING |
-| CONFIRMED price | `totalAmount`, `fees[0].fee` | `agreed_amount_eur` else `bookings.amount_eur` at send time | yes | FLOWING |
-| CLOSE total | `closed_total_eur` | `gnet_close_trip` | yes; `agreed_amount_eur` never overwritten (test + migration text test) | FLOWING |
+Unchanged from the previous report (push summary from `gnet_status_pushes`, REJECT note from `decline_*`, price from `agreed_amount_eur` else `bookings.amount_eur`, CLOSE total from `closed_total_eur`): all FLOWING. One change: a read error on any of these at send time now fails the attempt and is retried, instead of sending a message with the data missing.
 
 ### Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Phase test files | `npx vitest run` on 23 phase files (engine, state, deliver, alert, client, token, farmin, booking-info, three admin routes, assign, partner-price, dialogs, marker, status block, cancel dialog, payments-cancel, outbox, outbox-admin, migration-111) | 23 files, 802 tests, all passed | PASS |
-| Debt markers (TBD/FIXME/XXX/TODO/HACK) in phase files | grep | none | PASS |
-| Hard-coded `€` in app/ components/ | grep over changed files | none | PASS |
-| Full-suite failures (orchestrator evidence) | 14 failed of 18786; four groups plus quote-builder fail identically on base 7753e3fa; locale-links passes alone; webhooks-stripe-payments (3) is not stated as a base failure | not re-run by me (8 min suite) | see note |
-
-Note on `tests/webhooks-stripe-payments.test.ts` (3 failures): the orchestrator lists it among the groups, and says "the first four groups and quote-builder" fail on the base; the third-listed group is email-policy-block and the fourth is quote-builder, so webhooks-stripe-payments is the one group not stated as a base failure. I did not run it. It is unrelated to files this phase touched (the diff has no webhook or Stripe file), so I do not count it against the phase, but it should be checked against the base before merge.
+| Phase test files (24: the 23 of the first pass plus migration-112) | `npx vitest run tests/gnet-push-engine.test.ts tests/gnet-push.test.ts ... tests/migration-112.test.ts` | 24 files, 940 tests, all passed (run by me, one run) | PASS |
+| Type check | `npx tsc --noEmit` | 25 errors, 0 outside `tests/` (the stated baseline) | PASS |
+| Lint on the eight files changed by the gap plans | `npx eslint --quiet lib/gnet-push.ts ...` | no output, exit 0 | PASS |
+| Function-body md5 of 111 and 112 against the evidence tables | node script over both files | 3 of 3 (112) and 7 of 7 (untouched 111) equal | PASS |
+| Debt markers (TBD/FIXME/XXX/TODO/HACK) in files changed since the last verification | grep | none | PASS |
+| Hard-coded euro sign in the changed lib files | grep | none | PASS |
+| Full suite | not run by me (8 minutes; orchestrator: 18927 passed, 11 failed, all known base failures) | I ran two of the failing files to judge relatedness: `booking-status-migration` fails on a missing Phase 87 planning file (ENOENT), `webhooks-stripe-payments` fails three card-hold assertions; neither test file nor any webhook or card-flow source differs from the phase base 7753e3fa (the phase's only edit to lib/payments/cancel.ts is inside the partner branch) | unrelated |
 
 ### Probe Execution
 
-No probes declared (no `scripts/*/tests/probe-*.sh` for this phase). Step 7c: SKIPPED. The live equivalent is the rolled-back smoke `97-01-smoke-111.sql` (orchestrator evidence, 33 tokens, SMOKE_OK_111); I could not re-run it (no database access).
+No probes declared (no `scripts/*/tests/probe-*.sh` for this phase). Step 7c: SKIPPED. The live equivalents are the two rolled-back smokes, taken from the evidence files.
 
 ### Requirements Coverage
 
 | Requirement | Source Plans | Description | Status | Evidence |
 |-------------|--------------|-------------|--------|----------|
-| STAT-01 | 97-01, 03, 04, 07, 12 | Every step in order, documented codes, never backwards | PARTIAL: implemented, with the sending-window gap (CR-01) | truths 1, 6 |
-| STAT-02 | 97-01, 03, 04, 05, 08, 09, 10 | Nothing sent after CANCEL/REJECT/CLOSE | PARTIAL: implemented, with WR-01/WR-02 windows | truth 2 |
-| STAT-03 | 97-02, 04, 07, 08, 12 | CONFIRMED carries the agreed price, EUR unambiguous | SATISFIED in code; live check by robot (FI-12) | truth 3 |
-| STAT-09 | 97-01, 02, 03, 08, 09, 10 | Decline with reason, REJECT to GNet | SATISFIED in code; live check by robot (FI-18 declined outcome) | truth 4 |
-| STAT-10 | 97-01, 02, 03, 06, 08, 09, 10, 11 | Visible, retried, re-sendable, sign-in alert | SATISFIED in code; live QStash retry and email unproven | truth 5 |
-| STAT-07 (driver part only) | 97-07 | Driver change reaches GNet | SATISFIED in code; correctly left Pending in REQUIREMENTS.md until Phase 98 (vehicle part) | truth 6 |
+| STAT-01 | 97-01, 03, 04, 07, 12, 13, 14, 15 | Every step in order, documented codes, never backwards | SATISFIED in code and live schema; robot FI-9/10/18 pending | truths 1, 6 |
+| STAT-02 | 97-01, 03, 04, 05, 08, 09, 10, 13, 15 | Nothing sent after CANCEL/REJECT/CLOSE | SATISFIED in code and live schema; robot FI-11/24 pending | truth 2 |
+| STAT-03 | 97-02, 04, 07, 08, 12, 13 | CONFIRMED carries the agreed price, EUR unambiguous | SATISFIED in code; robot FI-12 pending | truth 3 |
+| STAT-09 | 97-01, 02, 03, 08, 09, 10 | Decline with reason, REJECT to GNet | SATISFIED in code; robot FI-18 declined outcome pending | truth 4 |
+| STAT-10 | 97-01, 02, 03, 06, 08, 09, 10, 11, 14, 16, 17 | Visible, retried, re-sendable, sign-in alert | SATISFIED in code; live QStash retry and email unproven | truth 5 |
+| STAT-07 (driver part only) | 97-07 | Driver change reaches GNet | SATISFIED in code; stays Pending in REQUIREMENTS.md until Phase 98 (vehicle part) | truth 6 |
 
-All IDs in the 12 plan frontmatters (STAT-01, 02, 03, 07, 09, 10) are present in REQUIREMENTS.md; the traceability table maps STAT-01/02/03/09/10 to Phase 97 (checked `[x]`) and splits STAT-07 with Phase 98. No orphaned requirement: nothing mapped to Phase 97 is unclaimed by a plan. REQUIREMENTS.md marks STAT-01 and STAT-02 Complete and the robot table says "Pass" for FI-9/10/11/12/18/24; those are targets, not yet evidence. I recommend STAT-01 and STAT-02 not be treated as closed in the traceability table until migration 112 and the robot pass.
+No orphaned requirement. REQUIREMENTS.md still shows "Gaps Found" for STAT-01/02/03/09/10 (set after the first verification); that table is the orchestrator's to update, I did not touch it.
 
-### Prohibitions (must_haves.prohibitions, all `verification: test`)
+### Prohibitions
 
 | Prohibition | Enforcement found | Status |
 |-------------|-------------------|--------|
-| MUST NOT overwrite `agreed_amount_eur` when closing (97-01) | `gnet_close_trip` writes `closed_total_eur` only; migration text test (`not.toMatch(/agreed_amount_eur\s*=/)`) and tests/admin-gnet-close.test.ts | holds |
-| MUST NOT send a decline reason other than the preset phrase plus the office comment (97-02) | `declineProviderNote`; REJECT body built only from `decline_*` columns; tests in gnet-client/gnet-push-state | holds |
-| MUST NOT send CLOSE without the office's Close trip (97-04) | no booking status maps to CLOSE; `COMPLETE` back-fills only to rank 6; CLOSE planned only by `gnet_close_trip`; engine test | holds |
-| MUST NOT block or throw into the dispatcher/driver action (97-04) | `pushGnetForTransition` and `drainGnetPushes` catch everything; routes wrap `after()`; tests | holds |
-| MUST NOT reopen a declined reservation (97-08) | `cancelled` has no outgoing transitions (booking-transitions.ts); farmin UPDATE does not reopen cancelled/finished trips (farmin route:462); no route found | holds |
-| MUST NOT email for a single transient failure nor more than one sign-in alert per hour (97-11) | alert only on the sixth failure and on `signin`; `gnet_claim_auth_alert` compare-and-set; tests/gnet-push-alert.test.ts | holds; note WR-08/WR-09 on wording and loss |
+| MUST NOT edit `supabase/migrations/111_gnet_status_pushes.sql` (97-13, 97-14; test tier) | `git hash-object` equals the pinned ef8c793b...; zero commits on the file since the last verification; live md5 of the seven untouched functions equals the file. No standing test pins the hash; the check is the command the prohibition itself names, run by me | holds |
+| MUST NOT overwrite `agreed_amount_eur` when closing (97-01) | `gnet_close_trip` unchanged (md5 bd1e4453... live = file); tests/admin-gnet-close.test.ts passes | holds |
+| MUST NOT send a decline reason other than the preset phrase plus the office comment (97-02) | `declineProviderNote` unchanged; tests pass | holds |
+| MUST NOT send CLOSE without the office's Close trip (97-04) | no status maps to CLOSE (lib/gnet-client.ts:327-336); `replanGnetPush` plans only what `prestigoToGnetStatus` returns or REJECT, so the new re-plan path cannot plan CLOSE either | holds |
+| MUST NOT block or throw into the dispatcher/driver action (97-04) | `pushGnetForTransition` still catches everything, including the new plan retry and re-plan queue (lib/gnet-push.ts:887-909) | holds |
+| MUST NOT reopen a declined reservation (97-08) | unchanged | holds |
+| MUST NOT email for a single transient failure nor more than one sign-in alert per hour (97-11) | exhausted alert only on the sixth failure; sign-in window is a database compare-and-set and is released only when the mail was not sent; a login outage no longer alerts; tests/gnet-push-alert.test.ts passes | holds |
+
+### Review findings (97-REVIEW-DISPOSITION.md: 9 fixed, 12 deferred)
+
+Each "fixed" row checked against the code, not the summaries:
+
+| ID | Checked in | Result |
+|----|-----------|--------|
+| CR-01 | 112:82-104 | fixed |
+| WR-01 | 112:366-385; lib/gnet-push.ts:731 | fixed |
+| WR-02 | 112:234-253 | fixed (claim side) |
+| WR-03 | 112:270-287, 352-364; lib/gnet-push-state.ts:61 (150 s); lib/gnet-client.ts:59-60 (102 s worst case); lib/gnet-token.ts (3 s Upstash timeouts) | fixed |
+| WR-05 | lib/gnet-push.ts:771-829, 887-904; lib/gnet-push-deliver.ts:84-99 | fixed |
+| WR-06 | lib/gnet-push.ts:68, 88, 367, 375 | fixed |
+| WR-08 | lib/gnet-token.ts `fetchCoreLegacyToken`, `fetchNewToken`; lib/gnet-push.ts:480-507; lib/email.ts sign-in wording | fixed |
+| WR-09 | lib/email.ts (boolean result, logged when MANAGER_EMAIL is missing); lib/gnet-push.ts:592-611 | fixed |
+| IN-05 | 112:223-225 | fixed |
+
+The 12 deferred rows each carry a reason in the gap plans' disposition tables (97-13:262-266, 97-14:256, 97-16:242-244, 97-17 summary). None of them is needed for a success criterion: WR-04 and WR-11 are robustness, WR-07 is a future scale limit, WR-10 is a driver notice outside GNet delivery, IN-08 is assigned to Phase 99.
 
 ### Anti-Patterns Found
 
-| File | Pattern | Severity | Impact |
-|------|---------|----------|--------|
-| supabase/migrations/111 (plan step f, record) | `sending` rows invisible to ordering rules | BLOCKER (the gap) | see Gaps |
-| lib/gnet-push.ts `loadPushDetails` | swallowed read errors then recorded delivered | Warning (WR-06) | |
-| tests/helpers/gnet-ledger-double.ts | looser than SQL, copies the bug | Warning (IN-04) | tests cannot see the gap |
+No blocker. Warnings and notes for later phases:
+
+| File | Line | Pattern | Severity | Impact |
+|------|------|---------|----------|--------|
+| lib/gnet-push.ts | 780 | `replanGnetPush` plans CANCEL for any booking whose status is `cancelled`, including one the partner cancelled | Warning | Reachable only when three things coincide: a re-plan row is waiting (a plan call failed three times), the partner then cancels, and the partner-cancel stamp did not land (best effort in `after()`, app/api/gnet/farmin/route.ts:238-252). GNet would then receive one CANCEL for a reservation its own side cancelled. Closed for good when Phase 99 moves the partner CANCEL and its stamp into one RPC (IN-08) |
+| lib/gnet-push-state.ts / app/api/integrations/dispatch/route.ts | 61 / 12 | lease 150 s, dispatcher `maxDuration` 60 s, no `maxDuration` on the draining admin routes (WR-04, deferred) | Info | A function killed between send and record leaves the row `sending` for up to 150 s (was 45 s); during that time the booking shows no failure and "Send again" has nothing to reset. The watchdog then re-sends. Recovery is slower than before, correctness is the same (at-least-once in the crash window, as documented) |
+| lib/gnet-push.ts | 556-576 | the `not_queued` operator email has no throttle | Info | One email per lost plan while the database does not answer; a long outage with many transitions means many emails |
+| supabase/migrations | - | two migrations numbered 112 (`112_booking_change_requests` from another session, `112_gnet_push_review_fixes`) | Info | Recorded in 97-15-LIVE-APPLY.md; ordering is by timestamp version; next free number is 113 |
+
+### Human Verification Required
+
+### 1. Robot pass after the deploy
+
+**Test:** Run the GNet Integration Robot against production: FI-9 (press Close trip within the step window), FI-10, FI-11, FI-12, FI-18 (one step-skip and one decline scenario), FI-24.
+**Expected:** All six Pass.
+**Why human:** The robot runs on GNet's side; nothing has been sent to the real GNet in this phase.
+
+### 2. CANCEL probe
+
+**Test:** Cancel an assigned gnettest trip from the admin and record GNet's answer.
+**Expected:** Accepted, or refused with a 4xx (not 401/408/429) and the red "GNet refused the cancel" line with no automatic retry.
+**Why human:** The HTTP form of a refusal is an assumption.
+
+### 3. Admin screens in a browser
+
+**Test:** On the deployed build, open a partner booking: exchange block, Send again, Decline dialog (pending), Close trip dialog (completed), list and board markers, partner-price note.
+**Expected:** Each appears under the conditions of 97-CONTEXT D-09/D-12/D-15/D-17.
+**Why human:** Only jsdom tests exist.
+
+### 4. Post-deploy database and first live push
+
+**Test:** Deploy only a commit that contains plan 97-14. Run `select public.gnet_push_backfill_legacy();` and the drift query of 97-03-LIVE-APPLY.md. Push one real status on a gnettest booking; then force one failed push.
+**Expected:** Drift query empty. The first push ends `delivered`, no row stays `sending`, no "stale record ignored" or "claim without lease_until" in the logs. The failed row shows "Next attempt at", retries about 60 s apart, stops after the sixth failure with one operator email.
+**Why human:** First end-to-end run of the engine and of the lease token through the real client; QStash cannot be fired from here.
+
+### 5. Sign-in alert
+
+**Test:** Provoke one sign-in refusal (wrong GNET_PW in an owner-run script or preview).
+**Expected:** One "GNet sign-in refused" email, at most one per hour; a login outage sends none.
+**Why human:** Needs live Resend, MANAGER_EMAIL and the GNet login.
 
 ### Not verified by me (stated plainly)
 
-- Nothing was sent to the real GNet and nothing was checked in a browser (orchestrator evidence). The phase code is on branch `docs/97-context`, not deployed.
-- I had no database access: the live function md5s, grants, backfill (27 rows, drift 0) and smoke are cited from 97-03-LIVE-APPLY.md, not re-run.
-- tsc and the full suite were not re-run by me; the orchestrator reports 25 tsc errors all in tests/ and 14 full-suite failures.
+- I have no database access. That migrations 111 and 112 are live, the grants, the live md5 values and both smoke results are taken from 97-03-LIVE-APPLY.md and 97-15-LIVE-APPLY.md. What I did check: the evidence files contain those lines, the file md5 values in them are what the committed files hash to, and each smoke token stands behind an assertion in the smoke source that tests what its name says.
+- The engine has never run against the live database or the real GNet. The code is on branch `docs/97-context` (head a4e07267), not pushed, not deployed.
+- The full test suite was not re-run by me.
 
 ### Gaps Summary
 
-One gap, one root cause: the plan and record functions of migration 111 do not treat a row that is being sent as part of the ordering. Close it with migration 112 (CR-01 and WR-01 fixes quoted in 97-REVIEW.md are correct and small), mirror the rule in the ledger double, add one engine test and one smoke token for each window, and take WR-02 and WR-03 in the same migration. After that, re-verify truths 1 and 2; the remaining items are the human/robot checks, which no further code change can replace. Warnings WR-05, WR-06 and WR-09 are worth fixing before the certification run (Phase 102) but do not block this phase's goal.
+No gaps. The root cause of the first verification (rows in state `sending` took no part in the ordering rules) is fixed in the plan, the claim and the record functions of migration 112, mirrored in the test double, exercised by named engine tests and by the live smoke, and the two fixes the first report recommended alongside it (claim rule for a cancelled booking, lease fence) are in. No regression in the four truths that passed before. The phase waits on the five owner steps above; none of them can be replaced by more code.
 
 ---
 
-_Verified: 2026-12-18_
+_Verified: 2026-12-18T22:45:00Z_
 _Verifier: Claude (gsd-verifier)_
