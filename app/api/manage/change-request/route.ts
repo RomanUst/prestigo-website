@@ -6,20 +6,26 @@ import { enforceMaxBody } from '@/lib/request-guards'
 import { MANAGE_TOKEN_RE, resolveManageToken } from '@/lib/manage-link'
 import { isManageActiveStatus } from '@/lib/manage-view'
 import { sendPaymentOperatorAlert } from '@/lib/payments/alerts'
+import { queueChangeRequestForChatwoot } from '@/lib/change-request-enqueue'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 
 /**
  * Phase 89, plan 89-28 (D-01): the client asks for a change from the secret manage link. A change request edits
- * NOTHING: it reaches the operator as one plain-text email (alert kind `change_request`) and the operator edits the
- * booking in admin and replies.
+ * NOTHING on the booking: it reaches the operator, who edits the booking in admin and replies.
+ *
+ * Where it goes: a conversation with the client in the Chatwoot "Email info@" inbox, so the operator answers from
+ * Chatwoot. This route only stores the request and queues it (lib/change-request-enqueue.ts, no Chatwoot code on the
+ * request path); the QStash dispatcher creates the conversation. When the request cannot be queued, it is mailed to
+ * the operator at once (alert kind `change_request`), as before, so it is never lost.
  *
  * Same guards as the cancel route (own rate-limit key, strict body, token resolved first, one uniform 404). The client's
- * words go to the mail only: HTML-escaped by the alert, capped at 1000 characters here, never written to the payment
- * ledger, the booking, a log or a response (T-89-53).
+ * words are capped at 1000 characters here and are kept in booking_change_requests only until they are delivered
+ * (migration 112); they are HTML-escaped in the mail and never written to the payment ledger, the booking, a log or a
+ * response (T-89-53).
  *
- * Duplicates: the alert key is per booking, 10-minute bucket and message hash. A double click or a retry of the same
- * text inside the bucket mails once (the second answer is `duplicate`, still a success to the client); a different text
- * is a different request and is mailed, so a correction sent a minute later is not lost.
+ * Duplicates: the key is per booking, 10-minute bucket and message hash. A double click or a retry of the same text
+ * inside the bucket is delivered once (the second answer is still a success to the client); a different text is a
+ * different request and is delivered, so a correction sent a minute later is not lost.
  */
 
 const MESSAGE_MAX = 1000
@@ -92,6 +98,11 @@ export async function POST(request: Request) {
   const bucket = Math.floor(nowMs / BUCKET_MS)
   const digest = createHash('sha256').update(message).digest('hex').slice(0, 8)
 
+  // Chatwoot first: stored and queued here, delivered by the dispatcher.
+  const queued = await queueChangeRequestForChatwoot({ bookingId, dedupKey: `${bookingId}:${bucket}:${digest}`, message })
+  if (queued !== 'failed') return json({ ok: true })
+
+  // The queue did not take it: mail the operator now.
   let outcome: 'sent' | 'duplicate' | 'failed'
   try {
     outcome = await sendPaymentOperatorAlert('change_request', booking, {

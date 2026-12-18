@@ -12,7 +12,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const { mockResolve, mockCancel, mockRate, mockAlert, mockFrom } = vi.hoisted(() => ({
+const { mockResolve, mockCancel, mockRate, mockAlert, mockFrom, mockQueue } = vi.hoisted(() => ({
+  mockQueue: vi.fn(),
   mockResolve: vi.fn(),
   mockCancel: vi.fn(),
   mockRate: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('@/lib/manage-link', async (importOriginal) => {
 
 vi.mock('@/lib/payments/cancel', () => ({ cancelBooking: mockCancel }))
 vi.mock('@/lib/payments/alerts', () => ({ sendPaymentOperatorAlert: mockAlert }))
+vi.mock('@/lib/change-request-enqueue', () => ({ queueChangeRequestForChatwoot: mockQueue }))
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom }) }))
 
 import { POST as cancelPOST } from '@/app/api/manage/cancel/route'
@@ -255,7 +257,29 @@ function stubBookingRead(row: Record<string, unknown> | null, error: unknown = n
 describe('POST /api/manage/change-request', () => {
   beforeEach(() => {
     mockAlert.mockResolvedValue('sent')
+    // The Chatwoot queue is down in the mail cases below; its own cases set it.
+    mockQueue.mockResolvedValue('failed')
     stubBookingRead(BOOKING_ROW)
+  })
+
+  it('queues the request for Chatwoot and does not mail the operator', async () => {
+    mockQueue.mockResolvedValue('queued')
+    const res = await changePOST(changeReq({ token: TOKEN, message: '  Please move the pickup to 11:00.  ' }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+    expect(mockQueue).toHaveBeenCalledTimes(1)
+    const input = mockQueue.mock.calls[0][0]
+    expect(input.bookingId).toBe(BOOKING_ID)
+    expect(input.message).toBe('Please move the pickup to 11:00.')
+    expect(input.dedupKey).toMatch(new RegExp(`^${BOOKING_ID}:\\d+:[0-9a-f]{8}$`))
+    expect(mockAlert).not.toHaveBeenCalled()
+  })
+
+  it('a request already queued (same text, same bucket) is a success without a mail', async () => {
+    mockQueue.mockResolvedValue('duplicate')
+    const res = await changePOST(changeReq({ token: TOKEN, message: 'Hello' }))
+    expect(res.status).toBe(200)
+    expect(mockAlert).not.toHaveBeenCalled()
   })
   afterEach(() => {
     vi.useRealTimers()

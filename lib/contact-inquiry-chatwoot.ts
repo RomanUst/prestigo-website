@@ -91,24 +91,27 @@ export function buildContactInquiryNote(inq: ContactInquiryRecord): string {
   ].join('\n')
 }
 
-type Json = Record<string, unknown>
-const asObj = (v: unknown): Json | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null)
-const posInt = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null)
+export type Json = Record<string, unknown>
+export const asObj = (v: unknown): Json | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null)
+export const posInt = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null)
 
 /** Chatwoot answers a list either as a bare array or as { payload: [...] }. */
-function listOf(res: unknown): Json[] {
+export function listOf(res: unknown): Json[] {
   const raw = Array.isArray(res) ? res : asObj(res)?.payload
   return Array.isArray(raw) ? raw.map(asObj).filter((x): x is Json => x !== null) : []
 }
 
-async function findInbox(client: SiteChatwootClient): Promise<number | null> {
+export async function findInbox(client: SiteChatwootClient): Promise<number | null> {
   const inbox = listOf(await client.get('/inboxes')).find(
     (i) => i.name === CONTACT_INQUIRY_INBOX_NAME && i.channel_type === 'Channel::Email',
   )
   return inbox ? posInt(inbox.id) : null
 }
 
-async function findOrCreateContact(client: SiteChatwootClient, inq: ContactInquiryRecord): Promise<number | null> {
+export async function findOrCreateContact(
+  client: SiteChatwootClient,
+  inq: Pick<ContactInquiryRecord, 'email' | 'name' | 'phone'>,
+): Promise<number | null> {
   const res = await client.post('/contacts/filter', {
     payload: [{ attribute_key: 'email', filter_operator: 'equal_to', values: [inq.email], query_operator: null }],
   })

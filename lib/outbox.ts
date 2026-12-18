@@ -23,6 +23,7 @@ export type OutboxEventType =
   | 'alert.no_show'
   | 'alert.custom_tour'
   | 'alert.contact_inquiry'
+  | 'alert.change_request'
   | 'gnet.price'
 export type OutboxLeadStatus = 'new' | 'in_process' | 'converted' | 'dead'
 
@@ -46,6 +47,8 @@ const ALERT_NO_SHOW_KEY = new RegExp(`^alert\\.no_show:(${UUID}):(r\\d{9,12})$`)
 const ALERT_CUSTOM_TOUR_KEY = new RegExp(`^alert\\.custom_tour:(${UUID})$`)
 // 'alert.contact_inquiry:<inquiryId>': a contact-form inquiry -> a Chatwoot conversation. One row per inquiry.
 const ALERT_CONTACT_INQUIRY_KEY = new RegExp(`^alert\\.contact_inquiry:(${UUID})$`)
+// 'alert.change_request:<requestId>': a manage-link change request -> a Chatwoot conversation. One row per request.
+const ALERT_CHANGE_REQUEST_KEY = new RegExp(`^alert\\.change_request:(${UUID})$`)
 
 // Phase 95 (plan 95-08, D-15): 'gnet.price:<bookingId>' is the first price job (enqueued by the gnet_intake_new
 // RPC); 'gnet.price:<bookingId>:u<epoch seconds>' is a re-price row of its own.
@@ -87,6 +90,8 @@ export function parseOutboxKey(key: string): ParsedOutboxKey | null {
   if (m) return { eventType: 'alert.custom_tour', aggregateId: m[1], leadStatus: null }
   m = ALERT_CONTACT_INQUIRY_KEY.exec(key)
   if (m) return { eventType: 'alert.contact_inquiry', aggregateId: m[1], leadStatus: null }
+  m = ALERT_CHANGE_REQUEST_KEY.exec(key)
+  if (m) return { eventType: 'alert.change_request', aggregateId: m[1], leadStatus: null }
   m = GNET_PRICE_KEY.exec(key)
   if (m) return { eventType: 'gnet.price', aggregateId: m[1], leadStatus: null, tag: m[2] ?? null }
   return null
@@ -107,6 +112,11 @@ export function customTourAlertKey(inquiryId: string): string {
 /** The single builder of the contact-inquiry Chatwoot outbox key (the parser above is its only reader). */
 export function contactInquiryChatwootKey(inquiryId: string): string {
   return `alert.contact_inquiry:${inquiryId}`
+}
+
+/** The single builder of the change-request Chatwoot outbox key (the parser above is its only reader). */
+export function changeRequestChatwootKey(requestId: string): string {
+  return `alert.change_request:${requestId}`
 }
 
 /** The single builder of the no-show alert outbox key (the parser above is its only reader). */
