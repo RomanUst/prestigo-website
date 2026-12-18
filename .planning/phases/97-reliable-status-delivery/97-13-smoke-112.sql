@@ -1,12 +1,11 @@
--- Rolled-back smoke of migration 112 (Phase 97, plan 97-13).
+-- Rolled-back smoke of migration 112 (Phase 97, plans 97-13 and 97-14).
 -- Run by the orchestrator through the Supabase MCP AFTER 112 is applied (plan 97-15).
 -- Leaves nothing behind: the block ends in RAISE EXCEPTION, which rolls back every row it wrote
 -- (bookings, gnet_bookings, gnet_status_pushes, integration_outbox, status log rows).
 -- Any failed check raises SMOKE_FAIL_112 <step> instead of SMOKE_OK_112.
 -- Success looks like an error whose message starts with: SMOKE_OK_112
 -- No real personal data: Smoke / Test / +999000000000 / example.invalid only. Throwaway GNet bookings are made through
--- gnet_intake_new (transaction ids SMOKE-112-A..D, account SMOKE-112), as the 95, 96 and 97 smokes do.
--- Plan 97-14 appends the lease-fence steps before the final RAISE.
+-- gnet_intake_new (transaction ids SMOKE-112-A..E, account SMOKE-112), as the 95, 96 and 97 smokes do.
 -- What it proves (one token per rule):
 --   CR-01   an update planned while a later code is being sent repeats that code behind it (update_repeats_sending,
 --           update_behind_sending); a price change while the first CONFIRMED is being sent is planned, not dropped
@@ -16,6 +15,12 @@
 --           send then fails the row is superseded, not retried, and the CANCEL is next (failed_superseded_by_cancel,
 --           cancel_next).
 --   WR-02   a cancelled booking hands out no more chain codes, even without a planned CANCEL (claim_skips_cancelled).
+--   WR-03   the claim returns its lease_until (claim_returns_lease); a record with another token changes nothing and
+--           answers stale (stale_record_ignored); the record with the exact token is applied (fenced_record_applied);
+--           a record without a token is applied while the row's lease runs (unfenced_in_lease) and ignored once it has
+--           expired (unfenced_after_lease_ignored); exactly one gnet_push_record exists, with six arguments
+--           (old_overload_dropped); the three functions are callable by service_role only (grants_locked).
+--   IN-05   a NULL or zero lease is refused by the claim (bad_lease_refused).
 DO $$
 DECLARE
   r      text := '';
@@ -31,6 +36,8 @@ DECLARE
   bkB    uuid;
   bkC    uuid;
   bkD    uuid;
+  bkE    uuid;
+  lt     timestamptz;
   j      jsonb;
   k      jsonb;
   rid    uuid;
@@ -41,7 +48,7 @@ DECLARE
   seq_en bigint;
   seq_up bigint;
 BEGIN
-  -- Step 0: four throwaway GNet bookings, all pending, each with its gnet_bookings row.
+  -- Step 0: five throwaway GNet bookings, all pending, each with its gnet_bookings row.
   j := public.gnet_intake_new('SMOKE-112-A', 'SMOKE-RES-112-A', 'PRG-SMK112A', bk, '{}'::jsonb,
          'SMOKE-112', 'Smoke Account', 'REQ-112', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
   bkA := (j ->> 'booking_id')::uuid;
@@ -54,7 +61,10 @@ BEGIN
   j := public.gnet_intake_new('SMOKE-112-D', 'SMOKE-RES-112-D', 'PRG-SMK112D', bk, '{}'::jsonb,
          'SMOKE-112', 'Smoke Account', 'REQ-112', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
   bkD := (j ->> 'booking_id')::uuid;
-  IF bkA IS NULL OR bkB IS NULL OR bkC IS NULL OR bkD IS NULL THEN
+  j := public.gnet_intake_new('SMOKE-112-E', 'SMOKE-RES-112-E', 'PRG-SMK112E', bk, '{}'::jsonb,
+         'SMOKE-112', 'Smoke Account', 'REQ-112', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkE := (j ->> 'booking_id')::uuid;
+  IF bkA IS NULL OR bkB IS NULL OR bkC IS NULL OR bkD IS NULL OR bkE IS NULL THEN
     RAISE EXCEPTION 'SMOKE_FAIL_112 bookings %', j;
   END IF;
   r := r || 'bookings ';
@@ -157,6 +167,88 @@ BEGIN
     r := r || 'claim_skips_cancelled ';
   ELSE RAISE EXCEPTION 'SMOKE_FAIL_112 claim_skips_cancelled % assigned=% cancel_rows=%', j, s, n; END IF;
 
-  -- Step 5: roll everything back.
+  -- Step 5 (E, WR-03 and IN-05): the record is tied to its claim; the lease is validated; the grants are locked.
+  PERFORM public.advance_booking_status(bkE, 'pending', 'confirmed', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  PERFORM public.gnet_push_plan(bkE, 'CONFIRMED', 'status', '{}'::jsonb);
+  j := public.gnet_push_claim(bkE, 120);
+  rid := (j -> 'row' ->> 'id')::uuid;
+  lt := (j -> 'row' ->> 'lease_until')::timestamptz;
+  SELECT lease_until INTO t FROM public.gnet_status_pushes WHERE id = rid;
+  IF lt IS NOT NULL AND t IS NOT DISTINCT FROM lt THEN r := r || 'claim_returns_lease ';
+  ELSE RAISE EXCEPTION 'SMOKE_FAIL_112 claim_returns_lease % row_lease=%', j, t; END IF;
+
+  -- a record that presents another token (one second later) changes nothing
+  k := public.gnet_push_record(rid, 'failed', 'smoke', 60, 5, lt + interval '1 second');
+  SELECT state, failed_attempts INTO s, n FROM public.gnet_status_pushes WHERE id = rid;
+  IF k ->> 'stale' = 'true' AND k ->> 'state' = 'sending' AND s = 'sending' AND n = 0 THEN
+    r := r || 'stale_record_ignored ';
+  ELSE RAISE EXCEPTION 'SMOKE_FAIL_112 stale_record_ignored % row=%/%', k, s, n; END IF;
+
+  -- the same record with the exact token is applied
+  k := public.gnet_push_record(rid, 'delivered', NULL, 60, 5, lt);
+  SELECT state INTO s FROM public.gnet_status_pushes WHERE id = rid;
+  IF k ->> 'stale' = 'false' AND k ->> 'state' = 'delivered' AND s = 'delivered' THEN
+    r := r || 'fenced_record_applied ';
+  ELSE RAISE EXCEPTION 'SMOKE_FAIL_112 fenced_record_applied % row=%', k, s; END IF;
+
+  -- a five-argument call (no token) is applied while the row's own lease runs
+  PERFORM public.gnet_push_plan(bkE, 'ASSIGNED', 'status', '{}'::jsonb);
+  j := public.gnet_push_claim(bkE, 120);
+  IF j -> 'row' ->> 'code' IS DISTINCT FROM 'ASSIGNED' THEN RAISE EXCEPTION 'SMOKE_FAIL_112 e_claim_assigned %', j; END IF;
+  k := public.gnet_push_record((j -> 'row' ->> 'id')::uuid, 'delivered', NULL, 60, 5);
+  IF k ->> 'state' = 'delivered' AND k ->> 'stale' = 'false' THEN r := r || 'unfenced_in_lease ';
+  ELSE RAISE EXCEPTION 'SMOKE_FAIL_112 unfenced_in_lease %', k; END IF;
+
+  -- ... and ignored once that lease has expired
+  PERFORM public.gnet_push_plan(bkE, 'EN_ROUTE', 'status', '{}'::jsonb);
+  j := public.gnet_push_claim(bkE, 120);
+  IF j -> 'row' ->> 'code' IS DISTINCT FROM 'EN_ROUTE' THEN RAISE EXCEPTION 'SMOKE_FAIL_112 e_claim_en_route %', j; END IF;
+  rid := (j -> 'row' ->> 'id')::uuid;
+  UPDATE public.gnet_status_pushes SET lease_until = now() - interval '1 second' WHERE id = rid;
+  k := public.gnet_push_record(rid, 'failed', 'smoke', 60, 5);
+  SELECT state, failed_attempts INTO s, n FROM public.gnet_status_pushes WHERE id = rid;
+  IF k ->> 'stale' = 'true' AND s = 'sending' AND n = 0 THEN r := r || 'unfenced_after_lease_ignored ';
+  ELSE RAISE EXCEPTION 'SMOKE_FAIL_112 unfenced_after_lease_ignored % row=%/%', k, s, n; END IF;
+
+  -- IN-05: a NULL or zero lease is refused
+  BEGIN
+    PERFORM public.gnet_push_claim(bkE, NULL);
+    RAISE EXCEPTION 'SMOKE_FAIL_112 bad_lease_refused null lease accepted';
+  EXCEPTION WHEN others THEN
+    IF SQLERRM NOT LIKE 'gnet_push_claim: lease%' THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_112 bad_lease_refused null: %', SQLERRM;
+    END IF;
+  END;
+  BEGIN
+    PERFORM public.gnet_push_claim(bkE, 0);
+    RAISE EXCEPTION 'SMOKE_FAIL_112 bad_lease_refused zero lease accepted';
+  EXCEPTION WHEN others THEN
+    IF SQLERRM NOT LIKE 'gnet_push_claim: lease%' THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_112 bad_lease_refused zero: %', SQLERRM;
+    END IF;
+  END;
+  r := r || 'bad_lease_refused ';
+
+  -- one gnet_push_record, with six arguments
+  IF to_regprocedure('public.gnet_push_record(uuid, text, text, integer, integer)') IS NULL
+     AND to_regprocedure('public.gnet_push_record(uuid, text, text, integer, integer, timestamptz)') IS NOT NULL THEN
+    r := r || 'old_overload_dropped ';
+  ELSE RAISE EXCEPTION 'SMOKE_FAIL_112 old_overload_dropped'; END IF;
+
+  -- anon and authenticated cannot call the three functions, service_role can
+  FOREACH s IN ARRAY ARRAY[
+    'public.gnet_push_plan(uuid, text, text, jsonb)',
+    'public.gnet_push_claim(uuid, integer)',
+    'public.gnet_push_record(uuid, text, text, integer, integer, timestamptz)'
+  ] LOOP
+    IF has_function_privilege('anon', s, 'EXECUTE')
+       OR has_function_privilege('authenticated', s, 'EXECUTE')
+       OR NOT has_function_privilege('service_role', s, 'EXECUTE') THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_112 grants_locked %', s;
+    END IF;
+  END LOOP;
+  r := r || 'grants_locked ';
+
+  -- Step 6: roll everything back.
   RAISE EXCEPTION 'SMOKE_OK_112 %', r;
 END $$;

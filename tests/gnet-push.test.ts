@@ -26,7 +26,7 @@ vi.mock('@/lib/supabase', () => ({
 
 vi.mock('@/lib/outbox', () => ({ publishOutboxDispatch: mockPublish }))
 
-import { createGnetPushLedger, pushGnetForTransition } from '@/lib/gnet-push'
+import { createGnetPushLedger, drainGnetPushes, pushGnetForTransition, type GnetSendContext } from '@/lib/gnet-push'
 
 const BOOKING_ID = 'a1b2c3d4-e5f6-4789-a1b2-c3d4e5f6a7b8'
 
@@ -140,6 +140,95 @@ describe('createGnetPushLedger RPC wiring', () => {
       p_retry_seconds: 60,
       p_max_auto_retries: 5,
     })
+  })
+
+  it('record passes p_lease_until when given, and maps stale', async () => {
+    const ledger = createGnetPushLedger()
+    mockRpc.mockResolvedValueOnce({
+      data: { state: 'sending', failed_attempts: 0, exhausted: false, closed: false, next_attempt_at: null, stale: true },
+      error: null,
+    })
+
+    await expect(
+      ledger.record({
+        id: 'r1',
+        result: 'failed',
+        error: 'boom',
+        retrySeconds: 60,
+        maxAutoRetries: 5,
+        leaseUntil: '2026-12-18T12:00:45.123456+00:00',
+      }),
+    ).resolves.toEqual({ state: 'sending', failedAttempts: 0, exhausted: false, closed: false, nextAttemptAt: null, stale: true })
+    expect(mockRpc).toHaveBeenLastCalledWith('gnet_push_record', {
+      p_id: 'r1',
+      p_result: 'failed',
+      p_error: 'boom',
+      p_retry_seconds: 60,
+      p_max_auto_retries: 5,
+      p_lease_until: '2026-12-18T12:00:45.123456+00:00',
+    })
+  })
+
+  it('a direct record without a token sends no p_lease_until key, so the database default applies', async () => {
+    const ledger = createGnetPushLedger()
+    mockRpc.mockResolvedValueOnce({
+      data: { state: 'delivered', failed_attempts: 0, exhausted: false, closed: false, next_attempt_at: null, stale: false },
+      error: null,
+    })
+
+    await ledger.record({ id: 'r1', result: 'delivered', error: null, retrySeconds: 60, maxAutoRetries: 5 })
+
+    const params = mockRpc.mock.calls[mockRpc.mock.calls.length - 1][1] as Record<string, unknown>
+    expect(Object.keys(params).sort()).toEqual(['p_error', 'p_id', 'p_max_auto_retries', 'p_result', 'p_retry_seconds'])
+  })
+
+  it("a drain hands the claim's lease_until to the record unchanged", async () => {
+    const TOKEN = '2026-12-18T12:00:45.123456+00:00'
+    const row = {
+      id: 'r1',
+      booking_id: BOOKING_ID,
+      seq: 4,
+      code: 'ASSIGNED',
+      kind: 'status',
+      extras: {},
+      failed_attempts: 0,
+      lease_until: TOKEN,
+    }
+    let claims = 0
+    mockRpc.mockImplementation(async (fn: string) => {
+      if (fn === 'gnet_push_claim') {
+        claims += 1
+        return claims === 1
+          ? { data: { row, reason: null, code: 'ASSIGNED', next_attempt_at: null }, error: null }
+          : { data: { row: null, reason: 'nothing_open', code: null, next_attempt_at: null }, error: null }
+      }
+      if (fn === 'gnet_push_record') {
+        return {
+          data: { state: 'delivered', failed_attempts: 0, exhausted: false, closed: false, next_attempt_at: null, stale: false },
+          error: null,
+        }
+      }
+      return { data: null, error: null }
+    })
+    const ctx: GnetSendContext = {
+      gnetResNo: 'RES-1',
+      agreedAmountEur: 120,
+      closedTotalEur: null,
+      bookingAmountEur: 120,
+      declineReasonCode: null,
+      declineComment: null,
+      details: { transactionId: 'TX-1' },
+    }
+
+    const result = await drainGnetPushes(BOOKING_ID, {
+      source: 'after',
+      deps: { send: mockPushGnetStatus.mockResolvedValue(undefined), loadContext: async () => ctx, sleep: async () => {} },
+    })
+
+    expect(result.sent).toEqual(['ASSIGNED'])
+    const recordCall = mockRpc.mock.calls.find((c) => c[0] === 'gnet_push_record')
+    expect(recordCall?.[1]).toMatchObject({ p_id: 'r1', p_result: 'delivered', p_lease_until: TOKEN })
+    expect((recordCall?.[1] as { p_lease_until: string }).p_lease_until).toBe(TOKEN)
   })
 
   it('every method throws on an RPC error', async () => {
