@@ -54,6 +54,22 @@ describe('112: scope of the file', () => {
     expect(m112).not.toMatch(/CREATE\s+TYPE/i)
     expect(m112).not.toMatch(/\bADD\s+COLUMN\b/i)
   })
+
+  it('defines only gnet_push_plan, gnet_push_claim and gnet_push_record', () => {
+    const names = [...m112.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
+    expect(names.length).toBeGreaterThanOrEqual(3)
+    for (const n of names) expect(['gnet_push_plan', 'gnet_push_claim', 'gnet_push_record'], n).toContain(n)
+  })
+
+  it('makes every re-created function SECURITY DEFINER with an empty search_path', () => {
+    for (const n of ['gnet_push_plan', 'gnet_push_claim', 'gnet_push_record']) {
+      const body = bodyIn(m112, n)
+      expect(body.length, n).toBeGreaterThan(500)
+      expect(body, n).toContain('SECURITY DEFINER')
+      expect(body, n).toContain("SET search_path = ''")
+      expect(body, n).toContain('RETURNS jsonb')
+    }
+  })
 })
 
 describe('112 task 1: gnet_push_plan (CR-01)', () => {
@@ -151,15 +167,162 @@ describe('112 task 1: gnet_push_plan (CR-01)', () => {
   })
 })
 
+describe('112 task 2: gnet_push_claim (WR-02)', () => {
+  const body = bodyIn(m112, 'gnet_push_claim')
+  const flatBody = norm(body)
+
+  it('has the contract signature and the hardening', () => {
+    expect(body.length).toBeGreaterThan(800)
+    expect(flatBody).toContain('gnet_push_claim( p_booking_id uuid, p_lease_seconds integer )')
+    expect(body).toContain('RETURNS jsonb')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+    expect((m112.match(/CREATE OR REPLACE FUNCTION public\.gnet_push_claim\(/g) ?? []).length).toBe(1)
+  })
+
+  it('locks the booking row and hands out only the head: the lowest seq among the five open states', () => {
+    expect(body).toMatch(/FROM public\.gnet_bookings g\s+WHERE g\.booking_id = p_booking_id\s+FOR UPDATE;/)
+    expect(flatBody).toContain("s.state IN ('pending', 'sending', 'failed', 'exhausted', 'refused')")
+    expect(flatBody).toMatch(/ORDER BY s\.seq LIMIT 1/)
+  })
+
+  it('answers every refusal with a reason', () => {
+    for (const reason of ['no_row', 'exchange_closed', 'nothing_open', 'busy', 'not_due', 'exhausted', 'refused']) {
+      expect(body, reason).toContain(`'${reason}'`)
+    }
+  })
+
+  it('takes a lease: state sending, lease_until from the lease seconds, last_attempt_at', () => {
+    expect(flatBody).toContain("SET state = 'sending'")
+    expect(flatBody).toContain('lease_until = now() + make_interval(secs => p_lease_seconds)')
+    expect(flatBody).toContain('last_attempt_at = now()')
+    expect(flatBody).toContain("jsonb_build_object( 'id'")
+  })
+
+  it('WR-02: reads bookings.status after the exchange_closed check and before the head selection', () => {
+    expect(flatBody).toContain('v_status text;')
+    expect(flatBody).toContain('SELECT b.status INTO v_status FROM public.bookings b WHERE b.id = p_booking_id;')
+    const iClosed = flatBody.indexOf("'exchange_closed'")
+    const iStatus = flatBody.indexOf('SELECT b.status INTO v_status')
+    const iHead = flatBody.indexOf('SELECT * INTO v_head')
+    expect(iClosed).toBeGreaterThan(-1)
+    expect(iStatus).toBeGreaterThan(iClosed)
+    expect(iHead).toBeGreaterThan(iStatus)
+  })
+
+  it("WR-02: loops over the heads and supersedes every head of a cancelled booking that is not a CANCEL/REJECT status row or a live send", () => {
+    expect(flatBody).toMatch(/\bLOOP SELECT \* INTO v_head/)
+    expect(flatBody).toContain("EXIT WHEN v_status IS DISTINCT FROM 'cancelled'")
+    expect(flatBody).toContain("OR (v_head.kind = 'status' AND v_head.code IN ('CANCEL', 'REJECT'))")
+    expect(flatBody).toContain("OR (v_head.state = 'sending' AND v_head.lease_until > now())")
+    expect(flatBody).toMatch(
+      /UPDATE public\.gnet_status_pushes s SET state = 'superseded', lease_until = NULL, next_attempt_at = NULL WHERE s\.id = v_head\.id; END LOOP;/,
+    )
+    // the busy / exhausted / refused / not_due answers come after the loop
+    expect(flatBody.indexOf('END LOOP;')).toBeLessThan(flatBody.indexOf("'busy'"))
+  })
+
+  it("WR-02: a nothing_open answer inside the loop ends the claim when the superseding emptied the queue", () => {
+    expect(flatBody).toMatch(/LOOP SELECT \* INTO v_head[^;]*; IF NOT FOUND THEN RETURN jsonb_build_object\('row', NULL, 'reason', 'nothing_open'/)
+  })
+})
+
+describe('112 task 2: gnet_push_record (WR-01)', () => {
+  const body = bodyIn(m112, 'gnet_push_record')
+  const flatBody = norm(body)
+
+  it('has the contract signature and the hardening', () => {
+    expect(body.length).toBeGreaterThan(1200)
+    expect(flatBody).toContain(
+      'gnet_push_record( p_id uuid, p_result text, p_error text, p_retry_seconds integer, p_max_auto_retries integer )',
+    )
+    expect(body).toContain('RETURNS jsonb')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+    expect((m112.match(/CREATE OR REPLACE FUNCTION public\.gnet_push_record\(/g) ?? []).length).toBe(1)
+  })
+
+  it('locks the booking row, then updates only a row that is still sending', () => {
+    expect(body).toMatch(/FROM public\.gnet_bookings g\s+WHERE g\.booking_id = v_booking_id\s+FOR UPDATE;/)
+    expect(flatBody).toMatch(/v_row\.state <> 'sending'/)
+  })
+
+  it('accepts only delivered, failed and refused', () => {
+    expect(flatBody).toContain("p_result NOT IN ('delivered', 'failed', 'refused')")
+    expect(body).toContain('RAISE EXCEPTION')
+  })
+
+  it('counts failures: below the cap failed with a retry time, above the cap exhausted', () => {
+    expect(flatBody).toContain('v_row.failed_attempts + 1')
+    expect(flatBody).toMatch(/IF v_attempts > p_max_auto_retries THEN/)
+    expect(flatBody).toContain("'exhausted'")
+    expect(flatBody).toContain('next_attempt_at = now() + make_interval(secs => p_retry_seconds)')
+  })
+
+  it('moves a refused row to refused with no next attempt', () => {
+    expect(flatBody).toMatch(/p_result = 'refused' THEN[\s\S]*state = 'refused'[\s\S]*next_attempt_at = NULL/)
+  })
+
+  it('closes the exchange when CANCEL, REJECT, NO_SHOW or CLOSE is delivered and supersedes every other open row', () => {
+    expect(flatBody).toContain("v_row.code IN ('CANCEL', 'REJECT', 'NO_SHOW', 'CLOSE')")
+    expect(flatBody).toContain('exchange_closed_at = now()')
+    expect(flatBody).toContain('exchange_closed_code = v_row.code')
+    expect(flatBody).toMatch(/SET state = 'superseded'[^;]*s\.id <> p_id/)
+  })
+
+  it('keeps the legacy last_push_status / last_push_error / last_pushed_at summary up to date', () => {
+    expect(flatBody).toContain('last_push_status = v_row.code')
+    expect(flatBody).toContain('last_push_error =')
+    expect(flatBody).toContain('last_pushed_at = now()')
+  })
+
+  it('returns state, failed_attempts, exhausted, closed and next_attempt_at', () => {
+    for (const k of ['state', 'failed_attempts', 'exhausted', 'closed', 'next_attempt_at']) {
+      expect(body, k).toContain(`'${k}'`)
+    }
+  })
+
+  it('WR-01: a failed result behind a live CANCEL or REJECT with a higher seq is superseded, ahead of the failed branch', () => {
+    expect(flatBody).toContain("IF p_result = 'failed' AND EXISTS (")
+    expect(flatBody).toContain('FROM public.gnet_status_pushes t WHERE t.booking_id = v_booking_id')
+    expect(flatBody).toContain("AND t.kind = 'status'")
+    expect(flatBody).toContain("AND t.code IN ('CANCEL', 'REJECT')")
+    expect(flatBody).toContain("AND t.state <> 'superseded'")
+    expect(flatBody).toContain('AND t.seq > v_row.seq')
+    const iExists = flatBody.indexOf('AND t.seq > v_row.seq')
+    expect(iExists).toBeGreaterThan(flatBody.indexOf("v_row.state <> 'sending'"))
+    expect(iExists).toBeLessThan(flatBody.indexOf("IF p_result = 'delivered' THEN"))
+    expect(iExists).toBeLessThan(flatBody.indexOf('v_row.failed_attempts + 1'))
+  })
+
+  it("WR-01: the superseded answer keeps failed_attempts, is not exhausted, has no next attempt and skips the legacy summary", () => {
+    const m = /AND t\.seq > v_row\.seq \) THEN (UPDATE[\s\S]*?END IF;)/.exec(flatBody)
+    expect(m).not.toBeNull()
+    const branch = (m as RegExpExecArray)[1]
+    expect(branch).toContain("SET state = 'superseded', lease_until = NULL, next_attempt_at = NULL, last_error = left(p_error, 400) WHERE s.id = p_id;")
+    expect(branch).toContain("'state', 'superseded'")
+    expect(branch).toContain("'failed_attempts', v_row.failed_attempts")
+    expect(branch).toContain("'exhausted', false")
+    expect(branch).toContain("'closed', false")
+    expect(branch).toContain("'next_attempt_at', NULL")
+    expect(branch).not.toContain('failed_attempts = ')
+    expect(branch).not.toContain('last_push_status')
+  })
+})
+
 describe('112: grants (T-97-42) and the latest definitions', () => {
   it('revokes PUBLIC, anon and authenticated and grants service_role on each function with its exact signature', () => {
-    for (const sig of ['gnet_push_plan(uuid, text, text, jsonb)']) {
+    for (const sig of [
+      'gnet_push_plan(uuid, text, text, jsonb)',
+      'gnet_push_claim(uuid, integer)',
+      'gnet_push_record(uuid, text, text, integer, integer)',
+    ]) {
       expect(hasRevokeGrant(m112, sig), sig).toBe(true)
     }
   })
 
-  it('is the latest definition of gnet_push_plan', () => {
-    for (const n of ['gnet_push_plan']) {
+  it('is the latest definition of the three core functions', () => {
+    for (const n of ['gnet_push_plan', 'gnet_push_claim', 'gnet_push_record']) {
       expect(bodyIn(m112, n).length, n).toBeGreaterThan(500)
       expect(tryBody(n), n).toBe(bodyIn(m112, n))
     }

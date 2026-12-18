@@ -182,3 +182,236 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_push_plan(uuid, text, text, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_push_plan(uuid, text, text, jsonb) TO service_role;
+
+-- == 2. gnet_push_claim (WR-02) =======================================================================================
+-- New: the claim reads bookings.status. For a cancelled booking every head row that is not a CANCEL or REJECT status
+-- row, and is not a send in flight under a live lease, is superseded and the claim moves on to the next head. The
+-- ledger is therefore safe on its own after a partner cancel even if gnet_mark_partner_cancel never ran (its stamp runs
+-- best effort in after()): nothing more than a planned CANCEL or REJECT goes out for a cancelled booking. A send in
+-- flight is left to finish (busy); its record then follows the WR-01 rule, or the next claim applies this one.
+-- Everything else is the 111 claim: head-only, busy / not_due / exhausted / refused, lease on the claimed row.
+CREATE OR REPLACE FUNCTION public.gnet_push_claim(
+  p_booking_id    uuid,
+  p_lease_seconds integer
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_found     boolean;
+  v_closed_at timestamptz;
+  v_status    text;
+  v_head      public.gnet_status_pushes;
+BEGIN
+  SELECT g.exchange_closed_at INTO v_closed_at
+    FROM public.gnet_bookings g
+   WHERE g.booking_id = p_booking_id
+     FOR UPDATE;
+  v_found := FOUND;
+
+  IF NOT v_found THEN
+    RETURN jsonb_build_object('row', NULL, 'reason', 'no_row', 'code', NULL, 'next_attempt_at', NULL);
+  END IF;
+  IF v_closed_at IS NOT NULL THEN
+    RETURN jsonb_build_object('row', NULL, 'reason', 'exchange_closed', 'code', NULL, 'next_attempt_at', NULL);
+  END IF;
+
+  SELECT b.status INTO v_status FROM public.bookings b WHERE b.id = p_booking_id;
+
+  LOOP
+    SELECT * INTO v_head
+      FROM public.gnet_status_pushes s
+     WHERE s.booking_id = p_booking_id
+       AND s.state IN ('pending', 'sending', 'failed', 'exhausted', 'refused')
+     ORDER BY s.seq LIMIT 1;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('row', NULL, 'reason', 'nothing_open', 'code', NULL, 'next_attempt_at', NULL);
+    END IF;
+
+    EXIT WHEN v_status IS DISTINCT FROM 'cancelled'
+      OR (v_head.kind = 'status' AND v_head.code IN ('CANCEL', 'REJECT'))
+      OR (v_head.state = 'sending' AND v_head.lease_until > now());
+
+    UPDATE public.gnet_status_pushes s
+       SET state = 'superseded', lease_until = NULL, next_attempt_at = NULL
+     WHERE s.id = v_head.id;
+  END LOOP;
+
+  IF v_head.state = 'sending' AND v_head.lease_until > now() THEN
+    RETURN jsonb_build_object('row', NULL, 'reason', 'busy', 'code', v_head.code, 'next_attempt_at', NULL);
+  END IF;
+  IF v_head.state = 'exhausted' THEN
+    RETURN jsonb_build_object('row', NULL, 'reason', 'exhausted', 'code', v_head.code, 'next_attempt_at', NULL);
+  END IF;
+  IF v_head.state = 'refused' THEN
+    RETURN jsonb_build_object('row', NULL, 'reason', 'refused', 'code', v_head.code, 'next_attempt_at', NULL);
+  END IF;
+  IF v_head.state = 'failed' AND v_head.next_attempt_at IS NOT NULL AND v_head.next_attempt_at > now() THEN
+    RETURN jsonb_build_object(
+      'row', NULL, 'reason', 'not_due', 'code', v_head.code, 'next_attempt_at', v_head.next_attempt_at
+    );
+  END IF;
+
+  UPDATE public.gnet_status_pushes s
+     SET state = 'sending',
+         lease_until = now() + make_interval(secs => p_lease_seconds),
+         last_attempt_at = now()
+   WHERE s.id = v_head.id;
+
+  RETURN jsonb_build_object(
+    'row', jsonb_build_object(
+      'id', v_head.id,
+      'booking_id', v_head.booking_id,
+      'seq', v_head.seq,
+      'code', v_head.code,
+      'kind', v_head.kind,
+      'extras', v_head.extras,
+      'failed_attempts', v_head.failed_attempts
+    ),
+    'reason', NULL,
+    'code', v_head.code,
+    'next_attempt_at', NULL
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_push_claim(uuid, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_push_claim(uuid, integer) TO service_role;
+
+-- == 3. gnet_push_record (WR-01) ======================================================================================
+-- New: a failed result for a row that still has a live CANCEL or REJECT status row with a higher seq behind it turns
+-- the row into 'superseded' (failed_attempts unchanged, next_attempt_at NULL, never exhausted, the legacy last_push_*
+-- summary untouched: the CANCEL or REJECT record writes it). The obsolete code is therefore never retried ahead of the
+-- cancel, and the next claim hands out the CANCEL or REJECT. The drain claims again on a superseded answer. A delivered
+-- or refused result is recorded as in 111.
+-- Everything else is the 111 record: retry counting, exhaustion, end of the exchange, the legacy summary.
+CREATE OR REPLACE FUNCTION public.gnet_push_record(
+  p_id               uuid,
+  p_result           text,
+  p_error            text,
+  p_retry_seconds    integer,
+  p_max_auto_retries integer
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_booking_id uuid;
+  v_row        public.gnet_status_pushes;
+  v_attempts   integer;
+  v_exhausted  boolean := false;
+  v_closed     boolean := false;
+BEGIN
+  IF p_result IS NULL OR p_result NOT IN ('delivered', 'failed', 'refused') THEN
+    RAISE EXCEPTION 'gnet_push_record: unknown result';
+  END IF;
+  IF p_result = 'failed' AND (p_retry_seconds IS NULL OR p_retry_seconds < 0
+                              OR p_max_auto_retries IS NULL OR p_max_auto_retries < 0) THEN
+    RAISE EXCEPTION 'gnet_push_record: retry settings required';
+  END IF;
+
+  SELECT s.booking_id INTO v_booking_id FROM public.gnet_status_pushes s WHERE s.id = p_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'gnet_push_record: unknown row';
+  END IF;
+
+  PERFORM 1
+     FROM public.gnet_bookings g
+    WHERE g.booking_id = v_booking_id
+      FOR UPDATE;
+
+  SELECT * INTO v_row FROM public.gnet_status_pushes s WHERE s.id = p_id;
+  IF v_row.state <> 'sending' THEN
+    RETURN jsonb_build_object(
+      'state', v_row.state,
+      'failed_attempts', v_row.failed_attempts,
+      'exhausted', false,
+      'closed', false,
+      'next_attempt_at', v_row.next_attempt_at
+    );
+  END IF;
+
+  IF p_result = 'failed' AND EXISTS (
+    SELECT 1 FROM public.gnet_status_pushes t
+     WHERE t.booking_id = v_booking_id
+       AND t.kind = 'status'
+       AND t.code IN ('CANCEL', 'REJECT')
+       AND t.state <> 'superseded'
+       AND t.seq > v_row.seq
+  ) THEN
+    UPDATE public.gnet_status_pushes s
+       SET state = 'superseded', lease_until = NULL, next_attempt_at = NULL, last_error = left(p_error, 400)
+     WHERE s.id = p_id;
+    RETURN jsonb_build_object(
+      'state', 'superseded',
+      'failed_attempts', v_row.failed_attempts,
+      'exhausted', false,
+      'closed', false,
+      'next_attempt_at', NULL
+    );
+  END IF;
+
+  IF p_result = 'delivered' THEN
+    UPDATE public.gnet_status_pushes s
+       SET state = 'delivered', delivered_at = now(), lease_until = NULL,
+           last_error = NULL, next_attempt_at = NULL
+     WHERE s.id = p_id;
+
+    IF v_row.kind = 'status' AND v_row.code IN ('CANCEL', 'REJECT', 'NO_SHOW', 'CLOSE') THEN
+      UPDATE public.gnet_bookings g
+         SET exchange_closed_at = now(), exchange_closed_code = v_row.code
+       WHERE g.booking_id = v_booking_id;
+      UPDATE public.gnet_status_pushes s
+         SET state = 'superseded', lease_until = NULL, next_attempt_at = NULL
+       WHERE s.booking_id = v_booking_id
+         AND s.id <> p_id
+         AND s.state IN ('pending', 'sending', 'failed', 'exhausted', 'refused');
+      v_closed := true;
+    END IF;
+
+  ELSIF p_result = 'failed' THEN
+    v_attempts := v_row.failed_attempts + 1;
+    IF v_attempts > p_max_auto_retries THEN
+      UPDATE public.gnet_status_pushes s
+         SET state = 'exhausted', failed_attempts = v_attempts, last_error = left(p_error, 400),
+             lease_until = NULL, next_attempt_at = NULL
+       WHERE s.id = p_id;
+      v_exhausted := true;
+    ELSE
+      UPDATE public.gnet_status_pushes s
+         SET state = 'failed', failed_attempts = v_attempts, last_error = left(p_error, 400),
+             lease_until = NULL, next_attempt_at = now() + make_interval(secs => p_retry_seconds)
+       WHERE s.id = p_id;
+    END IF;
+
+  ELSIF p_result = 'refused' THEN
+    UPDATE public.gnet_status_pushes s
+       SET state = 'refused', last_error = left(p_error, 400),
+           lease_until = NULL, next_attempt_at = NULL
+     WHERE s.id = p_id;
+  END IF;
+
+  -- Legacy summary for the readers that are still deployed (partner-price GET, TripEditPanel).
+  UPDATE public.gnet_bookings g
+     SET last_push_status = v_row.code,
+         last_push_error = CASE WHEN p_result = 'delivered' THEN NULL ELSE left(p_error, 400) END,
+         last_pushed_at = now()
+   WHERE g.booking_id = v_booking_id;
+
+  SELECT * INTO v_row FROM public.gnet_status_pushes s WHERE s.id = p_id;
+  RETURN jsonb_build_object(
+    'state', v_row.state,
+    'failed_attempts', v_row.failed_attempts,
+    'exhausted', v_exhausted,
+    'closed', v_closed,
+    'next_attempt_at', v_row.next_attempt_at
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_push_record(uuid, text, text, integer, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_push_record(uuid, text, text, integer, integer) TO service_role;

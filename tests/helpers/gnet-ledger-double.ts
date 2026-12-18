@@ -225,10 +225,21 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
       calls.claim.push(id)
       if (!gnet.exists) return { row: null, reason: 'no_row', code: undefined, nextAttemptAt: null }
       if (gnet.exchangeClosedAt) return { row: null, reason: 'exchange_closed', code: undefined, nextAttemptAt: null }
-      const head = mine()
-        .filter((r) => ['pending', 'sending', 'failed', 'exhausted', 'refused'].includes(r.state))
-        .sort((a, b) => a.seq - b.seq)[0]
-      if (!head) return { row: null, reason: 'nothing_open', code: undefined, nextAttemptAt: null }
+      // 112 (WR-02): for a cancelled booking only a CANCEL or REJECT status row, or a send in flight under a live
+      // lease, may stay at the head; any other head is superseded and the claim moves on to the next one.
+      let head: LedgerRowState | undefined
+      for (;;) {
+        head = mine()
+          .filter((r) => ['pending', 'sending', 'failed', 'exhausted', 'refused'].includes(r.state))
+          .sort((a, b) => a.seq - b.seq)[0]
+        if (!head) return { row: null, reason: 'nothing_open', code: undefined, nextAttemptAt: null }
+        const terminalHead = head.kind === 'status' && (head.code === 'CANCEL' || head.code === 'REJECT')
+        const inFlight = head.state === 'sending' && head.lease_until !== null && Date.parse(head.lease_until) > nowMs
+        if (booking.status !== 'cancelled' || terminalHead || inFlight) break
+        head.state = 'superseded'
+        head.lease_until = null
+        head.next_attempt_at = null
+      }
       if (head.state === 'sending' && head.lease_until !== null && Date.parse(head.lease_until) > nowMs) {
         return { row: null, reason: 'busy', code: head.code, nextAttemptAt: null }
       }
@@ -258,10 +269,24 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
 
     async record(input) {
       calls.record.push({ id: input.id, result: input.result, error: input.error })
+      // IN-04: only delivered, failed and refused are results (checked first, like the SQL)
+      if (!['delivered', 'failed', 'refused'].includes(input.result)) throw new Error('gnet_push_record: unknown result')
       const row = rows.find((r) => r.id === input.id)
       if (!row) throw new Error('gnet_push_record: unknown row')
       if (row.state !== 'sending') {
         return { state: row.state, failedAttempts: row.failed_attempts, exhausted: false, closed: false, nextAttemptAt: row.next_attempt_at }
+      }
+      // 112 (WR-01): a send that failed after a CANCEL or REJECT was planned behind it never retries ahead of it:
+      // the row is superseded (attempts untouched, no legacy summary) and the drain claims again.
+      if (
+        input.result === 'failed' &&
+        mine().some((t) => t.kind === 'status' && (t.code === 'CANCEL' || t.code === 'REJECT') && t.state !== 'superseded' && t.seq > row.seq)
+      ) {
+        row.state = 'superseded'
+        row.lease_until = null
+        row.next_attempt_at = null
+        row.last_error = input.error === null ? null : input.error.slice(0, 400)
+        return { state: 'superseded', failedAttempts: row.failed_attempts, exhausted: false, closed: false, nextAttemptAt: null }
       }
       let exhausted = false
       let closed = false
