@@ -49,7 +49,10 @@ const MAX_CLAIMS_PER_DRAIN = 10
 
 /**
  * Driver and vehicle for the push, read fresh so a just-assigned driver is included.
- * Best effort: any failure returns what is known and the status still goes out.
+ * A read error throws (WR-06): the attempt fails and the watchdog retries it a minute later (D-10). Sending
+ * without the chauffeur would be recorded delivered and never repeated, so the code would reach GNet without the
+ * driver for good. A booking with no driver, a driver_id with no driver row and a missing booking row (no error)
+ * still go out without a chauffeur.
  */
 async function loadPushDetails(
   svc: SvcClient,
@@ -57,46 +60,44 @@ async function loadPushDetails(
   gnetRow: { transaction_id?: string | null; raw_payload?: unknown },
 ): Promise<GnetPushDetails> {
   const details: GnetPushDetails = { transactionId: gnetRow.transaction_id ?? null }
-  try {
-    const { data: booking } = await svc
-      .from('bookings')
-      .select('booking_reference, vehicle_class, driver_id')
-      .eq('id', bookingId)
+  const { data: booking, error: bookingErr } = await svc
+    .from('bookings')
+    .select('booking_reference, vehicle_class, driver_id')
+    .eq('id', bookingId)
+    .maybeSingle()
+  if (bookingErr) throw new Error('bookings read failed')
+  if (!booking) return details
+  details.providerResNo = (booking.booking_reference as string | null) ?? null
+
+  const vehicle: GnetVehicle = {}
+  const gnetType = (gnetRow.raw_payload as { preferredVehicleType?: unknown } | null)?.preferredVehicleType
+  if (typeof gnetType === 'string' && gnetType) vehicle.vehicleType = gnetType
+  const model = MODEL_BY_CLASS[booking.vehicle_class as string]
+  if (model) {
+    vehicle.make = 'Mercedes-Benz'
+    vehicle.model = model
+    vehicle.vColor = FLEET_COLOUR
+  }
+
+  if (booking.driver_id) {
+    const { data: driver, error: driverErr } = await svc
+      .from('drivers')
+      .select('id, name, phone, vehicle_info')
+      .eq('id', booking.driver_id as string)
       .maybeSingle()
-    if (!booking) return details
-    details.providerResNo = (booking.booking_reference as string | null) ?? null
-
-    const vehicle: GnetVehicle = {}
-    const gnetType = (gnetRow.raw_payload as { preferredVehicleType?: unknown } | null)?.preferredVehicleType
-    if (typeof gnetType === 'string' && gnetType) vehicle.vehicleType = gnetType
-    const model = MODEL_BY_CLASS[booking.vehicle_class as string]
-    if (model) {
-      vehicle.make = 'Mercedes-Benz'
-      vehicle.model = model
-      vehicle.vColor = FLEET_COLOUR
+    if (driverErr) throw new Error('drivers read failed')
+    if (driver) {
+      const [firstName, ...rest] = String(driver.name ?? '').trim().split(/\s+/)
+      const chauffeur: GnetChauffeur = { chauffeurId: String(driver.id) }
+      if (firstName) chauffeur.firstName = firstName
+      if (rest.length) chauffeur.lastName = rest.join(' ')
+      if (driver.phone) chauffeur.phoneNumber = String(driver.phone)
+      details.chauffeur = chauffeur
+      const info = typeof driver.vehicle_info === 'string' ? driver.vehicle_info.trim() : ''
+      if (info && PLATE_RE.test(info)) vehicle.plateNo = info
+      // Vehicle goes out together with the driver, never before one is assigned.
+      if (Object.keys(vehicle).length) details.vehicle = vehicle
     }
-
-    if (booking.driver_id) {
-      const { data: driver } = await svc
-        .from('drivers')
-        .select('id, name, phone, vehicle_info')
-        .eq('id', booking.driver_id as string)
-        .maybeSingle()
-      if (driver) {
-        const [firstName, ...rest] = String(driver.name ?? '').trim().split(/\s+/)
-        const chauffeur: GnetChauffeur = { chauffeurId: String(driver.id) }
-        if (firstName) chauffeur.firstName = firstName
-        if (rest.length) chauffeur.lastName = rest.join(' ')
-        if (driver.phone) chauffeur.phoneNumber = String(driver.phone)
-        details.chauffeur = chauffeur
-        const info = typeof driver.vehicle_info === 'string' ? driver.vehicle_info.trim() : ''
-        if (info && PLATE_RE.test(info)) vehicle.plateNo = info
-        // Vehicle goes out together with the driver, never before one is assigned.
-        if (Object.keys(vehicle).length) details.vehicle = vehicle
-      }
-    }
-  } catch {
-    // keep what we have
   }
   return details
 }

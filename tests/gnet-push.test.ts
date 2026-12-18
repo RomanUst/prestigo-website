@@ -260,3 +260,118 @@ describe('createGnetPushLedger RPC wiring', () => {
     ).rejects.toThrow('gnet_push_record failed')
   })
 })
+
+// == Review WR-06: a failed read while building the message is a failed attempt =====================================
+
+describe('review WR-06: booking read error is a failed attempt, never a send without the chauffeur', () => {
+  const TOKEN = '2026-12-18T12:00:45.123456+00:00'
+  const claimRow = {
+    id: 'r1',
+    booking_id: BOOKING_ID,
+    seq: 2,
+    code: 'ASSIGNED',
+    kind: 'status',
+    extras: {},
+    failed_attempts: 0,
+    lease_until: TOKEN,
+  }
+  type Answer = { data: unknown; error: { code: string } | null } | 'throw'
+
+  /**
+   * The default context loader against a mocked client: gnet_bookings, the bookings amount read, the bookings read of
+   * loadPushDetails (second bookings call) and the drivers read each answer what the test says.
+   */
+  function wire(answers: { bookingDetails: Answer; driver?: Answer }) {
+    const bookingsReads: Answer[] = [
+      { data: { amount_eur: 120 }, error: null },
+      answers.bookingDetails,
+    ]
+    mockFrom.mockImplementation((table: string) => {
+      const answer = (): Promise<unknown> => {
+        let a: Answer
+        if (table === 'gnet_bookings') {
+          a = { data: { gnet_res_no: 'RES-1', transaction_id: 'TX-1', raw_payload: null, agreed_amount_eur: 120, closed_total_eur: null, decline_reason_code: null, decline_comment: null }, error: null }
+        } else if (table === 'bookings') {
+          a = bookingsReads.shift() as Answer
+        } else {
+          a = answers.driver ?? { data: null, error: null }
+        }
+        return a === 'throw' ? Promise.reject(new Error('socket hang up')) : Promise.resolve(a)
+      }
+      return { select: () => ({ eq: () => ({ maybeSingle: answer }) }) }
+    })
+    let claims = 0
+    mockRpc.mockImplementation(async (fn: string) => {
+      if (fn === 'gnet_push_claim') {
+        claims += 1
+        return claims === 1
+          ? { data: { row: claimRow, reason: null, code: 'ASSIGNED', next_attempt_at: null }, error: null }
+          : { data: { row: null, reason: 'nothing_open', code: null, next_attempt_at: null }, error: null }
+      }
+      if (fn === 'gnet_push_record') {
+        const failed = (mockRpc.mock.calls[mockRpc.mock.calls.length - 1][1] as { p_result: string }).p_result === 'failed'
+        return {
+          data: { state: failed ? 'failed' : 'delivered', failed_attempts: failed ? 1 : 0, exhausted: false, closed: false, next_attempt_at: failed ? '2026-12-18T12:01:00Z' : null, stale: false },
+          error: null,
+        }
+      }
+      return { data: null, error: null }
+    })
+    mockPushGnetStatus.mockResolvedValue(undefined)
+  }
+
+  const recorded = () => mockRpc.mock.calls.filter((c) => c[0] === 'gnet_push_record').map((c) => c[1] as { p_result: string })
+  const drain = () => drainGnetPushes(BOOKING_ID, { source: 'after', deps: { sleep: async () => undefined } })
+  const bookingOk = { data: { booking_reference: 'PRG-1', vehicle_class: 'business', driver_id: 'drv-1' }, error: null }
+
+  it('a booking read error is a failed attempt: nothing is sent, the row is recorded failed', async () => {
+    wire({ bookingDetails: { data: null, error: { code: '57014' } } })
+
+    const result = await drain()
+
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(recorded().map((r) => r.p_result)).toEqual(['failed'])
+    expect(result.stop.reason).toBe('failed')
+    expect(result.sent).toEqual([])
+  })
+
+  it('a drivers read error is a failed attempt: not sent without the chauffeur, recorded failed', async () => {
+    wire({ bookingDetails: bookingOk, driver: { data: null, error: { code: '57014' } } })
+
+    await drain()
+
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(recorded().map((r) => r.p_result)).toEqual(['failed'])
+  })
+
+  it('a drivers read that throws is a failed attempt too', async () => {
+    wire({ bookingDetails: bookingOk, driver: 'throw' })
+
+    await drain()
+
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(recorded().map((r) => r.p_result)).toEqual(['failed'])
+  })
+
+  it('a booking with no driver (driver_id null) is sent without a chauffeur and recorded delivered', async () => {
+    wire({ bookingDetails: { data: { booking_reference: 'PRG-1', vehicle_class: 'business', driver_id: null }, error: null } })
+
+    const result = await drain()
+
+    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
+    const details = mockPushGnetStatus.mock.calls[0][3] as { chauffeur?: unknown }
+    expect(details.chauffeur).toBeUndefined()
+    expect(recorded().map((r) => r.p_result)).toEqual(['delivered'])
+    expect(result.sent).toEqual(['ASSIGNED'])
+  })
+
+  it('a driver_id with no driver row (no error) is sent without a chauffeur and recorded delivered', async () => {
+    wire({ bookingDetails: bookingOk, driver: { data: null, error: null } })
+
+    await drain()
+
+    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
+    expect((mockPushGnetStatus.mock.calls[0][3] as { chauffeur?: unknown }).chauffeur).toBeUndefined()
+    expect(recorded().map((r) => r.p_result)).toEqual(['delivered'])
+  })
+})
