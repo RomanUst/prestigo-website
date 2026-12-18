@@ -36,7 +36,7 @@
 - [ ] **STAT-04**: ASSIGNED carries the chauffeur's name and phone, and GNet can observe ASSIGNED before EN_ROUTE as two separate states. *(FI-13)*
 - [ ] **STAT-05**: Vehicle make, model, colour, plate and year come from a vehicle record linked to the assignment, not from a constant or a free-text field. *(FI-14)*
 - [ ] **STAT-06**: CLOSE carries charge lines (base fare and any extras such as waiting or parking) that add up to the total, and a corrected CLOSE can be sent again. *(FI-15)*
-- [x] **STAT-07**: Changing the driver or the vehicle at any step sends the new chauffeur and vehicle to GNet. *(FI-16 — warning)*
+- [ ] **STAT-07**: Changing the driver or the vehicle at any step sends the new chauffeur and vehicle to GNet. *(FI-16 — warning)*
 - [ ] **STAT-08**: The driver's position is sent to GNet from EN_ROUTE until PASSENGER_ON_BOARD, at most once per second and with gaps under two minutes. *(FI-17 — warning)*
 - [x] **STAT-09**: Dispatch can decline a received reservation, and GNet receives REJECT with the reason. *(FI-18)*
 - [x] **STAT-10**: A failed status push is visible on the booking in the admin, is retried automatically, can be re-sent by hand, and a GNet sign-in failure raises an operator alert. *(FI-9)*
@@ -131,7 +131,7 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | STAT-04 | Phase 98 | Pending |
 | STAT-05 | Phase 98 | Pending |
 | STAT-06 | Phase 98 | Pending |
-| STAT-07 | Phase 97 (driver change, D-08) + Phase 98 (vehicle change) | Complete |
+| STAT-07 | Phase 97 (driver change, D-08) + Phase 98 (vehicle change) | Pending |
 | STAT-08 | Phase 101 | Pending |
 | STAT-09 | Phase 97 | Complete |
 | STAT-10 | Phase 97 | Complete |
