@@ -271,7 +271,7 @@ Plans:
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
   6. Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone to GNet at once (driver part of FI-16, D-08).
 
-**Plans**: 17 plans (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
+**Plans**: 13/17 plans executed (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
 
 Plans:
 
@@ -298,7 +298,7 @@ Plans:
 **Gap closure** *(97-VERIFICATION.md gaps and 97-REVIEW.md CR-01, WR-01..WR-03, WR-05, WR-06, WR-08, WR-09)*
 
 **Wave 1**
-- [ ] 97-13-PLAN.md — Migration 112 (part 1): a row being sent takes part in the ordering (CR-01), a failed send never retries ahead of CANCEL/REJECT (WR-01), a cancelled booking hands out only CANCEL/REJECT (WR-02); double, engine tests, 112 smoke
+- [x] 97-13-PLAN.md — Migration 112 (part 1): a row being sent takes part in the ordering (CR-01), a failed send never retries ahead of CANCEL/REJECT (WR-01), a cancelled booking hands out only CANCEL/REJECT (WR-02); double, engine tests, 112 smoke
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 97-14-PLAN.md — Migration 112 (part 2): record fenced by the claim's lease, five-argument record dropped, lease 150 s over a bounded worst-case send (WR-03)
@@ -504,7 +504,7 @@ Plans:
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
-| 97. Reliable Status Delivery | v6.0 | 12/12 | In Progress|  |
+| 97. Reliable Status Delivery | v6.0 | 13/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |

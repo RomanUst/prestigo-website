@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-10-PLAN.md
-last_updated: "2026-12-18T14:15:14.128Z"
+stopped_at: Completed 97-13-PLAN.md
+last_updated: "2026-12-18T15:31:28.671Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 0caef816de310eadfef70c2790ca8fed8fbb3dbe
+state_head: 9ea09ad5f3535c91eed872f8fe6a5fb244e07ea6
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 50
-  completed_plans: 50
+  total_plans: 55
+  completed_plans: 51
   percent: 13
 ---
 
@@ -236,6 +236,7 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-08: decline refusals are 422 with the reason as error, except already_declined (409); Close never writes agreed_amount_eur; partnerVersusOursLine is null for off-chain booking statuses
 - [Phase 97]: 97-09: Decline reservation replaces Cancel Booking for a pending GNet booking; Send again and Close trip patch the row with the returned push summary
 - [Phase 97]: 97-10: list/board markers show only fixed labels and the preset decline reason; board flags only for failed push and refused cancel; partner-price note follows gnet_update
+- [Phase 97]: 97-13: gnet_push_plan step (f) counts sending rows as the furthest code; failed send behind a live CANCEL/REJECT is superseded; claim of a cancelled booking hands out only CANCEL/REJECT (migration 112)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -426,8 +427,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T14:15:13.975Z
-Stopped at: Completed 97-10-PLAN.md
+Last session: 2026-12-18T15:31:28.484Z
+Stopped at: Completed 97-13-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -554,6 +555,7 @@ Resume file: None
 | Phase 97 P08 | 25min | 3 tasks | 10 files |
 | Phase 97 P09 | 25min | 3 tasks | 7 files |
 | Phase 97 P10 | 20min | 3 tasks | 6 files |
+| Phase 97 P13 | 25min | 3 tasks | 6 files |
 
 ## Operator Next Steps
 
