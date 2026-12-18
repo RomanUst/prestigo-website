@@ -377,3 +377,170 @@ describe('111 task 1: grants (T-97-01)', () => {
     }
   })
 })
+
+// ---- Task 2: decline, close, manual re-send, partner cancel, sign-in alert throttle ------------------------------
+
+describe('111 task 2: gnet_decline_reservation', () => {
+  const body = bodyIn(m111, 'gnet_decline_reservation')
+  const flatBody = norm(body)
+
+  it('has the contract signature and the hardening', () => {
+    expect(body.length).toBeGreaterThan(1200)
+    expect(flatBody).toContain(
+      'gnet_decline_reservation( p_booking_id uuid, p_reason_code text, p_comment text, p_actor_id text )',
+    )
+    expect(body).toContain('RETURNS jsonb')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+  })
+
+  it('locks gnet_bookings FOR UPDATE and refuses unless the booking is pending and not declined before', () => {
+    expect(body).toMatch(/FROM public\.gnet_bookings g\s+WHERE g\.booking_id = p_booking_id\s+FOR UPDATE;/)
+    for (const reason of ['not_gnet', 'exchange_closed', 'already_declined', 'bad_reason', 'not_pending']) {
+      expect(body, reason).toContain(`'${reason}'`)
+    }
+    expect(flatBody).toMatch(/FROM public\.bookings b WHERE b\.id = p_booking_id FOR UPDATE/)
+    expect(flatBody).toContain("v_status IS DISTINCT FROM 'pending'")
+    expect(flatBody).toContain('declined_at IS NOT NULL')
+  })
+
+  it('accepts only the five reason codes', () => {
+    expect(flatBody).toContain("p_reason_code NOT IN ('no_vehicle', 'outside_area', 'class_unavailable', 'too_late', 'other')")
+  })
+
+  it('moves pending to cancelled through advance_booking_status with source admin_gnet_decline', () => {
+    expect(flatBody).toContain(
+      "public.advance_booking_status( p_booking_id, 'pending', 'cancelled', 'admin', p_actor_id, 'admin_gnet_decline', '{}'::jsonb )",
+    )
+  })
+
+  it('writes the decline columns only after the status change applied, then plans one REJECT', () => {
+    const adv = body.indexOf('public.advance_booking_status(')
+    const applied = body.indexOf("'applied'")
+    const store = body.indexOf('declined_at = now()')
+    const plan = body.indexOf("public.gnet_push_plan(p_booking_id, 'REJECT'")
+    expect(adv).toBeGreaterThan(0)
+    expect(applied).toBeGreaterThan(adv)
+    expect(store).toBeGreaterThan(applied)
+    expect(plan).toBeGreaterThan(store)
+    expect(flatBody).toContain('decline_reason_code = p_reason_code')
+    expect(flatBody).toContain("decline_comment = NULLIF(left(btrim(p_comment), 300), '')")
+    expect(flatBody).toContain("public.gnet_push_plan(p_booking_id, 'REJECT', 'status', jsonb_build_object('reason_code', p_reason_code))")
+  })
+
+  it('answers declined with the booking reference and the watchdog key', () => {
+    for (const k of ['status', 'reason', 'booking_reference', 'watchdog_key']) expect(body, k).toContain(`'${k}'`)
+    expect(body).toContain("'declined'")
+  })
+})
+
+describe('111 task 2: gnet_close_trip', () => {
+  const body = bodyIn(m111, 'gnet_close_trip')
+  const flatBody = norm(body)
+
+  it('has the contract signature and the hardening', () => {
+    expect(body.length).toBeGreaterThan(900)
+    expect(flatBody).toContain('gnet_close_trip( p_booking_id uuid, p_total_eur numeric )')
+    expect(body).toContain('RETURNS jsonb')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+  })
+
+  it('refuses unless completed, open and not already closing', () => {
+    expect(body).toMatch(/FROM public\.gnet_bookings g\s+WHERE g\.booking_id = p_booking_id\s+FOR UPDATE;/)
+    for (const reason of ['not_gnet', 'exchange_closed', 'bad_total', 'not_completed', 'already_closing']) {
+      expect(body, reason).toContain(`'${reason}'`)
+    }
+    expect(flatBody).toContain("v_status IS DISTINCT FROM 'completed'")
+    expect(flatBody).toMatch(/s\.code = 'CLOSE' AND s\.state <> 'superseded'/)
+  })
+
+  it('stores the rounded total in its own column and never touches agreed_amount_eur', () => {
+    expect(flatBody).toContain('closed_total_eur = round(p_total_eur, 2)')
+    expect(body).not.toMatch(/agreed_amount_eur\s*=/)
+  })
+
+  it('plans CLOSE with the total as text', () => {
+    expect(flatBody).toContain("public.gnet_push_plan( p_booking_id, 'CLOSE', 'status', jsonb_build_object('total_eur', round(p_total_eur, 2)::text) )")
+  })
+})
+
+describe('111 task 2: gnet_push_manual_resend', () => {
+  const body = bodyIn(m111, 'gnet_push_manual_resend')
+  const flatBody = norm(body)
+
+  it('has the contract signature and the hardening', () => {
+    expect(body.length).toBeGreaterThan(700)
+    expect(flatBody).toContain('gnet_push_manual_resend( p_booking_id uuid )')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+    expect(body).toMatch(/FROM public\.gnet_bookings g\s+WHERE g\.booking_id = p_booking_id\s+FOR UPDATE;/)
+  })
+
+  it('resets failed, exhausted, refused and lease-expired sending rows to pending with zero attempts', () => {
+    expect(flatBody).toContain("s.state IN ('failed', 'exhausted', 'refused')")
+    expect(flatBody).toMatch(/s\.state = 'sending' AND \(s\.lease_until IS NULL OR s\.lease_until <= now\(\)\)/)
+    expect(flatBody).toContain("SET state = 'pending', failed_attempts = 0")
+  })
+
+  it('never writes the delivered state and enqueues a fresh gnet.push watchdog', () => {
+    expect(flatBody).not.toMatch(/SET state = 'delivered'/)
+    expect(flatBody).toMatch(/PERFORM public\.outbox_enqueue\( 'gnet\.push', 'booking', p_booking_id, v_key, now\(\) \+ interval '60 seconds' \)/)
+    for (const s of ['queued', 'nothing', 'closed', 'no_row']) expect(body, s).toContain(`'${s}'`)
+    for (const k of ['reset', 'open', 'watchdog_key']) expect(body, k).toContain(`'${k}'`)
+  })
+})
+
+describe('111 task 2: gnet_mark_partner_cancel', () => {
+  const body = bodyIn(m111, 'gnet_mark_partner_cancel')
+  const flatBody = norm(body)
+
+  it('stamps PARTNER_CANCEL only on an open exchange and supersedes the open rows', () => {
+    expect(body.length).toBeGreaterThan(300)
+    expect(flatBody).toContain('gnet_mark_partner_cancel( p_booking_id uuid )')
+    expect(body).toContain('RETURNS boolean')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+    expect(flatBody).toContain("exchange_closed_code = 'PARTNER_CANCEL'")
+    expect(flatBody).toContain('exchange_closed_at IS NULL')
+    expect(flatBody).toMatch(/SET state = 'superseded'/)
+    expect(body).toMatch(/FOR UPDATE;/)
+  })
+})
+
+describe('111 task 2: gnet_claim_auth_alert', () => {
+  const body = bodyIn(m111, 'gnet_claim_auth_alert')
+  const flatBody = norm(body)
+
+  it('is a compare-and-set on integration_config key gnet_auth_alert_at', () => {
+    expect(body.length).toBeGreaterThan(300)
+    expect(flatBody).toContain('gnet_claim_auth_alert( p_window_seconds integer )')
+    expect(body).toContain('RETURNS boolean')
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path = ''")
+    expect(flatBody).toContain('INSERT INTO public.integration_config')
+    expect(body).toContain("'gnet_auth_alert_at'")
+    expect(flatBody).toContain('ON CONFLICT (key) DO UPDATE')
+    expect(flatBody).toContain('updated_at < now() - make_interval(secs => p_window_seconds)')
+    expect(flatBody).toContain('RETURNING')
+  })
+})
+
+describe('111 task 2: grants and uses of the plan function', () => {
+  it('revokes PUBLIC, anon and authenticated and grants service_role with exact signatures', () => {
+    for (const sig of [
+      'gnet_decline_reservation(uuid, text, text, text)',
+      'gnet_close_trip(uuid, numeric)',
+      'gnet_push_manual_resend(uuid)',
+      'gnet_mark_partner_cancel(uuid)',
+      'gnet_claim_auth_alert(integer)',
+    ]) {
+      expect(hasRevokeGrant(m111, sig), sig).toBe(true)
+    }
+  })
+
+  it('routes decline and close through gnet_push_plan', () => {
+    expect(bodyIn(m111, 'gnet_decline_reservation')).toContain('public.gnet_push_plan(')
+    expect(bodyIn(m111, 'gnet_close_trip')).toContain('public.gnet_push_plan(')
+  })
+})
