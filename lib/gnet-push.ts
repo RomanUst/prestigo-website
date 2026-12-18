@@ -209,6 +209,19 @@ export interface GnetPushEngineDeps {
   }
   /** Reads bookings.booking_reference for the exhausted alert. Default: the service client. */
   loadBookingReference?: (bookingId: string) => Promise<string | null>
+  /**
+   * What replanGnetPush needs to re-plan a booking from its own state (plan 97-16, WR-05). null = no such booking.
+   * Default: the service client (bookings + gnet_bookings). Throws on a read error.
+   */
+  loadReplanState?: (bookingId: string) => Promise<GnetReplanState | null>
+}
+
+/** The booking state a re-plan row plans from. */
+export interface GnetReplanState {
+  bookingSource: string | null
+  status: string | null
+  /** gnet_bookings.declined_at is set: the office declined the reservation, so the status to plan is REJECT. */
+  declined: boolean
 }
 
 // == Ledger over the migration 111 RPCs ==============================================================================
@@ -339,6 +352,31 @@ async function loadSendContext(bookingId: string): Promise<GnetSendContext | nul
     declineReasonCode: typeof gnet.decline_reason_code === 'string' ? gnet.decline_reason_code : null,
     declineComment: typeof gnet.decline_comment === 'string' ? gnet.decline_comment : null,
     details,
+  }
+}
+
+/** Default re-plan state loader: bookings (status, source) and gnet_bookings (declined_at), explicit columns. */
+async function loadReplanState(bookingId: string): Promise<GnetReplanState | null> {
+  const svc = createSupabaseServiceClient()
+  const { data: booking, error } = await svc
+    .from('bookings')
+    .select('status, booking_source')
+    .eq('id', bookingId)
+    .maybeSingle()
+  if (error) throw new Error('bookings read failed')
+  if (!booking) return null
+
+  const { data: gnet, error: gnetErr } = await svc
+    .from('gnet_bookings')
+    .select('declined_at')
+    .eq('booking_id', bookingId)
+    .maybeSingle()
+  if (gnetErr) throw new Error('gnet_bookings read failed')
+
+  return {
+    bookingSource: typeof booking.booking_source === 'string' ? booking.booking_source : null,
+    status: typeof booking.status === 'string' ? booking.status : null,
+    declined: Boolean((gnet as { declined_at?: unknown } | null)?.declined_at),
   }
 }
 
@@ -630,6 +668,28 @@ export async function deliverPlannedGnetPushes(
     }
   }
   return drainGnetPushes(bookingId, { source, deps })
+}
+
+/**
+ * Plan again from the booking's own state (plan 97-16, WR-05): the handler of a gnet.push row keyed with the p or d
+ * tag calls this before it drains, because the request's plan call failed and nothing was planned. 'status' plans the
+ * booking's current status (REJECT when the office declined it, else the code its Prestigo status maps to; a status
+ * without a GNet code plans nothing); 'update' plans a driver or price update. The plan is idempotent in the
+ * database, so a re-plan after a later transition has already planned the same code changes nothing. Throws on a
+ * ledger or read error: the outbox backoff retries the row.
+ */
+export async function replanGnetPush(
+  bookingId: string,
+  kind: 'status' | 'update',
+  deps?: GnetPushEngineDeps,
+): Promise<{ planned: number; reason: string | null; watchdogKey: string | null }> {
+  const state = await (deps?.loadReplanState ?? loadReplanState)(bookingId)
+  if (!state || state.bookingSource !== 'gnet') return { planned: 0, reason: 'not_gnet', watchdogKey: null }
+  const ledger = deps?.ledger ?? createGnetPushLedger()
+  if (kind === 'update') return ledger.plan({ bookingId, target: null, kind: 'update' })
+  const target: GnetPushCode | null = state.declined ? 'REJECT' : state.status ? prestigoToGnetStatus(state.status) : null
+  if (!target) return { planned: 0, reason: 'no_code', watchdogKey: null }
+  return ledger.plan({ bookingId, target, kind: 'status' })
 }
 
 // == Entry point =====================================================================================================

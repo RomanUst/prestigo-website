@@ -54,8 +54,10 @@ const GNET_PRICE_KEY = new RegExp(`^gnet\\.price:(${UUID})(?::(u\\d{9,12}))?$`)
 
 // Phase 97 (plan 97-06): 'gnet.push:<bookingId>:s<epoch seconds>' is the status-push watchdog. The SQL functions
 // gnet_push_plan / gnet_push_manual_resend (migration 111, plan 97-01) build the key; the tag keeps a later plan
-// from colliding with an earlier, already completed row.
-const GNET_PUSH_KEY = new RegExp(`^gnet\\.push:(${UUID}):(s\\d{9,12})$`)
+// from colliding with an earlier, already completed row. Plan 97-16 (WR-05) adds two tags written by
+// lib/gnet-push.ts when the plan RPC itself failed: p = re-plan the booking's current status, d = re-plan a driver
+// or price update. The handler re-plans before it drains for those two; s stays drain-only.
+const GNET_PUSH_KEY = new RegExp(`^gnet\\.push:(${UUID}):([spd]\\d{9,12})$`)
 
 const MAX_DELAY_SECONDS = 604_800 // QStash free plan max delay: 7 days
 
@@ -110,6 +112,14 @@ export function gnetPriceKey(bookingId: string, repriceAtMs?: number): string {
 /** The TypeScript builder of the GNet push watchdog key (the SQL plan functions build the same shape). */
 export function gnetPushKey(bookingId: string, atMs: number): string {
   return `gnet.push:${bookingId}:s${Math.floor(atMs / 1000)}`
+}
+
+/**
+ * The TypeScript builder of the GNet push re-plan key (plan 97-16, WR-05): written when the plan RPC failed,
+ * 'p' for a status transition and 'd' for a driver or price update. The parser above is its only reader.
+ */
+export function gnetPushReplanKey(bookingId: string, kind: 'status' | 'update', atMs: number): string {
+  return `gnet.push:${bookingId}:${kind === 'update' ? 'd' : 'p'}${Math.floor(atMs / 1000)}`
 }
 
 /** The single builder of the custom-tour alert outbox key (the parser above is its only reader). */
@@ -249,16 +259,17 @@ export function publishAfterResponse(
 }
 
 /**
- * The only TypeScript write path into the outbox (through the outbox_enqueue
- * RPC). Never throws; returns false on any error or when no row was inserted.
+ * The only TypeScript write path into the outbox (through the outbox_enqueue RPC). Never throws. Tells the three
+ * outcomes apart: 'inserted' (a new row), 'duplicate' (the key already existed: outbox_enqueue answers false
+ * without an error, ON CONFLICT DO NOTHING) and 'error' (an RPC error or an exception: nothing was written).
  */
-export async function enqueueOutboxEvent(input: {
+export async function enqueueOutboxEventOutcome(input: {
   eventType: string
   aggregateType: string
   aggregateId: string
   idempotencyKey: string
   availableAt?: Date
-}): Promise<boolean> {
+}): Promise<'inserted' | 'duplicate' | 'error'> {
   try {
     const supabase = createSupabaseServiceClient()
     const { data, error } = await supabase.rpc('outbox_enqueue', {
@@ -270,11 +281,25 @@ export async function enqueueOutboxEvent(input: {
     })
     if (error) {
       console.error('[outbox] enqueue failed code=rpc_error')
-      return false
+      return 'error'
     }
-    return data === true
+    return data === true ? 'inserted' : 'duplicate'
   } catch {
     console.error('[outbox] enqueue failed code=exception')
-    return false
+    return 'error'
   }
+}
+
+/**
+ * Boolean form of enqueueOutboxEventOutcome: true only when a row was inserted; false on any error and when the
+ * key already existed.
+ */
+export async function enqueueOutboxEvent(input: {
+  eventType: string
+  aggregateType: string
+  aggregateId: string
+  idempotencyKey: string
+  availableAt?: Date
+}): Promise<boolean> {
+  return (await enqueueOutboxEventOutcome(input)) === 'inserted'
 }

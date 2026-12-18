@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import { dispatchOutboxKey } from '@/lib/lead-sync'
-import { parseOutboxKey, gnetPushKey } from '@/lib/outbox'
+import { parseOutboxKey, gnetPushKey, gnetPushReplanKey } from '@/lib/outbox'
 import { outboxEventLabel } from '@/lib/outbox-labels'
 import { createLedgerDouble, type LedgerDouble } from './helpers/gnet-ledger-double'
 import { GnetClientError } from '@/lib/gnet-client'
@@ -89,6 +89,14 @@ describe('gnet.push outbox key and label', () => {
   it('gnetPushKey builds the shape the parser reads', () => {
     expect(gnetPushKey(ID, 1766000000999)).toBe(KEY)
     expect(parseOutboxKey(gnetPushKey(ID, 1766000000999))?.tag).toBe('s1766000000')
+  })
+
+  it('parses the re-plan keys (p, d tags) and builds them; u and x stay rejected', () => {
+    expect(parseOutboxKey(`gnet.push:${ID}:p1766000000`)?.tag).toBe('p1766000000')
+    expect(parseOutboxKey(`gnet.push:${ID}:d1766000000`)?.tag).toBe('d1766000000')
+    expect(parseOutboxKey(`gnet.push:${ID}:u1766000000`)).toBeNull()
+    expect(gnetPushReplanKey(ID, 'status', 1766000000999)).toBe(`gnet.push:${ID}:p1766000000`)
+    expect(gnetPushReplanKey(ID, 'update', 1766000000999)).toBe(`gnet.push:${ID}:d1766000000`)
   })
 
   it("labels the row 'GNet push'", () => {
@@ -362,6 +370,139 @@ describe('deliverGnetPush: terminal and error outcomes', () => {
       expect(code).toMatch(OUTBOX_CODE)
       expect(source).toContain(`'${code}'`)
     }
+  })
+})
+
+// == Review WR-05: a re-plan row re-plans before it drains ==========================================================
+
+const P_KEY = `gnet.push:${ID}:p1766000000`
+const D_KEY = `gnet.push:${ID}:d1766000000`
+
+/** dispatchDeps with the re-plan state read from the double (what the default loader reads from the database). */
+function replanDeps(dbl: LedgerDouble, send: ReturnType<typeof vi.fn>, key: string) {
+  const loadReplanState = vi.fn(async () => ({
+    bookingSource: 'gnet',
+    status: dbl.booking.status,
+    declined: dbl.gnet.declineReasonCode !== null,
+  }))
+  const out = dispatchDeps(dbl, send, outboxRow({ idempotency_key: key }))
+  out.deps.gnetPush.engine = { ...out.deps.gnetPush.engine, loadReplanState } as any
+  return { ...out, loadReplanState }
+}
+
+describe("review WR-05: a re-plan row re-plans before it drains", () => {
+  it("a p row re-plans the booking's current status: the lost CANCEL reaches GNet once", async () => {
+    const dbl = createLedgerDouble({ bookingId: ID, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    dbl.setBookingStatus('cancelled') // the plan call of the transition failed: no CANCEL row exists
+    expect(dbl.rows.some((r) => r.code === 'CANCEL')).toBe(false)
+    const send = vi.fn(async () => ({}))
+    const { store, deps } = replanDeps(dbl, send, P_KEY)
+
+    const result = await dispatchOutboxKey(P_KEY, deps)
+
+    expect(result).toEqual({ outcome: 'sent' })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect((send.mock.calls[0] as unknown[])[1]).toBe('CANCEL')
+    expect(dbl.deliveredCodes()).toEqual(['CONFIRMED', 'ASSIGNED', 'CANCEL'])
+    expect(store.complete).toHaveBeenCalledWith(P_KEY, 'sent', null)
+
+    // A second run plans nothing new and sends nothing: the exchange is closed.
+    send.mockClear()
+    const again = replanDeps(dbl, send, P_KEY)
+    await dispatchOutboxKey(P_KEY, again.deps)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('a p row re-plans NO_SHOW after ON_LOCATION and sends it once', async () => {
+    const dbl = createLedgerDouble({ bookingId: ID, delivered: ['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION'] })
+    dbl.setBookingStatus('no_show')
+    const send = vi.fn(async () => ({}))
+    const { deps } = replanDeps(dbl, send, P_KEY)
+
+    expect(await dispatchOutboxKey(P_KEY, deps)).toEqual({ outcome: 'sent' })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect((send.mock.calls[0] as unknown[])[1]).toBe('NO_SHOW')
+    expect(dbl.deliveredCodes()).toContain('NO_SHOW')
+  })
+
+  it('a declined booking re-plans REJECT, never CANCEL', async () => {
+    const dbl = createLedgerDouble({ bookingId: ID, delivered: ['CONFIRMED'], gnet: { declineReasonCode: 'vehicle' } })
+    dbl.setBookingStatus('cancelled')
+    const send = vi.fn(async () => ({}))
+    const { deps } = replanDeps(dbl, send, P_KEY)
+
+    expect(await dispatchOutboxKey(P_KEY, deps)).toEqual({ outcome: 'sent' })
+    expect(dbl.calls.plan).toEqual([{ bookingId: ID, target: 'REJECT', kind: 'status' }])
+    expect((send.mock.calls[0] as unknown[])[1]).toBe('REJECT')
+  })
+
+  it('a declined booking whose REJECT is already delivered is closed: nothing is sent', async () => {
+    const dbl = createLedgerDouble({ bookingId: ID, delivered: ['CONFIRMED', 'REJECT'], gnet: { declineReasonCode: 'other', exchangeClosedAt: '2026-12-18T11:00:00.000Z' } })
+    dbl.setBookingStatus('cancelled')
+    const send = vi.fn(async () => ({}))
+    const { store, deps } = replanDeps(dbl, send, P_KEY)
+
+    expect(await dispatchOutboxKey(P_KEY, deps)).toEqual({ outcome: 'skipped', code: 'exchange_closed' })
+    expect(send).not.toHaveBeenCalled()
+    expect(store.complete).toHaveBeenCalledWith(P_KEY, 'skipped', 'exchange_closed')
+  })
+
+  it('a d row re-plans an update: ASSIGNED goes out again with the new chauffeur', async () => {
+    const dbl = createLedgerDouble({ bookingId: ID, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    dbl.details.chauffeur = { chauffeurId: 'drv-2', firstName: 'Petr' }
+    const send = vi.fn(async () => ({}))
+    const { deps } = replanDeps(dbl, send, D_KEY)
+
+    expect(await dispatchOutboxKey(D_KEY, deps)).toEqual({ outcome: 'sent' })
+    expect(dbl.calls.plan).toEqual([{ bookingId: ID, target: null, kind: 'update' }])
+    expect(send).toHaveBeenCalledTimes(1)
+    const call = send.mock.calls[0] as unknown[]
+    expect(call[1]).toBe('ASSIGNED')
+    expect((call[3] as { chauffeur?: { chauffeurId: string } }).chauffeur?.chauffeurId).toBe('drv-2')
+  })
+
+  it('a status without a GNet code (pending) plans nothing and the handler drains as usual', async () => {
+    const dbl = createLedgerDouble({ bookingId: ID, delivered: ['CONFIRMED'] })
+    dbl.setBookingStatus('pending')
+    await dbl.ledger.plan({ bookingId: ID, target: 'ASSIGNED', kind: 'status' })
+    dbl.calls.plan.length = 0
+    const send = vi.fn(async () => ({}))
+    const { deps } = replanDeps(dbl, send, P_KEY)
+
+    expect(await dispatchOutboxKey(P_KEY, deps)).toEqual({ outcome: 'sent' })
+    expect(dbl.calls.plan).toEqual([])
+    expect((send.mock.calls[0] as unknown[])[1]).toBe('ASSIGNED')
+  })
+
+  it('a ledger error while re-planning is rethrown into the generic backoff', async () => {
+    const dbl = createLedgerDouble({ bookingId: ID, delivered: ['CONFIRMED'] })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { store, deps } = replanDeps(dbl, vi.fn(async () => ({})), P_KEY)
+    deps.gnetPush.engine = {
+      ...deps.gnetPush.engine,
+      ledger: {
+        ...dbl.ledger,
+        plan: async () => {
+          const e = new Error('gnet_push_plan failed')
+          e.name = 'GnetLedgerError'
+          throw e
+        },
+      },
+    } as any
+    deps.gnetPush.engine.loadReplanState = async () => ({ bookingSource: 'gnet', status: 'cancelled', declined: false })
+
+    const result = await dispatchOutboxKey(P_KEY, deps)
+    expect(result.outcome).toBe('rescheduled')
+    expect(result.code).toBe('db_error')
+    expect(store.complete).not.toHaveBeenCalled()
+  })
+
+  it('an s row never reads the re-plan state and never plans (today behaviour)', async () => {
+    const dbl = createLedgerDouble({ bookingId: ID, delivered: ['CONFIRMED'] })
+    const { deps, loadReplanState } = replanDeps(dbl, vi.fn(async () => ({})), KEY)
+    await dispatchOutboxKey(KEY, deps)
+    expect(loadReplanState).not.toHaveBeenCalled()
+    expect(dbl.calls.plan).toEqual([])
   })
 })
 

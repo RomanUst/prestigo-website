@@ -22,6 +22,7 @@ import {
   publishOutboxDispatch,
   dispatchAfterResponse,
   enqueueOutboxEvent,
+  enqueueOutboxEventOutcome,
   syncBucketKey,
   parseHookTag,
   publishAfterResponse,
@@ -29,6 +30,7 @@ import {
   customTourAlertKey,
   gnetPriceKey,
   gnetPushKey,
+  gnetPushReplanKey,
 } from '@/lib/outbox'
 
 const ID = '0b9f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
@@ -401,6 +403,48 @@ describe('enqueueOutboxEvent', () => {
   })
 })
 
+describe('enqueueOutboxEventOutcome (review WR-05)', () => {
+  const input = {
+    eventType: 'gnet.push',
+    aggregateType: 'booking',
+    aggregateId: ID,
+    idempotencyKey: `gnet.push:${ID}:p1766000000`,
+  }
+
+  beforeEach(() => {
+    rpcMock.mockReset()
+    createClientMock.mockReset()
+    createClientMock.mockReturnValue({ rpc: rpcMock })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it("answers 'inserted' when the RPC returns true", async () => {
+    rpcMock.mockResolvedValue({ data: true, error: null })
+    expect(await enqueueOutboxEventOutcome(input)).toBe('inserted')
+  })
+
+  it("answers 'duplicate' when the RPC returns false without an error (ON CONFLICT DO NOTHING)", async () => {
+    rpcMock.mockResolvedValue({ data: false, error: null })
+    expect(await enqueueOutboxEventOutcome(input)).toBe('duplicate')
+  })
+
+  it("answers 'error' on an RPC error and on a thrown exception", async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } })
+    expect(await enqueueOutboxEventOutcome(input)).toBe('error')
+    createClientMock.mockImplementation(() => {
+      throw new Error('supabaseUrl is required')
+    })
+    expect(await enqueueOutboxEventOutcome(input)).toBe('error')
+  })
+
+  it('enqueueOutboxEvent keeps its boolean contract on top of it', async () => {
+    rpcMock.mockResolvedValue({ data: false, error: null })
+    expect(await enqueueOutboxEvent(input)).toBe(false)
+    rpcMock.mockResolvedValue({ data: true, error: null })
+    expect(await enqueueOutboxEvent(input)).toBe(true)
+  })
+})
+
 describe('parseOutboxKey - gnet.price (Phase 95)', () => {
   it('parses the first-price key', () => {
     expect(parseOutboxKey(`gnet.price:${ID}`)).toEqual({
@@ -455,5 +499,18 @@ describe('parseOutboxKey - gnet.push (Phase 97)', () => {
   it('gnetPushKey is the inverse of the parser', () => {
     expect(gnetPushKey(ID, 1766000000999)).toBe(`gnet.push:${ID}:s1766000000`)
     expect(parseOutboxKey(gnetPushKey(ID, 1766000000999))?.tag).toBe('s1766000000')
+  })
+
+  it('parses the re-plan keys with the p and d tags; u and x stay rejected', () => {
+    expect(parseOutboxKey(`gnet.push:${ID}:p1766000000`)?.tag).toBe('p1766000000')
+    expect(parseOutboxKey(`gnet.push:${ID}:d1766000000`)?.tag).toBe('d1766000000')
+    expect(parseOutboxKey(`gnet.push:${ID}:u1766000000`)).toBeNull()
+    expect(parseOutboxKey(`gnet.push:${ID}:x1766000000`)).toBeNull()
+  })
+
+  it('gnetPushReplanKey is the inverse of the parser', () => {
+    expect(gnetPushReplanKey(ID, 'status', 1766000000999)).toBe(`gnet.push:${ID}:p1766000000`)
+    expect(gnetPushReplanKey(ID, 'update', 1766000000999)).toBe(`gnet.push:${ID}:d1766000000`)
+    expect(parseOutboxKey(gnetPushReplanKey(ID, 'status', 1766000000999))?.eventType).toBe('gnet.push')
   })
 })

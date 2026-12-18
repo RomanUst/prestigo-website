@@ -2,7 +2,14 @@ import type { OutboxRow } from '@/lib/outbox-store'
 import { OutboxStoreError } from '@/lib/outbox-store'
 import { skip, type DispatchResult } from '@/lib/dispatch-outcomes'
 import type { DispatchDeps } from '@/lib/lead-sync'
-import { drainGnetPushes, type GnetDrainResult, type GnetPushEngineDeps } from '@/lib/gnet-push'
+import { parseOutboxKey } from '@/lib/outbox'
+import {
+  deliverPlannedGnetPushes,
+  drainGnetPushes,
+  replanGnetPush,
+  type GnetDrainResult,
+  type GnetPushEngineDeps,
+} from '@/lib/gnet-push'
 import { GNET_PUSH_RETRY_SECONDS } from '@/lib/gnet-push-state'
 
 /**
@@ -69,8 +76,30 @@ async function giveUp(row: OutboxRow, d: DispatchDeps, code: 'push_exhausted' | 
   return { outcome: 'failed', code }
 }
 
+/**
+ * Re-plan before draining, for the rows keyed p (a status) and d (a driver or price update): lib/gnet-push.ts wrote
+ * them because the plan RPC failed, so nothing is planned yet (plan 97-16, WR-05). The plan is idempotent. A ledger
+ * or read error is retried by the outbox backoff. Rows keyed s, from the SQL plan, only drain.
+ */
+async function drainRow(row: OutboxRow, deps: GnetPushDeliverDeps): Promise<GnetDrainResult> {
+  const tag = parseOutboxKey(row.idempotency_key)?.tag ?? ''
+  if (tag.startsWith('p') || tag.startsWith('d')) {
+    const kind = tag.startsWith('d') ? 'update' : 'status'
+    let plan: { planned: number; reason: string | null; watchdogKey: string | null }
+    try {
+      plan = await replanGnetPush(row.aggregate_id, kind, deps.engine)
+    } catch (err) {
+      console.error(`[gnet-push] key=${row.idempotency_key} replan failed error=${err instanceof Error ? err.name : typeof err}`)
+      throw new OutboxStoreError('db_error')
+    }
+    console.log(`[gnet-push] key=${row.idempotency_key} replan=${kind} planned=${plan.planned} reason=${plan.reason ?? '-'}`)
+    return deliverPlannedGnetPushes(row.aggregate_id, plan.watchdogKey, 'retry', deps.engine)
+  }
+  return drainGnetPushes(row.aggregate_id, { source: 'retry', deps: deps.engine })
+}
+
 async function run(row: OutboxRow, d: DispatchDeps, deps: GnetPushDeliverDeps): Promise<DispatchResult> {
-  const drain = await drainGnetPushes(row.aggregate_id, { source: 'retry', deps: deps.engine })
+  const drain = await drainRow(row, deps)
   const { stop } = drain
 
   switch (stop.reason) {
