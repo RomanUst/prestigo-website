@@ -132,7 +132,7 @@ describe('createGnetPushLedger RPC wiring', () => {
     })
     await expect(
       ledger.record({ id: 'r1', result: 'failed', error: 'boom', retrySeconds: 60, maxAutoRetries: 5 }),
-    ).resolves.toEqual({ state: 'failed', failedAttempts: 1, exhausted: false, closed: false, nextAttemptAt: '2026-12-18T12:01:00Z' })
+    ).resolves.toEqual({ state: 'failed', failedAttempts: 1, exhausted: false, closed: false, nextAttemptAt: '2026-12-18T12:01:00Z', stale: false })
     expect(mockRpc).toHaveBeenLastCalledWith('gnet_push_record', {
       p_id: 'r1',
       p_result: 'failed',

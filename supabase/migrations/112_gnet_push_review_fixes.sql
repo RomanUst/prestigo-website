@@ -1,13 +1,17 @@
 -- Migration 112: gnet_push_review_fixes
 -- Phase 97 gap closure (plans 97-13 and 97-14), requirements STAT-01, STAT-02, STAT-10; review findings CR-01, WR-01,
--- WR-02, WR-03. Applied LIVE by the orchestrator through the Supabase MCP (plan 97-15); this file is the source of truth.
+-- WR-02, WR-03, IN-05. Applied LIVE by the orchestrator through the Supabase MCP (plan 97-15); this file is the source of truth.
 -- 111 is live and stays unchanged. This file only re-creates three of its functions with CREATE OR REPLACE FUNCTION
--- (gnet_push_plan, gnet_push_claim, gnet_push_record), keeps their signatures in plan 97-13, and re-states REVOKE/GRANT
--- after each (a re-created SECURITY DEFINER function regains PUBLIC EXECUTE). No table, index, type or column changes.
--- The deployed production code calls none of them, so applying this needs no coordination with a deploy.
+-- (gnet_push_plan, gnet_push_claim, gnet_push_record) and re-states REVOKE/GRANT after each (a re-created SECURITY
+-- DEFINER function regains PUBLIC EXECUTE). gnet_push_plan and gnet_push_claim keep their signatures; gnet_push_record
+-- gains a sixth parameter (plan 97-14), which makes it a NEW function: the five-argument one is dropped first, so exactly
+-- one gnet_push_record exists and a five-argument call resolves to it through the DEFAULT. No table, index, type or
+-- column changes. The deployed production code calls none of them, so applying this needs no coordination with a deploy.
 --
 -- The common cause of CR-01, WR-01 and WR-02: a row in state 'sending' took no part in the ordering rules, although
--- its message is already on the wire. Every rule of 111 not named below is carried over unchanged.
+-- its message is already on the wire. WR-03: a result was applied to a row whatever claim it came from, so a sender whose
+-- lease had run out could overwrite the result of the sender that claimed the row after it. Every rule of 111 not named
+-- below is carried over unchanged.
 
 -- == 1. gnet_push_plan (CR-01) ========================================================================================
 -- Step (f) changes. A row being sent is the furthest code the partner has or is receiving, so an update (a driver or
@@ -189,6 +193,10 @@ GRANT EXECUTE ON FUNCTION public.gnet_push_plan(uuid, text, text, jsonb) TO serv
 -- ledger is therefore safe on its own after a partner cancel even if gnet_mark_partner_cancel never ran (its stamp runs
 -- best effort in after()): nothing more than a planned CANCEL or REJECT goes out for a cancelled booking. A send in
 -- flight is left to finish (busy); its record then follows the WR-01 rule, or the next claim applies this one.
+-- WR-03 / IN-05: the lease end is computed once (v_lease), written to the row and returned inside the row object as
+-- lease_until. That value is the fence token: gnet_push_record applies a result only while the row is still sending with
+-- exactly this lease_until. A NULL or non-positive lease is refused (make_interval(NULL) would write a NULL lease and
+-- a row that is 'sending' for ever without ever being busy).
 -- Everything else is the 111 claim: head-only, busy / not_due / exhausted / refused, lease on the claimed row.
 CREATE OR REPLACE FUNCTION public.gnet_push_claim(
   p_booking_id    uuid,
@@ -204,12 +212,17 @@ DECLARE
   v_closed_at timestamptz;
   v_status    text;
   v_head      public.gnet_status_pushes;
+  v_lease     timestamptz;
 BEGIN
   SELECT g.exchange_closed_at INTO v_closed_at
     FROM public.gnet_bookings g
    WHERE g.booking_id = p_booking_id
      FOR UPDATE;
   v_found := FOUND;
+
+  IF p_lease_seconds IS NULL OR p_lease_seconds <= 0 THEN
+    RAISE EXCEPTION 'gnet_push_claim: lease must be positive';
+  END IF;
 
   IF NOT v_found THEN
     RETURN jsonb_build_object('row', NULL, 'reason', 'no_row', 'code', NULL, 'next_attempt_at', NULL);
@@ -254,9 +267,10 @@ BEGIN
     );
   END IF;
 
+  v_lease := now() + make_interval(secs => p_lease_seconds);
   UPDATE public.gnet_status_pushes s
      SET state = 'sending',
-         lease_until = now() + make_interval(secs => p_lease_seconds),
+         lease_until = v_lease,
          last_attempt_at = now()
    WHERE s.id = v_head.id;
 
@@ -268,7 +282,8 @@ BEGIN
       'code', v_head.code,
       'kind', v_head.kind,
       'extras', v_head.extras,
-      'failed_attempts', v_head.failed_attempts
+      'failed_attempts', v_head.failed_attempts,
+      'lease_until', v_lease
     ),
     'reason', NULL,
     'code', v_head.code,
@@ -280,19 +295,29 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.gnet_push_claim(uuid, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_push_claim(uuid, integer) TO service_role;
 
--- == 3. gnet_push_record (WR-01) ======================================================================================
+-- == 3. gnet_push_record (WR-01, WR-03) ===============================================================================
 -- New: a failed result for a row that still has a live CANCEL or REJECT status row with a higher seq behind it turns
 -- the row into 'superseded' (failed_attempts unchanged, next_attempt_at NULL, never exhausted, the legacy last_push_*
 -- summary untouched: the CANCEL or REJECT record writes it). The obsolete code is therefore never retried ahead of the
 -- cancel, and the next claim hands out the CANCEL or REJECT. The drain claims again on a superseded answer. A delivered
 -- or refused result is recorded as in 111.
+-- WR-03: the record is tied to its claim. p_lease_until is the lease_until the claim returned. A result is applied only
+-- while the row is still 'sending' AND its lease_until equals p_lease_until; otherwise nothing is changed and the answer
+-- carries 'stale', true. A sender whose lease ran out and whose row was claimed again therefore cannot overwrite the new
+-- claimer's result. A NULL token (the default; a direct SQL call such as the 111 smoke, never the engine) is applied only
+-- while the row's own lease is still running (lease_until > now()). Every result object carries 'stale'.
+-- The sixth parameter makes this a NEW function: the five-argument one is dropped first, so exactly one gnet_push_record
+-- exists and a five-argument call resolves to this one. Production code does not call it yet, so the drop affects nobody.
 -- Everything else is the 111 record: retry counting, exhaustion, end of the exchange, the legacy summary.
+DROP FUNCTION IF EXISTS public.gnet_push_record(uuid, text, text, integer, integer);
+
 CREATE OR REPLACE FUNCTION public.gnet_push_record(
   p_id               uuid,
   p_result           text,
   p_error            text,
   p_retry_seconds    integer,
-  p_max_auto_retries integer
+  p_max_auto_retries integer,
+  p_lease_until      timestamptz DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -325,13 +350,16 @@ BEGIN
       FOR UPDATE;
 
   SELECT * INTO v_row FROM public.gnet_status_pushes s WHERE s.id = p_id;
-  IF v_row.state <> 'sending' THEN
+  IF v_row.state <> 'sending'
+     OR (p_lease_until IS NOT NULL AND v_row.lease_until IS DISTINCT FROM p_lease_until)
+     OR (p_lease_until IS NULL AND (v_row.lease_until IS NULL OR v_row.lease_until <= now())) THEN
     RETURN jsonb_build_object(
       'state', v_row.state,
       'failed_attempts', v_row.failed_attempts,
       'exhausted', false,
       'closed', false,
-      'next_attempt_at', v_row.next_attempt_at
+      'next_attempt_at', v_row.next_attempt_at,
+      'stale', true
     );
   END IF;
 
@@ -351,7 +379,8 @@ BEGIN
       'failed_attempts', v_row.failed_attempts,
       'exhausted', false,
       'closed', false,
-      'next_attempt_at', NULL
+      'next_attempt_at', NULL,
+      'stale', false
     );
   END IF;
 
@@ -408,10 +437,11 @@ BEGIN
     'failed_attempts', v_row.failed_attempts,
     'exhausted', v_exhausted,
     'closed', v_closed,
-    'next_attempt_at', v_row.next_attempt_at
+    'next_attempt_at', v_row.next_attempt_at,
+    'stale', false
   );
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.gnet_push_record(uuid, text, text, integer, integer) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.gnet_push_record(uuid, text, text, integer, integer) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.gnet_push_record(uuid, text, text, integer, integer, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_push_record(uuid, text, text, integer, integer, timestamptz) TO service_role;

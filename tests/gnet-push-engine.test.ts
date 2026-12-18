@@ -677,7 +677,7 @@ describe('review WR-01 / WR-02 (migration 112): nothing overtakes a planned CANC
       maxAutoRetries: 5,
     })
 
-    expect(rec).toEqual({ state: 'superseded', failedAttempts: 0, exhausted: false, closed: false, nextAttemptAt: null })
+    expect(rec).toEqual({ state: 'superseded', failedAttempts: 0, exhausted: false, closed: false, nextAttemptAt: null, stale: false })
     expect(d.gnet.lastPushStatus).toBeNull()
     expect(d.gnet.lastPushedAt).toBeNull()
   })
@@ -863,7 +863,7 @@ describe('review WR-03 (migration 112): the record is tied to its claim', () => 
     const first = await drain1
     expect(d.rows.find((r) => r.code === 'ASSIGNED')).toMatchObject({ state: 'sending', failed_attempts: 0, lease_until: secondToken })
     expect(first.stop.reason).toBe('busy')
-    expect(errSpy.mock.calls.some((c) => String(c[0]).includes('stale record ignored'))).toBe(true)
+    expect(errSpy.mock.calls.some((c: unknown[]) => String(c[0]).includes('stale record ignored'))).toBe(true)
 
     // the second sender delivers: the row ends delivered, not failed, and nothing goes out again
     settle[1].resolve()
@@ -939,7 +939,11 @@ describe('review WR-03 (migration 112): the record is tied to its claim', () => 
     const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
     await d.ledger.plan({ bookingId: d.bookingId, target: 'EN_ROUTE', kind: 'status' })
     const recordSpy = vi.spyOn(d.ledger, 'record')
-    const { deps } = setup(d)
+    // each send takes a few seconds on the double's clock, so the two claims get two different tokens
+    const send = vi.fn<SendFn>(async () => {
+      d.advance(7_000)
+    })
+    const { deps } = setup(d, { send })
 
     await drainGnetPushes(d.bookingId, { source: 'after', deps })
 
@@ -970,7 +974,7 @@ describe('review WR-03 (migration 112): the record is tied to its claim', () => 
     expect(send).not.toHaveBeenCalled()
     expect(recordSpy).not.toHaveBeenCalled()
     expect(result.stop).toMatchObject({ reason: 'error', error: 'claim_without_lease' })
-    const lines = errSpy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('claim without lease_until'))
+    const lines = errSpy.mock.calls.map((c: unknown[]) => String(c[0])).filter((l: string) => l.includes('claim without lease_until'))
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('[gnet-push]')
     // the row stays claimed; its lease expires and the watchdog retries

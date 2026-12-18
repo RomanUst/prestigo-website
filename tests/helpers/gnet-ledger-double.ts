@@ -5,7 +5,8 @@
  * It MUST follow supabase/migrations/111_gnet_status_pushes.sql as replaced by
  * supabase/migrations/112_gnet_push_review_fixes.sql (plan step f counts a sending row as the furthest
  * code, claim supersedes the heads of a cancelled booking, record supersedes a failure behind a later
- * CANCEL/REJECT): gnet_push_plan (steps a-f, back-fill,
+ * CANCEL/REJECT, claim returns lease_until and refuses a non-positive lease, record is fenced by that token and
+ * answers stale for a result that does not belong to the live claim): gnet_push_plan (steps a-f, back-fill,
  * NO_SHOW after ON_LOCATION, CANCEL/REJECT superseding, update rows), gnet_push_claim (head of the
  * booking's open rows only; busy / not_due / exhausted / refused), gnet_push_record (failure cap,
  * `exhausted` true only on the transition, next_attempt_at NULL once exhausted, end of the exchange,
@@ -223,6 +224,10 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
 
     async claim(id, leaseSeconds) {
       calls.claim.push(id)
+      // 112 (IN-05): a NULL or non-positive lease is refused before anything else
+      if (typeof leaseSeconds !== 'number' || !Number.isFinite(leaseSeconds) || leaseSeconds <= 0) {
+        throw new Error('gnet_push_claim: lease must be positive')
+      }
       if (!gnet.exists) return { row: null, reason: 'no_row', code: undefined, nextAttemptAt: null }
       if (gnet.exchangeClosedAt) return { row: null, reason: 'exchange_closed', code: undefined, nextAttemptAt: null }
       // 112 (WR-02): for a cancelled booking only a CANCEL or REJECT status row, or a send in flight under a live
@@ -260,6 +265,7 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
           kind: head.kind,
           extras: head.extras,
           failed_attempts: head.failed_attempts,
+          lease_until: head.lease_until,
         } satisfies GnetLedgerRow,
         reason: null,
         code: head.code,
@@ -273,8 +279,23 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
       if (!['delivered', 'failed', 'refused'].includes(input.result)) throw new Error('gnet_push_record: unknown result')
       const row = rows.find((r) => r.id === input.id)
       if (!row) throw new Error('gnet_push_record: unknown row')
-      if (row.state !== 'sending') {
-        return { state: row.state, failedAttempts: row.failed_attempts, exhausted: false, closed: false, nextAttemptAt: row.next_attempt_at }
+      // 112 (WR-03): a result is applied only to the claim it belongs to. A token must equal the row's lease_until;
+      // without a token the row's own lease must still be running. Anything else changes nothing and answers stale.
+      const leaseRunning = row.lease_until !== null && Date.parse(row.lease_until) > nowMs
+      const token = input.leaseUntil
+      const stale =
+        row.state !== 'sending' ||
+        (typeof token === 'string' && token !== row.lease_until) ||
+        ((token === null || token === undefined) && !leaseRunning)
+      if (stale) {
+        return {
+          state: row.state,
+          failedAttempts: row.failed_attempts,
+          exhausted: false,
+          closed: false,
+          nextAttemptAt: row.next_attempt_at,
+          stale: true,
+        }
       }
       // 112 (WR-01): a send that failed after a CANCEL or REJECT was planned behind it never retries ahead of it:
       // the row is superseded (attempts untouched, no legacy summary) and the drain claims again.
@@ -286,7 +307,7 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
         row.lease_until = null
         row.next_attempt_at = null
         row.last_error = input.error === null ? null : input.error.slice(0, 400)
-        return { state: 'superseded', failedAttempts: row.failed_attempts, exhausted: false, closed: false, nextAttemptAt: null }
+        return { state: 'superseded', failedAttempts: row.failed_attempts, exhausted: false, closed: false, nextAttemptAt: null, stale: false }
       }
       let exhausted = false
       let closed = false
@@ -330,7 +351,7 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
       gnet.lastPushStatus = row.code
       gnet.lastPushError = input.result === 'delivered' ? null : (input.error === null ? null : input.error.slice(0, 400))
       gnet.lastPushedAt = nowIso()
-      return { state: row.state, failedAttempts: row.failed_attempts, exhausted, closed, nextAttemptAt: row.next_attempt_at }
+      return { state: row.state, failedAttempts: row.failed_attempts, exhausted, closed, nextAttemptAt: row.next_attempt_at, stale: false }
     },
 
     /** gnet_claim_auth_alert: true when no alert was won within the window; the win stamps the clock. */

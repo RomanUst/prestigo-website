@@ -194,7 +194,8 @@ describe('112 task 2: gnet_push_claim (WR-02)', () => {
 
   it('takes a lease: state sending, lease_until from the lease seconds, last_attempt_at', () => {
     expect(flatBody).toContain("SET state = 'sending'")
-    expect(flatBody).toContain('lease_until = now() + make_interval(secs => p_lease_seconds)')
+    expect(flatBody).toContain('v_lease := now() + make_interval(secs => p_lease_seconds)')
+    expect(flatBody).toContain('lease_until = v_lease')
     expect(flatBody).toContain('last_attempt_at = now()')
     expect(flatBody).toContain("jsonb_build_object( 'id'")
   })
@@ -234,7 +235,7 @@ describe('112 task 2: gnet_push_record (WR-01)', () => {
   it('has the contract signature and the hardening', () => {
     expect(body.length).toBeGreaterThan(1200)
     expect(flatBody).toContain(
-      'gnet_push_record( p_id uuid, p_result text, p_error text, p_retry_seconds integer, p_max_auto_retries integer )',
+      'gnet_push_record( p_id uuid, p_result text, p_error text, p_retry_seconds integer, p_max_auto_retries integer, p_lease_until timestamptz DEFAULT NULL )',
     )
     expect(body).toContain('RETURNS jsonb')
     expect(body).toContain('SECURITY DEFINER')
@@ -310,12 +311,81 @@ describe('112 task 2: gnet_push_record (WR-01)', () => {
   })
 })
 
+describe('112 plan 97-14: the lease fence (WR-03) and the lease check (IN-05)', () => {
+  const claim = norm(bodyIn(m112, 'gnet_push_claim'))
+  const record = norm(bodyIn(m112, 'gnet_push_record'))
+  const fiveArg = 'public.gnet_push_record(uuid, text, text, integer, integer)'
+
+  it('drops the five-argument record before the six-argument one is created, so exactly one gnet_push_record exists', () => {
+    const drop = 'DROP FUNCTION IF EXISTS public.gnet_push_record(uuid, text, text, integer, integer);'
+    expect(m112).toContain(drop)
+    expect(m112.indexOf(drop)).toBeLessThan(m112.indexOf('CREATE OR REPLACE FUNCTION public.gnet_push_record('))
+    expect((m112.match(/DROP FUNCTION/g) ?? []).length).toBe(1)
+    expect((m112.match(/CREATE OR REPLACE FUNCTION public\.gnet_push_record\(/g) ?? []).length).toBe(1)
+  })
+
+  it('names the dropped signature in no REVOKE or GRANT line (a REVOKE on a dropped function fails at apply)', () => {
+    for (const line of m112.split('\n')) {
+      if (/^\s*(REVOKE|GRANT)\b/.test(line)) expect(line).not.toContain(fiveArg)
+    }
+    expect(m112).not.toContain(`REVOKE EXECUTE ON FUNCTION ${fiveArg}`)
+    expect(m112).not.toContain(`GRANT EXECUTE ON FUNCTION ${fiveArg}`)
+  })
+
+  it('claim: computes the lease once, writes it to the row and returns it inside the row object', () => {
+    expect(claim).toContain('v_lease timestamptz;')
+    expect(claim).toContain('v_lease := now() + make_interval(secs => p_lease_seconds);')
+    expect(claim).toContain('lease_until = v_lease')
+    expect(claim).toContain("'lease_until', v_lease")
+    expect(claim.indexOf('v_lease :=')).toBeLessThan(claim.indexOf("SET state = 'sending'"))
+    expect((claim.match(/make_interval/g) ?? []).length).toBe(1)
+  })
+
+  it('claim IN-05: refuses a NULL or non-positive lease, after the booking lock', () => {
+    expect(claim).toContain("IF p_lease_seconds IS NULL OR p_lease_seconds <= 0 THEN RAISE EXCEPTION 'gnet_push_claim: lease must be positive'; END IF;")
+    expect(claim.indexOf('FOR UPDATE;')).toBeGreaterThan(-1)
+    expect(claim.indexOf('p_lease_seconds IS NULL')).toBeGreaterThan(claim.indexOf('FOR UPDATE;'))
+  })
+
+  it('record: takes the token as an optional sixth parameter with DEFAULT NULL', () => {
+    expect(record).toContain('p_lease_until timestamptz DEFAULT NULL )')
+  })
+
+  it('record: applies a result only while the row is sending AND its lease_until equals the token', () => {
+    expect(record).toContain("IF v_row.state <> 'sending'")
+    expect(record).toContain('(p_lease_until IS NOT NULL AND v_row.lease_until IS DISTINCT FROM p_lease_until)')
+    // the fence sits in the same early return as the state check, before any UPDATE of the row
+    const iFence = record.indexOf('v_row.lease_until IS DISTINCT FROM p_lease_until')
+    expect(iFence).toBeGreaterThan(record.indexOf('SELECT * INTO v_row'))
+    expect(iFence).toBeLessThan(record.indexOf('UPDATE public.gnet_status_pushes'))
+  })
+
+  it('record: a NULL token is applied only while the row\'s own lease is still running', () => {
+    expect(record).toContain('(p_lease_until IS NULL AND (v_row.lease_until IS NULL OR v_row.lease_until <= now()))')
+  })
+
+  it('record: the not-applied answer carries stale true, every applied answer carries stale false', () => {
+    const early = /IF v_row\.state <> 'sending'[^;]*THEN RETURN jsonb_build_object\(([^;]*)\); END IF;/.exec(record)
+    expect(early).not.toBeNull()
+    expect((early as RegExpExecArray)[1]).toContain("'stale', true")
+    expect((record.match(/'stale', true/g) ?? []).length).toBe(1)
+    // the WR-01 superseded answer and the final answer both say stale false
+    expect((record.match(/'stale', false/g) ?? []).length).toBe(2)
+    expect(record.lastIndexOf("'stale', false")).toBeGreaterThan(record.indexOf("'state', v_row.state, 'failed_attempts', v_row.failed_attempts, 'exhausted', v_exhausted"))
+  })
+
+  it('the fence token is a timestamptz compared as a value, never as text or a rounded value', () => {
+    expect(record).not.toMatch(/p_lease_until::/)
+    expect(record).not.toMatch(/date_trunc|round\(/i)
+  })
+})
+
 describe('112: grants (T-97-42) and the latest definitions', () => {
   it('revokes PUBLIC, anon and authenticated and grants service_role on each function with its exact signature', () => {
     for (const sig of [
       'gnet_push_plan(uuid, text, text, jsonb)',
       'gnet_push_claim(uuid, integer)',
-      'gnet_push_record(uuid, text, text, integer, integer)',
+      'gnet_push_record(uuid, text, text, integer, integer, timestamptz)',
     ]) {
       expect(hasRevokeGrant(m112, sig), sig).toBe(true)
     }

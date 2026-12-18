@@ -110,6 +110,13 @@ export interface GnetLedgerRow {
   kind: 'status' | 'update'
   extras: Record<string, unknown>
   failed_attempts: number
+  /**
+   * The claim's fence token (WR-03): the lease end the database wrote, exactly as it returned it (microseconds
+   * included). It is passed back to record untouched and never parsed into a Date, which would cut it to
+   * milliseconds and make every record stale. Optional only for the type's sake: the drain refuses a claimed row
+   * without one.
+   */
+  lease_until?: string | null
 }
 
 export interface GnetDrainResult {
@@ -151,7 +158,20 @@ export interface GnetPushLedger {
     error: string | null
     retrySeconds: number
     maxAutoRetries: number
-  }): Promise<{ state: string; failedAttempts: number; exhausted: boolean; closed: boolean; nextAttemptAt: string | null }>
+    /**
+     * The claim's lease_until, untouched (WR-03). Omit it (undefined) only for a direct call that has no claim; the
+     * database then applies the result only while the row's own lease is running. The drain always passes it.
+     */
+    leaseUntil?: string | null
+  }): Promise<{
+    state: string
+    failedAttempts: number
+    exhausted: boolean
+    closed: boolean
+    nextAttemptAt: string | null
+    /** true when nothing was applied: the row is no longer sending, or the claim it belongs to has been replaced. */
+    stale?: boolean
+  }>
   /** Wins the sign-in alert window (gnet_claim_auth_alert): true for at most one caller per window. */
   claimAuthAlert(windowSeconds: number): Promise<boolean>
 }
@@ -251,6 +271,8 @@ export function createGnetPushLedger(): GnetPushLedger {
         p_error: input.error,
         p_retry_seconds: input.retrySeconds,
         p_max_auto_retries: input.maxAutoRetries,
+        // Omitted without a token, so the database default (NULL) applies; the string is passed through as is.
+        ...(input.leaseUntil !== undefined ? { p_lease_until: input.leaseUntil } : {}),
       })
       if (error) throw ledgerError('gnet_push_record', error)
       const r = (data ?? {}) as {
@@ -259,6 +281,7 @@ export function createGnetPushLedger(): GnetPushLedger {
         exhausted?: unknown
         closed?: unknown
         next_attempt_at?: unknown
+        stale?: unknown
       }
       return {
         state: typeof r.state === 'string' ? r.state : 'unknown',
@@ -266,6 +289,7 @@ export function createGnetPushLedger(): GnetPushLedger {
         exhausted: r.exhausted === true,
         closed: r.closed === true,
         nextAttemptAt: typeof r.next_attempt_at === 'string' ? r.next_attempt_at : null,
+        stale: r.stale === true,
       }
     },
 
@@ -467,8 +491,14 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
  * and claim again, until nothing is due. The SQL decides what is next; this only sends it. Rows planned
  * by a concurrent call while this runs are picked up by the re-claim, in seq order. Never throws.
  *
+ * A record is fenced by the claim's lease (WR-03, migration 112): the token the claim returned goes back,
+ * untouched, with every record, and the database applies a result only while the row is still 'sending' under
+ * that very lease. A sender whose lease ran out and whose row was claimed again therefore cannot overwrite the new
+ * claimer's result: its late record is answered stale and only logged. A claim without a token is never sent.
+ *
  * Crash window: a process that dies between the send and the record leaves the row 'sending'; its
  * lease expires and the watchdog drains it again, so one code can reach GNet twice (at-least-once).
+ * That window is by design; the fence only closes the second one (a slow, not dead, sender).
  */
 export async function drainGnetPushes(
   bookingId: string,
@@ -497,6 +527,13 @@ export async function drainGnetPushes(
       }
       const row = claim.row
 
+      // Fail closed (WR-03): without the claim's token a result could not be tied to this claim, so the row is
+      // neither sent nor recorded. Its lease runs out and the watchdog's generic backoff tries again.
+      if (typeof row.lease_until !== 'string' || row.lease_until === '') {
+        console.error(`[gnet-push] claim without lease_until booking=${bookingId} code=${row.code} source=${source}`)
+        return { sent, stop: { reason: 'error', error: 'claim_without_lease' } }
+      }
+
       // GNet must see two messages of one reservation in order and not in the same instant.
       if (sends > 0) await sleep(GNET_PUSH_SEND_GAP_MS)
       sends += 1
@@ -522,7 +559,15 @@ export async function drainGnetPushes(
         error: failure === null ? null : failure.message,
         retrySeconds: GNET_PUSH_RETRY_SECONDS,
         maxAutoRetries: GNET_PUSH_MAX_AUTO_RETRIES,
+        leaseUntil: row.lease_until,
       })
+
+      // The claim this send belonged to was replaced (its lease ran out and the row was claimed again) or the row
+      // moved on: nothing was applied. The row now belongs to someone else, so no alert, no result, claim again.
+      if (rec.stale === true) {
+        console.error(`[gnet-push] stale record ignored booking=${bookingId} code=${row.code} source=${source}`)
+        continue
+      }
 
       if (failure !== null && rec.exhausted) {
         await alertExhausted(deps, {
