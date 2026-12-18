@@ -1,11 +1,13 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import {
+  GnetClientError,
   pushGnetStatus,
   prestigoToGnetStatus,
   type GnetChauffeur,
   type GnetPushDetails,
   type GnetVehicle,
 } from '@/lib/gnet-client'
+import { GnetTokenError } from '@/lib/gnet-token'
 import { publishOutboxDispatch } from '@/lib/outbox'
 import {
   DECLINE_REASON_CODES,
@@ -334,17 +336,44 @@ function errorClass(err: unknown): string {
   return err instanceof Error ? err.name || 'Error' : typeof err
 }
 
+/** A rejected CANCEL with one of these statuses may still succeed later, so it is retried, not refused. */
+const RETRYABLE_CLIENT_STATUSES = [401, 408, 429]
+
 /**
- * How a send error is treated. Tracer: everything is transient; the sign-in and refused kinds
- * are added with the end-of-exchange work of the same plan.
+ * How a send error is treated (D-19, D-20).
+ *  - signin: GnetTokenError AUTH_FAILED or MISSING_CREDENTIALS, GnetClientError AUTH_FAILED. Recorded as a
+ *    failed attempt like any other; the kind lets the alert (plan 97-11) tell a login problem from a
+ *    partner problem.
+ *  - refused: a CANCEL GNet answered with a 4xx other than 401, 408 or 429 (the partner will not take it).
+ *    Recorded as refused and never retried automatically.
+ *  - transient: everything else; retried up to the cap.
+ * The message is err.message with CR/LF collapsed, cut to 400 characters. It never holds the token:
+ * the client describes a token by its shape only.
  */
 export function classifyGnetPushError(
   err: unknown,
   code: GnetPushCode,
 ): { kind: 'signin' | 'refused' | 'transient'; message: string } {
-  void code
   const raw = err instanceof Error ? err.message : String(err)
-  return { kind: 'transient', message: raw.replace(/[\r\n]+/g, ' ').slice(0, 400) }
+  const message = raw.replace(/[\r\n]+/g, ' ').slice(0, 400)
+
+  if (err instanceof GnetTokenError && (err.code === 'AUTH_FAILED' || err.code === 'MISSING_CREDENTIALS')) {
+    return { kind: 'signin', message }
+  }
+  if (err instanceof GnetClientError) {
+    if (err.code === 'AUTH_FAILED') return { kind: 'signin', message }
+    if (
+      code === 'CANCEL' &&
+      err.code === 'API_ERROR' &&
+      typeof err.status === 'number' &&
+      err.status >= 400 &&
+      err.status < 500 &&
+      !RETRYABLE_CLIENT_STATUSES.includes(err.status)
+    ) {
+      return { kind: 'refused', message }
+    }
+  }
+  return { kind: 'transient', message }
 }
 
 // == Drain ===========================================================================================================
@@ -380,7 +409,7 @@ export async function drainGnetPushes(
           stop: {
             reason: (claim.reason ?? 'nothing_open') as GnetDrainResult['stop']['reason'],
             ...(claim.code ? { code: claim.code } : {}),
-            ...(claim.nextAttemptAt !== undefined ? { nextAttemptAt: claim.nextAttemptAt } : {}),
+            ...(claim.nextAttemptAt ? { nextAttemptAt: claim.nextAttemptAt } : {}),
           },
         }
       }

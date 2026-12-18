@@ -330,7 +330,7 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
     now: () => nowMs,
     /** Codes in delivered state, in seq order. */
     deliveredCodes: () => mine().filter((r) => r.state === 'delivered').sort((a, b) => a.seq - b.seq).map((r) => r.code),
-    /** What gnet_push_close would do to the ledger: store the total and plan one CLOSE row carrying it. */
+    /** What gnet_close_trip would do to the ledger: store the total and plan one CLOSE row carrying it. */
     async planClose(totalEur: number) {
       gnet.closedTotalEur = Math.round(totalEur * 100) / 100
       return ledger.plan({ bookingId, target: 'CLOSE', kind: 'status', extras: { total_eur: totalEur.toFixed(2) } })

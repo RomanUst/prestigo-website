@@ -13,10 +13,24 @@ import {
   pushGnetForTransition,
   deliverPlannedGnetPushes,
   drainGnetPushes,
+  buildGnetPushRequest,
+  classifyGnetPushError,
+  type GnetLedgerRow,
   type GnetPushEngineDeps,
   type GnetPushLedger,
+  type GnetSendContext,
 } from '@/lib/gnet-push'
-import { createLedgerDouble, type LedgerDouble } from './helpers/gnet-ledger-double'
+import { GnetClientError } from '@/lib/gnet-client'
+import { GnetTokenError } from '@/lib/gnet-token'
+import {
+  DECLINE_REASON_CODES,
+  GNET_CHAIN_CODES,
+  GNET_PUSH_CODES,
+  declineProviderNote,
+  type GnetPushCode,
+} from '@/lib/gnet-push-state'
+import { createLedgerDouble, LEDGER_STATES, type LedgerDouble } from './helpers/gnet-ledger-double'
+import { latestCheckValues, loadMigration } from './helpers/latest-migration'
 
 const TAG = '[test-engine]'
 
@@ -175,5 +189,379 @@ describe('deliverPlannedGnetPushes', () => {
 
     await deliverPlannedGnetPushes(d.bookingId, 'gnet.push:x:s1', 'manual', deps)
     expect(publish).toHaveBeenCalledWith('gnet.push:x:s1', { delaySeconds: 60, dedupSuffix: 'p' })
+  })
+})
+
+// == Task 2: order, once-only, back-fill, end of exchange, refused cancel, exhausted stop, no auto CLOSE ===============
+
+const codesSent = (send: ReturnType<typeof vi.fn>) => send.mock.calls.map((c) => c[1])
+
+describe('order and back-fill (D-05, D-06, D-07)', () => {
+  it('D-06: confirmed then on_board sends the skipped steps in chain order with a 1000 ms gap between sends', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const { deps, send, sleep } = setup(d)
+
+    await push(d, deps, 'confirmed')
+    sleep.mockClear()
+    await push(d, deps, 'on_board')
+
+    expect(codesSent(send)).toEqual(['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD'])
+    // four sends in the second drain: a pause before every send after the first
+    expect(sleep.mock.calls).toEqual([[1000], [1000], [1000]])
+    expect(d.deliveredCodes()).toEqual(['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD'])
+  })
+
+  it('concurrency: assigned and en_route started together reach GNet as ASSIGNED then EN_ROUTE, once each', async () => {
+    for (const order of [['assigned', 'en_route'], ['en_route', 'assigned']]) {
+      const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+      // a real round trip: the other callback runs while this send is in flight
+      const send = vi.fn(async () => {
+        await new Promise((r) => setTimeout(r, 5))
+      })
+      const { deps } = setup(d, { send })
+
+      await Promise.all(order.map((s) => push(d, deps, s)))
+
+      expect(codesSent(send)).toEqual(['ASSIGNED', 'EN_ROUTE'])
+      expect(d.deliveredCodes()).toEqual(['CONFIRMED', 'ASSIGNED', 'EN_ROUTE'])
+    }
+  })
+
+  it('a code planned by a concurrent call while a drain runs goes out behind it in seq order', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    let planned = false
+    const send = vi.fn(async () => {
+      if (!planned) {
+        planned = true
+        await d.ledger.plan({ bookingId: d.bookingId, target: 'EN_ROUTE', kind: 'status' })
+      }
+    })
+    const { deps } = setup(d, { send })
+
+    const result = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(codesSent(send)).toEqual(['ASSIGNED', 'EN_ROUTE'])
+    expect(result.sent).toEqual(['ASSIGNED', 'EN_ROUTE'])
+    expect(result.stop.reason).toBe('nothing_open')
+  })
+
+  it('D-05: a step back after EN_ROUTE sends nothing; D-07: two quick en_route send one request', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    const { deps, send } = setup(d)
+
+    await Promise.all([push(d, deps, 'en_route'), push(d, deps, 'en_route')])
+    expect(codesSent(send)).toEqual(['EN_ROUTE'])
+
+    await push(d, deps, 'assigned')
+    await push(d, deps, 'confirmed')
+    expect(codesSent(send)).toEqual(['EN_ROUTE'])
+  })
+
+  it('a drain with no open row sends nothing and stops with nothing_open', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    const { deps, send } = setup(d)
+    const result = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(send).not.toHaveBeenCalled()
+    expect(result).toEqual({ sent: [], stop: { reason: 'nothing_open' } })
+  })
+})
+
+describe('end of the exchange and the final charge (D-13, D-14, D-16, D-17, STAT-02)', () => {
+  it('D-13: completed sends COMPLETE alone, no CLOSE follows automatically', async () => {
+    const d = createLedgerDouble({
+      gnet: { agreedAmountEur: 120 },
+      delivered: ['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD'],
+    })
+    const { deps, send } = setup(d)
+
+    await push(d, deps, 'completed')
+
+    expect(codesSent(send)).toEqual(['COMPLETE'])
+    expect(d.rows.some((r) => r.code === 'CLOSE')).toBe(false)
+    expect(send).toHaveBeenCalledWith('RES-1', 'COMPLETE', '120.00', expect.any(Object))
+  })
+
+  it('D-14: a CLOSE row planned by the office sends the confirmed total, then the exchange is over', async () => {
+    const d = createLedgerDouble({
+      gnet: { agreedAmountEur: 120 },
+      booking: { status: 'completed' },
+      delivered: ['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD', 'COMPLETE'],
+    })
+    const { deps, send } = setup(d)
+
+    const plan = await d.planClose(150.5)
+    const result = await deliverPlannedGnetPushes(d.bookingId, plan.watchdogKey, 'manual', deps)
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('RES-1', 'CLOSE', '150.50', expect.any(Object))
+    expect(result.stop.reason).toBe('exchange_closed')
+    await push(d, deps, 'completed')
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('D-16: on_location then no_show sends NO_SHOW without a price; D-17: nothing follows', async () => {
+    const d = createLedgerDouble({
+      gnet: { agreedAmountEur: 120 },
+      delivered: ['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION'],
+    })
+    const { deps, send } = setup(d)
+    d.setBookingStatus('no_show')
+
+    await push(d, deps, 'no_show')
+
+    expect(codesSent(send)).toEqual(['NO_SHOW'])
+    expect(send).toHaveBeenCalledWith('RES-1', 'NO_SHOW', null, expect.any(Object))
+    expect(d.gnet.exchangeClosedCode).toBe('NO_SHOW')
+
+    d.gnet.agreedAmountEur = 140
+    await push(d, deps, 'confirmed', { kind: 'update' })
+    await push(d, deps, 'assigned', { kind: 'update' })
+    await push(d, deps, 'completed')
+    expect(codesSent(send)).toEqual(['NO_SHOW'])
+  })
+
+  it('STAT-02: after CANCEL is delivered every later call, status or update, sends nothing', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    const { deps, send } = setup(d)
+    d.setBookingStatus('cancelled')
+
+    await push(d, deps, 'cancelled')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('RES-1', 'CANCEL', null, expect.any(Object))
+
+    for (const status of ['confirmed', 'assigned', 'en_route', 'completed', 'cancelled']) await push(d, deps, status)
+    await push(d, deps, 'assigned', { kind: 'update' })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('send errors: refused cancel, retries, exhausted stop (D-19, D-20)', () => {
+  it('D-19: a CANCEL answered with 409 is recorded refused, the drain stops with refused, and it is never re-sent', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    const send = vi.fn().mockRejectedValue(new GnetClientError('API_ERROR', 'GNet returned 409', 409))
+    const { deps } = setup(d, { send })
+    d.setBookingStatus('cancelled')
+
+    await push(d, deps, 'cancelled')
+    expect(d.rows.find((r) => r.code === 'CANCEL')).toMatchObject({ state: 'refused', failed_attempts: 0 })
+
+    d.advance(10 * 60 * 1000)
+    const again = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(again.stop.reason).toBe('refused')
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('a CANCEL answered with 500 (or 401, 408, 429) is recorded failed, not refused', async () => {
+    for (const status of [500, 401, 408, 429]) {
+      const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+      const send = vi.fn().mockRejectedValue(new GnetClientError('API_ERROR', `GNet returned ${status}`, status))
+      const { deps } = setup(d, { send })
+      d.setBookingStatus('cancelled')
+
+      await push(d, deps, 'cancelled')
+
+      expect(d.rows.find((r) => r.code === 'CANCEL')).toMatchObject({ state: 'failed', failed_attempts: 1 })
+    }
+  })
+
+  it('a 4xx on a code other than CANCEL is transient: failed, retried', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const send = vi.fn().mockRejectedValue(new GnetClientError('API_ERROR', 'GNet returned 409', 409))
+    const { deps } = setup(d, { send })
+
+    await push(d, deps, 'confirmed')
+
+    expect(d.rows[0]).toMatchObject({ state: 'failed', failed_attempts: 1 })
+  })
+
+  it('D-10, D-20: drains 1-5 stop failed with a retry time, drain 6 stops exhausted once, drain 7 sends nothing', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
+    const send = vi.fn().mockRejectedValue(new Error('GNet down'))
+    const { deps } = setup(d, { send })
+
+    for (let n = 1; n <= 5; n += 1) {
+      const r = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+      expect(r.stop.reason).toBe('failed')
+      expect(r.stop.nextAttemptAt).toEqual(expect.any(String))
+      expect(r.stop.exhausted).toBeUndefined()
+      d.advance(61_000)
+    }
+
+    const sixth = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(sixth.stop.reason).toBe('exhausted')
+    expect(sixth.stop.exhausted).toBe(true)
+    expect(sixth.stop.nextAttemptAt).toBeNull()
+    expect(send).toHaveBeenCalledTimes(6)
+    expect(d.rows[0]).toMatchObject({ state: 'exhausted', failed_attempts: 6 })
+
+    d.advance(61_000)
+    const seventh = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(seventh.stop.reason).toBe('exhausted')
+    expect(seventh.stop.exhausted).toBeUndefined()
+    expect(send).toHaveBeenCalledTimes(6)
+  })
+
+  it('a failed head blocks the codes behind it until it is delivered', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    const send = vi.fn().mockRejectedValueOnce(new Error('GNet down')).mockResolvedValue(undefined)
+    const { deps } = setup(d, { send })
+
+    await push(d, deps, 'on_location')
+    expect(codesSent(send)).toEqual(['ASSIGNED'])
+
+    d.advance(61_000)
+    await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(codesSent(send)).toEqual(['ASSIGNED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION'])
+  })
+
+  it('the stored error has CR/LF collapsed and is cut to 400 characters', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const send = vi.fn().mockRejectedValue(new Error(`first\r\nsecond ${'x'.repeat(600)}`))
+    const { deps } = setup(d, { send })
+
+    await push(d, deps, 'confirmed')
+
+    const stored = d.rows[0].last_error as string
+    expect(stored.startsWith('first second')).toBe(true)
+    expect(stored).not.toMatch(/[\r\n]/)
+    expect(stored.length).toBe(400)
+  })
+})
+
+describe('classifyGnetPushError', () => {
+  it.each([
+    [new GnetTokenError('AUTH_FAILED', 'getToken2 rejected the login'), 'CONFIRMED', 'signin'],
+    [new GnetTokenError('MISSING_CREDENTIALS', 'GNET_UID is not set'), 'CONFIRMED', 'signin'],
+    [new GnetClientError('AUTH_FAILED', 'GNet auth rejected after token refresh', 401), 'CANCEL', 'signin'],
+    [new GnetTokenError('NETWORK_ERROR', 'fetch failed'), 'CONFIRMED', 'transient'],
+    [new GnetClientError('NETWORK_ERROR', 'GNet status push fetch failed'), 'CONFIRMED', 'transient'],
+    [new GnetClientError('PARSE_ERROR', 'bad json'), 'CONFIRMED', 'transient'],
+    [new GnetClientError('API_ERROR', 'GNet returned 409', 409), 'CANCEL', 'refused'],
+    [new GnetClientError('API_ERROR', 'GNet returned 404', 404), 'CANCEL', 'refused'],
+    [new GnetClientError('API_ERROR', 'GNet returned 409', 409), 'ASSIGNED', 'transient'],
+    [new GnetClientError('API_ERROR', 'GNet returned 500', 500), 'CANCEL', 'transient'],
+    [new GnetClientError('API_ERROR', 'GNet returned 408', 408), 'CANCEL', 'transient'],
+    [new GnetClientError('API_ERROR', 'GNet returned 429', 429), 'CANCEL', 'transient'],
+    [new Error('anything else'), 'CANCEL', 'transient'],
+    ['a thrown string', 'CONFIRMED', 'transient'],
+  ] as const)('%#: %s on %s is %s', (err, code, kind) => {
+    expect(classifyGnetPushError(err, code).kind).toBe(kind)
+  })
+})
+
+describe('what goes on the wire (STAT-03, D-08, D-18, D-21)', () => {
+  it('D-08, D-21: an update row repeats the furthest delivered code with the current chauffeur and price', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 72.89 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    d.details.chauffeur = { chauffeurId: 'drv-2', firstName: 'Petr', lastName: 'Novak', phoneNumber: '+420111222333' }
+    const { deps, send } = setup(d)
+
+    await push(d, deps, 'assigned', { kind: 'update' })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith(
+      'RES-1',
+      'ASSIGNED',
+      '72.89',
+      expect.objectContaining({ chauffeur: expect.objectContaining({ chauffeurId: 'drv-2' }) }),
+    )
+
+    d.details.chauffeur = { chauffeurId: 'drv-3', firstName: 'Jan' }
+    d.gnet.agreedAmountEur = 80
+    await push(d, deps, 'assigned', { kind: 'update' })
+    expect(send).toHaveBeenLastCalledWith(
+      'RES-1',
+      'ASSIGNED',
+      '80.00',
+      expect.objectContaining({ chauffeur: expect.objectContaining({ chauffeurId: 'drv-3' }) }),
+    )
+  })
+
+  it('an update before anything was delivered sends nothing', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 72.89 } })
+    const { deps, send } = setup(d)
+    await push(d, deps, 'assigned', { kind: 'update' })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('STAT-09: a REJECT row sends the decline note only, no price, chauffeur or vehicle', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    d.details.chauffeur = { chauffeurId: 'drv-2' }
+    d.details.vehicle = { make: 'Mercedes-Benz' }
+    const { deps, send } = setup(d)
+
+    const plan = await d.planReject('no_vehicle', 'Sorry about this')
+    await deliverPlannedGnetPushes(d.bookingId, plan.watchdogKey, 'manual', deps)
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('RES-1', 'REJECT', null, {
+      transactionId: 'TX-1',
+      providerResNo: 'PR-0001',
+      providerNote: declineProviderNote('no_vehicle', 'Sorry about this'),
+    })
+    expect(d.gnet.exchangeClosedCode).toBe('REJECT')
+  })
+})
+
+describe('buildGnetPushRequest', () => {
+  const row = (code: GnetPushCode): GnetLedgerRow => ({
+    id: 'r1', booking_id: 'b1', seq: 1, code, kind: 'status', extras: {}, failed_attempts: 0,
+  })
+  const ctx = (over: Partial<GnetSendContext> = {}): GnetSendContext => ({
+    gnetResNo: 'RES-1',
+    agreedAmountEur: null,
+    closedTotalEur: null,
+    bookingAmountEur: null,
+    declineReasonCode: null,
+    declineComment: null,
+    details: { transactionId: 'TX-1', providerResNo: 'PR-1' },
+    ...over,
+  })
+
+  it('STAT-03: the agreed price wins over the booking amount, which is the fallback', () => {
+    expect(buildGnetPushRequest(row('CONFIRMED'), ctx({ agreedAmountEur: 72.89, bookingAmountEur: 76 })).totalAmount).toBe('72.89')
+    expect(buildGnetPushRequest(row('CONFIRMED'), ctx({ bookingAmountEur: 76 })).totalAmount).toBe('76.00')
+    expect(buildGnetPushRequest(row('CONFIRMED'), ctx()).totalAmount).toBeNull()
+    expect(buildGnetPushRequest(row('CONFIRMED'), ctx({ agreedAmountEur: 0, bookingAmountEur: Number.NaN })).totalAmount).toBeNull()
+  })
+
+  it('the price rides on all seven chain codes and on none of the three exits', () => {
+    const c = ctx({ agreedAmountEur: 100 })
+    for (const code of GNET_CHAIN_CODES) expect(buildGnetPushRequest(row(code), c).totalAmount).toBe('100.00')
+    for (const code of ['CANCEL', 'REJECT', 'NO_SHOW'] as const) expect(buildGnetPushRequest(row(code), c).totalAmount).toBeNull()
+  })
+
+  it('D-14: CLOSE carries the confirmed total, not the agreed price', () => {
+    const r = buildGnetPushRequest(row('CLOSE'), ctx({ agreedAmountEur: 100, closedTotalEur: 150.5 }))
+    expect(r.totalAmount).toBe('150.50')
+    expect(buildGnetPushRequest(row('COMPLETE'), ctx({ agreedAmountEur: 100, closedTotalEur: 150.5 })).totalAmount).toBe('100.00')
+  })
+
+  it('REJECT with an unknown reason falls back to the generic phrase', () => {
+    const r = buildGnetPushRequest(row('REJECT'), ctx({ declineReasonCode: 'weird' }))
+    expect(r.details.providerNote).toBe(declineProviderNote('other', null))
+  })
+})
+
+describe('parity with migration 111 (the SQL lists equal the TypeScript lists)', () => {
+  const sql = loadMigration('111_gnet_status_pushes.sql')
+
+  it('the ten push codes', () => {
+    const m = /gnet_status_pushes_code_check\s+CHECK\s*\(\s*code\s+IN\s*\(([\s\S]*?)\)\s*\)/.exec(sql)
+    expect(m).not.toBeNull()
+    const codes = [...(m as RegExpExecArray)[1].matchAll(/'([A-Z_]+)'/g)].map((x) => x[1])
+    expect(codes).toHaveLength(10)
+    expect([...codes].sort()).toEqual([...GNET_PUSH_CODES].sort())
+  })
+
+  it('the seven row states', () => {
+    expect([...latestCheckValues('gnet_status_pushes_state_check', 'state')].sort()).toEqual([...LEDGER_STATES].sort())
+  })
+
+  it('the five decline reason codes', () => {
+    expect([...latestCheckValues('gnet_bookings_decline_reason_code_check', 'decline_reason_code')].sort()).toEqual(
+      [...DECLINE_REASON_CODES].sort(),
+    )
   })
 })

@@ -1,15 +1,18 @@
+// @vitest-environment node
+/**
+ * Phase 97 (plan 97-04): entry-point guards of pushGnetForTransition and the RPC wiring of the
+ * default ledger. The claim-then-push model this file used to cover is gone; the order, once-only,
+ * back-fill, terminal-code, retry and exhausted rules are tested in tests/gnet-push-engine.test.ts
+ * (against the in-memory ledger that follows migration 111). Here the real createGnetPushLedger runs
+ * against a mocked Supabase client, so the RPC names and parameter names are pinned.
+ */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-/**
- * Phase 87-07 (D-04, DRV-05): pushGnetForTransition is claim-then-push.
- * The mock models gnet_bookings as ONE stateful row so the claim filter
- * (last_push_status IS NULL OR <> X OR last_push_error IS NOT NULL) is
- * actually evaluated, not just recorded.
- */
-
-const { mockPushGnetStatus, mockFrom } = vi.hoisted(() => ({
+const { mockPushGnetStatus, mockRpc, mockFrom, mockPublish } = vi.hoisted(() => ({
   mockPushGnetStatus: vi.fn(),
+  mockRpc: vi.fn(),
   mockFrom: vi.fn(),
+  mockPublish: vi.fn(),
 }))
 
 vi.mock('@/lib/gnet-client', async (importActual) => {
@@ -18,105 +21,23 @@ vi.mock('@/lib/gnet-client', async (importActual) => {
 })
 
 vi.mock('@/lib/supabase', () => ({
-  createSupabaseServiceClient: () => ({ from: mockFrom }),
+  createSupabaseServiceClient: () => ({ rpc: mockRpc, from: mockFrom }),
 }))
 
-import { pushGnetForTransition } from '@/lib/gnet-push'
+vi.mock('@/lib/outbox', () => ({ publishOutboxDispatch: mockPublish }))
+
+import { createGnetPushLedger, pushGnetForTransition } from '@/lib/gnet-push'
 
 const BOOKING_ID = 'a1b2c3d4-e5f6-4789-a1b2-c3d4e5f6a7b8'
-const ROW_ID = 'b2c3d4e5-f6a7-4890-b1c2-d3e4f5a6b7c8'
 
-type Row = {
-  id: string
-  booking_id: string
-  gnet_res_no: string
-  last_push_status: string | null
-  last_push_error: string | null
-  last_pushed_at: string | null
-}
-
-let row: Row | null
-const updatePayloads: Array<Record<string, unknown>> = []
-const orFilters: string[] = []
-const selectCols: string[] = []
-const claimEqs: Array<[string, unknown]> = []
-
-function matchesClaim(r: Row, x: string): boolean {
-  return r.last_push_status === null || r.last_push_status !== x || r.last_push_error !== null
-}
-
-function parseClaimStatus(filter: string): string {
-  const m = /last_push_status\.neq\.([A-Z_]+)/.exec(filter)
-  if (!m) throw new Error(`unexpected or-filter: ${filter}`)
-  return m[1]
-}
-
-function installMock(initial: Row | null) {
-  row = initial
-  mockFrom.mockImplementation((table: string) => {
-    if (table !== 'gnet_bookings') throw new Error(`unexpected table ${table}`)
-    return {
-      // existence check (zero-row claim path)
-      select: (cols: string) => {
-        selectCols.push(cols)
-        return {
-          eq: () => ({
-            maybeSingle: async () => ({ data: row ? { id: row.id } : null, error: null }),
-          }),
-        }
-      },
-      update: (payload: Record<string, unknown>) => {
-        updatePayloads.push(payload)
-        return {
-          eq: (col: string, val: unknown) => {
-            if (col === 'id') {
-              // failure-record update by row id
-              if (row && row.id === val) Object.assign(row, payload)
-              return Promise.resolve({ error: null })
-            }
-            claimEqs.push([col, val])
-            return {
-              or: (filter: string) => {
-                orFilters.push(filter)
-                return {
-                  select: async (cols: string) => {
-                    selectCols.push(cols)
-                    const x = parseClaimStatus(filter)
-                    if (row && row.booking_id === val && matchesClaim(row, x)) {
-                      Object.assign(row, payload)
-                      return { data: [{ id: row.id, gnet_res_no: row.gnet_res_no }], error: null }
-                    }
-                    return { data: [], error: null }
-                  },
-                }
-              },
-            }
-          },
-        }
-      },
-    }
-  })
-}
-
-function freshRow(over: Partial<Row> = {}): Row {
-  return {
-    id: ROW_ID,
-    booking_id: BOOKING_ID,
-    gnet_res_no: 'RES-1',
-    last_push_status: 'ASSIGNED',
-    last_push_error: null,
-    last_pushed_at: null,
-    ...over,
-  }
-}
-
-function push(status: string, bookingSource: string | null = 'gnet') {
+function push(status: string, bookingSource: string | null = 'gnet', kind?: 'status' | 'update') {
   return pushGnetForTransition({
     bookingId: BOOKING_ID,
     bookingSource,
     status,
     amountEur: 120,
     logTag: '[test-push]',
+    kind,
   })
 }
 
@@ -124,10 +45,7 @@ let errSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   vi.clearAllMocks()
-  updatePayloads.length = 0
-  orFilters.length = 0
-  selectCols.length = 0
-  claimEqs.length = 0
+  mockPublish.mockResolvedValue(true)
   errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -135,143 +53,103 @@ afterEach(() => {
   errSpy.mockRestore()
 })
 
-describe('pushGnetForTransition — claim-then-push (D-04, DRV-05)', () => {
-  it('claims with the conditional filter and pushes once on a fresh row', async () => {
-    installMock(freshRow())
-    mockPushGnetStatus.mockResolvedValue(undefined)
-
-    await push('en_route')
-
-    expect(orFilters).toEqual([
-      'last_push_status.is.null,last_push_status.neq.EN_ROUTE,last_push_error.not.is.null',
-    ])
-    expect(claimEqs).toEqual([['booking_id', BOOKING_ID]])
-    expect(selectCols).toContain('id, gnet_res_no, transaction_id, raw_payload, agreed_amount_eur')
-    expect(updatePayloads[0]).toMatchObject({ last_push_status: 'EN_ROUTE', last_push_error: null })
-    expect(typeof updatePayloads[0].last_pushed_at).toBe('string')
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-1', 'EN_ROUTE', '120.00', expect.any(Object))
-    expect(errSpy).not.toHaveBeenCalled()
-  })
-
-  it('retap: calling twice for the same status after success sends exactly one request', async () => {
-    installMock(freshRow())
-    mockPushGnetStatus.mockResolvedValue(undefined)
-
-    await push('en_route')
-    await push('en_route')
-
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    expect(errSpy).not.toHaveBeenCalled()
-  })
-
-  it('a later, different status is still pushed', async () => {
-    installMock(freshRow())
-    mockPushGnetStatus.mockResolvedValue(undefined)
-
-    await push('en_route')
-    await push('on_location')
-
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(2)
-    expect(mockPushGnetStatus).toHaveBeenLastCalledWith('RES-1', 'ON_LOCATION', '120.00', expect.any(Object))
-  })
-
-  it('failed push: records the error only, keeps last_push_status, retries once, then stays quiet', async () => {
-    installMock(freshRow())
-    mockPushGnetStatus.mockRejectedValueOnce(new Error('GNet timeout'))
-    mockPushGnetStatus.mockResolvedValue(undefined)
-
-    await push('en_route')
-
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
-    // second update: failure record, error only (status column untouched)
-    expect(updatePayloads).toHaveLength(2)
-    expect(updatePayloads[1]).toEqual({ last_push_error: 'GNet timeout' })
-    expect(row!.last_push_status).toBe('EN_ROUTE')
-    expect(row!.last_push_error).toBe('GNet timeout')
-    expect(errSpy).toHaveBeenCalledWith(
-      '[test-push] failed',
-      expect.objectContaining({ bookingId: BOOKING_ID, gnetResNo: 'RES-1', error: 'GNet timeout' }),
-    )
-
-    // next call retries (error not null) and succeeds
-    await push('en_route')
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(2)
-    expect(row!.last_push_error).toBeNull()
-
-    // a further call sends nothing
-    await push('en_route')
-    expect(mockPushGnetStatus).toHaveBeenCalledTimes(2)
-  })
-
-  it('missing gnet_bookings row: logs and sends nothing', async () => {
-    installMock(null)
-
-    await push('en_route')
-
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
-    expect(errSpy).toHaveBeenCalledWith('[test-push] no gnet_bookings row for', BOOKING_ID)
-  })
-
-  it('already pushed row (zero rows claimed, row exists): silent, no log, no push', async () => {
-    installMock(freshRow({ last_push_status: 'EN_ROUTE' }))
-
-    await push('en_route')
-
-    expect(mockPushGnetStatus).not.toHaveBeenCalled()
-    expect(errSpy).not.toHaveBeenCalled()
-  })
-
-  it('non-gnet booking: no query and no push', async () => {
-    installMock(freshRow())
+describe('pushGnetForTransition entry guards', () => {
+  it('a non-GNet booking makes no RPC and no push', async () => {
     await push('en_route', 'online')
     await push('en_route', null)
+    expect(mockRpc).not.toHaveBeenCalled()
     expect(mockFrom).not.toHaveBeenCalled()
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
   })
 
-  it.each(['pending', 'unpaid'])('status %s has no GNet mapping: no query and no push', async (status) => {
-    installMock(freshRow())
+  it.each(['pending', 'unpaid'])('status %s has no GNet mapping: no RPC and no push', async (status) => {
     await push(status)
-    expect(mockFrom).not.toHaveBeenCalled()
+    expect(mockRpc).not.toHaveBeenCalled()
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
   })
 
-  it('kind update: the same status goes out again, with the agreed price ahead of the booking amount', async () => {
-    const row = { ...freshRow(), last_push_status: 'CONFIRMED', last_push_error: null }
-    installMock(row)
-    mockFrom.mockImplementation(() => ({
-      update: () => ({
-        eq: () => ({
-          select: async () => ({
-            data: [{ id: row.id, gnet_res_no: row.gnet_res_no, agreed_amount_eur: '72.89' }],
-            error: null,
-          }),
-        }),
-      }),
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
-    }))
-    mockPushGnetStatus.mockResolvedValue(undefined)
-
-    await pushGnetForTransition({
-      bookingId: BOOKING_ID, bookingSource: 'gnet', status: 'confirmed', amountEur: 76, logTag: '[test-push]', kind: 'update',
-    })
-
-    expect(mockPushGnetStatus).toHaveBeenCalledWith('RES-1', 'CONFIRMED', '72.89', expect.any(Object))
-  })
-
-  it('never throws into the caller when the claim query itself errors', async () => {
-    installMock(freshRow())
-    mockFrom.mockImplementation(() => ({
-      update: () => ({
-        eq: () => ({
-          or: () => ({ select: async () => ({ data: null, error: { message: 'db down' } }) }),
-        }),
-      }),
-    }))
+  it('an RPC error never rejects into the caller and sends nothing', async () => {
+    mockRpc.mockResolvedValue({ data: null, error: { code: '57014', message: 'db down' } })
 
     await expect(push('en_route')).resolves.toBeUndefined()
+
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(mockRpc.mock.calls[0][0]).toBe('gnet_push_plan')
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
-    expect(errSpy).toHaveBeenCalled()
+    expect(mockPublish).not.toHaveBeenCalled()
+    expect(errSpy).toHaveBeenCalledTimes(1)
+    expect(String(errSpy.mock.calls[0][0])).toContain('[test-push] plan failed')
+  })
+
+  it('an RPC that throws never rejects either', async () => {
+    mockRpc.mockRejectedValue(new Error('socket hang up'))
+    await expect(push('en_route')).resolves.toBeUndefined()
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+  })
+
+  it('kind update plans with a null target', async () => {
+    // plan: nothing delivered yet; the drain that follows finds nothing open
+    mockRpc.mockResolvedValueOnce({ data: { planned: 0, reason: 'nothing_delivered', watchdog_key: null }, error: null })
+    mockRpc.mockResolvedValueOnce({ data: { row: null, reason: 'nothing_open', code: null, next_attempt_at: null }, error: null })
+
+    await push('assigned', 'gnet', 'update')
+
+    expect(mockRpc).toHaveBeenNthCalledWith(1, 'gnet_push_plan', {
+      p_booking_id: BOOKING_ID,
+      p_target: null,
+      p_kind: 'update',
+      p_extras: {},
+    })
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+  })
+})
+
+describe('createGnetPushLedger RPC wiring', () => {
+  it('plan, claim and record call the migration 111 functions with their parameter names', async () => {
+    const ledger = createGnetPushLedger()
+
+    mockRpc.mockResolvedValueOnce({ data: { planned: 2, reason: null, watchdog_key: 'gnet.push:x:s1' }, error: null })
+    await expect(ledger.plan({ bookingId: BOOKING_ID, target: 'ASSIGNED', kind: 'status', extras: { a: 1 } })).resolves.toEqual({
+      planned: 2,
+      reason: null,
+      watchdogKey: 'gnet.push:x:s1',
+    })
+    expect(mockRpc).toHaveBeenLastCalledWith('gnet_push_plan', {
+      p_booking_id: BOOKING_ID,
+      p_target: 'ASSIGNED',
+      p_kind: 'status',
+      p_extras: { a: 1 },
+    })
+
+    const row = { id: 'r1', booking_id: BOOKING_ID, seq: 4, code: 'ASSIGNED', kind: 'status', extras: {}, failed_attempts: 0 }
+    mockRpc.mockResolvedValueOnce({ data: { row, reason: null, code: 'ASSIGNED', next_attempt_at: null }, error: null })
+    await expect(ledger.claim(BOOKING_ID, 45)).resolves.toEqual({ row, reason: null, code: 'ASSIGNED', nextAttemptAt: null })
+    expect(mockRpc).toHaveBeenLastCalledWith('gnet_push_claim', { p_booking_id: BOOKING_ID, p_lease_seconds: 45 })
+
+    mockRpc.mockResolvedValueOnce({
+      data: { state: 'failed', failed_attempts: 1, exhausted: false, closed: false, next_attempt_at: '2026-12-18T12:01:00Z' },
+      error: null,
+    })
+    await expect(
+      ledger.record({ id: 'r1', result: 'failed', error: 'boom', retrySeconds: 60, maxAutoRetries: 5 }),
+    ).resolves.toEqual({ state: 'failed', failedAttempts: 1, exhausted: false, closed: false, nextAttemptAt: '2026-12-18T12:01:00Z' })
+    expect(mockRpc).toHaveBeenLastCalledWith('gnet_push_record', {
+      p_id: 'r1',
+      p_result: 'failed',
+      p_error: 'boom',
+      p_retry_seconds: 60,
+      p_max_auto_retries: 5,
+    })
+  })
+
+  it('every method throws on an RPC error', async () => {
+    const ledger = createGnetPushLedger()
+    mockRpc.mockResolvedValue({ data: null, error: { code: '42883', message: 'function does not exist' } })
+
+    await expect(ledger.plan({ bookingId: BOOKING_ID, target: 'CONFIRMED', kind: 'status' })).rejects.toThrow('gnet_push_plan failed')
+    await expect(ledger.claim(BOOKING_ID, 45)).rejects.toThrow('gnet_push_claim failed')
+    await expect(
+      ledger.record({ id: 'r1', result: 'delivered', error: null, retrySeconds: 60, maxAutoRetries: 5 }),
+    ).rejects.toThrow('gnet_push_record failed')
   })
 })
