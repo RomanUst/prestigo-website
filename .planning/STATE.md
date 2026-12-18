@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-04-PLAN.md
-last_updated: "2026-12-18T12:56:55.138Z"
+stopped_at: Completed 97-05-PLAN.md
+last_updated: "2026-12-18T13:03:47.597Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 2b9bd7a342ffd7e5004fa93952997f28c5b30535
+state_head: 0c75e24153a279959b3bd4e62e372eebd05c2941
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 50
-  completed_plans: 42
+  completed_plans: 43
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 97 (Reliable Status Delivery) — EXECUTING
-Plan: 5 of 12
+Plan: 6 of 12
 Status: Ready to execute
 Last activity: 2026-12-18 — Phase 97 execution started
 
@@ -229,6 +229,7 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-02: price normalised once to toFixed(2); total and EUR base fee line share that string; no positive price means no fees
 - [Phase 97]: 97-12: pushGnetForTransition takes kind 'status'|'update' (force removed); caller tests assert at the push seam
 - [Phase 97]: 97-04: engine drain stop result follows the record result (exhausted once, failed always with nextAttemptAt, refused); price read at send time, caller amountEur unused
+- [Phase 97]: 97-05: partner cancel pushes CANCEL via after() with its own try/catch; Farm In partner CANCEL stamps PARTNER_CANCEL in after(), answer unchanged on failure
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -419,8 +420,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T12:56:54.929Z
-Stopped at: Completed 97-04-PLAN.md
+Last session: 2026-12-18T13:03:47.451Z
+Stopped at: Completed 97-05-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -540,6 +541,7 @@ Resume file: None
 | Phase 97 P02 | 5min | 3 tasks | 6 files |
 | Phase 97 P12 | 15min | 2 tasks | 8 files |
 | Phase 97 P04 | 40min | 2 tasks | 4 files |
+| Phase 97 P05 | 25min | 3 tasks | 7 files |
 
 ## Operator Next Steps
 
