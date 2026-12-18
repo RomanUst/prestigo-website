@@ -1,0 +1,348 @@
+/**
+ * Phase 97: an in-memory GNet push ledger with the rules of migration 111, for the engine, deliver,
+ * alert and route tests (no database, no network).
+ *
+ * It MUST follow supabase/migrations/111_gnet_status_pushes.sql: gnet_push_plan (steps a-f, back-fill,
+ * NO_SHOW after ON_LOCATION, CANCEL/REJECT superseding, update rows), gnet_push_claim (head of the
+ * booking's open rows only; busy / not_due / exhausted / refused), gnet_push_record (failure cap,
+ * `exhausted` true only on the transition, next_attempt_at NULL once exhausted, end of the exchange,
+ * the legacy last_push_* summary). The live proof of the SQL is the plan 97-01 smoke; this double only
+ * lets the TypeScript engine be tested against the same rules. Each function runs synchronously inside
+ * its async wrapper, so it is atomic the way the FOR UPDATE lock makes the SQL one.
+ *
+ * The clock is injectable: setNow / advance move the double's now() for lease and retry checks.
+ */
+import type {
+  GnetLedgerRow,
+  GnetPushLedger,
+  GnetSendContext,
+} from '@/lib/gnet-push'
+import type { GnetPushCode } from '@/lib/gnet-push-state'
+import type { GnetPushDetails } from '@/lib/gnet-client'
+
+/** The seven row states of public.gnet_status_pushes (CHECK gnet_status_pushes_state_check). */
+export const LEDGER_STATES = ['pending', 'sending', 'delivered', 'failed', 'exhausted', 'refused', 'superseded'] as const
+export type LedgerState = (typeof LEDGER_STATES)[number]
+
+export interface LedgerRowState {
+  id: string
+  booking_id: string
+  seq: number
+  code: GnetPushCode
+  kind: 'status' | 'update'
+  state: LedgerState
+  failed_attempts: number
+  last_error: string | null
+  last_attempt_at: string | null
+  next_attempt_at: string | null
+  delivered_at: string | null
+  lease_until: string | null
+  extras: Record<string, unknown>
+}
+
+export interface GnetBookingState {
+  /** false = no gnet_bookings row at all (a booking that is not a partner booking). */
+  exists: boolean
+  gnetResNo: string
+  transactionId: string | null
+  agreedAmountEur: number | null
+  closedTotalEur: number | null
+  exchangeClosedAt: string | null
+  exchangeClosedCode: string | null
+  declineReasonCode: string | null
+  declineComment: string | null
+  lastPushStatus: string | null
+  lastPushError: string | null
+  lastPushedAt: string | null
+}
+
+export interface LedgerSeed {
+  bookingId?: string
+  /** null = no gnet_bookings row. */
+  gnet?: Partial<GnetBookingState> | null
+  booking?: { status?: string; amountEur?: number | null }
+  /** Chain codes already delivered, in order (rows are created in state delivered). */
+  delivered?: GnetPushCode[]
+}
+
+const CHAIN: readonly string[] = ['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD', 'COMPLETE', 'CLOSE']
+const CODES: readonly string[] = [...CHAIN, 'CANCEL', 'REJECT', 'NO_SHOW']
+const ENDS_EXCHANGE = ['CANCEL', 'REJECT', 'NO_SHOW', 'CLOSE']
+
+function rank(code: string): number | null {
+  const i = CHAIN.indexOf(code)
+  return i === -1 ? null : i + 1
+}
+
+export function createLedgerDouble(seed: LedgerSeed = {}) {
+  const bookingId = seed.bookingId ?? 'a1b2c3d4-e5f6-4789-a1b2-c3d4e5f6a7b8'
+  let nowMs = Date.parse('2026-12-18T12:00:00.000Z')
+  let seqCounter = 0
+  let idCounter = 0
+
+  const gnet: GnetBookingState = {
+    exists: seed.gnet !== null,
+    gnetResNo: 'RES-1',
+    transactionId: 'TX-1',
+    agreedAmountEur: null,
+    closedTotalEur: null,
+    exchangeClosedAt: null,
+    exchangeClosedCode: null,
+    declineReasonCode: null,
+    declineComment: null,
+    lastPushStatus: null,
+    lastPushError: null,
+    lastPushedAt: null,
+    ...(seed.gnet ?? {}),
+  }
+  const booking = { status: seed.booking?.status ?? 'confirmed', amountEur: seed.booking?.amountEur ?? null }
+  /** Chauffeur and vehicle the double reports at send time; tests change it between sends. */
+  const details: GnetPushDetails = { transactionId: gnet.transactionId, providerResNo: 'PR-0001' }
+  const rows: LedgerRowState[] = []
+  const calls = {
+    plan: [] as Array<{ bookingId: string; target: GnetPushCode | null; kind: 'status' | 'update'; extras?: Record<string, unknown> }>,
+    claim: [] as string[],
+    record: [] as Array<{ id: string; result: string; error: string | null }>,
+  }
+
+  const nowIso = () => new Date(nowMs).toISOString()
+  const isoPlus = (secs: number) => new Date(nowMs + secs * 1000).toISOString()
+  const mine = () => rows.filter((r) => r.booking_id === bookingId)
+
+  function insert(code: GnetPushCode, kind: 'status' | 'update', extras: Record<string, unknown>): boolean {
+    // gnet_status_pushes_once: one live status row per code.
+    if (kind === 'status' && mine().some((r) => r.kind === 'status' && r.code === code && r.state !== 'superseded')) return false
+    rows.push({
+      id: `row-${++idCounter}`,
+      booking_id: bookingId,
+      seq: ++seqCounter,
+      code,
+      kind,
+      state: 'pending',
+      failed_attempts: 0,
+      last_error: null,
+      last_attempt_at: null,
+      next_attempt_at: null,
+      delivered_at: null,
+      lease_until: null,
+      extras,
+    })
+    return true
+  }
+
+  for (const code of seed.delivered ?? []) {
+    insert(code, 'status', {})
+    const r = rows[rows.length - 1]
+    r.state = 'delivered'
+    r.delivered_at = nowIso()
+  }
+
+  const ledger: GnetPushLedger = {
+    async plan(input) {
+      calls.plan.push({ ...input })
+      const { target, kind } = input
+      const extras = input.extras ?? {}
+      if (kind !== 'status' && kind !== 'update') throw new Error('gnet_push_plan: unknown code')
+      if (kind === 'status' && (target === null || !CODES.includes(target))) throw new Error('gnet_push_plan: unknown code')
+      if (!gnet.exists) return { planned: 0, reason: 'no_row', watchdogKey: null }
+      if (gnet.exchangeClosedAt) return { planned: 0, reason: 'exchange_closed', watchdogKey: null }
+
+      if (booking.status === 'cancelled') {
+        if (!(kind === 'status' && (target === 'CANCEL' || target === 'REJECT'))) {
+          return { planned: 0, reason: 'booking_closed', watchdogKey: null }
+        }
+      } else if (booking.status === 'no_show') {
+        if (!(kind === 'status' && target === 'NO_SHOW')) return { planned: 0, reason: 'booking_closed', watchdogKey: null }
+      } else if (booking.status === 'completed' && kind === 'update') {
+        return { planned: 0, reason: 'booking_completed', watchdogKey: null }
+      }
+
+      let planned = 0
+      const live = mine().filter((r) => r.kind === 'status' && r.state !== 'superseded')
+
+      if (kind === 'update') {
+        const delivered = mine()
+          .filter((r) => r.kind === 'status' && r.state === 'delivered' && (rank(r.code) ?? 99) <= 6 && rank(r.code) !== null)
+          .sort((a, b) => (rank(b.code) as number) - (rank(a.code) as number))
+        if (delivered.length === 0) return { planned: 0, reason: 'nothing_delivered', watchdogKey: null }
+        if (mine().some((r) => ['pending', 'failed', 'exhausted'].includes(r.state))) {
+          return { planned: 0, reason: 'covered_by_open', watchdogKey: null }
+        }
+        insert(delivered[0].code, 'update', extras)
+        planned = 1
+      } else if (target === 'CANCEL' || target === 'REJECT') {
+        if (live.some((r) => r.code === target)) return { planned: 0, reason: 'already_planned', watchdogKey: null }
+        for (const r of mine()) {
+          if (['pending', 'failed', 'exhausted'].includes(r.state)) {
+            r.state = 'superseded'
+            r.lease_until = null
+            r.next_attempt_at = null
+          }
+        }
+        if (insert(target, 'status', extras)) planned += 1
+      } else {
+        const max = Math.max(0, ...live.map((r) => rank(r.code) ?? 0))
+        let upto: number
+        if (target === 'NO_SHOW') {
+          if (live.some((r) => r.code === 'NO_SHOW')) return { planned: 0, reason: 'already_planned', watchdogKey: null }
+          upto = 4
+        } else {
+          const r = rank(target as string) as number
+          if (r <= max) return { planned: 0, reason: 'already_planned', watchdogKey: null }
+          upto = r
+        }
+        for (const code of CHAIN) {
+          const rk = rank(code) as number
+          if (rk > max && rk <= upto) {
+            if (insert(code as GnetPushCode, 'status', code === target ? extras : {})) planned += 1
+          }
+        }
+        if (target === 'NO_SHOW' && insert('NO_SHOW', 'status', extras)) planned += 1
+      }
+
+      if (planned > 0) {
+        return { planned, reason: null, watchdogKey: `gnet.push:${bookingId}:s${Math.floor(nowMs / 1000)}` }
+      }
+      return { planned: 0, reason: 'already_planned', watchdogKey: null }
+    },
+
+    async claim(id, leaseSeconds) {
+      calls.claim.push(id)
+      if (!gnet.exists) return { row: null, reason: 'no_row', code: undefined, nextAttemptAt: null }
+      if (gnet.exchangeClosedAt) return { row: null, reason: 'exchange_closed', code: undefined, nextAttemptAt: null }
+      const head = mine()
+        .filter((r) => ['pending', 'sending', 'failed', 'exhausted', 'refused'].includes(r.state))
+        .sort((a, b) => a.seq - b.seq)[0]
+      if (!head) return { row: null, reason: 'nothing_open', code: undefined, nextAttemptAt: null }
+      if (head.state === 'sending' && head.lease_until !== null && Date.parse(head.lease_until) > nowMs) {
+        return { row: null, reason: 'busy', code: head.code, nextAttemptAt: null }
+      }
+      if (head.state === 'exhausted') return { row: null, reason: 'exhausted', code: head.code, nextAttemptAt: null }
+      if (head.state === 'refused') return { row: null, reason: 'refused', code: head.code, nextAttemptAt: null }
+      if (head.state === 'failed' && head.next_attempt_at !== null && Date.parse(head.next_attempt_at) > nowMs) {
+        return { row: null, reason: 'not_due', code: head.code, nextAttemptAt: head.next_attempt_at }
+      }
+      head.state = 'sending'
+      head.lease_until = isoPlus(leaseSeconds)
+      head.last_attempt_at = nowIso()
+      return {
+        row: {
+          id: head.id,
+          booking_id: head.booking_id,
+          seq: head.seq,
+          code: head.code,
+          kind: head.kind,
+          extras: head.extras,
+          failed_attempts: head.failed_attempts,
+        } satisfies GnetLedgerRow,
+        reason: null,
+        code: head.code,
+        nextAttemptAt: null,
+      }
+    },
+
+    async record(input) {
+      calls.record.push({ id: input.id, result: input.result, error: input.error })
+      const row = rows.find((r) => r.id === input.id)
+      if (!row) throw new Error('gnet_push_record: unknown row')
+      if (row.state !== 'sending') {
+        return { state: row.state, failedAttempts: row.failed_attempts, exhausted: false, closed: false, nextAttemptAt: row.next_attempt_at }
+      }
+      let exhausted = false
+      let closed = false
+      if (input.result === 'delivered') {
+        row.state = 'delivered'
+        row.delivered_at = nowIso()
+        row.lease_until = null
+        row.last_error = null
+        row.next_attempt_at = null
+        if (row.kind === 'status' && ENDS_EXCHANGE.includes(row.code)) {
+          gnet.exchangeClosedAt = nowIso()
+          gnet.exchangeClosedCode = row.code
+          for (const r of mine()) {
+            if (r.id !== row.id && ['pending', 'sending', 'failed', 'exhausted', 'refused'].includes(r.state)) {
+              r.state = 'superseded'
+              r.lease_until = null
+              r.next_attempt_at = null
+            }
+          }
+          closed = true
+        }
+      } else if (input.result === 'failed') {
+        const attempts = row.failed_attempts + 1
+        row.failed_attempts = attempts
+        row.last_error = input.error === null ? null : input.error.slice(0, 400)
+        row.lease_until = null
+        if (attempts > input.maxAutoRetries) {
+          row.state = 'exhausted'
+          row.next_attempt_at = null
+          exhausted = true
+        } else {
+          row.state = 'failed'
+          row.next_attempt_at = isoPlus(input.retrySeconds)
+        }
+      } else {
+        row.state = 'refused'
+        row.last_error = input.error === null ? null : input.error.slice(0, 400)
+        row.lease_until = null
+        row.next_attempt_at = null
+      }
+      gnet.lastPushStatus = row.code
+      gnet.lastPushError = input.result === 'delivered' ? null : (input.error === null ? null : input.error.slice(0, 400))
+      gnet.lastPushedAt = nowIso()
+      return { state: row.state, failedAttempts: row.failed_attempts, exhausted, closed, nextAttemptAt: row.next_attempt_at }
+    },
+  }
+
+  /** What loadContext hands the engine: the current gnet, booking and chauffeur state, read fresh each call. */
+  async function loadContext(id: string): Promise<GnetSendContext | null> {
+    if (id !== bookingId || !gnet.exists) return null
+    return {
+      gnetResNo: gnet.gnetResNo,
+      agreedAmountEur: gnet.agreedAmountEur,
+      closedTotalEur: gnet.closedTotalEur,
+      bookingAmountEur: booking.amountEur,
+      declineReasonCode: gnet.declineReasonCode,
+      declineComment: gnet.declineComment,
+      details: { ...details },
+    }
+  }
+
+  return {
+    bookingId,
+    ledger,
+    rows,
+    gnet,
+    booking,
+    details,
+    calls,
+    loadContext,
+    setBookingStatus(status: string) {
+      booking.status = status
+    },
+    /** Set the double's clock (ms since epoch, or a Date). */
+    setNow(value: number | Date) {
+      nowMs = typeof value === 'number' ? value : value.getTime()
+    },
+    advance(ms: number) {
+      nowMs += ms
+    },
+    now: () => nowMs,
+    /** Codes in delivered state, in seq order. */
+    deliveredCodes: () => mine().filter((r) => r.state === 'delivered').sort((a, b) => a.seq - b.seq).map((r) => r.code),
+    /** What gnet_push_close would do to the ledger: store the total and plan one CLOSE row carrying it. */
+    async planClose(totalEur: number) {
+      gnet.closedTotalEur = Math.round(totalEur * 100) / 100
+      return ledger.plan({ bookingId, target: 'CLOSE', kind: 'status', extras: { total_eur: totalEur.toFixed(2) } })
+    },
+    /** What gnet_decline_reservation would do: store the reason, cancel the booking, plan one REJECT row. */
+    async planReject(reasonCode: string, comment: string | null) {
+      gnet.declineReasonCode = reasonCode
+      gnet.declineComment = comment
+      booking.status = 'cancelled'
+      return ledger.plan({ bookingId, target: 'REJECT', kind: 'status', extras: { reason_code: reasonCode } })
+    },
+  }
+}
+
+export type LedgerDouble = ReturnType<typeof createLedgerDouble>
