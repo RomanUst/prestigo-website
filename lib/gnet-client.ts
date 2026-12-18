@@ -23,6 +23,8 @@ export type GnetClientErrorCode =
   | 'NETWORK_ERROR'
   | 'PARSE_ERROR'
   | 'AUTH_FAILED'
+  /** A required setting is missing (GNET_GRIDDID): an operator problem, not a refusal by GNet. */
+  | 'MISSING_CONFIG'
 
 export class GnetClientError extends Error {
   public readonly code: GnetClientErrorCode
@@ -263,7 +265,7 @@ export async function pushGnetStatus(
 ): Promise<void> {
   const griddID = process.env.GNET_GRIDDID?.replace(/\\n$/, '').trim()
   if (!griddID) {
-    throw new GnetClientError('AUTH_FAILED', 'GNET_GRIDDID env var is not set')
+    throw new GnetClientError('MISSING_CONFIG', 'GNET_GRIDDID env var is not set')
   }
 
   // First attempt — cached token path. GnetTokenError propagates without wrapping.

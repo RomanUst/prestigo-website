@@ -899,7 +899,8 @@ export async function sendGnetNewPartnerAlert(data: {
 /**
  * Phase 97 (D-11): the operator alerts of the GNet push engine. Goes to MANAGER_EMAIL only, plain text.
  *  - 'exhausted': the automatic retries of one code for one booking stopped (the sixth failed attempt).
- *  - 'signin': GNet refused our sign-in; the caller throttles this to one per hour.
+ *  - 'signin': GNet refused our sign-in, or a setting the sign-in needs is missing (`cause`: 'refused' by default,
+ *    'credentials_missing', 'griddid_missing'); the caller throttles this to one per hour.
  *  - 'not_queued' (plan 97-16, WR-05): the plan failed and the re-plan row could not be written either, so GNet
  *    was not told and nothing will retry; `code` is the GNet status code, or 'UPDATE' for a driver or price change.
  * Every interpolated value is flattened to one line (also in the subject), so a value cannot add a line or a
@@ -908,7 +909,7 @@ export async function sendGnetNewPartnerAlert(data: {
  */
 export async function sendGnetPushAlert(
   data:
-    | { kind: 'signin'; detail: string }
+    | { kind: 'signin'; detail: string; cause?: 'refused' | 'credentials_missing' | 'griddid_missing' }
     | { kind: 'exhausted'; bookingReference: string; code: string; lastError: string | null; attempts: number }
     | { kind: 'not_queued'; bookingReference: string; code: string },
 ): Promise<void> {
@@ -948,16 +949,23 @@ export async function sendGnetPushAlert(
       `${base}/admin/bookings?search=${encodeURIComponent(reference)}`,
     ].join('\n')
   } else {
-    subject = 'GNet sign-in refused'
-    text = [
-      'GNet refused our sign-in, so status updates to partners are not being delivered. They are retried automatically for a few minutes and stay on the booking with Send again.',
-      '',
-      `Detail: ${oneLine(data.detail)}`,
-      '',
-      'Check the GNet login in the Vercel environment (GNET_UID / GNET_PW). A second-factor prompt on that login breaks it.',
-      '',
-      `${base}/admin/bookings`,
-    ].join('\n')
+    const retried = 'status updates to partners are not being delivered. They are retried automatically for a few minutes and stay on the booking with Send again.'
+    let lead: string
+    let advice: string
+    if (data.cause === 'credentials_missing') {
+      subject = 'GNet login settings missing'
+      lead = `GNET_UID or GNET_PW is not set, so ${retried}`
+      advice = 'Set GNET_UID and GNET_PW in the Vercel environment and redeploy.'
+    } else if (data.cause === 'griddid_missing') {
+      subject = 'GNet settings missing: GNET_GRIDDID'
+      lead = `GNET_GRIDDID is not set, so ${retried}`
+      advice = 'Set GNET_GRIDDID in the Vercel environment and redeploy.'
+    } else {
+      subject = 'GNet sign-in refused'
+      lead = `GNet refused our sign-in, so ${retried}`
+      advice = 'Check the GNet login in the Vercel environment (GNET_UID / GNET_PW). A second-factor prompt on that login breaks it.'
+    }
+    text = [lead, '', `Detail: ${oneLine(data.detail)}`, '', advice, '', `${base}/admin/bookings`].join('\n')
   }
 
   try {

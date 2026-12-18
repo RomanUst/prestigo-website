@@ -17,6 +17,7 @@ import {
   GNET_PUSH_PLAN_RETRY_MS,
   buildGnetPushRequest,
   classifyGnetPushError,
+  signinCause,
   type GnetLedgerRow,
   type GnetPushEngineDeps,
   type GnetPushLedger,
@@ -564,6 +565,7 @@ describe('classifyGnetPushError', () => {
     [new GnetTokenError('AUTH_FAILED', 'getToken2 rejected the login'), 'CONFIRMED', 'signin'],
     [new GnetTokenError('MISSING_CREDENTIALS', 'GNET_UID is not set'), 'CONFIRMED', 'signin'],
     [new GnetClientError('AUTH_FAILED', 'GNet auth rejected after token refresh', 401), 'CANCEL', 'signin'],
+    [new GnetClientError('MISSING_CONFIG', 'GNET_GRIDDID env var is not set'), 'CONFIRMED', 'signin'],
     [new GnetTokenError('NETWORK_ERROR', 'fetch failed'), 'CONFIRMED', 'transient'],
     [new GnetClientError('NETWORK_ERROR', 'GNet status push fetch failed'), 'CONFIRMED', 'transient'],
     [new GnetClientError('PARSE_ERROR', 'bad json'), 'CONFIRMED', 'transient'],
@@ -577,6 +579,18 @@ describe('classifyGnetPushError', () => {
     ['a thrown string', 'CONFIRMED', 'transient'],
   ] as const)('%#: %s on %s is %s', (err, code, kind) => {
     expect(classifyGnetPushError(err, code).kind).toBe(kind)
+  })
+})
+
+describe('signinCause (plan 97-17, WR-08)', () => {
+  it.each([
+    [new GnetTokenError('MISSING_CREDENTIALS', 'GNET_UID and GNET_PW must be set'), 'credentials_missing'],
+    [new GnetClientError('MISSING_CONFIG', 'GNET_GRIDDID env var is not set'), 'griddid_missing'],
+    [new GnetTokenError('AUTH_FAILED', 'GNet login failed'), 'refused'],
+    [new GnetClientError('AUTH_FAILED', 'GNet auth rejected after token refresh', 401), 'refused'],
+    [new Error('anything'), 'refused'],
+  ] as const)('%#: %s gives %s', (err, cause) => {
+    expect(signinCause(err)).toBe(cause)
   })
 })
 

@@ -258,7 +258,7 @@ describe('sign-in alert (D-11a)', () => {
 
     expect(claim).toHaveBeenCalledWith(GNET_AUTH_ALERT_WINDOW_SECONDS)
     expect(alerts.signin).toHaveBeenCalledTimes(1)
-    expect(alerts.signin).toHaveBeenCalledWith('GnetTokenError AUTH_FAILED')
+    expect(alerts.signin).toHaveBeenCalledWith('GnetTokenError AUTH_FAILED', 'refused')
     // D-10: still an ordinary failed attempt with a retry time
     expect(r.stop.reason).toBe('failed')
     expect(r.stop.nextAttemptAt).toEqual(expect.any(String))
@@ -266,18 +266,48 @@ describe('sign-in alert (D-11a)', () => {
     expect(alerts.exhausted).not.toHaveBeenCalled()
   })
 
-  it('MISSING_CREDENTIALS and GnetClientError AUTH_FAILED also alert', async () => {
-    for (const err of [
-      new GnetTokenError('MISSING_CREDENTIALS', 'GNET_UID or GNET_PW not set'),
-      new GnetClientError('AUTH_FAILED', 'GNet rejected the token', 401),
-    ]) {
+  it('MISSING_CREDENTIALS, a missing GNET_GRIDDID and GnetClientError AUTH_FAILED also alert, each with its cause', async () => {
+    for (const [err, cause] of [
+      [new GnetTokenError('MISSING_CREDENTIALS', 'GNET_UID or GNET_PW not set'), 'credentials_missing'],
+      [new GnetClientError('MISSING_CONFIG', 'GNET_GRIDDID env var is not set'), 'griddid_missing'],
+      [new GnetClientError('AUTH_FAILED', 'GNet rejected the token', 401), 'refused'],
+      [new GnetTokenError('AUTH_FAILED', 'GNet login failed'), 'refused'],
+    ] as const) {
       const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
       await planConfirmed(d)
       const { deps, alerts } = setup(d, vi.fn().mockRejectedValue(err))
       await drainGnetPushes(d.bookingId, { source: 'after', deps })
       expect(alerts.signin).toHaveBeenCalledTimes(1)
-      expect(alerts.signin.mock.calls[0][0]).toBe(`${err.name} ${(err as GnetTokenError).code}`)
+      expect(alerts.signin).toHaveBeenCalledWith(`${err.name} ${(err as GnetTokenError).code}`, cause)
     }
+  })
+
+  it('a missing GNET_GRIDDID, end to end, sends the settings mail and never says GNet refused anything', async () => {
+    vi.stubEnv('GNET_UID', 'test-uid')
+    vi.stubEnv('GNET_PW', 'test-pw-value')
+    vi.stubEnv('GNET_GRIDDID', '')
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const deps: GnetPushEngineDeps = {
+      ledger: d.ledger,
+      send: pushGnetStatus,
+      sleep: vi.fn().mockResolvedValue(undefined),
+      loadContext: d.loadContext,
+      loadBookingReference: vi.fn().mockResolvedValue('PRG-1'),
+      // the default alerts: through sendGnetPushAlert and the mocked Resend
+    }
+    try {
+      await drainGnetPushes(d.bookingId, { source: 'after', deps })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(sendStub).toHaveBeenCalledTimes(1)
+    const mail = sendStub.mock.calls[0][0] as { subject: string; text: string }
+    expect(mail.subject).toBe('GNet settings missing: GNET_GRIDDID')
+    expect(mail.text).toContain('Set GNET_GRIDDID in the Vercel environment and redeploy.')
+    expect(mail.text).not.toContain('GNet refused our sign-in')
+    expect(mail.text).not.toContain('GNET_UID / GNET_PW')
+    expect(mail.text).not.toContain('test-pw-value')
   })
 
   it('at most one per hour: a second failure within the window sends nothing, the next window sends again', async () => {
@@ -429,6 +459,39 @@ describe('sendGnetPushAlert, signin kind', () => {
       'Check the GNet login in the Vercel environment (GNET_UID / GNET_PW). A second-factor prompt on that login breaks it.',
     )
     expect(mail.text).toContain('https://rideprestigo.com/admin/bookings')
+  })
+
+  it.each([
+    [
+      'credentials_missing',
+      'GNet login settings missing',
+      'GNET_UID or GNET_PW is not set, so status updates to partners are not being delivered. They are retried automatically for a few minutes and stay on the booking with Send again.',
+      'Set GNET_UID and GNET_PW in the Vercel environment and redeploy.',
+    ],
+    [
+      'griddid_missing',
+      'GNet settings missing: GNET_GRIDDID',
+      'GNET_GRIDDID is not set, so status updates to partners are not being delivered. They are retried automatically for a few minutes and stay on the booking with Send again.',
+      'Set GNET_GRIDDID in the Vercel environment and redeploy.',
+    ],
+  ] as const)('cause %s has its own subject, first line and advice, and no refusal wording', async (cause, subject, first, advice) => {
+    await sendGnetPushAlert({ kind: 'signin', detail: 'GnetTokenError MISSING_CREDENTIALS', cause })
+    const mail = sendStub.mock.calls[0][0] as { subject: string; text: string }
+    expect(mail.subject).toBe(subject)
+    expect(mail.text).toContain(first)
+    expect(mail.text).toContain('Detail: GnetTokenError MISSING_CREDENTIALS')
+    expect(mail.text).toContain(advice)
+    expect(mail.text).toContain('https://rideprestigo.com/admin/bookings')
+    expect(mail.text).not.toContain('GNet refused our sign-in')
+    expect(mail.text).not.toContain('second-factor')
+  })
+
+  it('cause refused is the 97-11 mail, the same as no cause', async () => {
+    await sendGnetPushAlert({ kind: 'signin', detail: 'd', cause: 'refused' })
+    await sendGnetPushAlert({ kind: 'signin', detail: 'd' })
+    const [a, b] = sendStub.mock.calls.map((c) => c[0] as { subject: string; text: string })
+    expect(a).toEqual(b)
+    expect(a.subject).toBe('GNet sign-in refused')
   })
 
   it('T-97-20: neither the stubbed token nor the GNET_PW value reaches the mail text', async () => {

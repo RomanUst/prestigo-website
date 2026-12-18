@@ -211,7 +211,7 @@ export interface GnetPushEngineDeps {
       lastError: string | null
       attempts: number
     }) => Promise<void>
-    signin?: (detail: string) => Promise<void>
+    signin?: (detail: string, cause: GnetSigninCause) => Promise<void>
     /** The re-plan row could not be written either (plan 97-16, WR-05). `code` is a GNet code or 'UPDATE'. */
     notQueued?: (data: { bookingReference: string; code: string }) => Promise<void>
   }
@@ -439,9 +439,10 @@ const RETRYABLE_CLIENT_STATUSES = [401, 408, 429]
 
 /**
  * How a send error is treated (D-19, D-20).
- *  - signin: GnetTokenError AUTH_FAILED or MISSING_CREDENTIALS, GnetClientError AUTH_FAILED. Recorded as a
- *    failed attempt like any other; the kind lets the alert (plan 97-11) tell a login problem from a
- *    partner problem.
+ *  - signin: GnetTokenError AUTH_FAILED or MISSING_CREDENTIALS, GnetClientError AUTH_FAILED or MISSING_CONFIG
+ *    (a missing GNET_GRIDDID). Recorded as a failed attempt like any other; the kind lets the alert (plan 97-11)
+ *    tell a login problem from a partner problem. A missing setting alerts at once like a refusal, with its own
+ *    wording (signinCause, plan 97-17). A login outage (GnetTokenError NETWORK_ERROR / PARSE_ERROR) is transient.
  *  - refused: a CANCEL GNet answered with a 4xx other than 401, 408 or 429 (the partner will not take it).
  *    Recorded as refused and never retried automatically.
  *  - transient: everything else; retried up to the cap.
@@ -459,7 +460,7 @@ export function classifyGnetPushError(
     return { kind: 'signin', message }
   }
   if (err instanceof GnetClientError) {
-    if (err.code === 'AUTH_FAILED') return { kind: 'signin', message }
+    if (err.code === 'AUTH_FAILED' || err.code === 'MISSING_CONFIG') return { kind: 'signin', message }
     if (
       code === 'CANCEL' &&
       err.code === 'API_ERROR' &&
@@ -472,6 +473,16 @@ export function classifyGnetPushError(
     }
   }
   return { kind: 'transient', message }
+}
+
+/** Why the sign-in alert is raised: GNet refused the login, or a setting that the login needs is missing. */
+export type GnetSigninCause = 'refused' | 'credentials_missing' | 'griddid_missing'
+
+/** Which wording the sign-in mail takes (plan 97-17, WR-08). */
+export function signinCause(err: unknown): GnetSigninCause {
+  if (err instanceof GnetTokenError && err.code === 'MISSING_CREDENTIALS') return 'credentials_missing'
+  if (err instanceof GnetClientError && err.code === 'MISSING_CONFIG') return 'griddid_missing'
+  return 'refused'
 }
 
 // == Operator alerts =================================================================================================
@@ -548,8 +559,10 @@ function signinDetail(err: unknown): string {
 async function alertSignin(deps: GnetPushEngineDeps | undefined, ledger: GnetPushLedger, err: unknown): Promise<void> {
   try {
     if (!(await ledger.claimAuthAlert(GNET_AUTH_ALERT_WINDOW_SECONDS))) return
-    const send = deps?.alerts?.signin ?? ((detail: string) => sendGnetPushAlert({ kind: 'signin', detail }))
-    await send(signinDetail(err))
+    const send =
+      deps?.alerts?.signin ??
+      ((detail: string, cause: GnetSigninCause) => sendGnetPushAlert({ kind: 'signin', detail, cause }))
+    await send(signinDetail(err), signinCause(err))
   } catch (e) {
     console.error(`[gnet-push] sign-in alert failed error=${errorClass(e)}`)
   }
