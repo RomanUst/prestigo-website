@@ -7,7 +7,7 @@ import { logEmail } from '@/lib/email-log'
 import { sendDriverAssignmentEmail } from '@/lib/email'
 import { notifyCabinetDriverOfOffer } from '@/lib/driver-cabinet/offer-notify'
 import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
-import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
+import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { advanceBookingStatus } from '@/lib/booking-status-service'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 
@@ -131,8 +131,14 @@ export async function POST(
           console.error('[assign] bookings update failed:', assignResult.message)
         }
       }
-    } else if (previousStatus === 'assigned') {
-      // D-07: reassign — only driver_id, do not touch status
+    } else if (
+      previousStatus === 'assigned' ||
+      (IN_PROGRESS_BOOKING_STATUSES as ReadonlySet<string>).has(previousStatus)
+    ) {
+      // D-07 / Phase 97 D-08: a driver change at assigned or at any in-progress step (en_route, on_location,
+      // on_board) writes only bookings.driver_id and never touches the status. Before Phase 97 only 'assigned'
+      // reached this write, so a change mid-trip inserted the assignment row while the booking kept the old
+      // driver. driver_id now follows every change, which also ends the previous driver's trip link.
       const { error: updateErr } = await supabase
         .from('bookings')
         .update({ driver_id: driverId })
@@ -140,13 +146,14 @@ export async function POST(
       if (updateErr) {
         console.error('[assign] bookings reassign update failed:', updateErr.message)
       } else if (booking.booking_source === 'gnet') {
-        // The partner must see the new chauffeur: re-send ASSIGNED with the driver now on the
-        // booking (GNet wants an update whenever driver or vehicle changes, status or not).
+        // The partner must see the new chauffeur: an 'update' push repeats the furthest status GNet already has
+        // with the driver now on the booking (GNet wants an update whenever driver or vehicle changes). The
+        // engine sends only after ASSIGNED was delivered and never after the exchange ended (97-01/97-04 rules).
         after(() =>
           pushGnetForTransition({
             bookingId,
             bookingSource: 'gnet',
-            status: 'assigned',
+            status: previousStatus,
             amountEur: booking.amount_eur,
             logTag: '[assign:gnet-reassign]',
             kind: 'update',
