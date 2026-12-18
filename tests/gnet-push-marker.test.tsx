@@ -1,9 +1,13 @@
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { TripEditPanel } from '@/components/admin/TripEditPanel'
 import { GnetPushMarker } from '@/components/admin/gnet/GnetPushMarker'
 import { flagsOf } from '@/components/admin/dispatch/BoardCard'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import { DECLINE_REASON_CODES, DECLINE_REASON_LABELS, type GnetPushSummary } from '@/lib/gnet-push-state'
+
+// AddressInput is a next-intl consumer; the trip-edit panel mounts it.
+vi.mock('@/components/booking/AddressInput', () => ({ default: () => null }))
 
 // Phase 97 plan 10 (D-09, D-15, D-19, D-03): list and board markers derived from the push summary.
 
@@ -181,5 +185,80 @@ describe('flagsOf - GNet push flags on the board card', () => {
     render(<>{flags[1].node}</>)
     expect(screen.getByTestId('gnet-push-marker-push_failed-g1').textContent).toBe('GNet push failed')
     expect(document.body.textContent).not.toContain('secret')
+  })
+})
+
+// Task 3 (D-21, D-17, D-14): the partner-price note says what happened to GNet.
+describe('TripEditPanel - partner price note from gnet_update', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const partnerBooking = {
+    id: 'pp1',
+    booking_reference: 'PRE-PP',
+    booking_source: 'gnet',
+    pickup_date: '2027-06-10',
+    pickup_time: '14:30',
+    client_first_name: 'Ivan',
+    client_last_name: 'Petrov',
+    client_email: 'ivan@example.com',
+    client_phone: '+420111222333',
+    trip_type: 'transfer',
+    vehicle_class: 'business',
+    amount_czk: 5000,
+    amount_eur: null,
+    origin_address: 'Prague Airport',
+    destination_address: 'Old Town Square',
+    status: 'confirmed',
+    gnet: null,
+  } as unknown as AdminBooking
+
+  function stubPartnerPrice(patchAnswer: Record<string, unknown>, get: Record<string, unknown> = {}) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((_url: string, init?: { method?: string }) => {
+        if (init?.method === 'PATCH') {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(patchAnswer) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(get) })
+      }),
+    )
+  }
+
+  async function saveAndReadNote(patchAnswer: Record<string, unknown>) {
+    stubPartnerPrice({ ok: true, agreed_amount_eur: 120, amount_eur: 120, amount_czk: 3000, ...patchAnswer })
+    render(<TripEditPanel booking={partnerBooking} patchBooking={vi.fn()} onUpdated={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Partner price in EUR'), { target: { value: '120' } })
+    fireEvent.click(screen.getByText('Save Partner Price'))
+    await waitFor(() => expect(screen.getByText(/^Saved\./)).toBeDefined())
+    return screen.getByTestId('partner-price').textContent ?? ''
+  }
+
+  it.each([
+    ['queued', 'Saved. GNet receives the new price with the current status.'],
+    ['with_confirm', 'Saved. The price goes to GNet with CONFIRMED.'],
+    ['not_sent_completed', 'Saved. Not sent to GNet: the trip is completed. Close trip uses this price.'],
+    ['not_sent_closed', 'Saved. Not sent to GNet: the exchange with the partner is closed.'],
+  ])('gnet_update %s', async (value, sentence) => {
+    expect(await saveAndReadNote({ gnet_update: value })).toContain(sentence)
+  })
+
+  it('falls back to Saved. for an unknown or missing value', async () => {
+    const unknown = await saveAndReadNote({ gnet_update: 'something_else' })
+    expect(unknown).not.toContain('GNet receives')
+    expect(unknown).not.toContain('Not sent to GNet')
+  })
+
+  it('falls back to Saved. when gnet_update is missing', async () => {
+    const text = await saveAndReadNote({})
+    expect(text).not.toContain('GNet receives')
+    expect(text).not.toContain('goes to GNet')
+  })
+
+  it('keeps the GET note from last_push_error and last_push_status', async () => {
+    stubPartnerPrice({}, { agreed_amount_eur: 99, last_push_error: 'boom' })
+    render(<TripEditPanel booking={partnerBooking} patchBooking={vi.fn()} onUpdated={vi.fn()} />)
+    await waitFor(() => expect(screen.getByText('Last GNet update failed: boom')).toBeDefined())
   })
 })
