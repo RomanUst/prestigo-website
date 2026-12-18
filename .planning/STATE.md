@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-13-PLAN.md
-last_updated: "2026-12-18T15:31:28.671Z"
+stopped_at: Completed 97-14-PLAN.md
+last_updated: "2026-12-18T15:41:19.524Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 9ea09ad5f3535c91eed872f8fe6a5fb244e07ea6
+state_head: 6c8d5eebf4a1cbbb33ff86ba6c07c3a0061d0176
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 55
-  completed_plans: 51
+  completed_plans: 52
   percent: 13
 ---
 
@@ -237,6 +237,7 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-09: Decline reservation replaces Cancel Booking for a pending GNet booking; Send again and Close trip patch the row with the returned push summary
 - [Phase 97]: 97-10: list/board markers show only fixed labels and the preset decline reason; board flags only for failed push and refused cancel; partner-price note follows gnet_update
 - [Phase 97]: 97-13: gnet_push_plan step (f) counts sending rows as the furthest code; failed send behind a live CANCEL/REJECT is superseded; claim of a cancelled booking hands out only CANCEL/REJECT (migration 112)
+- [Phase 97]: 97-14: record fenced by the claim's lease_until (untouched string token); engine fails closed on a claim without one; lease 150 s over a 102 s bounded worst case
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -427,8 +428,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T15:31:28.484Z
-Stopped at: Completed 97-13-PLAN.md
+Last session: 2026-12-18T15:41:19.359Z
+Stopped at: Completed 97-14-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -556,6 +557,7 @@ Resume file: None
 | Phase 97 P09 | 25min | 3 tasks | 7 files |
 | Phase 97 P10 | 20min | 3 tasks | 6 files |
 | Phase 97 P13 | 25min | 3 tasks | 6 files |
+| Phase 97 P14 | 30min | 3 tasks | 13 files |
 
 ## Operator Next Steps
 
