@@ -828,3 +828,171 @@ describe('review WR-01 / WR-02 (migration 112): nothing overtakes a planned CANC
     ).rejects.toThrow('gnet_push_record: unknown result')
   })
 })
+
+// == Gap closure 97-14 (migration 112): a record is tied to the claim it belongs to ====================================
+
+describe('review WR-03 (migration 112): the record is tied to its claim', () => {
+  type SendFn = NonNullable<GnetPushEngineDeps['send']>
+
+  it('late record of an expired lease is ignored: the new claimer\'s result stands', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    const settle: Array<{ resolve: () => void; reject: (e: Error) => void }> = []
+    const send = vi.fn<SendFn>(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          settle.push({ resolve, reject })
+        }),
+    )
+    const { deps } = setup(d, { send })
+
+    // drain 1 claims ASSIGNED and its send hangs
+    const drain1 = drainGnetPushes(d.bookingId, { source: 'after', deps })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    const firstToken = d.rows.find((r) => r.code === 'ASSIGNED')?.lease_until
+
+    // the lease runs out and the watchdog's drain claims the same row again
+    d.advance(151_000)
+    const drain2 = drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    const secondToken = d.rows.find((r) => r.code === 'ASSIGNED')?.lease_until
+    expect(secondToken).not.toBe(firstToken)
+
+    // the first sender finally fails: its late failed changes nothing
+    settle[0].reject(new Error('GNet timeout'))
+    const first = await drain1
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')).toMatchObject({ state: 'sending', failed_attempts: 0, lease_until: secondToken })
+    expect(first.stop.reason).toBe('busy')
+    expect(errSpy.mock.calls.some((c) => String(c[0]).includes('stale record ignored'))).toBe(true)
+
+    // the second sender delivers: the row ends delivered, not failed, and nothing goes out again
+    settle[1].resolve()
+    const second = await drain2
+    expect(second.sent).toEqual(['ASSIGNED'])
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')).toMatchObject({ state: 'delivered', failed_attempts: 0 })
+
+    const later = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(later.stop.reason).toBe('nothing_open')
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('a record without a token is applied while the lease runs and answered stale once it has expired', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    const claim = await d.ledger.claim(d.bookingId, 120)
+    const id = (claim.row as GnetLedgerRow).id
+
+    d.advance(121_000)
+    const late = await d.ledger.record({ id, result: 'failed', error: 'boom', retrySeconds: 60, maxAutoRetries: 5 })
+    expect(late).toMatchObject({ state: 'sending', stale: true, failedAttempts: 0 })
+
+    const again = await d.ledger.claim(d.bookingId, 120)
+    const live = await d.ledger.record({
+      id: (again.row as GnetLedgerRow).id,
+      result: 'delivered',
+      error: null,
+      retrySeconds: 60,
+      maxAutoRetries: 5,
+    })
+    expect(live).toMatchObject({ state: 'delivered', stale: false })
+  })
+
+  it('a record with a token that is not the row\'s lease is stale; the exact token applies', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    const claim = await d.ledger.claim(d.bookingId, 120)
+    const row = claim.row as GnetLedgerRow
+    expect(typeof row.lease_until).toBe('string')
+
+    const wrong = await d.ledger.record({
+      id: row.id,
+      result: 'failed',
+      error: 'boom',
+      retrySeconds: 60,
+      maxAutoRetries: 5,
+      leaseUntil: `${row.lease_until}x`,
+    })
+    expect(wrong).toMatchObject({ state: 'sending', stale: true })
+
+    const right = await d.ledger.record({
+      id: row.id,
+      result: 'delivered',
+      error: null,
+      retrySeconds: 60,
+      maxAutoRetries: 5,
+      leaseUntil: row.lease_until,
+    })
+    expect(right).toMatchObject({ state: 'delivered', stale: false })
+  })
+
+  it('IN-05: claim with a lease of 0, a negative lease or a non-number throws', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
+
+    for (const bad of [0, -5, Number.NaN, null, undefined, '120']) {
+      await expect(d.ledger.claim(d.bookingId, bad as unknown as number)).rejects.toThrow('gnet_push_claim: lease must be positive')
+    }
+    expect(d.rows[0].state).toBe('pending')
+  })
+
+  it('the drain hands the claim\'s own token to every record of the drain', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'EN_ROUTE', kind: 'status' })
+    const recordSpy = vi.spyOn(d.ledger, 'record')
+    const { deps } = setup(d)
+
+    await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(recordSpy).toHaveBeenCalledTimes(2)
+    for (const call of recordSpy.mock.calls) {
+      expect(typeof call[0].leaseUntil).toBe('string')
+      expect((call[0].leaseUntil as string).length).toBeGreaterThan(10)
+    }
+    expect(recordSpy.mock.calls[0][0].leaseUntil).not.toBe(recordSpy.mock.calls[1][0].leaseUntil)
+  })
+
+  it('claim without lease_until is never sent: no send, no record, one log line, stop reason error', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
+    const ledger: GnetPushLedger = {
+      ...d.ledger,
+      async claim(id, secs) {
+        const c = await d.ledger.claim(id, secs)
+        if (c.row) delete (c.row as { lease_until?: string | null }).lease_until
+        return c
+      },
+    }
+    const recordSpy = vi.spyOn(d.ledger, 'record')
+    const { deps, send } = setup(d, { ledger })
+
+    const result = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(send).not.toHaveBeenCalled()
+    expect(recordSpy).not.toHaveBeenCalled()
+    expect(result.stop).toMatchObject({ reason: 'error', error: 'claim_without_lease' })
+    const lines = errSpy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('claim without lease_until'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('[gnet-push]')
+    // the row stays claimed; its lease expires and the watchdog retries
+    expect(d.rows[0].state).toBe('sending')
+  })
+
+  it('a claimed row whose lease_until is an empty string is never sent either', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
+    const ledger: GnetPushLedger = {
+      ...d.ledger,
+      async claim(id, secs) {
+        const c = await d.ledger.claim(id, secs)
+        if (c.row) c.row = { ...c.row, lease_until: '' }
+        return c
+      },
+    }
+    const { deps, send } = setup(d, { ledger })
+
+    const result = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(send).not.toHaveBeenCalled()
+    expect(result.stop).toMatchObject({ reason: 'error', error: 'claim_without_lease' })
+  })
+})
