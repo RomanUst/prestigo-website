@@ -1,0 +1,177 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+/**
+ * Phase 97 plan 97-07 (D-08, STAT-07 driver part): changing the driver of a booking.
+ * - at assigned and at the three in-progress steps the booking's driver_id follows the new driver, status untouched;
+ * - a GNet booking then schedules one 'update' push so the partner receives the new chauffeur;
+ * - a closed booking (completed, cancelled, no_show) is refused before anything is inserted.
+ * The push helper is asserted at its seam; what the engine does with it is covered by the gnet-push tests.
+ */
+
+const h = vi.hoisted(() => ({
+  adminUser: vi.fn(),
+  from: vi.fn(),
+  rpc: vi.fn(),
+  push: vi.fn(),
+  afterCallbacks: [] as Array<() => unknown>,
+}))
+
+vi.mock('next/server', async () => {
+  const actual = await vi.importActual<typeof import('next/server')>('next/server')
+  return { ...actual, after: (fn: () => unknown) => { h.afterCallbacks.push(fn) } }
+})
+vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), getAdminUser: h.adminUser }))
+vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: h.from, rpc: h.rpc }) }))
+vi.mock('@/lib/email-log', () => ({ logEmail: vi.fn().mockResolvedValue(true) }))
+vi.mock('@/lib/email', () => ({ sendDriverAssignmentEmail: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('@/lib/driver-cabinet/offer-notify', () => ({ notifyCabinetDriverOfOffer: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('@/lib/gnet-push', () => ({ pushGnetForTransition: h.push }))
+
+import { POST } from '@/app/api/admin/bookings/[id]/assign/route'
+
+const bookingId = 'a0000001-0000-4000-8000-000000000001'
+const driverId = 'a0000002-0000-4000-8000-000000000002'
+
+const req = () =>
+  new Request(`http://localhost/api/admin/bookings/${bookingId}/assign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ driver_id: driverId }),
+  })
+
+let bookingUpdates: Array<Record<string, unknown>>
+let assignmentInserts: number
+let updateError: { message: string } | null
+
+function install(bookingOverrides: Record<string, unknown>) {
+  const booking = {
+    id: bookingId,
+    booking_reference: 'PRG-001',
+    pickup_date: '2026-12-20',
+    pickup_time: '10:00',
+    origin_address: 'Prague Airport',
+    destination_address: 'Old Town',
+    status: 'en_route',
+    booking_source: 'gnet',
+    amount_eur: 150,
+    ...bookingOverrides,
+  }
+  h.from.mockImplementation((table: string) => {
+    if (table === 'drivers') {
+      return {
+        select: () => ({
+          eq: () => ({
+            single: async () => ({
+              data: { id: driverId, name: 'New Driver', email: 'd@example.com', cabinet_enabled: false },
+              error: null,
+            }),
+          }),
+        }),
+      }
+    }
+    if (table === 'bookings') {
+      return {
+        select: () => ({ eq: () => ({ single: async () => ({ data: booking, error: null }) }) }),
+        update: (payload: Record<string, unknown>) => {
+          bookingUpdates.push(payload)
+          return { eq: async () => ({ data: null, error: updateError }) }
+        },
+      }
+    }
+    if (table === 'driver_assignments') {
+      return {
+        insert: () => {
+          assignmentInserts++
+          return {
+            select: () => ({
+              single: async () => ({
+                data: { id: 'as-1', driver_id: driverId, status: 'pending', token: 't', trip_token: 'tt' },
+                error: null,
+              }),
+            }),
+          }
+        },
+      }
+    }
+    // pricing_globals
+    return {
+      select: () => ({
+        eq: () => ({ single: async () => ({ data: { notification_flags: { driver_assigned: false } }, error: null }) }),
+      }),
+    }
+  })
+}
+
+async function run() {
+  const res = await POST(req(), { params: Promise.resolve({ id: bookingId }) })
+  for (const cb of h.afterCallbacks) await cb()
+  return res
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  h.afterCallbacks.length = 0
+  bookingUpdates = []
+  assignmentInserts = 0
+  updateError = null
+  h.adminUser.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
+  h.push.mockResolvedValue(undefined)
+})
+
+describe('POST /api/admin/bookings/[id]/assign: driver change (D-08)', () => {
+  it.each(['assigned', 'en_route', 'on_location', 'on_board'])(
+    'a gnet booking at %s: driver_id updated, status untouched, one update push for the same status',
+    async (status) => {
+      install({ status })
+      const res = await run()
+      expect(res.status).toBe(201)
+      expect((await res.json()).booking_status).toBe(status)
+      expect(bookingUpdates).toEqual([{ driver_id: driverId }])
+      expect(h.rpc).not.toHaveBeenCalled()
+      expect(h.push).toHaveBeenCalledTimes(1)
+      expect(h.push).toHaveBeenCalledWith({
+        bookingId,
+        bookingSource: 'gnet',
+        status,
+        amountEur: 150,
+        logTag: '[assign:gnet-reassign]',
+        kind: 'update',
+      })
+    },
+  )
+
+  it.each(['en_route', 'on_location', 'on_board'])(
+    'a site booking at %s: driver_id updated and nothing goes to GNet',
+    async (status) => {
+      install({ status, booking_source: 'website' })
+      const res = await run()
+      expect(res.status).toBe(201)
+      expect(bookingUpdates).toEqual([{ driver_id: driverId }])
+      expect(h.push).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['completed', 'cancelled', 'no_show'])(
+    'a gnet booking at %s: 422 booking_closed, no assignment, no update, no push',
+    async (status) => {
+      install({ status })
+      const res = await run()
+      expect(res.status).toBe(422)
+      expect((await res.json()).error).toBe('booking_closed')
+      expect(assignmentInserts).toBe(0)
+      expect(bookingUpdates).toEqual([])
+      expect(h.push).not.toHaveBeenCalled()
+    },
+  )
+
+  it('a failing driver_id update is logged and nothing is pushed', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    updateError = { message: 'boom' }
+    install({ status: 'en_route' })
+    const res = await run()
+    expect(res.status).toBe(201)
+    expect(h.push).not.toHaveBeenCalled()
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('[assign] bookings reassign update failed'), 'boom')
+    errorSpy.mockRestore()
+  })
+})
