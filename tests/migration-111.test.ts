@@ -373,9 +373,12 @@ describe('111 task 1: grants (T-97-01)', () => {
     }
   })
 
-  it('is the latest definition of the three core functions', () => {
+  it("the latest definition of each core function is 111's or its 112 replacement (pinned in tests/migration-112.test.ts)", () => {
+    const m112 = tryLoad('112_gnet_push_review_fixes.sql')
     for (const n of ['gnet_push_plan', 'gnet_push_claim', 'gnet_push_record']) {
-      expect(tryBody(n), n).toBe(bodyIn(m111, n))
+      expect(bodyIn(m111, n).length, n).toBeGreaterThan(500)
+      const in112 = bodyIn(m112, n)
+      expect(tryBody(n), n).toBe(in112 !== '' ? in112 : bodyIn(m111, n))
     }
   })
 })

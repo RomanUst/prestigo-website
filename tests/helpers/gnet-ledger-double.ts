@@ -1,12 +1,15 @@
 /**
- * Phase 97: an in-memory GNet push ledger with the rules of migration 111, for the engine, deliver,
- * alert and route tests (no database, no network).
+ * Phase 97: an in-memory GNet push ledger with the rules of migration 111 as replaced by migration 112,
+ * for the engine, deliver, alert and route tests (no database, no network).
  *
- * It MUST follow supabase/migrations/111_gnet_status_pushes.sql: gnet_push_plan (steps a-f, back-fill,
+ * It MUST follow supabase/migrations/111_gnet_status_pushes.sql as replaced by
+ * supabase/migrations/112_gnet_push_review_fixes.sql (plan step f counts a sending row as the furthest
+ * code, claim supersedes the heads of a cancelled booking, record supersedes a failure behind a later
+ * CANCEL/REJECT): gnet_push_plan (steps a-f, back-fill,
  * NO_SHOW after ON_LOCATION, CANCEL/REJECT superseding, update rows), gnet_push_claim (head of the
  * booking's open rows only; busy / not_due / exhausted / refused), gnet_push_record (failure cap,
  * `exhausted` true only on the transition, next_attempt_at NULL once exhausted, end of the exchange,
- * the legacy last_push_* summary), gnet_claim_auth_alert (one win per window). The live proof of the SQL is the plan 97-01 smoke; this double only
+ * the legacy last_push_* summary), gnet_claim_auth_alert (one win per window). The live proof of the SQL is the plan 97-01 and 97-13 smokes; this double only
  * lets the TypeScript engine be tested against the same rules. Each function runs synchronously inside
  * its async wrapper, so it is atomic the way the FOR UPDATE lock makes the SQL one.
  *
@@ -165,8 +168,16 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
       const live = mine().filter((r) => r.kind === 'status' && r.state !== 'superseded')
 
       if (kind === 'update') {
+        // 112 (CR-01): a row being sent is the furthest code the partner has or is receiving, so it counts here
+        // as a delivered one; only pending / failed / exhausted rows cover an update (below).
         const delivered = mine()
-          .filter((r) => r.kind === 'status' && r.state === 'delivered' && (rank(r.code) ?? 99) <= 6 && rank(r.code) !== null)
+          .filter(
+            (r) =>
+              r.kind === 'status' &&
+              (r.state === 'delivered' || r.state === 'sending') &&
+              (rank(r.code) ?? 99) <= 6 &&
+              rank(r.code) !== null,
+          )
           .sort((a, b) => (rank(b.code) as number) - (rank(a.code) as number))
         if (delivered.length === 0) return { planned: 0, reason: 'nothing_delivered', watchdogKey: null }
         if (mine().some((r) => ['pending', 'failed', 'exhausted'].includes(r.state))) {

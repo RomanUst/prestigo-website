@@ -573,7 +573,7 @@ describe('review CR-01 (migration 112): a row being sent is the partner\'s furth
     const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
     await d.ledger.plan({ bookingId: d.bookingId, target: 'EN_ROUTE', kind: 'status' })
     let planned = false
-    const send = vi.fn(async () => {
+    const send = vi.fn<NonNullable<GnetPushEngineDeps['send']>>(async () => {
       if (!planned) {
         planned = true
         // the office changes the driver while EN_ROUTE is on the wire
@@ -586,7 +586,7 @@ describe('review CR-01 (migration 112): a row being sent is the partner\'s furth
     const result = await drainGnetPushes(d.bookingId, { source: 'after', deps })
 
     expect(codesSent(send)).toEqual(['EN_ROUTE', 'EN_ROUTE'])
-    expect(send.mock.calls[1][3].chauffeur.chauffeurId).toBe('drv-new')
+    expect(send.mock.calls[1]?.[3]?.chauffeur?.chauffeurId).toBe('drv-new')
     expect(result.stop.reason).toBe('nothing_open')
     const enRoute = d.rows.find((r) => r.kind === 'status' && r.code === 'EN_ROUTE')
     const update = d.rows.find((r) => r.kind === 'update')
@@ -599,7 +599,7 @@ describe('review CR-01 (migration 112): a row being sent is the partner\'s furth
     const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
     await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
     let planned = false
-    const send = vi.fn(async () => {
+    const send = vi.fn<NonNullable<GnetPushEngineDeps['send']>>(async () => {
       if (!planned) {
         planned = true
         d.gnet.agreedAmountEur = 140
