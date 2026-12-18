@@ -270,13 +270,13 @@ Plans:
   4. Dispatch declines a received reservation from the admin and gives a reason; GNet receives REJECT with that reason (the declined outcome of FI-18).
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
 
-**Plans**: 1/12 plans executed
+**Plans**: 2/12 plans executed
 
 Plans:
 
 **Wave 1**
 - [x] 97-01-PLAN.md — Migration 111: per-code delivery ledger `gnet_status_pushes`, plan/claim/record and decline/close/resend functions, backfill, text test, smoke script
-- [ ] 97-02-PLAN.md — Wire format: EUR fee line on every priced message, REJECT with the reason in `providerNote`, timeout on every GNet call
+- [x] 97-02-PLAN.md — Wire format: EUR fee line on every priced message, REJECT with the reason in `providerNote`, timeout on every GNet call
 - [ ] 97-12-PLAN.md — Caller contract (`force` becomes `kind: 'update'`) and caller tests moved to the push seam, before the engine rewrite
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -488,7 +488,7 @@ Plans:
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
-| 97. Reliable Status Delivery | v6.0 | 1/12 | In Progress|  |
+| 97. Reliable Status Delivery | v6.0 | 2/12 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |

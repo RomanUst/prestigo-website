@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 97
 current_phase_name: Reliable Status Delivery
 status: executing
-stopped_at: Completed 97-01-PLAN.md
-last_updated: "2026-12-18T12:31:04.120Z"
+stopped_at: Completed 97-02-PLAN.md
+last_updated: "2026-12-18T12:36:51.621Z"
 last_activity: 2026-12-18
 last_activity_desc: Phase 97 execution started
-state_head: 16599a6b3314933683f60f1dc1e7f2cace0ff76c
+state_head: 2cdb6d43eab6d3779a73f15a8f6c05cb6e582457
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 50
-  completed_plans: 39
+  completed_plans: 40
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 97 (Reliable Status Delivery) — EXECUTING
-Plan: 2 of 12
+Plan: 3 of 12
 Status: Ready to execute
 Last activity: 2026-12-18 — Phase 97 execution started
 
@@ -226,6 +226,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-22: partner UPDATE is one rpc gnet_apply_update call; any error, rejected call or unknown answer is 503 (retry); route writes nothing else; deploy waits for 96-24 SMOKE_OK_110
 - [Phase 96]: 96-23: note switch is one rpc('admin_set_note_visibility') call carrying the seen body; 409 note_changed reverts the switch; notes block keyed on booking id + text digest (visibility excluded); admin seat chip and board flag use effectivePassengerCount
 - [Phase 97]: 97-01: ledger rules live in Postgres (FOR UPDATE per booking, head-only claim, six sends then exhausted); gnet_close_trip plans CLOSE before storing closed_total_eur
+- [Phase 97]: 97-02: price normalised once to toFixed(2); total and EUR base fee line share that string; no positive price means no fees
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -416,8 +417,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T12:31:03.965Z
-Stopped at: Completed 97-01-PLAN.md
+Last session: 2026-12-18T12:36:51.469Z
+Stopped at: Completed 97-02-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -534,6 +535,7 @@ Resume file: None
 | Phase 96 P22 | 12min | 2 tasks | 2 files |
 | Phase 96 P96-23 | 35min | 3 tasks | 8 files |
 | Phase 97 P01 | 45min | 3 tasks | 3 files |
+| Phase 97 P02 | 5min | 3 tasks | 6 files |
 
 ## Operator Next Steps
 

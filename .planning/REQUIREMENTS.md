@@ -32,7 +32,7 @@
 
 - [x] **STAT-01**: Every dispatch step reaches GNet in order, with documented codes only and never backwards: CONFIRMED, ASSIGNED, EN_ROUTE, ON_LOCATION, PASSENGER_ON_BOARD, COMPLETE, CLOSE. *(FI-9, FI-10, FI-18)*
 - [x] **STAT-02**: Nothing is sent to GNet after CANCEL, REJECT or CLOSE. *(FI-11, FI-24)*
-- [ ] **STAT-03**: CONFIRMED carries the agreed price, and the price's currency is unambiguous to the partner. *(FI-12)*
+- [x] **STAT-03**: CONFIRMED carries the agreed price, and the price's currency is unambiguous to the partner. *(FI-12)*
 - [ ] **STAT-04**: ASSIGNED carries the chauffeur's name and phone, and GNet can observe ASSIGNED before EN_ROUTE as two separate states. *(FI-13)*
 - [ ] **STAT-05**: Vehicle make, model, colour, plate and year come from a vehicle record linked to the assignment, not from a constant or a free-text field. *(FI-14)*
 - [ ] **STAT-06**: CLOSE carries charge lines (base fare and any extras such as waiting or parking) that add up to the total, and a corrected CLOSE can be sent again. *(FI-15)*
@@ -127,7 +127,7 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | MAP-02 | Phase 95 | Complete |
 | STAT-01 | Phase 97 | Complete |
 | STAT-02 | Phase 97 | Complete |
-| STAT-03 | Phase 97 | Pending |
+| STAT-03 | Phase 97 | Complete |
 | STAT-04 | Phase 98 | Pending |
 | STAT-05 | Phase 98 | Pending |
 | STAT-06 | Phase 98 | Pending |
