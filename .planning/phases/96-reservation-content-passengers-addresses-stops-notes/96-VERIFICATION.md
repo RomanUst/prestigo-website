@@ -1,8 +1,8 @@
 ---
 phase: 96-reservation-content-passengers-addresses-stops-notes
-verified: 2026-12-17T17:40:00Z
-status: gaps_found
-score: 7/8 must-haves verified
+verified: 2026-12-18T08:00:00Z
+status: human_needed
+score: 8/8 must-haves verified
 covered_files:
   - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-01-PLAN.md
   - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-01-SUMMARY.md
@@ -40,6 +40,18 @@ covered_files:
   - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-17-SUMMARY.md
   - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-18-PLAN.md
   - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-18-SUMMARY.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-19-PLAN.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-19-SUMMARY.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-20-PLAN.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-20-SUMMARY.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-21-PLAN.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-21-SUMMARY.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-22-PLAN.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-22-SUMMARY.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-23-PLAN.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-23-SUMMARY.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-24-PLAN.md
+  - .planning/phases/96-reservation-content-passengers-addresses-stops-notes/96-24-SUMMARY.md
   - app/(internal)/driver/response/page.tsx
   - app/(internal)/driver/trip/[token]/TripDetails.tsx
   - app/(internal)/driver/trip/[token]/TripScreen.tsx
@@ -64,56 +76,60 @@ covered_files:
   - lib/email.ts
   - lib/gnet-farmin-schema.ts
   - lib/gnet-geo.ts
+  - lib/gnet-location.ts
   - lib/gnet-price-deliver.ts
   - lib/gnet-reservation-content.ts
   - lib/google-calendar.ts
+  - lib/prague-date.ts
   - lib/reservation-content.ts
   - lib/reservation-display.ts
   - scripts/backfill-gnet-content.ts
   - supabase/migrations/109_gnet_reservation_content_writers.sql
-covered_digest: "v2:sha256:8171ba4f4926f36dee32b7a37fd2966da0dd956b40bbb12ecaf7a6c48f67d151"
+  - supabase/migrations/110_gnet_content_review_fixes.sql
+covered_digest: "v2:sha256:a61be410ecb45365789cfdb6d34c136cb78fc921e7bcb5870d47f971fc463117"
 behavior_unverified: 0
 overrides_applied: 0
-gaps:
-  - truth: "The office's per-note 'show to driver' decision (D-08) and the rule that nothing unrecognised reaches the driver by default (D-10) hold across a partner UPDATE"
-    status: failed
-    reason: "gnet_write_content upserts notes by (booking, scope, stop position) and on conflict replaces body and context but never touches visible_to_driver (migration 109 line 198; the header and smoke token switch_kept pin it as intended). The decision therefore follows the slot, not the text. (1) The merged 'other' note: office switches it ON after reading it; a later UPDATE adds a note with another unknown context; it lands in the same row, stays ON and reaches the driver unreviewed. (2) Stop shift: office hides 'Stop 2 note'; partner removes stop 1; the old stop-2 text moves into slot stop/1 which is ON; the hidden text is shown to the driver. (3) A note left out of one UPDATE is deleted and, when sent again, is re-inserted with the default ON for visible scopes. Migration 109 is already live, so the fix is a follow-up migration 110. This is review finding CR-01."
-    artifacts:
-      - path: "supabase/migrations/109_gnet_reservation_content_writers.sql"
-        issue: "ON CONFLICT ... DO UPDATE SET body, context only (line 198): visible_to_driver survives a change of text; no re-default when the body differs; deleted-then-resent notes come back ON"
-      - path: "lib/gnet-reservation-content.ts"
-        issue: "Merges every unrecognised-context note and every commentsForDispatcher into the single 'other' row (lines 279-318), so unrelated later text inherits an earlier ON decision"
-    missing:
-      - "Migration 110 re-creating gnet_write_content so the visibility decision follows the text: keep visible_to_driver only when the incoming body equals the stored body, else fall back to the safe default (false for 'other' and affiliate); also treat a body the office hid on this booking as hidden when it re-appears in another slot or after a delete"
-      - "Smoke tokens and tests for the three paths (changed text in 'other', stop shift, remove-and-resend)"
-      - "Optionally one row per unrecognised note so the office can switch them separately"
+re_verification:
+  previous_status: gaps_found
+  previous_score: 7/8
+  gaps_closed:
+    - "D-08 / D-10: the office's per-note decision survives a partner UPDATE without exposing unreviewed or hidden text (CR-01, closed by migration 110 rules R1-R6, gnet_apply_update, admin_set_note_visibility)"
+  gaps_remaining: []
+  regressions: []
+gaps: []
 deferred: []
 human_verification:
-  - test: "Send one GNet test reservation (robot or manual payload) with three passengers (two phones on one), one intermediate stop, an airport pickup with airline and flight, an hourly run of 2 h 30 min, and every note context (DRIVER, AFFILIATE, an unknown context, none, stop/pickup/drop-off/trip special instructions, name sign). Open it in the admin booking view and compare with the stored booking_passengers, booking_location_parts, booking_stops and booking_notes rows"
-    expected: "All passengers with every phone, the count and name sign show in admin; address parts open under Origin, Destination and each stop; airport line shows; stops are in the order sent; '2 h 30 min' shows with 'Priced as 3 h'; each note sits in its own captioned field; the affiliate note and unknown-context notes are office only with switches OFF"
-    why_human: "Needs the deployed app and a real GNet payload; assumptions A1, A3, A5 of 96-VALIDATION.md are about the real robot shape (notably which context carries the driver note)"
+  - test: "Send one GNet test reservation (robot or manual payload) with three passengers (two phones on one), one intermediate stop, an airport pickup with airline and flight, an hourly run of 2 h 30 min, and every note context (DRIVER, AFFILIATE, an unknown context, none, stop/pickup/drop-off/trip special instructions, name sign). Open it in the admin booking view and compare with the stored booking_passengers, booking_location_parts, booking_stops and booking_notes rows. Then send a partner UPDATE that changes the unknown-context note and removes stop 1, and check that the changed text and the shifted stop note arrive with the switch OFF"
+    expected: "All passengers with every phone, the count and name sign show in admin; address parts open under Origin, Destination and each stop; airport line shows; stops are in the order sent; '2 h 30 min' shows with 'Priced as 3 h'; each note sits in its own captioned field; the affiliate note and unknown-context notes are office only with switches OFF; after the UPDATE new or changed text is OFF and the driver does not see it"
+    why_human: "Needs the deployed app and a real GNet payload; assumptions A1, A3, A5 of 96-VALIDATION.md are about the real robot shape (notably which context carries the driver note). The phase code is not deployed yet (branch not pushed, no PR)"
   - test: "Compare the stored distance and starting price of a one-stop trip with the same route on Google Maps"
     expected: "Distance includes the detour through the stop, in the order sent"
     why_human: "Needs live Google Routes (assumption A2); the code path (intermediates in gnet-geo.ts and the gnet.price job) is covered by tests only"
-  - test: "As the assigned driver on a real phone, open the cabinet ride and the trip sheet for a GNet booking before and after pickup minus 60 minutes"
-    expected: "Before the window: names, name sign, count, notes, stops, airport lines, booked duration, a hint with the unlock time, no phone number and no call/SMS action. From pickup minus 60 min: every number with its own tel: and sms: action. A reservation with no number shows 'contact the office'. Affiliate and switched-off notes never appear"
-    why_human: "D-05 on a real device; the server-side gate and the 30 s refresh are covered by tests but not by a device"
-  - test: "Run post-deploy steps P1 to P5 of 96-14-LIVE-APPLY.md right after the production deploy and flip POST_DEPLOY and CLEAR_LEGACY to done"
+  - test: "As the assigned driver on a real phone, open the cabinet ride and the trip sheet for a GNet booking before and after pickup minus 60 minutes, and after a status change to completed; also open the accept link of a driver who was replaced"
+    expected: "Before the window: names, name sign, count, notes, stops, airport lines, booked duration, a hint with the unlock time, no phone number and no call/SMS action. From pickup minus 60 min: every number with its own tel: and sms: action. After completed/cancelled/no_show (or 12 h after pickup plus the booked duration) the numbers are gone. A reservation with no number shows 'contact the office'. Affiliate and switched-off notes never appear. A replaced driver's old accept link shows the expired-link view"
+    why_human: "D-05 and D-17 on a real device; the server-side gate, the time-zone rule and the 30 s refresh are covered by tests but not by a device"
+  - test: "Run the deploy gate of 96-24-LIVE-APPLY.md (re-check that the three live function signatures still exist), then deploy, then run post-deploy steps P1 to P5 of 96-14-LIVE-APPLY.md and flip POST_DEPLOY and CLEAR_LEGACY to done"
     expected: "legacy_text_after=0 and content_missing_after_deploy=0 for open GNet bookings"
-    why_human: "Orchestrator action that depends on the production deploy; today production has no open GNet booking (BACKFILL_ROWS=0)"
-  - test: "Decide the open review warnings WR-01 (phone window ignores the stored pickup time zone), WR-02 (no loader-side end or time cap of the phone window), WR-03 (accept page does not check that the assigned driver is still the booking driver), WR-07 (erasure cannot find passengers 2..n) and WR-08 (partner text goes unescaped into the Google Calendar description) - fix with migration 110 / a gap-closure plan or record as deferred"
-    expected: "Each has an explicit disposition in 96-REVIEW-DISPOSITION.md (all 20 findings are still 'open')"
-    why_human: "Owner decision on privacy scope and timing; none of them breaks a roadmap success criterion on its own"
+    why_human: "Orchestrator action that depends on the production deploy; today production has no open GNet booking (BACKFILL_ROWS=0). Note: the backfill --refresh header comment in scripts/backfill-gnet-content.ts still says note switches survive 'because the upsert updates body and context only' - that is the 109 behaviour; with 110 the refresh (two-argument call, first-write rule R6) keeps decisions only for unchanged text. Harmless with zero open bookings, worth a one-line comment fix"
 ---
 
 # Phase 96: Reservation Content - Passengers, Addresses, Stops & Notes Verification Report
 
 **Phase Goal:** Dispatch and the driver see everything the partner sent - every passenger, structured addresses, ordered stops, the booked duration of an hourly trip and each note in its own field.
-**Verified:** 2026-12-17T17:40:00Z
-**Status:** gaps_found
-**Re-verification:** No - initial verification
+**Verified:** 2026-12-18T08:00:00Z
+**Status:** human_needed
+**Re-verification:** Yes - after gap closure (plans 96-19 to 96-24)
 
-The codebase delivers the five roadmap success criteria and the locked privacy decisions D-05 and D-06 on the paths exercised by tests. One locked-decision defect remains that breaks D-08/D-10 on the UPDATE path (CR-01 of the code review), and it is already in production SQL (migration 109, applied 2026-12-17), so it needs a follow-up migration 110. The goal is therefore not fully achieved until that is closed.
+The one gap of the first report (CR-01, locked decisions D-08/D-10) is closed in the code and in production SQL. The five roadmap success criteria and D-05/D-06/D-07 did not regress. No automated gap remains; what is left needs the deployed app, a real GNet robot payload or a real device.
+
+## Re-verification Summary
+
+| Item | Previous | Now |
+| ---- | -------- | --- |
+| Truth 8 (D-08 / D-10 across a partner UPDATE) | FAILED | VERIFIED |
+| Truths 1-7 | VERIFIED | VERIFIED (quick regression check, no change) |
+| Score | 7/8 | 8/8 |
+| Review findings (20) | all `open` | 12 `fixed` (CR-01, WR-01..WR-10, IN-01), 8 `deferred` with reasons, 0 open |
 
 ## Goal Achievement
 
@@ -121,102 +137,128 @@ The codebase delivers the five roadmap success criteria and the locked privacy d
 
 | #   | Truth | Status | Evidence |
 | --- | ----- | ------ | -------- |
-| 1 | SC1: every passenger (first name, last name, each phone), the count and the name sign are shown in the admin booking view and to the assigned driver in the cabinet and on the trip sheet (RECV-04) | VERIFIED | `lib/gnet-reservation-content.ts` `passengersOf`/`phonesOf` keep up to 50 passengers and 10 phones each (middleName and `phones[]` accepted by `lib/gnet-farmin-schema.ts`); `gnet_write_content` writes `booking_passengers` (migration 109 L78-93); farmin route builds content at L355 and passes it to the intake RPC and to `applyUpdate` (L418). Readers: `loadOfficeReservationContent` -> admin list/dispatch routes -> `GnetBookingBits`/`BookingDetailPanel`; `loadDriverReservationContent` -> `TripScreenForToken` (used by the trip sheet and `driver/(cabinet)/rides/[assignmentId]/page.tsx`) -> `TripScreen` (name sign at L968-1005, tel:/sms: at L1080-1083). Tests pass: reservation-content, driver-trip-screen, gnet-notes-block, booking-detail-panel (913 tests over the 23 phase files) |
-| 2 | SC2: pickup, drop-off and each stop show address parts (line, city, state, postcode, country); an airport leg shows airport code, airline, flight number (RECV-05) | VERIFIED | `partsOf` in the mapper; `booking_location_parts` and the new `booking_stops` columns written by the writer (L96-153); admin disclosure under Origin/Destination/stop in `TripRouteSection`/`GnetBookingBits`; driver airport line via `airportLine` in the loader. tests/gnet-address-parts.test.tsx, trip-route-section.test.tsx, gnet-reservation-content.test.ts green |
-| 3 | SC3: intermediate stops shown in the order sent to dispatch and the driver, and counted in stored distance and starting price (RECV-06) | VERIFIED (real-route check is human) | Stops stored by position 1..20, no waiting fee (L124-153). Price: `lib/gnet-geo.ts` passes `intermediates` to Google Routes, `lib/gnet-price-deliver.ts` L249-264 builds them from `raw_payload.locations.stops` in order and gives up (never guesses) when a stop cannot be placed; QUOTE path in farmin route L118-127. tests/gnet-geo, gnet-price-deliver, gnet-farmin green. Compared with Google Maps: pending (human item 2) |
-| 4 | SC4: an hourly reservation shows its booked duration to dispatch and to the driver (RECV-07) | VERIFIED | `bookedMinutesOf` (HOURLY only, truncated, capped 10080) -> `bookings.booked_minutes` (migration 109 L49-50, writer L203-211); admin `BookingDetailPanel` L139-142 shows "2 h 30 min" with a "Priced as N h" helper; driver `TripScreenForToken` L103-105 shows stored minutes, falling back to hours*60; calendar too |
-| 5 | SC5: trip, pickup, drop-off and each stop note appear each in its own field; driver note visible to the driver in the cabinet and on the trip sheet; affiliate note only to the office (NOTE-01, NOTE-02) | VERIFIED (default flow) | `notesOf` maps each source to its own scope (trip, pickup, dropoff, stop 1..n, driver, affiliate, other, name_sign); DB CHECK `booking_notes_affiliate_hidden_check` forces affiliate hidden; driver loader filters `visible_to_driver = true` and `scope <> 'affiliate'` in the query and again in code and returns a three-key literal; admin PATCH `/api/admin/bookings/[id]/notes` toggles per note with audit and no switch on affiliate/name sign. tests/admin-booking-notes, gnet-notes-block, driver-reservation-gate green. Does NOT hold across a partner UPDATE - see truth 8 |
-| 6 | D-05: passenger phones are visible to the driver only from pickup minus 1 h, enforced server side, for all bookings | VERIFIED | `loadDriverReservationContent` computes the pickup instant itself and omits the `phones` key before the window; null pickup stays closed; any read error returns `{ok:false}`. Grep: no driver surface (`app/(internal)/driver`, `lib/driver-cabinet`, `app/api/driver`) selects `client_phone`, `special_requests`, `raw_payload`, passengers or notes outside the loader. tests/driver-reservation-gate.test.ts green. Weaknesses recorded as WR-01/02/03 (time zone, end of window, replaced driver on accept page), none a leak on the paths the phase targets |
-| 7 | D-06 / D-07: all five driver emails carry only date, time, route, vehicle, fee and reference; the office calendar keeps full data on labelled lines | VERIFIED | `lib/driver-accept-email.ts` and the driver email blocks in `lib/email.ts` carry no client columns; both reminder crons no longer select them; calendar description in `lib/google-calendar.ts` lists all passengers, name sign, duration and each note on labelled lines. tests/driver-accept-email, driver-cabinet-assign-email, cron-reminder-24h/2h, google-calendar-sync green. Calendar HTML escaping is WR-08 |
-| 8 | D-08 / D-10: the office's per-note decision survives a partner UPDATE without exposing unreviewed or hidden text; unrecognised notes never reach the driver by default | FAILED | `supabase/migrations/109_gnet_reservation_content_writers.sql` L195-198: `ON CONFLICT (...) DO UPDATE SET body = EXCLUDED.body, context = EXCLUDED.context` leaves `visible_to_driver` as the office set it, keyed by slot. Smoke token `switch_kept` (96-01-smoke-109.sql L113-129) deliberately asserts that a changed body keeps the flag. Consequently an ON decision on the merged `other` row, or on a stop slot that a stop removal shifts, applies to different text. Confirmed by reading the SQL and the mapper (`other` merges all unknown-context notes, L279-318); not reproduced against the live database (not touched) |
+| 1 | SC1: every passenger (first name, last name, each phone), the count and the name sign are shown in the admin booking view and to the assigned driver in the cabinet and on the trip sheet (RECV-04) | VERIFIED | Unchanged since the first report: `passengersOf`/`phonesOf` mapper, `gnet_write_content` writes `booking_passengers`, `loadOfficeReservationContent` -> admin, `loadDriverReservationContent` -> `TripScreenForToken` (trip sheet and cabinet ride). Re-check: the farmin route now sends the content to `gnet_apply_update` (route L397-416) and to `gnet_intake_new` on NEW. WR-05 closed: the passenger count and the seat-limit chip use `effectivePassengerCount` (driver loader L297, `GnetBookingBits` L80/L135, `BoardCard` L282), never lower than the passengers listed. Phase test files pass |
+| 2 | SC2: pickup, drop-off and each stop show address parts; an airport leg shows airport code, airline, flight number (RECV-05) | VERIFIED | Unchanged: `booking_location_parts` and the `booking_stops` columns written by the writer (110 keeps the 109 body for these sections), admin disclosure, driver `airportLine`. tests/gnet-address-parts, trip-route-section, gnet-reservation-content green |
+| 3 | SC3: intermediate stops shown in the order sent to dispatch and the driver, and counted in stored distance and starting price (RECV-06) | VERIFIED (real-route check is human) | Unchanged: `intermediates` in `lib/gnet-geo.ts`, built in order from `raw_payload.locations.stops` in `lib/gnet-price-deliver.ts`. WR-09 closed: a stop with only a landmark routes as "landmark, city, country" and a bare landmark is refused, so the price fails closed (`lib/gnet-geo.ts` L24-44; QUOTE proof in tests/gnet-farmin). Comparison with Google Maps is human item 2 |
+| 4 | SC4: an hourly reservation shows its booked duration to dispatch and to the driver (RECV-07) | VERIFIED | Unchanged: `booked_minutes` written by the writer (110 L217-227), shown in `BookingDetailPanel` and `TripScreenForToken`; the phone window also uses it (loader `windowMinutes`) |
+| 5 | SC5: trip, pickup, drop-off and each stop note appear each in its own field; driver note visible to the driver in the cabinet and on the trip sheet; affiliate note only to the office (NOTE-01, NOTE-02) | VERIFIED | `notesOf` maps each source to its own scope; DB CHECK `booking_notes_affiliate_hidden_check`; rule R1 of the writer forces affiliate hidden on every write; the driver loader filters `visible_to_driver = true` and `scope <> 'affiliate'` in the query and again in code (`lib/reservation-content.ts` L205-212, L260-271). Now also holds across a partner UPDATE (truth 8) |
+| 6 | D-05 (+ D-17): passenger phones are visible to the driver only from pickup minus 1 h, enforced server side, and close when the trip ends | VERIFIED | `loadDriverReservationContent` computes the pickup instant itself (never from the caller). WR-01: for a GNet booking it reads `gnet_bookings.pickup_tz` and computes the pickup with `wallClockInstantMs(date, time, zone)`; a missing, invalid or Prague zone falls back to Prague; a read error fails closed (`ContentReadError`, L139-158). WR-02/D-17: `finished` (status in `TERMINAL_BOOKING_STATUSES`: completed, cancelled, no_show) never opens; otherwise `isPhoneWindowOpen(pickupMs, nowMs, windowMinutes)` closes at pickup + booked duration (or hours*60) + `PHONE_TRAIL_MS` = 12 h (`lib/reservation-display.ts` L21-34). Null pickup stays closed. The phones key is omitted when closed (`if (open) passenger.phones = ...`). WR-03: the accept page treats a booking whose `driver_id` differs from the assignment's driver as an expired link before any content is loaded (`app/(internal)/driver/response/page.tsx` L138-146); terminal bookings the same. Grep: no driver surface (`app/(internal)/driver`, `lib/driver-cabinet`, `app/api/driver`, the cron routes, `driver-accept-email`) selects `client_phone`, `special_requests`, `booking_passengers` or `booking_notes`; the only readers of those tables in `app/lib/components` are the two loaders. tests/driver-reservation-gate, driver-response-page, reservation-display green |
+| 7 | D-06 / D-07: all five driver emails carry only date, time, route, vehicle, fee and reference; the office calendar keeps full data on labelled lines | VERIFIED | Unchanged. WR-08 closed: the whole calendar description is escaped once (`escapeMarkup`, `lib/google-calendar.ts` L201-202, applied at L291), partner continuation lines are indented, no partner text can form markup. tests/driver-accept-email, driver-cabinet-assign-email, cron-reminder-24h/2h, google-calendar-sync green |
+| 8 | D-08 / D-10 / D-16: the office's per-note decision survives a partner UPDATE without exposing unreviewed or hidden text; unrecognised notes never reach the driver by default | VERIFIED | See "CR-01 closure" below. Live evidence: 96-24-LIVE-APPLY.md (md5 of the four function bodies on production equals the committed file; I recomputed the four md5 values from `supabase/migrations/110_gnet_content_review_fixes.sql` and they match: write_content 5abf2cc0..., apply_update c3655224..., admin_set_note_visibility ae87cfc8..., erasure_booking_ids d2ba223b...). Smoke SMOKE_OK_110 with 27 tokens on production, including `other_changed_hidden`, `stop_shift_hidden`, `resend_hidden`, `update_new_text_hidden`, `unchanged_text_kept`, `moved_text_kept`, `visibility_stale`, `visibility_refused` |
 
-**Score:** 7/8 truths verified (0 present, behavior-unverified)
+**Score:** 8/8 truths verified (0 present, behavior-unverified)
+
+### CR-01 closure (what I checked in the code, not in the summaries)
+
+1. **The writer's flag follows the text.** `gnet_write_content(uuid, jsonb, boolean DEFAULT false)` in migration 110 decides each note in a `decided` CTE over a `cur` snapshot taken before the statement: R1 affiliate -> false; R2 name_sign -> incoming (no office switch, D-02); R3 same slot and identical body -> keep that row's flag; R4 identical body in another slot -> keep that text's decision, `bool_and` so a hidden copy wins; R5 on a partner UPDATE (`p_partner_update` true) any other text -> false; R6 first write -> the mapper's D-09/D-10 defaults. The upsert now ends `DO UPDATE SET body = EXCLUDED.body, context = EXCLUDED.context, visible_to_driver = EXCLUDED.visible_to_driver`. The three defect paths: (1) merged `other` note with new text -> no R3/R4 match -> hidden; (2) stop shift of a hidden note -> R4 finds the hidden copy -> hidden; (3) note dropped by one UPDATE (the `gone` CTE deletes it) and sent again by a later one -> `cur` no longer holds it, nothing matches -> R5 hidden. This is what D-16 asks ("new to the booking ... arrives hidden until the office switches it on; text the office already decided keeps its decision; name sign follows the partner; affiliate never shown; D-09 defaults only for the first write").
+2. **The route's UPDATE goes through the one transactional function.** `app/api/gnet/farmin/route.ts` L397 `supabase.rpc('gnet_apply_update', ...)`; the function updates the flat columns, calls `gnet_write_content(p_booking_id, p_content, true)` (partner-update semantics), resets a stale price and refreshes the snapshot in one transaction with no exception handler (rollback on any failure; route answers 503 so GNet retries). Grep over `app lib components scripts`: no other caller of `gnet_write_content` except `gnet_intake_new` (two-argument call, first write) and the backfill script (two-argument call, first-write rule R6, guarded to bookings without content rows; zero open GNet bookings in production).
+3. **The admin switch goes through `admin_set_note_visibility`.** `app/api/admin/bookings/[id]/notes/route.ts` L83 rpc with `p_expected_body` = the body the office saw (`GnetNotesBlock.toggle` sends `row.body`); the function locks under the same advisory lock as the writer, returns `changed` when the stored text differs (route -> HTTP 409 `note_changed`; UI reverts and shows the changed state), writes the flag and the `booking_edit_audit_log` row in one transaction (WR-10: an audit failure rolls the flag back), refuses affiliate and name_sign.
+4. **No bypass.** Grep of `visible_to_driver` over `app lib components scripts supabase` (non-test): the only writes are inside migration 110 and the migration 109 history; app code writes it only through the two functions; `from('booking_notes')` / `from('booking_passengers')` appear only in the two read loaders. The DB CHECK on affiliate stays as the last line.
+5. **Erasure (WR-07, D-18).** `erasure_booking_ids` now also matches `booking_passengers` rows by normalised email and by phone / `phones[]` (shared phones excluded), signature unchanged so `erasure_scope`, `erasure_confirm` and `erasure_anonymise_person` pick it up; the existing anonymise function deletes every passenger, part and note row of the matched bookings, i.e. the whole booking's personal data (D-18).
+
+Interpretation note (not a gap): D-16's wording lists "a stop note moved by a stop removal" among new text, while rule R4 (and smoke token `moved_text_kept`) keeps the existing decision of text that moves between slots - a hidden note stays hidden (the privacy-relevant case, `stop_shift_hidden`), a note already shown stays shown because the driver already saw that exact text. The owner confirmed the planned behaviour ("оставить так"), so it is recorded here, not raised as a gap. Stale comments: the 110 header still labels R5/Q1 and Q3 as "OPEN QUESTION" although D-16/D-18 answered them (documentation only).
+
+### Review findings: each "fixed" confirmed in the code
+
+| Finding | Where confirmed |
+| ------- | --------------- |
+| CR-01 | migration 110 writer + `gnet_apply_update` + `admin_set_note_visibility` (above); live smoke |
+| WR-01 | `lib/reservation-content.ts` L139-158 (pickup_tz) |
+| WR-02 | loader `finished`/`isPhoneWindowOpen`/`PHONE_TRAIL_MS` (D-17) |
+| WR-03 | `driver/response/page.tsx` L138-146 (`replaced`) |
+| WR-04 | `GnetBookingBits.tsx` `notesTextDigest` re-seed, state read from the loaded rows on every open; tests/gnet-notes-block |
+| WR-05 | `effectivePassengerCount` in driver loader, `GnetBookingBits`, `BoardCard` |
+| WR-06 | `gnet_apply_update` + route L381-416 |
+| WR-07 | `erasure_booking_ids` (migration 110 section 4) |
+| WR-08 | `escapeMarkup` in `lib/google-calendar.ts` |
+| WR-09 | `lib/gnet-geo.ts` L24-44, route L346-351 address fallback |
+| WR-10 | `admin_set_note_visibility` (flag + audit one transaction) and route 200/409/404/500 mapping |
+| IN-01 | `lib/gnet-farmin-schema.ts` L119-121 skips `__proto__`, `constructor`, `prototype` keys |
+
+IN-02 to IN-09 are `deferred` in 96-REVIEW-DISPOSITION.md with a reason each (pre-existing, cosmetic or owned by Phase 99/100); `open: 0`.
 
 ### Deferred Items
 
-None. No later milestone phase covers this defect: Phase 99 reworks partner UPDATE but would write through this same writer.
+None for the phase goal. (IN-02..IN-09 deferrals are recorded in 96-REVIEW-DISPOSITION.md; none breaks a success criterion or a locked decision.)
 
 ### Required Artifacts
 
 | Artifact | Expected | Status | Details |
 | -------- | -------- | ------ | ------- |
-| `supabase/migrations/109_gnet_reservation_content_writers.sql` | writer, columns, intake call, erasure | VERIFIED (with gap 8) | Applied live (96-06-LIVE-APPLY.md, md5 of the three function bodies equals the file, SMOKE_OK_109 with 18 tokens, grants service_role only, cleanup counts 0) |
-| `lib/gnet-reservation-content.ts` | pure payload to content mapper | VERIFIED | 348 lines, used by farmin route and backfill |
-| `lib/gnet-farmin-schema.ts` | widened schema, unsafe-text stripping | VERIFIED | IN-01 (`__proto__`) is fragile, not exploitable |
-| `lib/reservation-content.ts` | driver (gated) and office loaders | VERIFIED | Used by trip sheet, accept page, admin list, dispatch, calendar |
-| `lib/reservation-display.ts` | window, placeholders, seat limit, duration, captions | VERIFIED | WR-05 on seat-limit chip uses the stated count only |
-| `app/api/admin/bookings/[id]/notes/route.ts` | per-note switch with audit | VERIFIED | WR-10: audit failure still answers 200 |
-| `components/admin/gnet/GnetBookingBits.tsx` and detail/board/table components | admin display | VERIFIED | WR-04: switch state stale after close/reopen |
-| `scripts/backfill-gnet-content.ts` | D-11 re-parse | VERIFIED | Run live: 0 open GNet bookings, nothing to backfill |
+| `supabase/migrations/110_gnet_content_review_fixes.sql` | writer re-created, `gnet_apply_update`, `admin_set_note_visibility`, `erasure_booking_ids` | VERIFIED | 452 lines; applied live 2026-12-18 (96-24-LIVE-APPLY.md): md5 of all four bodies equal to the file (recomputed here), grants service_role only (anon/authenticated false), exactly one `gnet_write_content` (3 args), `gnet_intake_new` untouched and still resolving, SMOKE_OK_110 27 tokens, cleanup counts 0 |
+| `supabase/migrations/109_gnet_reservation_content_writers.sql` | first writer, columns, intake call, erasure | VERIFIED | Live since 2026-12-17; superseded for the writer by 110 |
+| `lib/gnet-reservation-content.ts`, `lib/gnet-farmin-schema.ts` | mapper, widened schema | VERIFIED | |
+| `lib/reservation-content.ts`, `lib/reservation-display.ts` | gated driver loader, office loader, display rules | VERIFIED | Gate rewritten in 96-20 (time zone, end of window, seat count) |
+| `app/api/admin/bookings/[id]/notes/route.ts` | audited switch with stale-text guard | VERIFIED | One rpc, 409 on changed text |
+| `app/api/gnet/farmin/route.ts` | UPDATE through `gnet_apply_update` | VERIFIED | |
+| `components/admin/gnet/GnetBookingBits.tsx` and detail/board/table components | admin display and switch | VERIFIED | |
+| `scripts/backfill-gnet-content.ts` | D-11 re-parse | VERIFIED | Header comment on switch survival is stale (see human item 4) |
 
 ### Key Link Verification
 
 | From | To | Via | Status | Details |
 | ---- | -- | --- | ------ | ------- |
-| farmin route NEW | `gnet_intake_new` content key | `buildReservationContent` -> p_booking.content | WIRED | contract test tests/gnet-content-contract.test.ts pins TS and SQL limits |
-| farmin route UPDATE | `gnet_write_content` | rpc at route L418, 503 on failure | WIRED (WR-06: not one transaction with the flat update) |
-| driver surfaces | `loadDriverReservationContent` | `TripScreenForToken`, accept page | WIRED |
-| admin list and dispatch | `attachReservationContent` | routes L330 / L104 | WIRED |
-| price job | stops | `raw_payload.locations.stops` -> intermediates | WIRED |
-| office calendar | `loadReservationContentSafe` | google-calendar L368-373 | WIRED |
+| farmin route NEW | `gnet_intake_new` content key -> `gnet_write_content` (2 args) | `buildReservationContent` | WIRED | contract test tests/gnet-content-contract.test.ts |
+| farmin route UPDATE | `gnet_apply_update` -> `gnet_write_content(..., true)` | rpc L397 | WIRED | 503 on any failure |
+| admin note switch (UI) | `PATCH /notes` -> `admin_set_note_visibility` | `fetch` with `body`; rpc with `p_expected_body` | WIRED | 409 handled in UI |
+| driver surfaces | `loadDriverReservationContent` | `TripScreenForToken`, accept page | WIRED | |
+| admin list and dispatch | `attachReservationContent` | list / dispatch routes | WIRED | |
+| price job | stops | `raw_payload.locations.stops` -> intermediates | WIRED | |
+| office calendar | `loadReservationContentSafe` | `lib/google-calendar.ts` | WIRED | |
 
 ### Data-Flow Trace (Level 4)
 
 | Artifact | Data Variable | Source | Produces Real Data | Status |
 | -------- | ------------- | ------ | ------------------ | ------ |
-| Admin passengers block | `booking.reservation` | `attachReservationContent` reading `booking_passengers`/`booking_notes`/`booking_location_parts` | Yes (rows written by the writer; read failure degrades silently, IN-06) | FLOWING |
-| Driver trip sheet | `reservation` | `loadDriverReservationContent` | Yes | FLOWING |
+| Admin passengers / notes block | `booking.reservation` | `attachReservationContent` reading the three tables | Yes | FLOWING |
+| Driver trip sheet | `reservation` | `loadDriverReservationContent` | Yes (fail closed on a read error) | FLOWING |
 | Driver duration | `bookedMinutes` | `bookings.booked_minutes` | Yes | FLOWING |
+| Note switch state | `row.visible` | `visible_to_driver` of the loaded note, re-seeded on a text change | Yes | FLOWING |
 
 ### Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 | -------- | ------- | ------ | ------ |
-| Phase 96 test files (23 files: mapper, display rules, gate, migration contract, notes route, admin UI, driver UI, accept page, emails, calendar, price, geo, farmin, backfill, crons) | `npx vitest run <23 files>` | 23 files, 913 tests passed | PASS |
-| Type check and full suite | Facts from the orchestrator (not re-run) | tsc: 25 errors, all in tests/, equal to baseline; vitest: 12 failures, all in the pre-phase baseline | PASS |
+| 31 phase 96 test files (migration 109/110 contracts, notes route, notes block, driver gate, accept page, trip screen, reservation content/display, mapper, farmin, geo, price, calendar, emails, crons, backfill, admin UI) | `npx vitest run <31 files>` | 31 files, 1410 tests passed | PASS |
+| Migration function bodies equal what is live | md5 of the `$$` bodies of the committed 110 vs 96-24-LIVE-APPLY.md | 4 of 4 equal | PASS |
+| Type check and full suite | Facts from the orchestrator (not re-run) | tsc: 25 errors, all in `tests/`, identical to baseline; vitest: 18379 passed, 12 failed, all in the pre-phase baseline, none in a phase 96 test file | PASS |
 
 ### Probe Execution
 
-SKIPPED: no `scripts/*/tests/probe-*.sh` declared by the phase plans. Live evidence instead: SMOKE_OK_109 in 96-06-LIVE-APPLY.md (read, not re-run: no database access in this verification).
+SKIPPED: no `scripts/*/tests/probe-*.sh` declared by the phase plans. Live evidence instead: SMOKE_OK_109 (96-06-LIVE-APPLY.md, 18 tokens) and SMOKE_OK_110 (96-24-LIVE-APPLY.md, 27 tokens), both read, not re-run (no database access in this verification). The behaviour of truth 8 is a database state transition; its behavioral evidence is the live smoke bound by the md5 equality of the function bodies to the committed file, not a vitest run (vitest pins the SQL text and the route/UI behaviour only).
 
 ### Requirements Coverage
 
-| Requirement | Source Plan | Description | Status | Evidence |
-| ----------- | ----------- | ----------- | ------ | -------- |
-| RECV-04 | 96-01, 02, 03, 07, 08, 10, 11, 12, 13, 15 | Every passenger, count, name sign stored and visible to dispatch | SATISFIED | Truth 1. Open: WR-07 (erasure cannot find passengers 2..n), IN-09 (emails stored, never shown) |
+| Requirement | Source Plans | Description | Status | Evidence |
+| ----------- | ------------ | ----------- | ------ | -------- |
+| RECV-04 | 96-01, 02, 03, 07, 08, 10, 11, 12, 13, 15, 19, 20, 23 | Every passenger, count, name sign stored and visible to dispatch | SATISFIED | Truth 1; WR-07 (erasure of passengers 2..n) and WR-05 closed |
 | RECV-05 | 96-01, 02, 07, 08, 10, 11, 18 | Address parts and airport leg data in own fields | SATISFIED | Truth 2 |
-| RECV-06 | 96-01, 04, 07, 08, 17, 18 | Stops stored in order, shown, counted in distance and price | SATISFIED | Truth 3; WR-09 landmark-only stop is refused (fails closed) |
+| RECV-06 | 96-01, 04, 07, 08, 17, 18, 21, 22 | Stops stored in order, shown, counted in distance and price | SATISFIED | Truth 3; WR-09 closed |
 | RECV-07 | 96-01, 02, 03, 10, 11 | Hourly booked duration shown | SATISFIED | Truth 4 |
-| NOTE-01 | 96-01, 02, 07, 16 | Each partner note in its own field | SATISFIED | Truth 5 |
-| NOTE-02 | 96-01, 03, 08, 11, 12, 16, 17 | Driver note visible to the driver, affiliate to the office only | SATISFIED for the default flow; the office-decision defect is truth 8 (CR-01) | Truths 5 and 8 |
+| NOTE-01 | 96-01, 02, 07, 16, 19 | Each partner note in its own field | SATISFIED | Truth 5 |
+| NOTE-02 | 96-01, 03, 08, 11, 12, 16, 17, 19, 23 | Driver note visible to the driver, affiliate to the office only | SATISFIED | Truths 5 and 8 (CR-01 closed) |
 
-All six IDs are marked Complete in REQUIREMENTS.md (L16-24, L120-125) and each is claimed by at least one plan. No orphaned requirement ID maps to Phase 96.
+All six IDs are marked Complete in REQUIREMENTS.md (L16-24, L120-125); each is claimed by at least one plan; no orphaned requirement ID maps to Phase 96.
 
 ### Anti-Patterns Found
 
 | File | Line | Pattern | Severity | Impact |
 | ---- | ---- | ------- | -------- | ------ |
-| `supabase/migrations/109_gnet_reservation_content_writers.sql` | 198 | Visibility flag bound to slot, not to text | Blocker | Gap, truth 8 (CR-01) |
-| `lib/google-calendar.ts` | 192-213, 254-262 | Partner text unescaped into an HTML-rendering description; test pins the unsafe pass-through | Warning | WR-08, against the carried-forward "plain text only" rule on an office-only surface |
-| `lib/reservation-content.ts` / `lib/reservation-display.ts` | 139-144 / 20-30 | Phone window uses the Prague wall clock, ignores `gnet_bookings.pickup_tz`; no upper bound | Warning | WR-01, WR-02 |
-| `app/(internal)/driver/response/page.tsx` | 90-110, 161-176 | Replaced driver still reads passengers/notes/phones with an old token | Warning | WR-03 |
-| `supabase/migrations/109...` erasure part | 422-426, 527-533 | Erasure cannot find passengers 2..n | Warning | WR-07 |
-| `app/api/gnet/farmin/route.ts` | 382-449 | UPDATE content written in a separate transaction after the flat columns | Warning | WR-06 |
-| Debt markers (TBD/FIXME/XXX) | - | Not checked file by file beyond the review's lint pass (ESLint clean per review); no marker was observed in the files read | Info | - |
+| `supabase/migrations/110_gnet_content_review_fixes.sql` | 37, 191, 412 | Header/inline comments still call R5 (Q1) and the erasure scope (Q3) "open questions" though D-16/D-18 answered them | Info | Documentation only (a comment edit would change the file whose md5 is recorded live; leave as is) |
+| `scripts/backfill-gnet-content.ts` | 28 | Comment says note switches survive because the upsert updates body and context only (109 behaviour) | Info | Comment-only; zero open GNet bookings in production |
+| Debt markers (TBD/FIXME/XXX) | - | Grepped across every app/lib/components/scripts/supabase file changed by the phase: none | - | - |
 
-The other review findings (WR-04, WR-05, WR-09, WR-10, IN-01 to IN-09) are recorded, none breaks a success criterion or a locked decision; WR-04/05/10 are worth folding into the gap-closure plan. All 20 findings still read `open` in 96-REVIEW-DISPOSITION.md.
+Previous blockers and warnings (CR-01, WR-01..WR-08) are closed (see table above).
 
 ### Human Verification Required
 
-See the `human_verification` list in the frontmatter (five items: real robot payload comparison, Google route comparison, real-device phone window, post-deploy P1-P5, and the owner decision on the open review warnings). These do not change the status: gaps_found takes precedence.
+See the `human_verification` list in the frontmatter (four items): real robot payload and partner-UPDATE comparison, Google route comparison, real-device phone window (including D-17 close and a replaced driver), and the deploy gate plus post-deploy P1-P5. These need the deployed app, a real payload or a device; the code and tests for each exist, so they are verification items, not gaps.
 
 ### Gaps Summary
 
-One gap blocks the goal: the note-visibility decision follows the note slot rather than the note text (CR-01 / truth 8), which lets a later partner UPDATE put unreviewed or office-hidden text in front of the driver and so contradicts locked decisions D-08 and D-10. Migration 109 is live, so closing it needs a new migration 110 that re-creates `gnet_write_content` (keep the flag only when the body is unchanged, otherwise reset to the safe default; treat text the office hid as hidden wherever it re-appears), plus smoke tokens and tests for the three paths. Fold WR-07 (erasure lookup) and WR-06 (single-transaction UPDATE) into the same migration, as the review recommends, and apply WR-03/WR-08/WR-04/WR-05/WR-10 in the same gap-closure plan if the owner wants the privacy rules fully met on every surface.
-
-Recommended: `/gsd-plan-phase 96 --gaps`.
+No gaps. CR-01 (D-08/D-10 across a partner UPDATE) is closed by migration 110, applied on production with matching function bodies and a 27-token smoke, and wired in the route and the admin switch with no bypass. The phase code itself is not deployed yet (branch `docs/96-context` not pushed, no PR), so the user-visible behaviour is confirmed only through tests and the live SQL smoke until the deploy and the four human items above are done.
 
 ---
 
-_Verified: 2026-12-17T17:40:00Z_
+_Verified: 2026-12-18T08:00:00Z_
 _Verifier: Claude (gsd-verifier)_
