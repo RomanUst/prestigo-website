@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
 import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, GnetAddressParts, GnetAirportLine, hasGnetNotes, notesTextDigest } from './gnet/GnetBookingBits'
+import { GnetPushBlock } from './gnet/GnetPushBlock'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -354,6 +355,11 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         )}
         {booking.booking_source === 'gnet' && booking.gnet?.partner && (
           <DetailField label="Partner" value={<GnetPartnerValue booking={booking} />} />
+        )}
+        {booking.booking_source === 'gnet' && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField label="GNet exchange" value={<GnetPushBlock booking={booking} onPatched={onPatched} />} />
+          </div>
         )}
         {booking.booking_source === 'gnet' && booking.amount_eur === null && booking.amount_czk === 0 && (
           <div style={{ gridColumn: '1 / -1' }}>
