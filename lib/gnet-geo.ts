@@ -19,7 +19,13 @@ const DEFAULT_TIMEOUT_MS = 8000
 
 /**
  * Where a location is, for the distance lookup: its coordinates when the payload has usable ones, otherwise
- * its address (GNet does not require lat/lon), which Google resolves itself. null when neither exists.
+ * its address (GNet does not require lat/lon), which Google resolves itself.
+ *
+ * Last resort (Phase 96, WR-09, D-12): a landmark together with a city becomes "landmark, city, country", so a
+ * stop (or a pickup or drop-off) the partner described only by name is still routed, consistent with the stored
+ * address (address, else landmark). A landmark is used only with a city so Google gets a place it can resolve
+ * with some confidence; a bare landmark is refused and the price fails closed, never a guessed price.
+ * null when nothing usable exists.
  */
 export function resolveWaypoint(loc: GnetLocationLike): Waypoint | null {
   const coords = parseCoordinates(loc)
@@ -31,6 +37,12 @@ export function resolveWaypoint(loc: GnetLocationLike): Waypoint | null {
     return { address: /^[A-Za-z]{3}$/.test(address) ? `${address.toUpperCase()} airport` : address }
   }
   if (address) return { address }
+  const landmark = (loc?.landmark ?? '').trim()
+  const city = (loc?.city ?? '').trim()
+  if (landmark && city) {
+    const country = (loc?.country ?? '').trim()
+    return { address: [landmark, city, country].filter(Boolean).join(', ') }
+  }
   return null
 }
 

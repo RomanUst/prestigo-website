@@ -476,6 +476,26 @@ describe('deliverGnetPrice - stops (Phase 96, RECV-06, D-12, D-13)', () => {
     expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
   })
 
+  it('prices through a stop given only by landmark and city (WR-09)', async () => {
+    const landmarkStop = { landmark: 'Old Town Square', city: 'Prague', country: 'CZ' }
+    const store = storeOf(context({ stops: [landmarkStop] }))
+    const distanceKm = vi.fn(async () => 33)
+    const result = await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm, pricing: async () => RATES })
+    expect(distanceKm).toHaveBeenCalledTimes(1)
+    expect((distanceKm.mock.calls as any[][])[0][2].intermediates).toEqual([{ address: 'Old Town Square, Prague, CZ' }])
+    expect(store.applyPrice).toHaveBeenCalled()
+    expect(result).not.toEqual({ outcome: 'failed', code: 'no_waypoint' })
+  })
+
+  it('still gives up with no_waypoint for a stop that has only a landmark (no city); no Google call (WR-09)', async () => {
+    const store = storeOf(context({ stops: [STOP_1, { landmark: 'Old Town Square' }] }))
+    const distanceKm = vi.fn(async () => 20)
+    const result = await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm, pricing: async () => RATES })
+    expect(distanceKm).not.toHaveBeenCalled()
+    expect(store.applyPrice).not.toHaveBeenCalled()
+    expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
+  })
+
   it('ignores stops for an hourly trip: no Google call, price from hours as without stops', async () => {
     const base = { tripType: 'hourly' as const, hours: 3, dropOff: null }
     const withStops = storeOf(context({ ...base, stops: [STOP_1, {}] }))

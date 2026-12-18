@@ -188,4 +188,31 @@ describe('resolveWaypoint', () => {
     expect(resolveWaypoint({})).toBeNull()
     expect(resolveWaypoint({ address: '   ' })).toBeNull()
   })
+
+  // Phase 96 WR-09 (D-12): a landmark is routable only together with a city.
+  it('routes a landmark with a city as "landmark, city, country"', () => {
+    expect(resolveWaypoint({ landmark: 'Old Town Square', city: 'Prague', country: 'CZ' })).toEqual({
+      address: 'Old Town Square, Prague, CZ',
+    })
+    expect(resolveWaypoint({ landmark: ' Old Town Square ', city: ' Prague ' })).toEqual({
+      address: 'Old Town Square, Prague',
+    })
+    expect(resolveWaypoint({ landmark: 'Old Town Square', city: 'Prague', country: '  ' })).toEqual({
+      address: 'Old Town Square, Prague',
+    })
+  })
+
+  it('refuses a bare landmark or a landmark that is blank', () => {
+    expect(resolveWaypoint({ landmark: 'Old Town Square' })).toBeNull()
+    expect(resolveWaypoint({ landmark: 'Old Town Square', country: 'CZ' })).toBeNull()
+    expect(resolveWaypoint({ landmark: '  ', city: 'Prague' })).toBeNull()
+    expect(resolveWaypoint({ city: 'Prague' })).toBeNull()
+  })
+
+  it('keeps the order: coordinates, then airport, then address, then landmark', () => {
+    const landmark = { landmark: 'Old Town Square', city: 'Prague', country: 'CZ' }
+    expect(resolveWaypoint({ ...landmark, lat: '50.0755', lon: '14.4378' })).toEqual({ lat: 50.0755, lng: 14.4378 })
+    expect(resolveWaypoint({ ...landmark, locationType: 'AIRPORT', address: 'LHR' })).toEqual({ address: 'LHR airport' })
+    expect(resolveWaypoint({ ...landmark, address: 'Karlovo namesti 1' })).toEqual({ address: 'Karlovo namesti 1' })
+  })
 })
