@@ -271,7 +271,7 @@ Plans:
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
   6. Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone to GNet at once (driver part of FI-16, D-08).
 
-**Plans**: 12/12 plans executed
+**Plans**: 17 plans (12 executed; 5 gap-closure plans 97-13..97-17 after verification gaps_found 4/6)
 
 Plans:
 
@@ -294,6 +294,21 @@ Plans:
 **Wave 4** *(blocked on Wave 3 completion)*
 - [x] 97-09-PLAN.md — Booking view: GNet exchange block, Send again, Decline reservation dialog, Close trip dialog
 - [x] 97-10-PLAN.md — Markers in the bookings list and on the dispatch board; partner-price save note
+
+**Gap closure** *(97-VERIFICATION.md gaps and 97-REVIEW.md CR-01, WR-01..WR-03, WR-05, WR-06, WR-08, WR-09)*
+
+**Wave 1**
+- [ ] 97-13-PLAN.md — Migration 112 (part 1): a row being sent takes part in the ordering (CR-01), a failed send never retries ahead of CANCEL/REJECT (WR-01), a cancelled booking hands out only CANCEL/REJECT (WR-02); double, engine tests, 112 smoke
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 97-14-PLAN.md — Migration 112 (part 2): record fenced by the claim's lease, five-argument record dropped, lease 150 s over a bounded worst-case send (WR-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 97-15-PLAN.md — [BLOCKING, not autonomous] Apply migration 112 live: decision checkpoint, grants, md5 parity, 112 smoke, 111 smoke re-run, deploy order
+- [ ] 97-16-PLAN.md — A failed plan call is retried and re-planned through the gnet.push carrier (WR-05); a failed read never sends a code without the chauffeur (WR-06)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 97-17-PLAN.md — Operator alerts tell the truth and never vanish: Core outage is not a refusal, missing settings have their own wording (WR-08); unsent alerts release the window and leave a log line (WR-09)
 
 **Security-relevant**: no — no new public surface; the GNet token and credentials stay in env.
 **Planning notes**: `lib/gnet-push.ts` claims a status then pushes (at-most-once per status) and records `last_push_error`, which the code comment says is never surfaced to the admin and never retried; the sign-in path is `lib/gnet-token.ts` (getToken2, then the Core login `legacy` token). Decide whether retries ride the existing scheduler (QStash / cron) or a new one.
