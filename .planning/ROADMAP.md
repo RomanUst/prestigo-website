@@ -271,7 +271,7 @@ Plans:
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
   6. Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone to GNet at once (driver part of FI-16, D-08).
 
-**Plans**: 9/12 plans executed
+**Plans**: 10/12 plans executed
 
 Plans:
 
@@ -281,7 +281,7 @@ Plans:
 - [x] 97-12-PLAN.md — Caller contract (`force` becomes `kind: 'update'`) and caller tests moved to the push seam, before the engine rewrite
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 97-03-PLAN.md — [BLOCKING, not autonomous] Apply migration 111 live: decision checkpoint, rolled-back smoke, backfill evidence, post-deploy checklist with the owner-run robot pass
+- [x] 97-03-PLAN.md — [BLOCKING, not autonomous] Apply migration 111 live: decision checkpoint, rolled-back smoke, backfill evidence, post-deploy checklist with the owner-run robot pass
 - [x] 97-04-PLAN.md — Delivery engine in `lib/gnet-push.ts` over the ledger: plan, claim, send, record; in order, once; no automatic CLOSE
 - [x] 97-05-PLAN.md — Cancellation: the admin cancel dialog sends CANCEL, a refused cancel is shown, a partner CANCEL closes the exchange
 
@@ -489,7 +489,7 @@ Plans:
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
-| 97. Reliable Status Delivery | v6.0 | 9/12 | In Progress|  |
+| 97. Reliable Status Delivery | v6.0 | 10/12 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
