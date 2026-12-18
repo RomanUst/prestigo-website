@@ -565,3 +565,71 @@ describe('parity with migration 111 (the SQL lists equal the TypeScript lists)',
     )
   })
 })
+
+// == Gap closure 97-13 (migration 112): a row being sent takes part in the ordering rules ==============================
+
+describe('review CR-01 (migration 112): a row being sent is the partner\'s furthest code', () => {
+  it('update planned while a later status row is sending goes out as EN_ROUTE behind it, never ASSIGNED', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'EN_ROUTE', kind: 'status' })
+    let planned = false
+    const send = vi.fn(async () => {
+      if (!planned) {
+        planned = true
+        // the office changes the driver while EN_ROUTE is on the wire
+        d.details.chauffeur = { chauffeurId: 'drv-new', firstName: 'Petr', lastName: 'Novak', phoneNumber: '+420111222333' }
+        await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })
+      }
+    })
+    const { deps } = setup(d, { send })
+
+    const result = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(codesSent(send)).toEqual(['EN_ROUTE', 'EN_ROUTE'])
+    expect(send.mock.calls[1][3].chauffeur.chauffeurId).toBe('drv-new')
+    expect(result.stop.reason).toBe('nothing_open')
+    const enRoute = d.rows.find((r) => r.kind === 'status' && r.code === 'EN_ROUTE')
+    const update = d.rows.find((r) => r.kind === 'update')
+    expect(update).toMatchObject({ code: 'EN_ROUTE', state: 'delivered' })
+    expect((update?.seq as number) > (enRoute?.seq as number)).toBe(true)
+    expect(d.rows.filter((r) => r.code === 'ASSIGNED')).toHaveLength(1)
+  })
+
+  it('price change while CONFIRMED is being sent goes out as a second CONFIRMED with the new price', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
+    let planned = false
+    const send = vi.fn(async () => {
+      if (!planned) {
+        planned = true
+        d.gnet.agreedAmountEur = 140
+        const p = await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })
+        expect(p).toMatchObject({ planned: 1, reason: null })
+      }
+    })
+    const { deps } = setup(d, { send })
+
+    await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(codesSent(send)).toEqual(['CONFIRMED', 'CONFIRMED'])
+    expect(send.mock.calls[0][2]).toBe('120.00')
+    expect(send.mock.calls[1][2]).toBe('140.00')
+  })
+
+  it('a sending row does not cover an update, a pending row still does, and nothing delivered or sending still answers nothing_delivered', async () => {
+    const none = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await expect(none.ledger.plan({ bookingId: none.bookingId, target: null, kind: 'update' })).resolves.toMatchObject({
+      planned: 0,
+      reason: 'nothing_delivered',
+    })
+
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
+    await d.ledger.claim(d.bookingId, 120)
+    const first = await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })
+    expect(first).toMatchObject({ planned: 1, reason: null })
+    const second = await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })
+    expect(second).toMatchObject({ planned: 0, reason: 'covered_by_open' })
+    expect(d.rows.filter((r) => r.kind === 'update')).toHaveLength(1)
+  })
+})
