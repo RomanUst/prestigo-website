@@ -5,12 +5,14 @@ import { useDraggable } from '@dnd-kit/core'
 import { useBookingPanel } from '../BookingPanelProvider'
 import { STATUS_LABELS, gnetDisplay, showsPaymentBadge, tourDisplay, vehicleClassMap, type AdminBooking } from '../bookingTypes'
 import { GnetPriceMarker, gnetHasNoPrice } from '../gnet/GnetBookingBits'
+import { GnetPushMarker } from '../gnet/GnetPushMarker'
 import { STATUS_CONFLICT_STYLE } from '../statusConflict'
 import { BadgeShell } from '../StatusBadge'
 import { PaymentStateBadge } from '../PaymentStateBadge'
 import { FeeCaseBadge, CashChip, hasPendingFeeCase } from '../FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from '../NoShowBanner'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { GNET_PUSH_MARKER_LABELS, gnetPushMarkers } from '@/lib/gnet-push-state'
 import { collapseFlags, pickupLabel } from './boardModel'
 import {
   OVER_CAPACITY_LABEL,
@@ -264,6 +266,17 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
         </span>
       ),
     })
+    // Phase 97 (D-09, D-19): a failed push or a refused cancel is red on the board. Awaiting close and declined (D-15, D-03)
+    // show in the bookings list and the booking view only.
+    const pushMarkers = gnetPushMarkers(b.gnet?.push)
+    for (const marker of ['push_failed', 'cancel_refused'] as const) {
+      if (!pushMarkers.includes(marker)) continue
+      flags.push({
+        key: marker === 'push_failed' ? 'gnet-push-failed' : 'gnet-cancel-refused',
+        label: GNET_PUSH_MARKER_LABELS[marker],
+        node: <GnetPushMarker booking={b} only={[marker]} />,
+      })
+    }
     // Phase 95 (MAP-01, D-08): a dispatched class that differs from what the partner asked for.
     if (gnetDisplay(b).substitution) {
       flags.push({
