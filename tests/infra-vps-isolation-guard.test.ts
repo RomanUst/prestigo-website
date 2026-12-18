@@ -142,6 +142,11 @@ const VPS_ASYNC_ALLOWLIST: AllowlistEntry[] = [
       'QStash-invoked outbox dispatcher handler (gnet.price, Phase 95): imports only the DispatchDeps type from lib/lead-sync.ts and is itself imported only by lib/lead-sync.ts; the Farm In route enqueues the job by key and never imports this module, so it never runs on a page render or a booking/payment/contact request path',
   },
   {
+    path: 'lib/gnet-push-deliver.ts',
+    reason:
+      'QStash-invoked outbox dispatcher handler (gnet.push, Phase 97): imports only the DispatchDeps type from lib/lead-sync.ts and is itself imported only by lib/lead-sync.ts; the status push engine (lib/gnet-push.ts) arms the watchdog by key and never imports this module, so it never runs on a page render or a booking/payment/contact request path',
+  },
+  {
     path: 'lib/chatwoot-client.ts',
     reason:
       'token-based Chatwoot client imported only by the QStash-invoked outbox dispatcher (lib/lead-sync.ts via lib/chatwoot-sync.ts); runs only when Upstash calls /api/integrations/dispatch with a signed message, never on a page render or a booking/payment/contact request path',

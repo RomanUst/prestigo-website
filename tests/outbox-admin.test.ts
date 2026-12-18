@@ -257,6 +257,7 @@ describe('outbox labels', () => {
     expect(outboxEventLabel('erase.person')).toBe('Erasure')
     expect(outboxEventLabel('lead.purge')).toBe('Lead')
     expect(outboxEventLabel('lead.booking')).toBe('Lead')
+    expect(outboxEventLabel('gnet.push')).toBe('GNet push')
     expect(outboxEventLabel('mystery.type')).toBe('mystery.type')
   })
 

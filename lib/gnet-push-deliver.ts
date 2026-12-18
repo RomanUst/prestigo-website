@@ -1,13 +1,19 @@
 import type { OutboxRow } from '@/lib/outbox-store'
+import { OutboxStoreError } from '@/lib/outbox-store'
 import { skip, type DispatchResult } from '@/lib/dispatch-outcomes'
 import type { DispatchDeps } from '@/lib/lead-sync'
 import { drainGnetPushes, type GnetDrainResult, type GnetPushEngineDeps } from '@/lib/gnet-push'
+import { GNET_PUSH_RETRY_SECONDS } from '@/lib/gnet-push-state'
 
 /**
  * gnet.push handler (Phase 97, plan 97-06, STAT-10). Runs ONLY inside the QStash-invoked outbox dispatcher
  * (reachable from lib/lead-sync.ts, never from a request path). The request paths plan and drain through
  * lib/gnet-push.ts; this handler is the retry and crash watchdog: the plan armed one gnet.push row per planned
  * batch, and every run of it drains the booking again with source 'retry'.
+ *
+ * Cadence (D-10, D-20): the retry is FLAT, one GNET_PUSH_RETRY_SECONDS apart, taken from the ledger's
+ * next_attempt_at. The outbox's own 60/300/900 backoff (retryLater) is deliberately not used here, and the cap of
+ * the first attempt plus five retries lives in the ledger: the stop reason 'exhausted' ends the outbox row.
  *
  * lib/gnet-push.ts must not import this module or lib/lead-sync.ts (the dispatcher stays off every request path).
  *
@@ -38,17 +44,56 @@ async function finish(row: OutboxRow, d: DispatchDeps, drain: GnetDrainResult, s
   return skip(row, d, skipCode)
 }
 
+/**
+ * Re-arm the watchdog for the ledger's next attempt. The time is the ledger's next_attempt_at when it parses to a
+ * valid date, otherwise now + GNET_PUSH_RETRY_SECONDS: a reschedule never receives a null or invalid time.
+ */
+async function rescheduleFlat(
+  row: OutboxRow,
+  d: DispatchDeps,
+  code: 'push_failed' | 'push_busy',
+  nextAttemptAt: string | null | undefined,
+): Promise<DispatchResult> {
+  const nowMs = d.now().getTime()
+  const parsed = typeof nextAttemptAt === 'string' ? Date.parse(nextAttemptAt) : Number.NaN
+  const atMs = Number.isFinite(parsed) ? parsed : nowMs + GNET_PUSH_RETRY_SECONDS * 1000
+  const delaySeconds = Math.max(1, Math.ceil((atMs - nowMs) / 1000))
+  await d.store.reschedule(row.idempotency_key, new Date(atMs), code)
+  await d.publish(row.idempotency_key, { delaySeconds, dedupSuffix: `a${row.attempts}` })
+  return { outcome: 'rescheduled', code }
+}
+
+/** Retrying cannot help: end the outbox row visibly. The office's manual re-send plans a new row. */
+async function giveUp(row: OutboxRow, d: DispatchDeps, code: 'push_exhausted' | 'push_refused'): Promise<DispatchResult> {
+  await d.store.complete(row.idempotency_key, 'failed', code)
+  return { outcome: 'failed', code }
+}
+
 async function run(row: OutboxRow, d: DispatchDeps, deps: GnetPushDeliverDeps): Promise<DispatchResult> {
   const drain = await drainGnetPushes(row.aggregate_id, { source: 'retry', deps: deps.engine })
+  const { stop } = drain
 
-  switch (drain.stop.reason) {
+  switch (stop.reason) {
     case 'nothing_open':
       return finish(row, d, drain, 'nothing_pending')
     case 'exchange_closed':
       return finish(row, d, drain, 'exchange_closed')
     case 'no_row':
       return finish(row, d, drain, 'no_row')
+    // The sixth failed attempt (stop.exhausted true, recorded by this very run) and an already exhausted head
+    // both end the row: no reschedule, only the manual re-send remains (D-10, D-12, D-20).
+    case 'exhausted':
+      return giveUp(row, d, 'push_exhausted')
+    case 'refused':
+      return giveUp(row, d, 'push_refused')
+    case 'failed':
+    case 'not_due':
+      return rescheduleFlat(row, d, 'push_failed', stop.nextAttemptAt)
+    case 'busy':
+      return rescheduleFlat(row, d, 'push_busy', null)
     default:
-      throw new Error(`gnet push: unhandled stop ${drain.stop.reason}`)
+      // 'error': the drain could not reach the ledger or hit its claim limit. The generic backoff takes it.
+      if (stop.error === 'GnetLedgerError') throw new OutboxStoreError('db_error')
+      throw new Error(`gnet push: drain stopped with ${stop.reason}`)
   }
 }

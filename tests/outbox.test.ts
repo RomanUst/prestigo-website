@@ -28,6 +28,7 @@ import {
   noShowAlertKey,
   customTourAlertKey,
   gnetPriceKey,
+  gnetPushKey,
 } from '@/lib/outbox'
 
 const ID = '0b9f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
@@ -430,5 +431,29 @@ describe('parseOutboxKey - gnet.price (Phase 95)', () => {
     expect(parseOutboxKey(gnetPriceKey(ID))?.tag).toBeNull()
     expect(gnetPriceKey(ID, 1765700000999)).toBe(`gnet.price:${ID}:u1765700000`)
     expect(parseOutboxKey(gnetPriceKey(ID, 1765700000999))?.tag).toBe('u1765700000')
+  })
+})
+
+describe('parseOutboxKey - gnet.push (Phase 97)', () => {
+  it('parses the watchdog key with its epoch tag', () => {
+    expect(parseOutboxKey(`gnet.push:${ID}:s1766000000`)).toEqual({
+      eventType: 'gnet.push',
+      aggregateId: ID,
+      leadStatus: null,
+      tag: 's1766000000',
+    })
+  })
+
+  it('rejects a missing tag, a bad id, a bad tag and an upper-case uuid', () => {
+    expect(parseOutboxKey(`gnet.push:${ID}`)).toBeNull()
+    expect(parseOutboxKey('gnet.push:not-a-uuid:s1766000000')).toBeNull()
+    expect(parseOutboxKey(`gnet.push:${ID}:u1766000000`)).toBeNull()
+    expect(parseOutboxKey(`gnet.push:${ID}:s12`)).toBeNull()
+    expect(parseOutboxKey(`gnet.push:${ID.toUpperCase()}:s1766000000`)).toBeNull()
+  })
+
+  it('gnetPushKey is the inverse of the parser', () => {
+    expect(gnetPushKey(ID, 1766000000999)).toBe(`gnet.push:${ID}:s1766000000`)
+    expect(parseOutboxKey(gnetPushKey(ID, 1766000000999))?.tag).toBe('s1766000000')
   })
 })
