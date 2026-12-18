@@ -10,6 +10,7 @@ import { readConfirmationNotice, type ConfirmationNotice } from '@/lib/confirmat
 import { Link } from '@/i18n/routing'
 import { buildIcs, type IcsEvent } from '@/lib/ics'
 import { trackMetaEvent } from '@/components/MetaPixel'
+import { toMinorUnits, trackOpenAiEvent } from '@/components/OpenAiAdsPixel'
 import { siteLocaleFromPathname } from '@/i18n/locales'
 import { readTourConfirmation, type TourConfirmationSnapshot } from '@/lib/tours/confirmation-snapshot'
 import { formatLocaleDate } from '@/lib/locale-date'
@@ -412,6 +413,8 @@ function ConfirmationContent() {
           transaction_id: ref,
           lead_type: 'quote_request',
         })
+        // ChatGPT Ads pixel — quote request is a lead, not an order
+        trackOpenAiEvent('lead_created', { type: 'customer_action' }, ref)
       } else {
         // Paid booking — GA4 recommended ecommerce purchase event.
         pushGA4Event('purchase', {
@@ -434,6 +437,31 @@ function ConfirmationContent() {
           },
           ref, // eventId — matched server-side for deduplication
         )
+
+        // ChatGPT Ads pixel — paid booking (fires only if user consented)
+        trackOpenAiEvent(
+          'order_created',
+          { type: 'contents', amount: toMinorUnits(totalEur), currency },
+          ref,
+        )
+
+        // ChatGPT Ads Conversions API — server-side purchase with the same
+        // event ID as the pixel call above (deduplicated). The route forwards
+        // it only for visitors who carry a consent-gated pixel cookie.
+        void fetch('/api/openai-capi', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            event_id: ref,
+            amount: totalEur,
+            currency,
+            url: window.location.href,
+            email: isTour ? undefined : snap.passengerDetails?.email,
+            first_name: isTour ? undefined : snap.passengerDetails?.firstName,
+            last_name: isTour ? undefined : snap.passengerDetails?.lastName,
+            phone: isTour ? undefined : snap.passengerDetails?.phone,
+          }),
+        }).catch(() => {})
 
         // Meta CAPI — server-side Purchase (non-blocking, hashes PII server-side)
         void fetch('/api/meta-capi', {
