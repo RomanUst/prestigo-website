@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { fromMock, selectMock, inMock } = vi.hoisted(() => ({
+const { fromMock, selectMock, inMock, ledgerSelectMock, ledgerInMock } = vi.hoisted(() => ({
   fromMock: vi.fn(),
   selectMock: vi.fn(),
   inMock: vi.fn(),
+  ledgerSelectMock: vi.fn(),
+  ledgerInMock: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase', () => ({
@@ -13,10 +15,17 @@ vi.mock('@/lib/supabase', () => ({
 import { attachGnetInfo, summarizeGnetPush, type GnetLedgerSummaryRow } from '@/lib/gnet-booking-info'
 import { gnetDisplay, type AdminBooking } from '@/components/admin/bookingTypes'
 
-function wireQuery(result: { data: unknown; error: { message: string } | null }) {
+function wireQuery(
+  result: { data: unknown; error: { message: string } | null },
+  ledger: { data: unknown; error: { message: string } | null } = { data: [], error: null },
+) {
   inMock.mockResolvedValue(result)
   selectMock.mockReturnValue({ in: inMock })
-  fromMock.mockReturnValue({ select: selectMock })
+  ledgerInMock.mockResolvedValue(ledger)
+  ledgerSelectMock.mockReturnValue({ in: ledgerInMock })
+  fromMock.mockImplementation((table: string) =>
+    table === 'gnet_status_pushes' ? { select: ledgerSelectMock } : { select: selectMock },
+  )
 }
 
 describe('attachGnetInfo', () => {
@@ -25,7 +34,7 @@ describe('attachGnetInfo', () => {
     vi.restoreAllMocks()
   })
 
-  it('issues one gnet_bookings query for the gnet rows and leaves site rows untouched', async () => {
+  it('issues one gnet_bookings query and one ledger query for the gnet rows and leaves site rows untouched', async () => {
     wireQuery({
       data: [{
         booking_id: 'g1',
@@ -42,12 +51,14 @@ describe('attachGnetInfo', () => {
 
     const out = await attachGnetInfo([site, gnet])
 
-    expect(fromMock).toHaveBeenCalledTimes(1)
+    expect(fromMock).toHaveBeenCalledTimes(2)
     expect(fromMock).toHaveBeenCalledWith('gnet_bookings')
+    expect(fromMock).toHaveBeenCalledWith('gnet_status_pushes')
+    expect(ledgerInMock).toHaveBeenCalledWith('booking_id', ['g1'])
     expect(inMock).toHaveBeenCalledWith('booking_id', ['g1'])
     expect(out[0]).toEqual(site)
     expect('gnet' in out[0]).toBe(false)
-    expect(out[1].gnet).toEqual({
+    expect(out[1].gnet).toMatchObject({
       requested_vehicle_type: 'SUV',
       mapped_vehicle_class: 'business_van',
       mapping_exact: false,
@@ -343,5 +354,99 @@ describe('summarizeGnetPush', () => {
     })
     expect(s.furthestDelivered).toBe('ASSIGNED')
     expect(s.waiting).toBe(1)
+  })
+})
+
+describe('attachGnetInfo: the push summary (Phase 97)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.restoreAllMocks()
+  })
+
+  const gnetRow = (id: string, over: Record<string, unknown> = {}) => ({
+    booking_id: id,
+    requested_vehicle_type: 'SEDAN',
+    mapped_vehicle_class: 'business',
+    mapping_exact: true,
+    price_calc_state: 'done',
+    partner: null,
+    exchange_closed_at: null,
+    exchange_closed_code: null,
+    declined_at: null,
+    decline_reason_code: null,
+    decline_comment: null,
+    closed_total_eur: null,
+    agreed_amount_eur: null,
+    ...over,
+  })
+
+  it('sets gnet.push per row from one ledger query for every gnet id on the page', async () => {
+    wireQuery(
+      { data: [gnetRow('g1'), gnetRow('g2', { agreed_amount_eur: 72.89 })], error: null },
+      {
+        data: [
+          { booking_id: 'g1', ...ledgerRow({ seq: 2, code: 'ASSIGNED', state: 'failed', failed_attempts: 1, last_error: 'boom' }) },
+          { booking_id: 'g1', ...ledgerRow({ seq: 1, code: 'CONFIRMED', state: 'delivered', delivered_at: '2026-12-18T09:00:00Z' }) },
+        ],
+        error: null,
+      },
+    )
+    const out = await attachGnetInfo([
+      { id: 'g1', booking_source: 'gnet', status: 'assigned', amount_eur: 80 },
+      { id: 'g2', booking_source: 'gnet', status: 'completed', amount_eur: 80 },
+      { id: 's1', booking_source: 'online', status: 'confirmed', amount_eur: 50 },
+    ])
+    expect(ledgerInMock).toHaveBeenCalledTimes(1)
+    expect(ledgerInMock).toHaveBeenCalledWith('booking_id', ['g1', 'g2'])
+    expect(out[0].gnet?.push?.furthestDelivered).toBe('CONFIRMED')
+    expect(out[0].gnet?.push?.failed?.code).toBe('ASSIGNED')
+    expect(out[1].gnet?.push?.waiting).toBe(0)
+    expect(out[1].gnet?.push?.furthestDelivered).toBeNull()
+    expect(out[1].gnet?.push?.awaitingClose).toBe(true)
+    expect(out[1].gnet?.push?.closePrefillEur).toBe(72.89)
+    expect('gnet' in out[2]).toBe(false)
+  })
+
+  it('a ledger read error sets push null and keeps the rest of gnet', async () => {
+    wireQuery({ data: [gnetRow('g1')], error: null }, { data: null, error: { message: 'ledger down' } })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const out = await attachGnetInfo([{ id: 'g1', booking_source: 'gnet', status: 'assigned', amount_eur: 80 }])
+    expect(out[0].gnet?.push).toBeNull()
+    expect(out[0].gnet?.requested_vehicle_type).toBe('SEDAN')
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('a ledger query that throws sets push null and never breaks the list', async () => {
+    wireQuery({ data: [gnetRow('g1')], error: null })
+    ledgerInMock.mockRejectedValue(new Error('network'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const out = await attachGnetInfo([{ id: 'g1', booking_source: 'gnet', status: 'assigned', amount_eur: 80 }])
+    expect(out[0].gnet?.push).toBeNull()
+    expect(out[0].gnet?.mapped_vehicle_class).toBe('business')
+  })
+
+  it('selects explicit columns on both queries: no raw_payload, no extras, no star', async () => {
+    wireQuery({ data: [], error: null })
+    await attachGnetInfo([{ id: 'g1', booking_source: 'gnet', status: 'assigned', amount_eur: 80 }])
+    const gnetSelect = String(selectMock.mock.calls[0][0])
+    for (const col of [
+      'exchange_closed_at', 'exchange_closed_code', 'declined_at', 'decline_reason_code',
+      'decline_comment', 'closed_total_eur', 'agreed_amount_eur',
+    ]) {
+      expect(gnetSelect).toContain(col)
+    }
+    expect(gnetSelect).not.toContain('raw_payload')
+    const ledgerSelect = String(ledgerSelectMock.mock.calls[0][0])
+    expect(ledgerSelect).not.toContain('extras')
+    expect(ledgerSelect).not.toContain('lease_until')
+    expect(ledgerSelect).not.toContain('*')
+  })
+
+  it('a row of the failed gnet read still comes back unchanged', async () => {
+    wireQuery({ data: null, error: { message: 'x' } })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rows = [{ id: 'g1', booking_source: 'gnet' }]
+    expect(await attachGnetInfo(rows)).toEqual(rows)
+    expect(ledgerInMock).not.toHaveBeenCalled()
   })
 })

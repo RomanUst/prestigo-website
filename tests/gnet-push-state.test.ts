@@ -17,6 +17,12 @@ import {
   DECLINE_COMMENT_MAX,
   sanitizeDeclineComment,
   declineProviderNote,
+  partnerVersusOursLine,
+  exchangeClosedLine,
+  REFUSED_CANCEL_TEXT,
+  gnetPushMarkers,
+  GNET_PUSH_MARKER_LABELS,
+  type GnetPushSummary,
 } from '@/lib/gnet-push-state'
 
 describe('push codes and ranks', () => {
@@ -99,5 +105,103 @@ describe('decline vocabulary', () => {
     expect(declineProviderNote('too_late', 'Please rebook.')).toBe(
       'The reservation reached us too late to serve it. Please rebook.',
     )
+  })
+})
+
+// == Phase 97 plan 08: display helpers ================================================================================
+
+function summary(over: Partial<GnetPushSummary> = {}): GnetPushSummary {
+  return {
+    furthestDelivered: null,
+    lastDelivered: null,
+    failed: null,
+    refusedCancel: null,
+    waiting: 0,
+    exchangeClosed: null,
+    declined: null,
+    awaitingClose: false,
+    closeRequested: false,
+    closePrefillEur: null,
+    canResend: false,
+    ...over,
+  }
+}
+
+describe('partnerVersusOursLine (D-05)', () => {
+  it('says what the partner has when it is ahead of the booking', () => {
+    expect(partnerVersusOursLine('EN_ROUTE', 'assigned')).toBe('Partner has EN_ROUTE, we show Assigned')
+    expect(partnerVersusOursLine('PASSENGER_ON_BOARD', 'confirmed')).toBe(
+      'Partner has PASSENGER_ON_BOARD, we show Confirmed',
+    )
+  })
+
+  it('is null when the partner is behind or level', () => {
+    expect(partnerVersusOursLine('ASSIGNED', 'en_route')).toBeNull()
+    expect(partnerVersusOursLine('ASSIGNED', 'assigned')).toBeNull()
+  })
+
+  it('is null for CLOSE (it is not a trip step) and for nothing delivered', () => {
+    expect(partnerVersusOursLine('CLOSE', 'completed')).toBeNull()
+    expect(partnerVersusOursLine(null, 'assigned')).toBeNull()
+  })
+
+  it('is null when the booking status is off the chain', () => {
+    expect(partnerVersusOursLine('ASSIGNED', 'cancelled')).toBeNull()
+    expect(partnerVersusOursLine('ASSIGNED', 'pending')).toBeNull()
+  })
+})
+
+describe('exchangeClosedLine (D-17)', () => {
+  it('names the last code and the date', () => {
+    const line = exchangeClosedLine({ code: 'CLOSE', at: '2026-12-18T10:00:00Z' })
+    expect(line.startsWith('Exchange with the partner is closed: last code CLOSE, ')).toBe(true)
+    expect(line).toContain('2026-12-18')
+  })
+
+  it('a null code reads that no code was sent', () => {
+    expect(exchangeClosedLine({ code: null, at: '2026-12-18T10:00:00Z' }).startsWith(
+      'Exchange with the partner is closed: no code was sent, ',
+    )).toBe(true)
+  })
+
+  it('formats the date with the caller formatter', () => {
+    expect(exchangeClosedLine({ code: 'CLOSE', at: '2026-12-18T10:00:00Z' }, () => '18 Dec')).toBe(
+      'Exchange with the partner is closed: last code CLOSE, 18 Dec',
+    )
+  })
+})
+
+describe('refused cancel text and list markers', () => {
+  it('REFUSED_CANCEL_TEXT is the D-19 sentence', () => {
+    expect(REFUSED_CANCEL_TEXT).toBe('GNet refused the cancel. The partner must cancel the trip on their side.')
+  })
+
+  it('markers come in the documented order', () => {
+    const s = summary({
+      failed: { code: 'ASSIGNED', at: null, error: null, nextAttemptAt: null, retriesLeft: 3, exhausted: false },
+      refusedCancel: { at: null, error: null },
+      awaitingClose: true,
+      declined: { reasonCode: 'other', comment: null, at: '2026-12-18T10:00:00Z' },
+    })
+    expect(gnetPushMarkers(s)).toEqual(['push_failed', 'cancel_refused', 'awaiting_close', 'declined'])
+  })
+
+  it('no summary and an empty summary give no markers', () => {
+    expect(gnetPushMarkers(null)).toEqual([])
+    expect(gnetPushMarkers(undefined)).toEqual([])
+    expect(gnetPushMarkers(summary())).toEqual([])
+  })
+
+  it('only the set conditions give markers', () => {
+    expect(gnetPushMarkers(summary({ awaitingClose: true }))).toEqual(['awaiting_close'])
+  })
+
+  it('labels', () => {
+    expect(GNET_PUSH_MARKER_LABELS).toEqual({
+      push_failed: 'GNet push failed',
+      cancel_refused: 'GNet refused cancel',
+      awaiting_close: 'Awaiting close',
+      declined: 'Declined by us',
+    })
   })
 })
