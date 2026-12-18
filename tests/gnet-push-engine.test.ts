@@ -633,3 +633,198 @@ describe('review CR-01 (migration 112): a row being sent is the partner\'s furth
     expect(d.rows.filter((r) => r.kind === 'update')).toHaveLength(1)
   })
 })
+
+describe('review WR-01 / WR-02 (migration 112): nothing overtakes a planned CANCEL or REJECT', () => {
+  type SendFn = NonNullable<GnetPushEngineDeps['send']>
+
+  it('send fails after CANCEL planned: the failed code is superseded and CANCEL goes out in the same drain', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    let first = true
+    const send = vi.fn<SendFn>(async () => {
+      if (first) {
+        first = false
+        // the office cancels while ASSIGNED is on the wire, then the wire fails
+        d.setBookingStatus('cancelled')
+        await d.ledger.plan({ bookingId: d.bookingId, target: 'CANCEL', kind: 'status' })
+        throw new Error('GNet timeout')
+      }
+    })
+    const { deps } = setup(d, { send })
+
+    const result = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(codesSent(send)).toEqual(['ASSIGNED', 'CANCEL'])
+    expect(result.sent).toEqual(['CANCEL'])
+    expect(result.stop).toMatchObject({ reason: 'exchange_closed', code: 'CANCEL' })
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')).toMatchObject({ state: 'superseded', failed_attempts: 0, next_attempt_at: null })
+    expect(d.rows.find((r) => r.code === 'CANCEL')).toMatchObject({ state: 'delivered' })
+    expect(d.gnet.exchangeClosedCode).toBe('CANCEL')
+  })
+
+  it('send fails after CANCEL planned: the ledger answers superseded and leaves the legacy summary alone', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    const claim = await d.ledger.claim(d.bookingId, 120)
+    d.setBookingStatus('cancelled')
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CANCEL', kind: 'status' })
+
+    const rec = await d.ledger.record({
+      id: (claim.row as GnetLedgerRow).id,
+      result: 'failed',
+      error: 'boom',
+      retrySeconds: 60,
+      maxAutoRetries: 5,
+    })
+
+    expect(rec).toEqual({ state: 'superseded', failedAttempts: 0, exhausted: false, closed: false, nextAttemptAt: null })
+    expect(d.gnet.lastPushStatus).toBeNull()
+    expect(d.gnet.lastPushedAt).toBeNull()
+  })
+
+  it('send fails after CANCEL planned: when every send fails the retries and the exhausted alert are for CANCEL, never ASSIGNED', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    let first = true
+    const send = vi.fn<SendFn>(async () => {
+      if (first) {
+        first = false
+        d.setBookingStatus('cancelled')
+        await d.ledger.plan({ bookingId: d.bookingId, target: 'CANCEL', kind: 'status' })
+      }
+      throw new Error('GNet down')
+    })
+    const exhausted = vi.fn().mockResolvedValue(undefined)
+    const { deps } = setup(d, { send, alerts: { exhausted }, loadBookingReference: async () => 'PRG-TEST' })
+
+    const firstDrain = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+    expect(firstDrain.stop).toMatchObject({ reason: 'failed', code: 'CANCEL' })
+    expect(d.rows.find((r) => r.code === 'CANCEL')).toMatchObject({ state: 'failed', failed_attempts: 1 })
+
+    for (let n = 2; n <= 6; n += 1) {
+      d.advance(61_000)
+      await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    }
+
+    expect(codesSent(send)).toEqual(['ASSIGNED', 'CANCEL', 'CANCEL', 'CANCEL', 'CANCEL', 'CANCEL', 'CANCEL'])
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')).toMatchObject({ state: 'superseded', failed_attempts: 0 })
+    expect(d.rows.find((r) => r.code === 'CANCEL')).toMatchObject({ state: 'exhausted', failed_attempts: 6 })
+    expect(exhausted).toHaveBeenCalledTimes(1)
+    expect(exhausted).toHaveBeenCalledWith(expect.objectContaining({ code: 'CANCEL', attempts: 6 }))
+  })
+
+  it('send fails after REJECT planned: the same rule holds for the decline', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    let first = true
+    const send = vi.fn<SendFn>(async () => {
+      if (first) {
+        first = false
+        await d.planReject('no_vehicle', null)
+        throw new Error('GNet timeout')
+      }
+    })
+    const { deps } = setup(d, { send })
+
+    const result = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(codesSent(send)).toEqual(['ASSIGNED', 'REJECT'])
+    expect(result.stop).toMatchObject({ reason: 'exchange_closed', code: 'REJECT' })
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')).toMatchObject({ state: 'superseded', failed_attempts: 0 })
+    expect(d.gnet.exchangeClosedCode).toBe('REJECT')
+  })
+
+  it('a failure with no CANCEL or REJECT behind it still counts and retries as before', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    const claim = await d.ledger.claim(d.bookingId, 120)
+
+    const rec = await d.ledger.record({
+      id: (claim.row as GnetLedgerRow).id,
+      result: 'failed',
+      error: 'boom',
+      retrySeconds: 60,
+      maxAutoRetries: 5,
+    })
+
+    expect(rec).toMatchObject({ state: 'failed', failedAttempts: 1, exhausted: false })
+    expect(rec.nextAttemptAt).toEqual(expect.any(String))
+  })
+
+  it('cancelled booking hands out only CANCEL or REJECT: a failed head is superseded when the booking is cancelled without a planned CANCEL', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    const send = vi.fn<SendFn>().mockRejectedValueOnce(new Error('GNet down')).mockResolvedValue(undefined)
+    const { deps } = setup(d, { send })
+
+    await drainGnetPushes(d.bookingId, { source: 'after', deps })
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')).toMatchObject({ state: 'failed', failed_attempts: 1 })
+
+    // a partner cancel whose PARTNER_CANCEL stamp failed: the booking is cancelled, no CANCEL row exists
+    d.setBookingStatus('cancelled')
+    d.advance(61_000)
+    const result = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(result.sent).toEqual([])
+    expect(result.stop.reason).toBe('nothing_open')
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')).toMatchObject({ state: 'superseded', next_attempt_at: null })
+  })
+
+  it('cancelled booking hands out only CANCEL or REJECT: a planned CANCEL replaces the waiting chain rows and goes out', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ON_LOCATION', kind: 'status' })
+    d.setBookingStatus('cancelled')
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CANCEL', kind: 'status' })
+    const { deps, send } = setup(d)
+
+    const result = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(codesSent(send)).toEqual(['CANCEL'])
+    expect(result.stop).toMatchObject({ reason: 'exchange_closed', code: 'CANCEL' })
+  })
+
+  it('cancelled booking hands out only CANCEL or REJECT: a head in flight under a live lease still answers busy and is left alone', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+    await d.ledger.claim(d.bookingId, 120)
+    d.setBookingStatus('cancelled')
+
+    const again = await d.ledger.claim(d.bookingId, 120)
+
+    expect(again).toMatchObject({ row: null, reason: 'busy', code: 'ASSIGNED' })
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')?.state).toBe('sending')
+
+    // once the lease is over the in-flight row is no longer protected
+    d.advance(121_000)
+    const later = await d.ledger.claim(d.bookingId, 120)
+    expect(later).toMatchObject({ row: null, reason: 'nothing_open' })
+    expect(d.rows.find((r) => r.code === 'ASSIGNED')?.state).toBe('superseded')
+  })
+
+  it('cancelled booking hands out only CANCEL or REJECT: a CANCEL head still goes out', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    d.setBookingStatus('cancelled')
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CANCEL', kind: 'status' })
+
+    const claim = await d.ledger.claim(d.bookingId, 120)
+
+    expect(claim.row).toMatchObject({ code: 'CANCEL', kind: 'status' })
+  })
+
+  it('IN-04: record with a result other than delivered, failed or refused throws', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
+    const claim = await d.ledger.claim(d.bookingId, 120)
+
+    await expect(
+      d.ledger.record({
+        id: (claim.row as GnetLedgerRow).id,
+        result: 'maybe' as unknown as 'delivered',
+        error: null,
+        retrySeconds: 60,
+        maxAutoRetries: 5,
+      }),
+    ).rejects.toThrow('gnet_push_record: unknown result')
+  })
+})
