@@ -131,7 +131,7 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | STAT-04 | Phase 98 | Pending |
 | STAT-05 | Phase 98 | Pending |
 | STAT-06 | Phase 98 | Pending |
-| STAT-07 | Phase 98 | Pending |
+| STAT-07 | Phase 97 (driver change, D-08) + Phase 98 (vehicle change) | Pending |
 | STAT-08 | Phase 101 | Pending |
 | STAT-09 | Phase 97 | Complete |
 | STAT-10 | Phase 97 | Complete |
@@ -147,8 +147,9 @@ FI-8 and LV-1 are graded by GNet only in Phase 102 (CERT-03); MAP-02 builds the 
 **Coverage:**
 - v1 requirements: 27 total
 - Mapped to phases: 27 (Phase 95: 5, Phase 96: 6, Phase 97: 5, Phase 98: 4, Phase 99: 3, Phase 100: 2, Phase 101: 1, Phase 102: 1)
+- STAT-07 is split: the driver change ships in Phase 97 (97 D-08), the vehicle change in Phase 98; it is counted once, under Phase 98
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-14*
-*Last updated: 2026-12-14 after roadmap creation (traceability filled, 27/27 mapped)*
+*Last updated: 2026-12-18 — STAT-07 split between Phase 97 (driver change) and Phase 98 (vehicle change), plan 97-07*

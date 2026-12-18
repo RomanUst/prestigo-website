@@ -262,13 +262,14 @@ Plans:
 
 **Goal**: Every dispatch step reaches GNet exactly once, in order and with documented codes only; the agreed price travels with CONFIRMED; dispatch can reject a reservation; and a failed push is visible, retried and re-sendable.
 **Depends on**: Phase 95 (booking and partner-account shape)
-**Requirements**: STAT-01, STAT-02, STAT-03, STAT-09, STAT-10
+**Requirements**: STAT-01, STAT-02, STAT-03, STAT-09, STAT-10, STAT-07 (driver change only — moved from Phase 98 by 97 D-08)
 **Success Criteria** (what must be TRUE):
   1. A trip taken through the steps reaches GNet as CONFIRMED, ASSIGNED, EN_ROUTE, ON_LOCATION, PASSENGER_ON_BOARD, COMPLETE, CLOSE in that order using documented codes only; a step moved back in dispatch or a fast double click never sends an earlier or a duplicate code (robot FI-9, FI-10, FI-18 Pass).
   2. Once a trip is cancelled, rejected or closed nothing more is sent to GNet for it, whoever changes it afterwards (FI-11 and FI-24 Pass).
   3. CONFIRMED carries the agreed price with a currency GNet reads unambiguously (FI-12 Pass).
   4. Dispatch declines a received reservation from the admin and gives a reason; GNet receives REJECT with that reason (the declined outcome of FI-18).
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
+  6. Changing the driver at any step after ASSIGNED was delivered sends the new chauffeur's name and phone to GNet at once (driver part of FI-16, D-08).
 
 **Plans**: 7/12 plans executed
 
@@ -301,12 +302,12 @@ Plans:
 
 **Goal**: GNet sees who is driving, in which car and what the trip cost, all from real records, and a change of driver or vehicle or a corrected closing reaches GNet.
 **Depends on**: Phase 97 (status delivery), Phase 95 (vehicles directory table)
-**Requirements**: STAT-04, STAT-05, STAT-06, STAT-07
+**Requirements**: STAT-04, STAT-05, STAT-06, STAT-07 (vehicle change; the driver change shipped in Phase 97, D-08)
 **Success Criteria** (what must be TRUE):
   1. Operator keeps a fleet directory in the admin (make, model, colour, plate, year) and links one vehicle to each assignment; what GNet receives about the vehicle comes only from that record, never from a constant or free text (robot FI-14 Pass).
   2. Assigning a chauffeur sends ASSIGNED with the chauffeur's name and phone, and GNet can observe ASSIGNED as its own state before EN_ROUTE (FI-13 Pass).
   3. Closing a trip sends CLOSE with charge lines (base fare and any extras such as waiting or parking) that add up to the total; the operator can correct the lines and send CLOSE again (FI-15 Pass).
-  4. Changing the driver or the vehicle at any step after assignment sends the new chauffeur and vehicle to GNet (the FI-16 warning, seen three times in the baseline, is cleared).
+  4. Changing the driver or the vehicle at any step after assignment sends the new chauffeur and vehicle to GNet (the FI-16 warning, seen three times in the baseline, is cleared). The driver-change part ships in Phase 97 (97 D-08); this phase adds the vehicle record to the same update.
 
 **Plans**: TBD
 **UI hint**: yes
