@@ -11,6 +11,12 @@ import {
   isGnetChainCode,
   isGnetTerminalCode,
   isGnetPriceBearing,
+  DECLINE_REASON_CODES,
+  DECLINE_REASONS,
+  DECLINE_REASON_LABELS,
+  DECLINE_COMMENT_MAX,
+  sanitizeDeclineComment,
+  declineProviderNote,
 } from '@/lib/gnet-push-state'
 
 describe('push codes and ranks', () => {
@@ -50,5 +56,48 @@ describe('push codes and ranks', () => {
     expect(GNET_PUSH_MAX_AUTO_RETRIES).toBe(5)
     expect(GNET_PUSH_RETRY_SECONDS).toBe(60)
     expect(GNET_PRICE_CURRENCY).toBe('EUR')
+  })
+})
+
+describe('decline vocabulary', () => {
+  it('has the same five keys in codes, phrases and labels', () => {
+    const codes = [...DECLINE_REASON_CODES]
+    expect(codes).toEqual(['no_vehicle', 'outside_area', 'class_unavailable', 'too_late', 'other'])
+    expect(Object.keys(DECLINE_REASONS).sort()).toEqual([...codes].sort())
+    expect(Object.keys(DECLINE_REASON_LABELS).sort()).toEqual([...codes].sort())
+  })
+
+  it('sanitizeDeclineComment collapses whitespace and trims', () => {
+    expect(sanitizeDeclineComment('  a\r\nb\tc  ')).toBe('a b c')
+  })
+
+  it('sanitizeDeclineComment cuts to 300 characters', () => {
+    const out = sanitizeDeclineComment('x'.repeat(400))
+    expect(DECLINE_COMMENT_MAX).toBe(300)
+    expect(out).toHaveLength(300)
+  })
+
+  it('sanitizeDeclineComment gives null for blank or non-string input', () => {
+    expect(sanitizeDeclineComment('   ')).toBeNull()
+    expect(sanitizeDeclineComment('')).toBeNull()
+    expect(sanitizeDeclineComment(null)).toBeNull()
+    expect(sanitizeDeclineComment(42)).toBeNull()
+    expect(sanitizeDeclineComment({})).toBeNull()
+  })
+
+  it('sanitizeDeclineComment removes control characters', () => {
+    expect(sanitizeDeclineComment('a\u0000b\u0007c\u007Fd\u001Fe')).toBe('abcde')
+    expect(sanitizeDeclineComment('\u0000\u0001')).toBeNull()
+  })
+
+  it('declineProviderNote is the phrase alone without a comment', () => {
+    expect(declineProviderNote('no_vehicle', null)).toBe('We have no vehicle available for the requested time.')
+    expect(declineProviderNote('other', '   ')).toBe('We are unable to serve this reservation.')
+  })
+
+  it('declineProviderNote appends the comment after one space', () => {
+    expect(declineProviderNote('too_late', 'Please rebook.')).toBe(
+      'The reservation reached us too late to serve it. Please rebook.',
+    )
   })
 })

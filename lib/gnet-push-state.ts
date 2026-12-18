@@ -59,3 +59,63 @@ export const GNET_PUSH_WATCHDOG_SECONDS = 60
 export const GNET_AUTH_ALERT_WINDOW_SECONDS = 3600
 /** Every price on the wire names its currency explicitly (D-18). */
 export const GNET_PRICE_CURRENCY = 'EUR'
+
+/** Reasons the office can pick when it declines a reservation (D-02). */
+export const DECLINE_REASON_CODES = [
+  'no_vehicle',
+  'outside_area',
+  'class_unavailable',
+  'too_late',
+  'other',
+] as const
+
+export type GnetDeclineReason = (typeof DECLINE_REASON_CODES)[number]
+
+/** What the partner reads: one English phrase per reason. */
+export const DECLINE_REASONS: Record<GnetDeclineReason, string> = {
+  no_vehicle: 'We have no vehicle available for the requested time.',
+  outside_area: 'The trip is outside our service area.',
+  class_unavailable: 'The requested vehicle class is not available.',
+  too_late: 'The reservation reached us too late to serve it.',
+  other: 'We are unable to serve this reservation.',
+}
+
+/** What the office reads: one short label per reason. */
+export const DECLINE_REASON_LABELS: Record<GnetDeclineReason, string> = {
+  no_vehicle: 'No car available',
+  outside_area: 'Outside our service area',
+  class_unavailable: 'Requested class not available',
+  too_late: 'Received too late',
+  other: 'Other reason',
+}
+
+/** The office comment is cut to this many characters. */
+export const DECLINE_COMMENT_MAX = 300
+
+/**
+ * Make the office comment safe to send as plain text: control characters out (CR, LF and tab
+ * become one space first), runs of whitespace collapsed, trimmed, cut to DECLINE_COMMENT_MAX.
+ * Anything that is not a string, or is empty afterwards, gives null.
+ */
+export function sanitizeDeclineComment(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const cleaned = raw
+    .replace(/[\r\n\t]+/g, ' ')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, DECLINE_COMMENT_MAX)
+    .trim()
+  return cleaned === '' ? null : cleaned
+}
+
+/**
+ * providerNote for a decline: the fixed phrase of the picked reason, then one space and the
+ * office comment when there is one (D-02). The partner never gets a reason the office did not pick.
+ */
+export function declineProviderNote(code: GnetDeclineReason, comment: string | null): string {
+  const phrase = DECLINE_REASONS[code]
+  const note = sanitizeDeclineComment(comment)
+  return note ? `${phrase} ${note}` : phrase
+}

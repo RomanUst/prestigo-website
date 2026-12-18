@@ -15,6 +15,7 @@ export type GnetStatus =
   | 'COMPLETE'
   | 'CLOSE'
   | 'CANCEL'
+  | 'REJECT'
   | 'NO_SHOW'
 
 export type GnetClientErrorCode =
@@ -87,6 +88,11 @@ export type GnetPushDetails = {
    * Ignored when no price is sent.
    */
   fees?: GnetFee[] | null
+  /**
+   * Free text for the partner, the only documented text field of a status update. Used by REJECT
+   * to carry the decline reason (plain text, see declineProviderNote). Omitted when blank.
+   */
+  providerNote?: string | null
 }
 
 /**
@@ -153,6 +159,8 @@ function buildStatusBody(
     body.totalAmount = amount
     body.fees = details.fees?.length ? details.fees : [gnetBaseFee(amount)]
   }
+  const note = typeof details.providerNote === 'string' ? details.providerNote.trim() : ''
+  if (note) body.providerNote = note
   if (details.chauffeur) body.chauffeur = details.chauffeur
   if (details.vehicle) body.vehicle = details.vehicle
   return body

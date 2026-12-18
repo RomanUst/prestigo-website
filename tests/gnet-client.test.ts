@@ -364,3 +364,37 @@ describe('pushGnetStatus: explicit EUR on every priced body', () => {
     expect((rounded.fees as Array<{ fee: string }>)[0].fee).toBe(total)
   })
 })
+
+// ── Phase 97: REJECT with the reason in providerNote (STAT-09, D-02) ─────────
+
+describe('pushGnetStatus: REJECT', () => {
+  it('posts status REJECT with providerNote and no price, chauffeur or vehicle', async () => {
+    const body = await postedBody('REJECT', null, { providerNote: 'X' })
+    expect(body.status).toBe('REJECT')
+    expect(body.providerNote).toBe('X')
+    for (const key of ['totalAmount', 'fees', 'chauffeur', 'vehicle']) expect(body).not.toHaveProperty(key)
+  })
+
+  it('omits providerNote when null, undefined or blank', async () => {
+    for (const note of [null, undefined, '', '   ']) {
+      mockFetch.mockReset()
+      const body = await postedBody('REJECT', null, { providerNote: note })
+      expect(body).not.toHaveProperty('providerNote')
+    }
+  })
+
+  it('goes by transaction id when one is on file', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(new Response('"OK"', { status: 200 }))
+    await pushGnetStatus('RES', 'REJECT', null, { transactionId: 'tx-9', providerNote: 'No.' })
+    const [url] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('providerUpdateStatusByTransactionId/tx-9/V1')
+  })
+
+  it('prestigoToGnetStatus never returns REJECT', async () => {
+    const { prestigoToGnetStatus } = await import('@/lib/gnet-client')
+    for (const s of ['pending', 'confirmed', 'cancelled', 'no_show', 'declined', 'rejected', 'reject', 'REJECT']) {
+      expect(prestigoToGnetStatus(s)).not.toBe('REJECT')
+    }
+  })
+})
