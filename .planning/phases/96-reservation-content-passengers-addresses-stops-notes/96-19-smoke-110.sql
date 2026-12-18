@@ -4,7 +4,8 @@
 -- (bookings, gnet_bookings, gnet_partners, integration_outbox, passengers, stops, notes, audit rows, identity rows).
 -- Any failed check raises SMOKE_FAIL_110 <step> instead of SMOKE_OK_110.
 -- Success looks like an error whose message starts with: SMOKE_OK_110
--- No real personal data: Smoke / Test / +4200000000xx / example.invalid only.
+-- No real personal data: Smoke / Test / +420000000000 / +999000000xx (unassigned country code; the phone normaliser
+-- drops +4200 placeholders, so the erasure phone checks need another fake shape) / example.invalid only.
 -- What it proves: the three CR-01 paths end hidden (other_changed_hidden, stop_shift_hidden, resend_hidden), the first
 -- write keeps the 109 defaults, the two-argument call of gnet_intake_new still resolves, a partner UPDATE is atomic
 -- (WR-06), the office switch is audited and refuses changed text (WR-10), erasure finds passengers 2..n (WR-07).
@@ -296,7 +297,7 @@ BEGIN
 
   -- Step 14: erasure finds passengers 2..n. Booking A gets a second passenger with a mixed-case email and a phone.
   INSERT INTO public.booking_passengers (booking_id, position, first_name, last_name, email, phone, phones)
-  VALUES (bkA, 1, 'Smoke', 'Second', 'Smoke-P2@Example.invalid', '+420000000077', jsonb_build_array('+420000000077'));
+  VALUES (bkA, 1, 'Smoke', 'Second', 'Smoke-P2@Example.invalid', '+99900000077', jsonb_build_array('+99900000077'));
 
   IF bkA = ANY (public.erasure_booking_ids(NULL::uuid, NULL::uuid, ARRAY['smoke-p2@example.invalid'])) THEN
     r := r || 'erasure_passenger_email ';
@@ -310,19 +311,19 @@ BEGIN
     r := r || 'erasure_other_email_absent ';
   END IF;
 
-  -- A throwaway identity holding +420000000077 (non-shared) and +420000000078 (only in phones[] of a passenger of B) and
-  -- +420000000079 (flagged shared, carried by a passenger of the cancelled booking C: must NOT match).
-  DELETE FROM public.phone_flags pf WHERE pf.phone IN ('+420000000077', '+420000000078');
+  -- A throwaway identity holding +99900000077 (non-shared) and +99900000078 (only in phones[] of a passenger of B) and
+  -- +99900000079 (flagged shared, carried by a passenger of the cancelled booking C: must NOT match).
+  DELETE FROM public.phone_flags pf WHERE pf.phone IN ('+99900000077', '+99900000078');
   INSERT INTO public.contact_identities DEFAULT VALUES RETURNING id INTO idn;
   INSERT INTO public.identity_phones (identity_id, phone)
-  VALUES (idn, '+420000000077'), (idn, '+420000000078'), (idn, '+420000000079');
-  INSERT INTO public.phone_flags (phone, shared, source) VALUES ('+420000000079', true, 'manual')
+  VALUES (idn, '+99900000077'), (idn, '+99900000078'), (idn, '+99900000079');
+  INSERT INTO public.phone_flags (phone, shared, source) VALUES ('+99900000079', true, 'manual')
   ON CONFLICT (phone) DO UPDATE SET shared = true;
 
   INSERT INTO public.booking_passengers (booking_id, position, first_name, last_name, phone, phones)
-  VALUES (bkB, 1, 'Smoke', 'Array', NULL, jsonb_build_array('+420000000078'));
+  VALUES (bkB, 1, 'Smoke', 'Array', NULL, jsonb_build_array('+99900000078'));
   INSERT INTO public.booking_passengers (booking_id, position, first_name, last_name, phone, phones)
-  VALUES (bkC, 1, 'Smoke', 'Shared', '+420000000079', '[]'::jsonb);
+  VALUES (bkC, 1, 'Smoke', 'Shared', '+99900000079', '[]'::jsonb);
 
   IF bkA = ANY (public.erasure_booking_ids(idn, NULL::uuid, '{}'::text[])) THEN
     r := r || 'erasure_passenger_phone ';
