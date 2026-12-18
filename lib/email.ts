@@ -896,6 +896,67 @@ export async function sendGnetNewPartnerAlert(data: {
   }
 }
 
+/**
+ * Phase 97 (D-11): the two operator alerts of the GNet push engine. Goes to MANAGER_EMAIL only, plain text.
+ *  - 'exhausted': the automatic retries of one code for one booking stopped (the sixth failed attempt).
+ *  - 'signin': GNet refused our sign-in; the caller throttles this to one per hour.
+ * Every interpolated value is flattened to one line (also in the subject), so a value cannot add a line or a
+ * header. The sign-in detail is the error class and code only, never a token, password or env value.
+ * Never throws; the log carries the error name only.
+ */
+export async function sendGnetPushAlert(
+  data:
+    | { kind: 'signin'; detail: string }
+    | { kind: 'exhausted'; bookingReference: string; code: string; lastError: string | null; attempts: number },
+): Promise<void> {
+  const manager = process.env.MANAGER_EMAIL
+  if (!manager) return
+
+  const oneLine = (v: string | null | undefined) => (v ?? '').replace(/[\r\n]+/g, ' ').trim()
+  const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim()
+
+  let subject: string
+  let text: string
+  if (data.kind === 'exhausted') {
+    const reference = oneLine(data.bookingReference)
+    subject = `GNet status not delivered: ${reference}`
+    text = [
+      `GNet did not accept the ${oneLine(data.code)} status for booking ${reference} after ${Number(data.attempts)} attempts. Automatic retries have stopped.`,
+      '',
+      `Last error: ${oneLine(data.lastError) || 'none recorded'}`,
+      '',
+      'Open the booking and press Send again once GNet is reachable.',
+      '',
+      `${base}/admin/bookings?search=${encodeURIComponent(reference)}`,
+    ].join('\n')
+  } else {
+    subject = 'GNet sign-in refused'
+    text = [
+      'GNet refused our sign-in, so status updates to partners are not being delivered. They are retried automatically for a few minutes and stay on the booking with Send again.',
+      '',
+      `Detail: ${oneLine(data.detail)}`,
+      '',
+      'Check the GNet login in the Vercel environment (GNET_UID / GNET_PW). A second-factor prompt on that login breaks it.',
+      '',
+      `${base}/admin/bookings`,
+    ].join('\n')
+  }
+
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO System <bookings@rideprestigo.com>',
+      to: [manager],
+      replyTo: manager,
+      subject,
+      text,
+    })
+    if (error) console.error('Resend GNet push alert error:', error.name ?? 'unknown')
+  } catch {
+    console.error('Resend GNet push alert exception')
+    // Non-fatal — do not throw
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // ROUND-TRIP (Phase 27) — additive, one-way helpers above remain unchanged
 // ═══════════════════════════════════════════════════════════════════════════

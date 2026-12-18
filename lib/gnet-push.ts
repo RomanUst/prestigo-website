@@ -9,6 +9,7 @@ import {
 } from '@/lib/gnet-client'
 import { GnetTokenError } from '@/lib/gnet-token'
 import { publishOutboxDispatch } from '@/lib/outbox'
+import { sendGnetPushAlert } from '@/lib/email'
 import {
   DECLINE_REASON_CODES,
   GNET_PUSH_LEASE_SECONDS,
@@ -173,6 +174,18 @@ export interface GnetPushEngineDeps {
   loadContext?: (bookingId: string) => Promise<GnetSendContext | null>
   sleep?: (ms: number) => Promise<void>
   publish?: typeof publishOutboxDispatch
+  /** Operator alerts (D-11). Default: sendGnetPushAlert. A stub replaces one without touching the other. */
+  alerts?: {
+    exhausted?: (data: {
+      bookingReference: string
+      code: GnetPushCode
+      lastError: string | null
+      attempts: number
+    }) => Promise<void>
+    signin?: (detail: string) => Promise<void>
+  }
+  /** Reads bookings.booking_reference for the exhausted alert. Default: the service client. */
+  loadBookingReference?: (bookingId: string) => Promise<string | null>
 }
 
 // == Ledger over the migration 111 RPCs ==============================================================================
@@ -376,6 +389,41 @@ export function classifyGnetPushError(
   return { kind: 'transient', message }
 }
 
+// == Operator alerts =================================================================================================
+
+async function loadBookingReference(bookingId: string): Promise<string | null> {
+  const svc = createSupabaseServiceClient()
+  const { data } = await svc.from('bookings').select('booking_reference').eq('id', bookingId).maybeSingle()
+  const reference = (data as { booking_reference?: unknown } | null)?.booking_reference
+  return typeof reference === 'string' && reference ? reference : null
+}
+
+/**
+ * The retries of one code just stopped (the record that made the row exhausted, the sixth failure): tell
+ * the operator once. Called only from that record, so it fires whichever drain recorded it. Never throws
+ * and never changes the drain result; a failed booking lookup still sends the alert, with 'unknown'.
+ */
+async function alertExhausted(
+  deps: GnetPushEngineDeps | undefined,
+  input: { bookingId: string; code: GnetPushCode; lastError: string | null; attempts: number },
+): Promise<void> {
+  try {
+    let bookingReference = 'unknown'
+    try {
+      bookingReference = (await (deps?.loadBookingReference ?? loadBookingReference)(input.bookingId)) ?? 'unknown'
+    } catch {
+      // the alert is more useful with an unknown reference than not at all
+    }
+    const send =
+      deps?.alerts?.exhausted ??
+      ((data: Parameters<NonNullable<NonNullable<GnetPushEngineDeps['alerts']>['exhausted']>>[0]) =>
+        sendGnetPushAlert({ kind: 'exhausted', ...data }))
+    await send({ bookingReference, code: input.code, lastError: input.lastError, attempts: input.attempts })
+  } catch (err) {
+    console.error(`[gnet-push] exhausted alert failed booking=${input.bookingId} error=${errorClass(err)}`)
+  }
+}
+
 // == Drain ===========================================================================================================
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -439,6 +487,15 @@ export async function drainGnetPushes(
         retrySeconds: GNET_PUSH_RETRY_SECONDS,
         maxAutoRetries: GNET_PUSH_MAX_AUTO_RETRIES,
       })
+
+      if (failure !== null && rec.exhausted) {
+        await alertExhausted(deps, {
+          bookingId,
+          code: row.code,
+          lastError: failure.message,
+          attempts: rec.failedAttempts,
+        })
+      }
 
       if (failure === null) {
         if (rec.state === 'delivered') sent.push(row.code)
