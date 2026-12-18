@@ -26,12 +26,19 @@ describe('driverFeeLabel', () => {
 describe('firstNameOf', () => {
   it('trims and caps at 60 characters', () => {
     expect(firstNameOf('  Jan  ')).toBe('Jan')
+    expect(firstNameOf('  Anna ')).toBe('Anna')
     expect(firstNameOf('x'.repeat(100))).toHaveLength(60)
   })
-  it('is empty for null / undefined / blank', () => {
-    expect(firstNameOf(null)).toBe('')
-    expect(firstNameOf(undefined)).toBe('')
-    expect(firstNameOf('   ')).toBe('')
+  it('reads Name not given for null / undefined / blank', () => {
+    expect(firstNameOf(null)).toBe('Name not given')
+    expect(firstNameOf(undefined)).toBe('Name not given')
+    expect(firstNameOf('')).toBe('Name not given')
+    expect(firstNameOf('   ')).toBe('Name not given')
+  })
+  it('reads Name not given for the GNet storage placeholders (Phase 96 D-04)', () => {
+    expect(firstNameOf('GNet')).toBe('Name not given')
+    expect(firstNameOf('Partner')).toBe('Name not given')
+    expect(firstNameOf(' GNet ')).toBe('Name not given')
   })
 })
 

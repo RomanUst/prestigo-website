@@ -12,6 +12,15 @@ import { FeeCaseBadge, CashChip, hasPendingFeeCase } from '../FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from '../NoShowBanner'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { collapseFlags, pickupLabel } from './boardModel'
+import {
+  OVER_CAPACITY_LABEL,
+  clientNameDisplay,
+  effectivePassengerCount,
+  isOverCapacity,
+  leadPassengerLabel,
+  overCapacityHelper,
+  passengerDisplayName,
+} from '@/lib/reservation-display'
 
 // Phase 90 plan 07 (D-06, D-09): one booking on the board. The card opens the shared side panel on a click, and its
 // "..." menu is the keyboard and touch path to every move the drag gesture offers. Moves are never applied here:
@@ -216,6 +225,27 @@ export interface CardFlag {
   node: React.ReactNode
 }
 
+/**
+ * Phase 96 (RECV-04, D-04): the lead passenger of the card, ' +{N}' when several people travel. A GNet booking names the
+ * first passenger row (else the client columns through clientNameDisplay, so GNet / Partner never show); a site booking
+ * keeps its client name unchanged. The result is a plain string rendered as React text (T-96-42).
+ */
+function leadLabelOf(b: AdminBooking): string {
+  const fallback = clientNameDisplay({
+    firstName: b.client_first_name,
+    lastName: b.client_last_name,
+    bookingSource: b.booking_source,
+  }).text
+  if (b.booking_source !== 'gnet') return fallback
+  return leadPassengerLabel({
+    passengers: (b.reservation?.passengers ?? []).map(p => ({
+      name: passengerDisplayName({ firstName: p.firstName, middleName: p.middleName, lastName: p.lastName }),
+    })),
+    passengerCount: b.passengers,
+    fallbackName: fallback,
+  })
+}
+
 /** D-06 attention flags in their fixed order; the Fee decision badge is never shown for a GNet (partner) booking. */
 export function flagsOf(b: AdminBooking): CardFlag[] {
   const flags: CardFlag[] = []
@@ -242,6 +272,21 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
         node: (
           <span data-testid={`board-gnet-substitution-${b.id}`}>
             <BadgeShell family="amber" label="Substitution" />
+          </span>
+        ),
+      })
+    }
+    // Phase 96 (D-03): more passengers than the live class seats. Derived at render, never stored, so a class change
+    // sets or clears it at once. The helper sentence is the chip title.
+    // WR-05: the count is the larger of the stated figure and the listed passenger rows, as the driver loader reads it.
+    const seated = effectivePassengerCount(b.passengers, b.reservation?.passengers.length ?? 0)
+    if (isOverCapacity({ bookingSource: b.booking_source, vehicleClass: b.vehicle_class, passengerCount: seated })) {
+      flags.push({
+        key: 'gnet-over-capacity',
+        label: OVER_CAPACITY_LABEL,
+        node: (
+          <span data-testid={`board-gnet-over-capacity-${b.id}`} title={overCapacityHelper(seated, b.vehicle_class)}>
+            <BadgeShell family="amber" label={OVER_CAPACITY_LABEL} />
           </span>
         ),
       })
@@ -328,7 +373,7 @@ function CardContent({
       <FlagRow flags={flags} />
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', ...muted }}>
         <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
-          {booking.client_first_name} {booking.client_last_name}
+          {leadLabelOf(booking)}
         </span>
         <span data-testid="board-amount" style={{ whiteSpace: 'nowrap', color: 'var(--admin-text)' }}>
           {/* D-15: an unpriced GNet booking shows the marker, never "0 CZK". */}

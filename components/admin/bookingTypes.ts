@@ -6,6 +6,41 @@ import type { AdminBookingGnet } from '@/lib/gnet-booking-info'
 
 // Phase 91 (STOP-04): one stop of a booking as the admin list and dispatch routes return it (lib/booking-stops.ts),
 // ordered by position. address is null when the client's address was erased.
+// Phase 96 (RECV-04, RECV-05): the office view of a partner reservation. Field for field identical to
+// LocationPartsView / OfficeReservationContent in lib/reservation-content.ts (a server module), so the attach result is
+// assignable here without importing server code into the client bundle.
+export interface AdminLocationParts {
+  line: string | null
+  city: string | null
+  state: string | null
+  postcode: string | null
+  country: string | null
+  airportIata: string | null
+  airlineCode: string | null
+  flightNumber: string | null
+  landmark: string | null
+}
+
+export interface AdminReservationContent {
+  passengers: Array<{
+    position: number
+    firstName: string | null
+    middleName: string | null
+    lastName: string | null
+    email: string | null
+    phones: string[]
+  }>
+  nameSign: string | null
+  locationParts: { pickup: AdminLocationParts | null; dropoff: AdminLocationParts | null }
+  notes: Array<{
+    scope: string
+    stopPosition: number | null
+    body: string
+    visibleToDriver: boolean
+    context: string | null
+  }>
+}
+
 export interface AdminBookingStop {
   position: number
   address: string | null
@@ -16,6 +51,8 @@ export interface AdminBookingStop {
   blocks: number
   feePerBlockEur: number | null
   feeEur: number
+  // Phase 96 (RECV-05): the address parts of a partner stop, null when none was stored. Optional for old fixtures.
+  parts?: AdminLocationParts | null
 }
 
 export interface AdminBooking {
@@ -117,6 +154,11 @@ export interface AdminBooking {
   tour_description?: string | null
   // Phase 95 (MAP-01/02): the GNet intake snapshot, attached by the list API to booking_source 'gnet' rows only.
   gnet?: AdminBookingGnet | null
+  // Phase 96 (migration 109): the minutes the partner booked for an hourly job, exactly as sent (arrives with select b.*).
+  booked_minutes?: number | null
+  // Phase 96: the office view of a partner reservation (passengers, name sign, address parts, notes), attached by the
+  // list and dispatch routes to booking_source 'gnet' rows only.
+  reservation?: AdminReservationContent | null
 }
 
 // Phase 93 (TRIP-04): how a day-trip booking reads in the admin list, panel and board. Null for every other trip type.

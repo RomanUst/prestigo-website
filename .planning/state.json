@@ -216,7 +216,7 @@
     {
       "number": "96",
       "name": "Reservation Content — Passengers, Addresses, Stops & Notes",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "97",
@@ -251,8 +251,8 @@
   ],
   "next": {
     "command": "/gsd:progress --next",
-    "label": "Advance to the next step (plan phase 96)",
-    "reason": "Phase 96 of 8 — needs a plan"
+    "label": "Advance to the next step (plan phase 97)",
+    "reason": "Phase 97 of 8 — needs a plan"
   },
-  "updated_at": "2026-12-16T16:57:42.544Z"
+  "updated_at": "2026-12-18T06:56:37.122Z"
 }

@@ -106,11 +106,13 @@ describe('096 quote_convert_to_bookings', () => {
 })
 
 describe('096 erasure_anonymise_person', () => {
-  const latest = latestFunctionBody('erasure_anonymise_person')
+  // Migration 109 re-creates this function (the new reservation-content tables, tests/migration-109.test.ts); these tests
+  // pin the 096 definition itself.
+  const latest = bodyIn(m096, 'erasure_anonymise_person')
   const latestFlat = latest.replace(/\s+/g, ' ')
 
-  it('the live definition is the 096 one', () => {
-    expect(latest).toBe(bodyIn(m096, 'erasure_anonymise_person'))
+  it('is superseded by 109 (pinned in tests/migration-109.test.ts)', () => {
+    expect(latestFunctionBody('erasure_anonymise_person')).not.toBe(bodyIn(m096, 'erasure_anonymise_person'))
   })
 
   it('clears the quote line description and the booking tour_description, keeps the title', () => {

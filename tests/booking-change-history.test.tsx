@@ -171,3 +171,46 @@ describe('FOLLOW-02: BookingChangeHistory — populated + grouping', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('NOTE-02: BookingChangeHistory — driver visibility rows (Phase 96)', () => {
+  const row = (id: string, field: string, oldValue: string, newValue: string) => ({
+    id,
+    field,
+    old_value: oldValue,
+    new_value: newValue,
+    operator_id: 'operator-a',
+    changed_at: '2026-01-10T10:00:00.000Z',
+    notified: false,
+  })
+
+  it('reads note_visibility:driver as "Driver visibility of driver note: on → off"', async () => {
+    mockFetch.mockResolvedValue(jsonResponse({ rows: [row('r1', 'note_visibility:driver', 'on', 'off')] }))
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+    await waitFor(() => expect(screen.getByText('Driver visibility of driver note: on → off')).toBeTruthy())
+  })
+
+  it('reads a stop note with its position and the other scopes lower-cased', async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        rows: [
+          row('r1', 'note_visibility:stop:2', 'off', 'on'),
+          row('r2', 'note_visibility:dropoff', 'on', 'off'),
+          row('r3', 'note_visibility:trip', 'on', 'off'),
+        ],
+      }),
+    )
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+    await waitFor(() => expect(screen.getByText('Driver visibility of stop 2 note: off → on')).toBeTruthy())
+    expect(screen.getByText('Driver visibility of drop-off note: on → off')).toBeTruthy()
+    expect(screen.getByText('Driver visibility of trip note: on → off')).toBeTruthy()
+  })
+
+  it('leaves an unknown note_visibility scope and other fields as they were', async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse({ rows: [row('r1', 'note_visibility:weird', 'on', 'off'), row('r2', 'pickup_time', '10:00', '12:00')] }),
+    )
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+    await waitFor(() => expect(screen.getByText('note_visibility:weird: on → off')).toBeTruthy())
+    expect(screen.getByText('Pickup time: 10:00 → 12:00')).toBeTruthy()
+  })
+})

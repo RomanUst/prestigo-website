@@ -3,10 +3,11 @@ import { generateKeyPairSync } from 'crypto'
 
 // ── vi.hoisted stubs ─────────────────────────────────────────────────────────
 
-const { mockMaybeSingle, mockSelect, mockLoadStopsSafe } = vi.hoisted(() => ({
+const { mockMaybeSingle, mockSelect, mockLoadStopsSafe, mockLoadReservationContentSafe } = vi.hoisted(() => ({
   mockMaybeSingle: vi.fn(),
   mockSelect: vi.fn(),
   mockLoadStopsSafe: vi.fn(),
+  mockLoadReservationContentSafe: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase', () => ({
@@ -23,6 +24,9 @@ vi.mock('@/lib/supabase', () => ({
 // Phase 91-14: the stops of a booking come through one loader.
 vi.mock('@/lib/booking-stops', () => ({ loadStopsSafe: mockLoadStopsSafe }))
 
+// Phase 96-13: the office reservation content of a GNet booking comes through one safe loader.
+vi.mock('@/lib/reservation-content', () => ({ loadReservationContentSafe: mockLoadReservationContentSafe }))
+
 import {
   buildCalendarEvent,
   calendarEventId,
@@ -30,6 +34,7 @@ import {
   syncBookingToCalendar,
   type CalendarBooking,
 } from '@/lib/google-calendar'
+import type { OfficeReservationContent } from '@/lib/reservation-content'
 import { POST } from '@/app/api/webhooks/booking-calendar/route'
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -80,6 +85,8 @@ beforeEach(() => {
   mockSelect.mockReset()
   mockLoadStopsSafe.mockReset()
   mockLoadStopsSafe.mockResolvedValue([])
+  mockLoadReservationContentSafe.mockReset()
+  mockLoadReservationContentSafe.mockResolvedValue(null)
   responder = () => new Response('{}', { status: 200 })
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const call = { url, method: init?.method ?? 'GET', body: init?.body?.toString() }
@@ -378,5 +385,310 @@ describe('tour bookings in the operations calendar', () => {
     mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
     await syncBookingToCalendar(BOOKING_ID)
     expect(mockSelect).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ── Phase 96-13: GNet reservation content on labelled office lines (RECV-04, NOTE-01, D-07) ────────
+
+const GNET: CalendarBooking = { ...BOOKING, booking_source: 'gnet', special_requests: 'Combined: trip note | affiliate note' }
+
+const passenger = (position: number, firstName: string | null, lastName: string | null, phones: string[]) => ({
+  position,
+  firstName,
+  middleName: null,
+  lastName,
+  email: null,
+  phones,
+})
+
+const content = (over: Partial<OfficeReservationContent> = {}): OfficeReservationContent => ({
+  passengers: [],
+  nameSign: null,
+  locationParts: { pickup: null, dropoff: null },
+  notes: [],
+  ...over,
+})
+
+const note = (scope: string, body: string, extra: { stopPosition?: number | null; context?: string | null } = {}) => ({
+  scope,
+  stopPosition: extra.stopPosition ?? null,
+  body,
+  visibleToDriver: false,
+  context: extra.context ?? null,
+})
+
+describe('GNet reservation content in the office calendar (96-13)', () => {
+  it('lists every passenger with every phone and each note on its own labelled line, without the combined Client notes', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      passengers: 3,
+      reservation: content({
+        passengers: [
+          passenger(1, 'Ann', 'Lee', ['+100', '+101']),
+          passenger(2, 'Bob', 'Ray', ['+200', '+201']),
+          passenger(3, 'Cy', 'Day', ['+300', '+301']),
+        ],
+        notes: [note('trip', 'Bring a sign'), note('driver', 'Call on arrival'), note('affiliate', 'Agency ref 42')],
+      }),
+    })
+    const d = ev.description
+    expect(d).toContain('Passengers (3):')
+    expect(d).toContain('- Ann Lee, +100, +101')
+    expect(d).toContain('- Bob Ray, +200, +201')
+    expect(d).toContain('- Cy Day, +300, +301')
+    expect(d).toContain('Trip note: Bring a sign')
+    expect(d).toContain('Driver note: Call on arrival')
+    expect(d).toContain('Affiliate note: Agency ref 42')
+    expect(d).not.toContain('Client notes:')
+  })
+
+  it('reads the content through the safe loader for a gnet booking only and writes it into the event', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: GNET, error: null })
+    mockLoadReservationContentSafe.mockResolvedValue(
+      content({ passengers: [passenger(1, 'Ann', 'Lee', ['+100'])], notes: [note('trip', 'Bring a sign')] }),
+    )
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted' })
+    expect(mockLoadReservationContentSafe).toHaveBeenCalledWith(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Passengers (2):')
+    expect(description).toContain('Trip note: Bring a sign')
+  })
+
+  it('a null content still writes the event with the existing fields and the sync succeeds', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: GNET, error: null })
+    mockLoadReservationContentSafe.mockResolvedValue(null)
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted' })
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Booking: PRG-123')
+    expect(description).not.toContain('Passengers (')
+    expect(description).not.toContain('Trip note:')
+  })
+
+  it('never reads the content for a site booking, which keeps its Client notes line', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, special_requests: 'Window seat please' }, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted' })
+    expect(mockLoadReservationContentSafe).not.toHaveBeenCalled()
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Client notes: Window seat please')
+    expect(description).not.toContain('Passengers (')
+  })
+
+  it('writes the labelled block in the UI-SPEC order', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      passengers: 1,
+      booked_minutes: 150,
+      reservation: content({
+        passengers: [passenger(1, 'Ann', 'Lee', ['+100'])],
+        nameSign: 'LEE / ACME',
+        // Deliberately shuffled: the calendar order is its own, not the admin order.
+        notes: [
+          note('other', 'Misc', { context: 'DISPATCH' }),
+          note('affiliate', 'Affil'),
+          note('driver', 'Drv'),
+          note('stop', 'Second', { stopPosition: 2 }),
+          note('stop', 'First', { stopPosition: 1 }),
+          note('dropoff', 'Drop'),
+          note('pickup', 'Pick'),
+          note('trip', 'Trip'),
+        ],
+      }),
+    })
+    const lines = ev.description.split('\n')
+    const at = (prefix: string) => lines.findIndex((l) => l.startsWith(prefix))
+    const order = [
+      'Passengers (1):',
+      '- Ann Lee, +100',
+      'Name sign: LEE / ACME',
+      'Duration: 2 h 30 min',
+      'Trip note: Trip',
+      'Pickup note: Pick',
+      'Drop-off note: Drop',
+      'Stop 1 note: First',
+      'Stop 2 note: Second',
+      'Driver note: Drv',
+      'Affiliate note: Affil',
+      'Other (DISPATCH) note: Misc',
+    ].map(at)
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+
+  it('reads an other note as "Other ({context}) note:" and falls back to no context', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      reservation: content({
+        notes: [note('other', 'A', { context: 'DISPATCH, no context' }), note('other', 'B')],
+      }),
+    })
+    expect(ev.description).toContain('Other (DISPATCH, no context) note: A')
+    expect(ev.description).toContain('Other (no context) note: B')
+  })
+
+  it('a passenger without a name and phones reads "Name not given, Phone not given"; a partial one keeps what it has', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      passengers: 2,
+      reservation: content({ passengers: [passenger(1, null, null, []), passenger(2, 'Bob', null, [])] }),
+    })
+    expect(ev.description).toContain('- Name not given, Phone not given')
+    expect(ev.description).toContain('- Bob, Phone not given')
+  })
+
+  it('the count is the larger of the booking passengers and the rows', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      passengers: 4,
+      reservation: content({ passengers: [passenger(1, 'Ann', 'Lee', ['+1'])] }),
+    })
+    expect(ev.description).toContain('Passengers (4):')
+  })
+
+  it('Duration: booked minutes, else hours x 60, else no line', () => {
+    const withRes = { reservation: content({ passengers: [passenger(1, 'Ann', 'Lee', ['+1'])] }) }
+    expect(buildCalendarEvent({ ...GNET, ...withRes, booked_minutes: 150 }).description).toContain('Duration: 2 h 30 min')
+    expect(buildCalendarEvent({ ...GNET, ...withRes, booked_minutes: null, hours: 3 }).description).toContain('Duration: 3 h')
+    expect(buildCalendarEvent({ ...GNET, ...withRes, booked_minutes: null, hours: null }).description).not.toContain('Duration:')
+  })
+
+  it('writes each labelled line only when it has content', () => {
+    const ev = buildCalendarEvent({ ...GNET, hours: null, reservation: content({ notes: [note('trip', 'Only this')] }) })
+    expect(ev.description).toContain('Trip note: Only this')
+    for (const label of ['Passengers (', 'Name sign:', 'Duration:', 'Pickup note:', 'Drop-off note:', 'Stop 1 note:', 'Driver note:', 'Affiliate note:', 'Other (']) {
+      expect(ev.description).not.toContain(label)
+    }
+  })
+
+  it('keeps the Client notes line when a GNet booking has no reservation content to show', () => {
+    const empty = buildCalendarEvent({ ...GNET, reservation: content() })
+    expect(empty.description).toContain('Client notes: Combined: trip note | affiliate note')
+  })
+
+  it('shows GNet storage placeholders as honest "not given" text in the summary and the lines', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      client_first_name: 'GNet',
+      client_last_name: 'Partner',
+      client_phone: 'unknown',
+      client_email: 'noreply@gnet.local',
+    })
+    expect(ev.summary).toBe('GNet: PRG-123 · Name not given · Business')
+    expect(ev.description).toContain('Client: Name not given')
+    expect(ev.description).toContain('Phone: Phone not given')
+    expect(ev.description).toContain('Email: Email not given')
+    expect(ev.description).not.toMatch(/noreply@gnet\.local|unknown|GNet Partner/)
+  })
+
+  it('a site booking keeps its client, phone and email lines exactly', () => {
+    const ev = buildCalendarEvent({ ...BOOKING, client_first_name: 'GNet', client_last_name: 'Partner', client_phone: 'unknown' })
+    expect(ev.summary).toBe('Prestigo: PRG-123 · GNet Partner · Business')
+    expect(ev.description).toContain('Client: GNet Partner')
+    expect(ev.description).toContain('Phone: unknown')
+  })
+
+  // WR-08: partner text is plain text only, never markup (T-96-64).
+  it('escapes < and > in partner text, leaves & as typed', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      reservation: content({ notes: [note('affiliate', '<b>x</b> & <script>1</script>')] }),
+    })
+    expect(ev.description).toContain('Affiliate note: &lt;b&gt;x&lt;/b&gt; & &lt;script&gt;1&lt;/script&gt;')
+  })
+
+  it('leaves no < or > anywhere when every partner value carries an HTML link and a script tag', () => {
+    const evil = '<a href="https://evil.example/x">click</a><script>1</script>'
+    const ev = buildCalendarEvent({
+      ...GNET,
+      client_first_name: evil,
+      client_last_name: evil,
+      origin_address: evil,
+      destination_address: evil,
+      flight_number: evil,
+      client_email: `${evil}@example.com`,
+      client_phone: evil,
+      operator_notes: evil,
+      stops: [{ position: 1, address: evil, waitMinutes: 0 }],
+      reservation: content({
+        passengers: [passenger(1, evil, evil, [evil])],
+        nameSign: evil,
+        notes: [
+          note('trip', evil),
+          note('pickup', evil),
+          note('dropoff', evil),
+          note('stop', evil, { stopPosition: 1 }),
+          note('driver', evil),
+          note('affiliate', evil),
+          note('mystery', evil, { context: evil }),
+        ],
+      }),
+    })
+    expect(ev.description).not.toMatch(/[<>]/)
+    expect(ev.description).toContain('&lt;a href="https://evil.example/x"&gt;click&lt;/a&gt;')
+    // the summary is plain text in Google and is left as it was
+    expect(ev.summary).toContain(evil)
+  })
+
+  it('escapes a site booking description the same way', () => {
+    const ev = buildCalendarEvent({ ...BOOKING, special_requests: 'meet <b>me</b>', operator_notes: 'a > b' })
+    expect(ev.description).toContain('Client notes: meet &lt;b&gt;me&lt;/b&gt;')
+    expect(ev.description).toContain('Operator notes: a &gt; b')
+    expect(ev.description).not.toMatch(/[<>]/)
+  })
+
+  // WR-08: a line break inside a partner value never starts a labelled line (T-96-65).
+  it('indents the continuation lines of a note body, a name sign and client notes', () => {
+    const forged = buildCalendarEvent({
+      ...GNET,
+      reservation: content({
+        nameSign: 'Mr Smith\nDriver: fake',
+        notes: [note('trip', 'line one\nDriver: fake')],
+      }),
+    })
+    expect(forged.description).toContain('line one\n  Driver: fake')
+    expect(forged.description).toContain('Mr Smith\n  Driver: fake')
+    const site = buildCalendarEvent({ ...BOOKING, special_requests: 'first\nOperator notes: fake' })
+    expect(site.description).toContain('Client notes: first\n  Operator notes: fake')
+  })
+
+  it('indents continuation lines of passenger names, operator notes, client name and a CRLF break', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      client_first_name: 'Ann\nDriver: fake',
+      client_last_name: 'Lee',
+      operator_notes: 'one\r\nDriver: fake',
+      reservation: content({ passengers: [passenger(1, 'Bob\nDriver: fake', 'Ray', ['+1'])] }),
+    })
+    expect(ev.description).toContain('Bob\n  Driver: fake')
+    expect(ev.description).toContain('Operator notes: one\n  Driver: fake')
+    expect(ev.description).toContain('Client: Ann\n  Driver: fake Lee')
+    expect(ev.description).not.toMatch(/\r/)
+  })
+
+  it('a line break in an address, a stop address or a flight number cannot start a labelled line', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      origin_address: 'Street 1\nDriver: fake',
+      destination_address: 'Street 2\nOperator notes: fake',
+      flight_number: 'OK1\nDriver: fake',
+      client_email: 'a@example.com\nDriver: fake',
+      client_phone: '+1\nDriver: fake',
+      stops: [{ position: 1, address: 'Stop\nDriver: fake', waitMinutes: 0 }],
+    })
+    const labelled = ev.description.split('\n').filter((l) => /^(Driver|Operator notes):/.test(l))
+    expect(labelled).toEqual(['Driver: not assigned'])
+    expect(ev.description).toContain('Street 1\n  Driver: fake')
+    expect(ev.description).toContain('Flight: OK1\n  Driver: fake')
+  })
+
+  it('keeps a single-line description unchanged apart from escaping', () => {
+    const ev = buildCalendarEvent({ ...BOOKING, special_requests: 'plain note' })
+    expect(ev.description).toContain('Client notes: plain note')
+    expect(ev.description).not.toContain('\n  ')
+  })
+
+  it('selects booked_minutes in the booking read', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    expect(mockSelect.mock.calls[0][0] as string).toContain('booked_minutes')
   })
 })

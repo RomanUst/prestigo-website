@@ -1,6 +1,7 @@
 'use client'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { StatusBadge } from './StatusBadge'
+import { DISPLAY_NOTE_SCOPES, noteCaption, type DisplayNoteScope } from '@/lib/reservation-display'
 
 // Local type — deliberately NOT imported from types/database.types.ts (stale, Pitfall 1).
 interface AuditRow {
@@ -40,7 +41,19 @@ const FIELD_LABELS: Record<string, string> = {
   pickup_offset_min: 'Minutes after landing',
 }
 
+const NOTE_VISIBILITY_PREFIX = 'note_visibility:'
+
+// Phase 96 (NOTE-02): 'note_visibility:driver' -> 'Driver visibility of driver note'; stop notes carry the position
+// ('note_visibility:stop:2' -> 'Driver visibility of stop 2 note'). Values stay 'on' / 'off'.
 function humanizeField(field: string): string {
+  if (field.startsWith(NOTE_VISIBILITY_PREFIX)) {
+    const [scope, position] = field.slice(NOTE_VISIBILITY_PREFIX.length).split(':')
+    if ((DISPLAY_NOTE_SCOPES as ReadonlyArray<string>).includes(scope)) {
+      const stop = scope === 'stop' && position !== undefined ? Number(position) : null
+      const caption = noteCaption(scope as DisplayNoteScope, Number.isInteger(stop) ? stop : null, 'office', null)
+      return `Driver visibility of ${caption.toLowerCase()}`
+    }
+  }
   return FIELD_LABELS[field] ?? field
 }
 

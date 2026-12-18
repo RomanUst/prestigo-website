@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { getAdminUserMock, rpcMock, stopsState, gnetInfoMock } = vi.hoisted(() => ({
+const { getAdminUserMock, rpcMock, stopsState, gnetInfoMock, reservationMock } = vi.hoisted(() => ({
   getAdminUserMock: vi.fn(),
   rpcMock: vi.fn(),
   // Phase 95 plan 11: lib/gnet-booking-info is mocked; the default passes rows through untouched.
   gnetInfoMock: vi.fn(),
+  // Phase 96 plan 10: lib/reservation-content is mocked; the default passes rows through untouched.
+  reservationMock: vi.fn(),
   // The booking_stops table as the service client sees it: rows to return and an optional read error.
   stopsState: {
     rows: [] as Array<Record<string, unknown>>,
@@ -41,6 +43,10 @@ vi.mock('@/lib/gnet-booking-info', () => ({
   attachGnetInfo: gnetInfoMock,
 }))
 
+vi.mock('@/lib/reservation-content', () => ({
+  attachReservationContent: reservationMock,
+}))
+
 import { GET } from '@/app/api/admin/bookings/dispatch/route'
 
 function req(qs: string) {
@@ -54,6 +60,7 @@ function page(rows: unknown[], total: number) {
 beforeEach(() => {
   vi.clearAllMocks()
   gnetInfoMock.mockImplementation(async (rows: unknown[]) => rows)
+  reservationMock.mockImplementation(async (rows: unknown[]) => rows)
   getAdminUserMock.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
   stopsState.rows = []
   stopsState.error = null
@@ -99,6 +106,43 @@ describe('GET /api/admin/bookings/dispatch - tracer', () => {
     const res = await GET(req('startDate=2027-10-31&endDate=2027-10-31'))
     expect(res.status).toBe(403)
     expect(rpcMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /api/admin/bookings/dispatch - reservation content (Phase 96, RECV-04)', () => {
+  it('attaches the office reservation content to GNet rows after attachGnetInfo(attachStops(...)) and leaves site rows alone', async () => {
+    const rows = [
+      { id: 'g1', booking_source: 'gnet' },
+      { id: 's1', booking_source: 'online' },
+    ]
+    rpcMock.mockResolvedValueOnce(page(rows, 2))
+    gnetInfoMock.mockImplementation(async (input: Array<Record<string, unknown>>) =>
+      input.map((row) => (row.booking_source === 'gnet' ? { ...row, gnet: { partner: null } } : row)),
+    )
+    const reservation = { passengers: [], nameSign: 'MR SMITH', locationParts: { pickup: null, dropoff: null }, notes: [] }
+    reservationMock.mockImplementation(async (input: Array<Record<string, unknown>>) =>
+      input.map((row) => (row.booking_source === 'gnet' ? { ...row, reservation } : row)),
+    )
+
+    const res = await GET(req('startDate=2027-10-31&endDate=2027-10-31'))
+    const json = await res.json()
+
+    expect(res.status).toBe(200)
+    // the attach receives the output of the two earlier enrichments (stops, then the GNet snapshot)
+    expect(reservationMock).toHaveBeenCalledTimes(1)
+    expect(reservationMock.mock.calls[0][0]).toEqual([
+      { id: 'g1', booking_source: 'gnet', stops: [], gnet: { partner: null } },
+      { id: 's1', booking_source: 'online', stops: [] },
+    ])
+    expect(json.bookings[0].reservation).toEqual(reservation)
+    expect(json.bookings[1]).not.toHaveProperty('reservation')
+  })
+
+  it('does not attach anything for a non-admin caller', async () => {
+    getAdminUserMock.mockResolvedValue({ user: null, error: '403' })
+    const res = await GET(req('startDate=2027-10-31&endDate=2027-10-31'))
+    expect(res.status).toBe(403)
+    expect(reservationMock).not.toHaveBeenCalled()
   })
 })
 
@@ -257,6 +301,7 @@ describe('GET /api/admin/bookings/dispatch - stops (Phase 91, STOP-04)', () => {
       blocks: 2,
       feePerBlockEur: 12,
       feeEur: 24,
+      parts: null,
     })
     expect(body.bookings[1].stops).toEqual([])
     expect(res.headers.get('Cache-Control')).toContain('no-store')

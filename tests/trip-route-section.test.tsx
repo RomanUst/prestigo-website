@@ -200,6 +200,89 @@ describe('TripRouteSection (tracer): landing, pickup, stops and the waiting tota
   })
 })
 
+describe('TripRouteSection for a partner (GNet) booking (Phase 96, RECV-06, D-12, D-13)', () => {
+  const PARTS = {
+    line: 'Hauptstrasse 5', city: 'Dresden', state: 'SN', postcode: '01067', country: 'DE',
+    airportIata: null, airlineCode: null, flightNumber: null, landmark: null,
+  }
+  const gnetStop = (position: number, over: Partial<AdminBookingStop> = {}): AdminBookingStop => ({
+    ...KARLOVY_VARY,
+    position,
+    address: `Stop address ${position}`,
+    waitMinutes: 45,
+    blocks: 2,
+    feeEur: 24,
+    ...over,
+  })
+  const gnet = (stops: AdminBookingStop[]) => makeBooking({ booking_source: 'gnet', stops })
+
+  it('lists stops by stored position even when the array arrives reversed, each with parts and an airport line', () => {
+    render(
+      <TripRouteSection
+        booking={gnet([
+          gnetStop(2, { parts: { ...PARTS, line: null, city: null, state: null, postcode: null, country: null, airportIata: 'PRG', airlineCode: 'LH', flightNumber: '1234' } }),
+          gnetStop(1, { parts: PARTS }),
+        ])}
+      />,
+    )
+    const items = within(screen.getByTestId('trip-route-stops')).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    expect(items[0].textContent).toContain('1. Stop address 1')
+    expect(items[1].textContent).toContain('2. Stop address 2')
+    expect(screen.getByTestId('gnet-address-parts-b1-stop-1')).toBeDefined()
+    expect(screen.queryByTestId('gnet-address-parts-b1-stop-2')).toBeNull()
+    expect(screen.getByTestId('gnet-airport-line-b1-stop-2').textContent).toContain('PRG · LH 1234')
+    expect(screen.getByText('Stops are in the order the partner sent.')).toBeDefined()
+  })
+
+  it('shows none of the waiting text for a partner booking', () => {
+    const { container } = render(<TripRouteSection booking={gnet([gnetStop(1), gnetStop(2, { blocks: 0, feeEur: 0 })])} />)
+    const text = container.textContent ?? ''
+    expect(text).not.toContain('min')
+    expect(text).not.toContain('Free waiting')
+    expect(text).not.toContain('paid')
+    expect(text).not.toContain('Waiting at stops')
+    expect(screen.queryByTestId('trip-route-waiting-total')).toBeNull()
+    expect(screen.queryByTestId('trip-route-stop-fee-1')).toBeNull()
+  })
+
+  it('a stop without parts shows its address row without a disclosure', () => {
+    render(<TripRouteSection booking={gnet([gnetStop(1, { parts: null })])} />)
+    expect(screen.getByText('1. Stop address 1')).toBeDefined()
+    expect(screen.queryByTestId('gnet-address-parts-b1-stop-1')).toBeNull()
+  })
+
+  it('a partner booking without stops renders no stop rows and no order line', () => {
+    render(<TripRouteSection booking={makeBooking({ booking_source: 'gnet', stops: [], landing_date: '2027-06-10', landing_time: '14:00', pickup_offset_min: 30 })} />)
+    expect(screen.queryByTestId('trip-route-stops')).toBeNull()
+    expect(screen.queryByText('Stops are in the order the partner sent.')).toBeNull()
+  })
+
+  it('renders all twenty stops', () => {
+    const stops = Array.from({ length: 20 }, (_, i) => gnetStop(i + 1, { parts: PARTS }))
+    render(<TripRouteSection booking={gnet(stops)} />)
+    expect(within(screen.getByTestId('trip-route-stops')).getAllByRole('listitem')).toHaveLength(20)
+    expect(screen.getByTestId('gnet-address-parts-b1-stop-20')).toBeDefined()
+  })
+
+  it('renders a hostile stop address and part as text', () => {
+    const { container } = render(
+      <TripRouteSection booking={gnet([gnetStop(1, { address: '<img src=x onerror=alert(1)>', parts: { ...PARTS, line: '<b>x</b>' } })])} />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('b')).toBeNull()
+    expect(screen.getByText('1. <img src=x onerror=alert(1)>')).toBeDefined()
+  })
+
+  it('a site booking with stops keeps wait minutes, Free waiting and the Waiting at stops total', () => {
+    render(<TripRouteSection booking={makeBooking({ stops: [KARLOVY_VARY, PILSEN] })} />)
+    expect(screen.getByText('45 min')).toBeDefined()
+    expect(screen.getByText('Free waiting')).toBeDefined()
+    expect(screen.getByText('Waiting at stops')).toBeDefined()
+    expect(screen.queryByText('Stops are in the order the partner sent.')).toBeNull()
+  })
+})
+
 describe('BookingDetailPanel mounts the Route section right after the flight block', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })))

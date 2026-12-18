@@ -8,7 +8,7 @@ import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal, type PricingConfig } from '@/lib/server-pricing'
 import { eurToCzk } from '@/lib/currency'
 import { isAirportLocation, type GnetLocationLike } from '@/lib/gnet-location'
-import { googleRoutesDistanceKm, resolveWaypoint } from '@/lib/gnet-geo'
+import { googleRoutesDistanceKm, resolveWaypoint, type Waypoint } from '@/lib/gnet-geo'
 import type { VehicleClass } from '@/types/booking'
 
 /**
@@ -46,6 +46,8 @@ export interface GnetPriceContext {
   pickupTime: string
   pickup: GnetLocationLike
   dropOff: GnetLocationLike | null
+  /** raw_payload.locations.stops in the order the partner sent them; [] when there are none (Phase 96, RECV-06). */
+  stops: GnetLocationLike[]
 }
 
 export interface GnetPriceStore {
@@ -97,8 +99,13 @@ export function createGnetPriceStore(): GnetPriceStore {
           .maybeSingle()
         if (gnetErr) throw new Error('read')
 
-        const locations = (gnet?.raw_payload as { locations?: { pickup?: unknown; dropOff?: unknown } } | null)
-          ?.locations
+        const locations = (
+          gnet?.raw_payload as { locations?: { pickup?: unknown; dropOff?: unknown; stops?: unknown } } | null
+        )?.locations
+        // A missing or non-array value means no stops. Array order is kept: it is the order Google routes through.
+        const stops = Array.isArray(locations?.stops)
+          ? (locations.stops as unknown[]).map((s) => asLocation(s) ?? {})
+          : []
         const pickup = asLocation(locations?.pickup)
         const agreed = Number(gnet?.agreed_amount_eur)
 
@@ -113,6 +120,7 @@ export function createGnetPriceStore(): GnetPriceStore {
           pickupTime: str(booking.pickup_time),
           pickup: pickup ?? {},
           dropOff: asLocation(locations?.dropOff),
+          stops,
         }
       } catch {
         throw new OutboxStoreError('db_error')
@@ -238,10 +246,22 @@ async function price(
   const destination = ctx.dropOff ? resolveWaypoint(ctx.dropOff) : null
   if (!origin || (!isHourly && !destination)) return giveUp(row, d, store, 'no_waypoint')
 
+  // Stops matter only for a distance-priced trip (an hourly trip is priced by hours). A stop with nothing to
+  // route to means the price would skip it, so give up and let the office enter the partner price (D-12).
+  const intermediates: Waypoint[] = []
+  if (!isHourly) {
+    for (const stop of ctx.stops) {
+      const waypoint = resolveWaypoint(stop)
+      if (!waypoint) return giveUp(row, d, store, 'no_waypoint')
+      intermediates.push(waypoint)
+    }
+  }
+
   let distanceKm: number | null = null
   if (!isHourly && destination) {
     distanceKm = await distanceKmFn(origin, destination, {
       signal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      intermediates,
     })
     if (distanceKm === null) return retryOrGiveUp(row, d, store, 'google_failed')
   }

@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
-current_phase: 96
-current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
+current_phase: 97
+current_phase_name: Reliable Status Delivery
 status: planning
-stopped_at: Phase 95 complete, ready to plan Phase 96
-last_updated: "2026-12-16T16:57:42.470Z"
-last_activity: 2026-12-16
-last_activity_desc: Phase 95 complete, transitioned to Phase 96
-state_head: 34f525104ebe50d78a3b152fa8a315dbdbd545c5
+stopped_at: Phase 96 complete, ready to plan Phase 97
+last_updated: "2026-12-18T06:56:37.038Z"
+last_activity: 2026-12-18
+last_activity_desc: Phase 96 complete, transitioned to Phase 97
+state_head: 9053b9650287da590bbe5027818a33d9355533ba
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 14
-  completed_plans: 14
+  total_plans: 38
+  completed_plans: 38
   percent: 13
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 95 — Reliable Intake & Partner Mapping
+**Current focus:** Phase 96 — Reservation Content — Passengers, Addresses, Stops & Notes
 
 ## Current Position
 
-Phase: 96 — Reservation Content — Passengers, Addresses, Stops & Notes
+Phase: 97 — Reliable Status Delivery
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-16 — Phase 95 complete, transitioned to Phase 96
+Last activity: 2026-12-18 — Phase 96 complete, transitioned to Phase 97
 
 Progress: [█░░░░░░░░░] 13%
 
@@ -203,6 +203,28 @@ Recent decisions affecting current work:
 - [Phase 95]: 95-08: googleRoutesDistanceKm races fetch against its abort signal and defaults to an 8 s signal, so no caller can hang; price job gives up at attempt 5 with price_unavailable and no operator email
 - [Phase 95]: 95-12: NEW price job scheduled with a direct dispatchAfterResponse; UPDATE calls Google only when a stored booking exists; passengers clamped to an integer 1-99 before gnet_intake_new
 - [Phase 95]: 95-13: QUOTE waits for Google only inside max(400 ms, 2200 ms minus spent); UPDATE never calls Google and re-prices un-agreed bookings via gnet.price u-key; CANCEL uses gnet_find_booking
+- [Phase 96]: 96-01: content writer replaces passengers/parts/stops and upserts notes; visible_to_driver never touched on conflict; affiliate notes CHECK-locked hidden
+- [Phase 96]: 96-02: mapper always emits all five content keys (replace semantics); notes order trip,pickup,dropoff,stops,driver,affiliate,other,name_sign; passengerCount rule stays in the route
+- [Phase 96]: 96-03: NOTE_DISPLAY_ORDER is the seven spec scopes; name_sign sorts last (not a note row). DISPLAY_NOTE_SCOPES stays local, cross-checked by 96-07.
+- [Phase 96]: 96-04: stops resolve only for distance-priced trips; unresolvable stop gives up no_waypoint; no waiting fee at intake (D-13)
+- [Phase 96]: 96-05: driver emails carry date, route, fee and reference only; client fields removed from the five email types so a re-add fails to compile
+- [Phase 96]: 96-07: special_requests is NULL on NEW and UPDATE (combined partner text retired); UPDATE content write failure answers 503 so GNet retries
+- [Phase 96]: 96-08: driver phones omitted (key absent) before pickup-60min and when pickup unknown; one driver loader is the only read path for reservation content
+- [Phase 96]: 96-09: backfill statements are SELECT gnet_write_content(...) WHERE guards; refresh mode and clear-legacy reuse the same file's planned ids (skipped bookings never cleared)
+- [Phase 96]: 96-10: GNet booking without passenger rows keeps the count cell plus a lead-name line through clientNameDisplay; Priced as helper gated to partner bookings; GNet PATCH has no refusing guard (test pins local-only behaviour)
+- [Phase 96]: 96-11: driver card label (lead +N) computed server side; loader failure keeps booking name and shows no number; special_requests row left for 96-17
+- [Phase 96]: 96-12: accept page phone rows mirror the trip sheet; terminal booking returns InvalidTokenView before the loader; firstNameOf returns 'Name not given' for blank/GNet/Partner
+- [Phase 96]: 96-13: calendar drops Client notes only when GNet reservation content has a passenger, name sign or note; own calendar note order (affiliate before other); unrecognised scopes written as Other (context) note
+- [Phase 96]: 96-15: lead passenger +N applies to GNet rows only (site bookings keep their client name); Over seat limit flag derived at render from live vehicle_class
+- [Phase 96]: 96-16: notes PATCH writes no audit row when the switch value is unchanged; affiliate row never has a switch and is shown off
+- [Phase 96]: 96-17: driver partner notes and leg airport lines derive from trip.reservation; isPartner is its own prop on booking_source so stops stay free of waiting text on a loader failure
+- [Phase 96]: 96-17: Flight row hidden only when the airport line ends in a flight number (1-5 digit last token)
+- [Phase 96]: 96-18: address-parts chevron turns via scoped style on details[open] (inline style cannot see native open state); partner stops use their own TripRouteSection branch, site branch untouched
+- [Phase 96]: 96-19: partner UPDATE text the booking did not hold is stored hidden (R5, open question Q1); passenger erasure match erases the whole booking (Q3)
+- [Phase 96]: 96-20: phone window follows gnet_bookings.pickup_tz; numbers close on terminal status and at pickup + booked duration + 12 h (PHONE_TRAIL_MS, open question Q2); driver count = max(stated, rows); accept page refuses a replaced driver (null booking driver stays valid)
+- [Phase 96]: 96-21: landmark routable only with a city; calendar escapes < and > once and indents partner continuation lines; stripUnsafeText drops prototype keys
+- [Phase 96]: 96-22: partner UPDATE is one rpc gnet_apply_update call; any error, rejected call or unknown answer is 503 (retry); route writes nothing else; deploy waits for 96-24 SMOKE_OK_110
+- [Phase 96]: 96-23: note switch is one rpc('admin_set_note_visibility') call carrying the seen body; 409 note_changed reverts the switch; notes block keyed on booking id + text digest (visibility excluded); admin seat chip and board flag use effectivePassengerCount
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -303,6 +325,8 @@ Recent decisions affecting current work:
 
 ### Roadmap Evolution
 
+- 2026-12-16: Backlog 999.13 (invoices), 999.14 (client email when the driver accepts), 999.15 (name sign on a tablet) added from the Phase 96 discussion; Phase 98 planning notes extended (vehicle separate from driver, stop time as a closing line)
+
 - Phase 94 added (2026-11-03): Driver Cabinet — driver login, ride list, offers, profile; after Phase 93 (deferred from Phase 87 discussion)
 - Milestone v6.0 roadmap created (2026-12-14): Phases 95-102 (GNet Farm In Certification); Phases 78 and 79 stay parked in the Backlog
 
@@ -391,8 +415,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-14T22:59:51.900Z
-Stopped at: Phase 95 complete, ready to plan Phase 96
+Last session: 2026-12-18T06:22:22.134Z
+Stopped at: Phase 96 complete, ready to plan Phase 97
 Resume file: None
 
 ## Performance Metrics
@@ -487,6 +511,27 @@ Resume file: None
 | Phase 95 P08 | 25 min | 3 tasks | 8 files |
 | Phase 95 P12 | 20 min | 3 tasks | 8 files |
 | Phase 95 P13 | 40min | 3 tasks | 8 files |
+| Phase 96 P01 | 12min | 3 tasks | 4 files |
+| Phase 96 P02 | 15min | 3 tasks | 5 files |
+| Phase 96 P03 | 8 min | 2 tasks | 2 files |
+| Phase 96 P04 | 10min | 2 tasks | 4 files |
+| Phase 96 P05 | 20min | 3 tasks | 12 files |
+| Phase 96 P07 | 25min | 3 tasks | 3 files |
+| Phase 96 P08 | 25min | 3 tasks | 6 files |
+| Phase 96 P09 | 20min | 2 tasks | 2 files |
+| Phase 96 P96-10 | 4 min | 3 tasks | 8 files |
+| Phase 96 P11 | 25min | 2 tasks | 6 files |
+| Phase 96 P12 | 15min | 2 tasks | 4 files |
+| Phase 96 P13 | 9 min | 2 tasks | 2 files |
+| Phase 96 P15 | 6 min | 2 tasks | 4 files |
+| Phase 96 P16 | 8 min | 3 tasks | 8 files |
+| Phase 96 P17 | 25min | 2 tasks | 7 files |
+| Phase 96 P18 | 12min | 2 tasks | 6 files |
+| Phase 96 P19 | 25min | 3 tasks | 4 files |
+| Phase 96 P20 | 20min | 3 tasks | 9 files |
+| Phase 96 P21 | 15min | 3 tasks | 8 files |
+| Phase 96 P22 | 12min | 2 tasks | 2 files |
+| Phase 96 P96-23 | 35min | 3 tasks | 8 files |
 
 ## Operator Next Steps
 

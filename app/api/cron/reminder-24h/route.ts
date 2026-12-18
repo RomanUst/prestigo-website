@@ -50,7 +50,6 @@ export async function GET(request: Request) {
     .select(`
       id, client_email, booking_reference, pickup_date, pickup_time,
       origin_address, destination_address, vehicle_class,
-      client_first_name, client_last_name, client_phone,
       locale, cancel_policy_version, cancel_policy, trip_type, distance_km, pickup_utc, origin_lat, origin_lng,
       payment_mode, payment_amount_minor, payment_currency, amount_eur, outbound_amount_czk, return_amount_czk,
       leg, booking_source, anonymised_at, hours, tour_title, tour_extra_hours, tour_description,
@@ -85,9 +84,6 @@ export async function GET(request: Request) {
         destination_address: booking.destination_address,
         vehicle_class: booking.vehicle_class,
         client_email: booking.client_email,
-        client_first_name: booking.client_first_name,
-        client_last_name: booking.client_last_name,
-        client_phone: booking.client_phone,
         driver_name: driver?.name,
         driver_email: driver?.email,
         driver_vehicle_info: driver?.vehicle_info,

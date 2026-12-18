@@ -2176,6 +2176,12 @@ export async function sendPaymentRequestEmail(data: PaymentRequestEmailData): Pr
 // DRIVER ASSIGNMENT EMAILS (Phase 40)
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * Plan 96-05 (D-06, RECV-04): an email to a driver carries the reference, date and time, route (pickup, drop-off, stops,
+ * landing) and the fee only. No client name, phone, notes, passenger or luggage count or flight, for any booking source:
+ * an email cannot honour the one-hour phone window, so the client's data lives in the driver app. These types do not
+ * carry those fields, so a later edit cannot re-add a row by accident.
+ */
 export interface DriverAssignmentEmailData {
   driverName: string
   driverEmail: string
@@ -2184,11 +2190,7 @@ export interface DriverAssignmentEmailData {
   pickupTime: string
   originAddress: string
   destinationAddress: string
-  passengerFirstName: string
-  passengerLastName: string
-  passengerPhone: string
   driverPriceCzk: number | null
-  specialRequests?: string | null
   acceptUrl: string
   declineUrl: string
   tripUrl: string
@@ -2242,14 +2244,11 @@ ${driverTripDetailsRows({
   pickupTime: data.pickupTime,
   originAddress: data.originAddress,
   destinationAddress: data.destinationAddress,
-  passengerFirstName: data.passengerFirstName,
-  passengerLastName: data.passengerLastName,
-  passengerPhone: data.passengerPhone,
   driverPriceCzk: data.driverPriceCzk,
-  specialRequests: data.specialRequests,
   route,
 })}
         </table>
+        ${driverAppLineHtml()}
       </div>
 
       <!-- CTA buttons -->
@@ -2308,23 +2307,23 @@ export async function sendDriverAssignmentEmail(data: DriverAssignmentEmailData)
 // DRIVER ACCEPTED EMAIL (Phase 87-15, 87-UAT gap 1)
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Fields the shared driver "TRIP DETAILS" table can show. Optional rows are omitted when null/undefined. */
+/** Fields the shared driver "TRIP DETAILS" table can show. Optional rows are omitted when null/undefined. No client data (D-06). */
 interface DriverTripDetails {
   pickupDate: string
   pickupTime: string
   originAddress: string
   destinationAddress: string | null
-  passengerFirstName: string
-  passengerLastName: string
-  passengerPhone?: string | null
   vehicleClass?: string | null
-  passengers?: number | null
-  luggage?: number | null
-  flightNumber?: string | null
   driverPriceCzk: number | null
-  specialRequests?: string | null
   /** Phase 91: landing, pickup and stops; the rows follow the pickup row only when there is something to show. */
   route?: EmailTripRoute
+}
+
+/** The one line every driver email carries under the trip details (D-06, UI-SPEC E). Muted text style, no new colour or font. */
+const DRIVER_APP_LINE = 'Passenger details are in the app. Phone numbers appear one hour before pickup.'
+
+function driverAppLineHtml(): string {
+  return `<p style="font-size: 12px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif; margin: 12px 0 0;">${DRIVER_APP_LINE}</p>`
 }
 
 function driverTripRow(label: string, valueHtml: string, weight = 400): string {
@@ -2347,30 +2346,22 @@ function driverTripDetailsRows(data: DriverTripDetails): string {
     ...(routeRows ? [routeRows] : []),
     driverTripRow('From', escapeHtml(data.originAddress)),
     driverTripRow('To', escapeHtml(data.destinationAddress ?? 'As directed')),
-    driverTripRow('Passenger', `${escapeHtml(data.passengerFirstName)} ${escapeHtml(data.passengerLastName)}`),
   ]
-  if (data.passengerPhone != null) {
-    fixed.push(driverTripRow('Passenger Phone', escapeHtml(data.passengerPhone)))
-  }
   const optional: string[] = []
   if (data.vehicleClass) optional.push(driverTripRow('Vehicle', escapeHtml(formatVehicleLabel(data.vehicleClass))))
-  if (data.passengers != null) optional.push(driverTripRow('Passengers', escapeHtml(String(data.passengers))))
-  if (data.luggage != null) optional.push(driverTripRow('Luggage', escapeHtml(String(data.luggage))))
-  if (data.flightNumber) optional.push(driverTripRow('Flight', escapeHtml(data.flightNumber)))
   const feeRow = data.driverPriceCzk != null
     ? driverTripRow('Your Fee', `${formatCZK(data.driverPriceCzk)} (${formatEUR(czkToEur(data.driverPriceCzk))})`, 600)
     : ''
-  const notesRow = data.specialRequests ? driverTripRow('Notes', escapeHtml(data.specialRequests)) : ''
   return `          ${fixed.join('\n          ')}${optional.map((r) => `\n          ${r}`).join('')}
-          ${feeRow ? `\n          ${feeRow}` : ''}
-          ${notesRow ? `\n          ${notesRow}` : ''}`
+          ${feeRow ? `\n          ${feeRow}` : ''}`
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // DRIVER CABINET OFFER EMAIL (Phase 94-09, D-18, DCAB-11)
 // ═══════════════════════════════════════════════════════════════════════════
 // Sent instead of the token-link assignment email when the assigned driver has a cabinet. One button into the Offers
-// tab (no token, no query string), no client contact data, no booking reference, driver fee only (no EUR, D-11).
+// tab (no token, no query string), no client name or contact data (96-05: not even the first name), no booking
+// reference, driver fee only (no EUR, D-11).
 
 export interface DriverCabinetOfferEmailData {
   to: string
@@ -2378,7 +2369,6 @@ export interface DriverCabinetOfferEmailData {
   pickupTime: string
   originAddress: string
   destinationAddress: string | null
-  passengerFirstName: string
   vehicleClass: string
   driverPriceCzk: number | null
   /** Set only for a tour (trip_type 'tour'): the To row reads 'Day trip: <title>' (v5.0 audit W1). */
@@ -2410,7 +2400,6 @@ export function driverCabinetOfferSubject(data: Pick<DriverCabinetOfferEmailData
 export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): string {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com'
   const cabinetUrl = `${siteUrl}/driver/offers`
-  const firstName = data.passengerFirstName.trim()
   // The fee only for a positive integer, formatCZK alone (no EUR conversion, D-11).
   const fee =
     typeof data.driverPriceCzk === 'number' && Number.isInteger(data.driverPriceCzk) && data.driverPriceCzk > 0
@@ -2425,7 +2414,6 @@ export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): 
     driverTripRow('Pickup Date', `${escapeHtml(formatPickupDate(data.pickupDate))} at ${escapeHtml(data.pickupTime)}`),
     driverTripRow('From', escapeHtml(data.originAddress)),
     driverTripRow('To', escapeHtml(destination)),
-    ...(firstName !== '' ? [driverTripRow('Passenger', escapeHtml(firstName))] : []),
     ...(data.vehicleClass ? [driverTripRow('Vehicle', escapeHtml(formatVehicleLabel(data.vehicleClass)))] : []),
     ...(fee ? [driverTripRow('Your Fee', escapeHtml(fee), 600)] : []),
   ]
@@ -2459,6 +2447,7 @@ export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): 
         <table style="width: 100%; border-collapse: collapse;">
           ${rows.join('\n          ')}
         </table>
+        ${driverAppLineHtml()}
       </div>
 
       <!-- CTA -->
@@ -2517,14 +2506,7 @@ export interface DriverAcceptedEmailData {
   pickupTime: string
   originAddress: string
   destinationAddress: string | null
-  passengerFirstName: string
-  passengerLastName: string
-  passengerPhone: string | null
   vehicleClass: string | null
-  passengers: number | null
-  luggage: number | null
-  flightNumber: string | null
-  specialRequests: string | null
   driverPriceCzk: number | null
   tripUrl: string
   /** Phase 91 (STOP-04, STOP-05): same optional route inputs as the assignment email; no waiting amount for the driver. */
@@ -2570,6 +2552,7 @@ export function buildDriverAcceptedEmailHtml(data: DriverAcceptedEmailData, rout
         <table style="width: 100%; border-collapse: collapse;">
 ${driverTripDetailsRows({ ...data, route })}
         </table>
+        ${driverAppLineHtml()}
       </div>
 
       <!-- Open trip (permanent trip link, DRV-01) -->
@@ -2970,10 +2953,7 @@ export interface ReminderEmailBooking {
   driver_name?: string
   driver_email?: string
   driver_vehicle_info?: string
-  // Passenger info (for driver emails)
-  client_first_name?: string
-  client_last_name?: string
-  client_phone?: string
+  // No client name or phone here (D-06): the driver reminder carries date, route and reference only.
   /** Cancellation box and Manage booking button in the booking language (Phase 89, CANC-02); client mail only. */
   policyBlockHtml?: string
   /** Phase 93 (TRIP-04): a tour booking (trip_type 'tour') with its title, extra hours and total hours at the destination. */
@@ -3111,10 +3091,6 @@ function buildDriverReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
   const destination = booking.destination_address
     ? escapeHtml(booking.destination_address)
     : 'As directed'
-  const passengerName = [booking.client_first_name, booking.client_last_name]
-    .filter(Boolean)
-    .map((s) => escapeHtml(s!))
-    .join(' ') || 'Not provided'
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -3162,23 +3138,7 @@ function buildDriverReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
             <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${destination}</td>
           </tr>
         </table>
-      </div>
-
-      <!-- PASSENGER section -->
-      <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">PASSENGER</div>
-        <table style="width: 100%; border-collapse: collapse;">
-          <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Name</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${passengerName}</td>
-          </tr>
-          ${booking.client_phone ? `
-          <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Phone</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.client_phone)}</td>
-          </tr>
-          ` : ''}
-        </table>
+        ${driverAppLineHtml()}
       </div>
 
       <!-- Closing message -->

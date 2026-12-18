@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
-import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker } from './gnet/GnetBookingBits'
+import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, GnetAddressParts, GnetAirportLine, hasGnetNotes, notesTextDigest } from './gnet/GnetBookingBits'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -17,8 +17,16 @@ import { DriverAssignmentSection } from '@/components/admin/DriverAssignmentSect
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { formatMinor } from '@/lib/payments/money'
 import type { BookingStatus } from '@/lib/booking-status'
-import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking } from './bookingTypes'
+import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking, type AdminLocationParts } from './bookingTypes'
 import type { BookingMovesApi } from './useBookingMoves'
+import {
+  clientEmailDisplay,
+  clientNameDisplay,
+  clientPhoneDisplay,
+  formatBookedDuration,
+  pricedAsHelper,
+  type DisplayValue,
+} from '@/lib/reservation-display'
 
 // Phase 90 plan 01: the single booking detail panel (RESEARCH Pattern 1, step A). Everything the expanded
 // row of the bookings list showed lives here, so the list, the board and the calendar open the same panel.
@@ -35,6 +43,33 @@ function quoteDepositLabel(booking: AdminBooking): string | null {
   const minor = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw
   if (typeof minor !== 'number' || !Number.isFinite(minor) || minor <= 0) return null
   return formatMinor(minor, booking.payment_currency === 'czk' ? 'czk' : 'eur')
+}
+
+// Phase 96 (D-04): a missing value reads as honest muted text ("Name not given"), never as a storage placeholder.
+function shownValue(display: DisplayValue): React.ReactNode {
+  return display.missing ? <span style={{ color: 'var(--admin-text-muted)' }}>{display.text}</span> : display.text
+}
+
+// Phase 96 (RECV-05, D-15): a partner leg is the unchanged single address line, the airport line (always visible) and the
+// closed "Address parts" disclosure. Without parts it is just the address line.
+function GnetLegValue({
+  bookingId,
+  leg,
+  address,
+  parts,
+}: {
+  bookingId: string
+  leg: string
+  address: string | null
+  parts: AdminLocationParts | null | undefined
+}) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', overflowWrap: 'anywhere' }}>
+      <span>{address}</span>
+      <GnetAirportLine bookingId={bookingId} leg={leg} parts={parts} />
+      <GnetAddressParts bookingId={bookingId} leg={leg} parts={parts} />
+    </div>
+  )
 }
 
 function QuoteOrigin({ booking, quoteId }: { booking: AdminBooking; quoteId: string }) {
@@ -97,6 +132,18 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
   const bookingId = booking.id
   const transitions = UI_TRANSITIONS[booking.status] ?? []
   const tour = tourDisplay(booking)
+  // Phase 96 (D-01): a partner reservation with passenger rows shows every passenger in one full-width block, in place
+  // of the single count cell and the single Phone cell. Without rows the existing cells stay.
+  // D-14, RECV-07: the duration is exactly the minutes the partner booked; a site hourly booking falls back to hours x 60.
+  // The rounded-up billed hours appear only as the muted "Priced as" helper of a partner booking, never as the duration.
+  const bookedMinutes = booking.booked_minutes ?? (booking.hours ? booking.hours * 60 : null)
+  const bookedDuration = formatBookedDuration(bookedMinutes)
+  const pricedAs =
+    booking.booking_source === 'gnet' ? pricedAsHelper({ bookedMinutes: booking.booked_minutes, hours: booking.hours }) : null
+  const showPassengersBlock = booking.booking_source === 'gnet' && (booking.reservation?.passengers.length ?? 0) > 0
+  // Phase 96 (NOTE-01): a partner reservation with note rows shows the Partner notes block in place of the Notes cell;
+  // a legacy GNet booking with only special_requests, and every site booking, keep the single Notes cell.
+  const showNotesBlock = hasGnetNotes(booking)
 
   const [notes, setNotes] = useState(booking.operator_notes ?? '')
   // The last value known to be stored: seeds from the booking, moves forward on a successful save.
@@ -120,6 +167,26 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
   useEffect(() => {
     onPatchedRef.current = onPatched
   })
+
+  // WR-04: after the office's switch is saved, patch the list row's reservation notes so reopening the booking shows the
+  // switch in its true state. Reads the latest booking through a ref: two quick switches on different notes must not
+  // overwrite each other with notes from the render they were clicked in.
+  const bookingRef = useRef(booking)
+  useEffect(() => {
+    bookingRef.current = booking
+  })
+  const onNoteVisibilityChange = useCallback(
+    (change: { scope: string; stopPosition: number | null; visible: boolean }) => {
+      const current = bookingRef.current
+      const reservation = current.reservation
+      if (!reservation) return
+      const notes = reservation.notes.map((n) =>
+        n.scope === change.scope && n.stopPosition === change.stopPosition ? { ...n, visibleToDriver: change.visible } : n,
+      )
+      onPatchedRef.current(current.id, { reservation: { ...reservation, notes } })
+    },
+    [],
+  )
 
   const flushNotes = useCallback(async (value: string) => {
     setNotesSaving('saving')
@@ -293,14 +360,52 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             <DetailField label="Price" value={<GnetPriceMarker booking={booking} withHelper />} />
           </div>
         )}
-        <DetailField label="Origin" value={booking.origin_address} />
-        <DetailField label="Destination" value={booking.destination_address} />
+        <DetailField
+          label="Origin"
+          value={
+            booking.booking_source === 'gnet' ? (
+              <GnetLegValue bookingId={booking.id} leg="pickup" address={booking.origin_address} parts={booking.reservation?.locationParts.pickup} />
+            ) : (
+              booking.origin_address
+            )
+          }
+        />
+        <DetailField
+          label="Destination"
+          value={
+            booking.booking_source === 'gnet' ? (
+              <GnetLegValue bookingId={booking.id} leg="dropoff" address={booking.destination_address} parts={booking.reservation?.locationParts.dropoff} />
+            ) : (
+              booking.destination_address
+            )
+          }
+        />
         {tour && <DetailField label="Trip" value={tour.title} />}
         {tour && <DetailField label="Return to" value={booking.origin_address} />}
-        <DetailField label="Email" value={booking.client_email} />
-        <DetailField label="Phone" value={booking.client_phone} />
-        {booking.trip_type === 'hourly' && booking.hours !== null && (
-          <DetailField label="Duration" value={`${booking.hours} hours`} />
+        <DetailField
+          label="Email"
+          value={shownValue(clientEmailDisplay({ email: booking.client_email, bookingSource: booking.booking_source }))}
+        />
+        {!showPassengersBlock && (
+          <DetailField
+            label="Phone"
+            value={shownValue(clientPhoneDisplay({ phone: booking.client_phone, bookingSource: booking.booking_source }))}
+          />
+        )}
+        {booking.trip_type === 'hourly' && bookedDuration && (
+          <DetailField
+            label="Duration"
+            value={
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <span>{bookedDuration}</span>
+                {pricedAs && (
+                  <span data-testid={`booked-duration-priced-as-${booking.id}`} style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' }}>
+                    {pricedAs}
+                  </span>
+                )}
+              </div>
+            }
+          />
         )}
         {tour?.hoursText && <DetailField label="Time at destination" value={tour.hoursText} />}
         {tour?.description && (
@@ -311,7 +416,34 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             />
           </div>
         )}
-        <DetailField label="Passengers" value={String(booking.passengers)} />
+        {showPassengersBlock ? (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField label="Passengers" value={<GnetPassengersBlock booking={booking} />} />
+          </div>
+        ) : booking.booking_source === 'gnet' ? (
+          <DetailField
+            label="Passengers"
+            value={
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                  <span>{String(booking.passengers)}</span>
+                  <GnetOverCapacityChip booking={booking} withHelper />
+                </div>
+                <span style={{ overflowWrap: 'anywhere' }}>
+                  {shownValue(
+                    clientNameDisplay({
+                      firstName: booking.client_first_name,
+                      lastName: booking.client_last_name,
+                      bookingSource: booking.booking_source,
+                    }),
+                  )}
+                </span>
+              </div>
+            }
+          />
+        ) : (
+          <DetailField label="Passengers" value={String(booking.passengers)} />
+        )}
         <DetailField label="Luggage" value={String(booking.luggage)} />
         <DetailField
           label="Child seat"
@@ -334,7 +466,27 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         <DetailField label="Flight" value={booking.flight_number ?? '—'} />
         <DetailField label="Terminal" value={booking.terminal ?? '—'} />
         <DetailField label="Return" value={booking.return_date ?? '—'} />
-        <DetailField label="Notes" value={booking.special_requests ?? '—'} />
+        {showNotesBlock ? (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField
+              label="Partner notes"
+              value={
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <span style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' }}>
+                    The driver sees only the notes that are switched on.
+                  </span>
+                  <GnetNotesBlock
+                    key={`${booking.id}:${notesTextDigest(booking.reservation?.notes ?? [])}`}
+                    booking={booking}
+                    onVisibilityChange={onNoteVisibilityChange}
+                  />
+                </div>
+              }
+            />
+          </div>
+        ) : (
+          <DetailField label="Notes" value={booking.special_requests ?? '—'} />
+        )}
         <DetailField label="Language" value={booking.locale ? booking.locale.toUpperCase() : '—'} />
         <DetailField
           label="Payment ID"

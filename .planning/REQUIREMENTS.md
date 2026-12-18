@@ -13,15 +13,15 @@
 - [x] **RECV-01**: A NEW that carries a transaction ID we already hold returns the existing reservation number and creates no second booking (no insert-then-delete), and a CANCEL sent after a lost reply reaches that booking. *(FI-30, FI-2)*
 - [x] **RECV-02**: The Farm In endpoint answers GNet within 3 seconds, including the first request after a deploy; the answer does not depend on an external call that can stall it. *(FI-1)*
 - [x] **RECV-03**: The pickup time is stored and shown everywhere (admin, driver, emails) as the local wall-clock time of the pickup location, with no conversion; "pickup in the past" is judged in the pickup location's timezone, not Prague's. *(FI-3, FI-26)*
-- [ ] **RECV-04**: Every passenger of the reservation is stored — first name, last name and each phone number — together with the passenger count and the name sign, and dispatch can see all of them. *(FI-5)*
-- [ ] **RECV-05**: Pickup, drop-off and every stop keep their address parts in their own fields (line, city, state, postcode, country); airport legs keep the airport code, airline and flight number. *(FI-4)*
-- [ ] **RECV-06**: Intermediate stops are stored in order, shown to dispatch and to the driver, and counted in the distance and the price. *(FI-4)*
-- [ ] **RECV-07**: An hourly reservation shows its booked duration to dispatch and to the driver. *(FI-9)*
+- [x] **RECV-04**: Every passenger of the reservation is stored — first name, last name and each phone number — together with the passenger count and the name sign, and dispatch can see all of them. *(FI-5)*
+- [x] **RECV-05**: Pickup, drop-off and every stop keep their address parts in their own fields (line, city, state, postcode, country); airport legs keep the airport code, airline and flight number. *(FI-4)*
+- [x] **RECV-06**: Intermediate stops are stored in order, shown to dispatch and to the driver, and counted in the distance and the price. *(FI-4)*
+- [x] **RECV-07**: An hourly reservation shows its booked duration to dispatch and to the driver. *(FI-9)*
 
 ### Notes (NOTE)
 
-- [ ] **NOTE-01**: Each partner note lands in its own field — trip, pickup, drop-off and each stop — instead of one combined text. *(FI-7)*
-- [ ] **NOTE-02**: The driver note is visible to the driver in the cabinet and on the trip sheet; the affiliate note is visible to the office only. *(FI-7)*
+- [x] **NOTE-01**: Each partner note lands in its own field — trip, pickup, drop-off and each stop — instead of one combined text. *(FI-7)*
+- [x] **NOTE-02**: The driver note is visible to the driver in the cabinet and on the trip sheet; the affiliate note is visible to the office only. *(FI-7)*
 
 ### Vehicle and account mapping (MAP)
 
@@ -117,12 +117,12 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | RECV-01 | Phase 95 | Complete |
 | RECV-02 | Phase 95 | Complete |
 | RECV-03 | Phase 95 | Complete |
-| RECV-04 | Phase 96 | Pending |
-| RECV-05 | Phase 96 | Pending |
-| RECV-06 | Phase 96 | Pending |
-| RECV-07 | Phase 96 | Pending |
-| NOTE-01 | Phase 96 | Pending |
-| NOTE-02 | Phase 96 | Pending |
+| RECV-04 | Phase 96 | Complete |
+| RECV-05 | Phase 96 | Complete |
+| RECV-06 | Phase 96 | Complete |
+| RECV-07 | Phase 96 | Complete |
+| NOTE-01 | Phase 96 | Complete |
+| NOTE-02 | Phase 96 | Complete |
 | MAP-01 | Phase 95 | Complete |
 | MAP-02 | Phase 95 | Complete |
 | STAT-01 | Phase 97 | Pending |

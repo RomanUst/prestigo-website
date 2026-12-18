@@ -87,7 +87,6 @@ function offerData(over: Partial<DriverCabinetOfferEmailData> = {}): DriverCabin
     pickupTime: '14:30',
     originAddress: 'Václav Havel Airport Prague, Aviatická, Praha 6',
     destinationAddress: 'Hotel Aria, Tržiště 9, Praha 1',
-    passengerFirstName: 'Alice',
     vehicleClass: 'business',
     driverPriceCzk: 2500,
     ...over,
@@ -127,6 +126,21 @@ describe('buildDriverCabinetOfferHtml (D-18, D-11, D-12)', () => {
     expect(html).not.toMatch(/Passenger Phone|Flight|Notes|BOOKING REFERENCE|Landing|valid for 48 hours/i)
   })
 
+  it('carries no passenger name or row (D-06, 96-05), keeps date, time, route, vehicle and fee, and the app line', () => {
+    // A caller that still passes the removed first name: it must not render.
+    const html = buildDriverCabinetOfferHtml({ ...offerData(), ...({ passengerFirstName: 'Zed' } as object) })
+    expect(html).not.toContain('Zed')
+    expect(html).not.toContain('>Passenger</td>')
+    expect(html).not.toMatch(/>Passengers?</)
+    expect(html).toContain('Passenger details are in the app. Phone numbers appear one hour before pickup.')
+    expect(html).toContain('>Pickup Date</td>')
+    expect(html).toContain('27 November 2026 at 14:30')
+    expect(html).toContain('>From</td>')
+    expect(html).toContain('>To</td>')
+    expect(html).toContain('>Vehicle</td>')
+    expect(html).toContain('>Your Fee</td>')
+  })
+
   it('a tour reads Day trip: <title> in the To row (v5.0 audit W1)', () => {
     const html = buildDriverCabinetOfferHtml(offerData({ destinationAddress: null, tourTitle: 'Dresden & Saxon Switzerland' }))
     expect(html).toContain('Day trip: Dresden &amp; Saxon Switzerland')
@@ -151,19 +165,11 @@ describe('buildDriverCabinetOfferHtml (D-18, D-11, D-12)', () => {
     expect(buildDriverCabinetOfferHtml(offerData({ destinationAddress: '  ' }))).toContain('As directed')
   })
 
-  it('escapes every user value', () => {
-    const html = buildDriverCabinetOfferHtml(
-      offerData({ passengerFirstName: '<b>x', originAddress: '<script>1</script>' }),
-    )
+  it('escapes every user value that remains', () => {
+    const html = buildDriverCabinetOfferHtml(offerData({ originAddress: '<script>1</script>', destinationAddress: '<b>x' }))
     expect(html).toContain('&lt;b&gt;x')
     expect(html).not.toContain('<b>x')
     expect(html).not.toContain('<script>1</script>')
-  })
-
-  it('shows the first name only', () => {
-    const html = buildDriverCabinetOfferHtml(offerData({ passengerFirstName: 'Alice' }))
-    expect(html).toContain('Passenger')
-    expect(html).toContain('Alice')
   })
 })
 
@@ -172,6 +178,12 @@ describe('driverCabinetOfferSubject', () => {
     expect(driverCabinetOfferSubject({ pickupDate: '2026-11-27', pickupTime: '14:30' })).toBe(
       'New ride offer: Fri 27 Nov at 14:30',
     )
+  })
+
+  it('stays free of any client name even when a caller passes extra fields', () => {
+    expect(
+      driverCabinetOfferSubject({ pickupDate: '2026-11-27', pickupTime: '14:30', ...({ passengerFirstName: 'Zed' } as object) }),
+    ).toBe('New ride offer: Fri 27 Nov at 14:30')
   })
 })
 
@@ -371,13 +383,13 @@ describe('assign route: cabinet branch (D-18, D-15, D-09)', () => {
     const arg = h.notifyStub.mock.calls[0][0]
     expect(arg.driverId).toBe(driverId)
     expect(arg.assignmentId).toBe(ASSIGNMENT_ID)
+    expect(JSON.stringify(arg.email)).not.toMatch(/Alice|Smith|passenger/i)
     expect(arg.email).toEqual({
       to: 'driver@example.com',
       pickupDate: '2026-11-27',
       pickupTime: '14:30',
       originAddress: 'Prague Airport',
       destinationAddress: 'Wenceslas Square',
-      passengerFirstName: 'Alice',
       vehicleClass: 'business',
       driverPriceCzk: 2500,
       tourTitle: null,
@@ -394,6 +406,8 @@ describe('assign route: cabinet branch (D-18, D-15, D-09)', () => {
     expect(res.status).toBe(201)
     expect(h.notifyStub).not.toHaveBeenCalled()
     expect(h.assignmentEmail).toHaveBeenCalledTimes(1)
+    // 96-05 (D-06): no client name, phone or notes in the argument object of the driver email.
+    expect(JSON.stringify(h.assignmentEmail.mock.calls[0][0])).not.toMatch(/Alice|Smith|\+420123456789|passenger|specialRequests/)
     expect(h.assignmentEmail.mock.calls[0][0]).toEqual({
       driverName: 'John',
       driverEmail: 'driver@example.com',
@@ -402,11 +416,7 @@ describe('assign route: cabinet branch (D-18, D-15, D-09)', () => {
       pickupTime: '14:30',
       originAddress: 'Prague Airport',
       destinationAddress: 'Wenceslas Square',
-      passengerFirstName: 'Alice',
-      passengerLastName: 'Smith',
-      passengerPhone: '+420123456789',
       driverPriceCzk: 2500,
-      specialRequests: null,
       bookingId,
       landingDate: null,
       landingTime: null,

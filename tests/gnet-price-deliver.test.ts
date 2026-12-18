@@ -75,6 +75,7 @@ function context(over: Partial<GnetPriceContext> = {}): GnetPriceContext {
     pickupTime: '10:00',
     pickup: { locationType: 'AIRPORT', address: 'PRG' },
     dropOff: { lat: '50.0755', lon: '14.4378', address: ADDRESS_MARKER },
+    stops: [],
     ...over,
   }
 }
@@ -426,6 +427,124 @@ describe('deliverGnetPrice - hourly', () => {
     const store = storeOf(context({ tripType: 'hourly', hours: 3, pickup: {}, dropOff: null }))
     const result = await deliverGnetPrice(row(), outboxDeps(), { store, pricing: async () => RATES })
     expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
+  })
+})
+
+describe('deliverGnetPrice - stops (Phase 96, RECV-06, D-12, D-13)', () => {
+  const STOP_1 = { lat: '50.2', lon: '14.3', address: 'Stop one' }
+  const STOP_2 = { address: 'Stop two Praha' }
+
+  it('sends the stops as intermediates in payload order and prices the returned distance', async () => {
+    const store = storeOf(context({ stops: [STOP_1, STOP_2] }))
+    const distanceKm = vi.fn(async () => 61.26)
+    await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm, pricing: async () => RATES })
+    const opts = (distanceKm.mock.calls as any[][])[0][2]
+    expect(opts.intermediates).toEqual([{ lat: 50.2, lng: 14.3 }, { address: 'Stop two Praha' }])
+    const expected = computeOutboundLegTotal('business', 61.26, 0, 0, 'transfer', '2026-12-20', '10:00', true, RATES)
+    expect(store.applyPrice).toHaveBeenCalledWith(BOOKING_ID, {
+      distanceKm: 61.3,
+      amountEur: Math.round(expected),
+      amountCzk: eurToCzk(expected),
+    })
+  })
+
+  it('keeps the order when the partner sends the stops the other way round', async () => {
+    const store = storeOf(context({ stops: [STOP_2, STOP_1] }))
+    const distanceKm = vi.fn(async () => 40)
+    await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm, pricing: async () => RATES })
+    expect((distanceKm.mock.calls as any[][])[0][2].intermediates).toEqual([
+      { address: 'Stop two Praha' },
+      { lat: 50.2, lng: 14.3 },
+    ])
+  })
+
+  it('passes an empty intermediates list for a trip without stops', async () => {
+    const distanceKm = vi.fn(async () => 20)
+    await deliverGnetPrice(row(), outboxDeps(), { store: storeOf(context()), distanceKm, pricing: async () => RATES })
+    expect((distanceKm.mock.calls as any[][])[0][2].intermediates).toEqual([])
+  })
+
+  it('gives up with no_waypoint when a stop has no address, landmark or coordinates; no Google call', async () => {
+    const store = storeOf(context({ stops: [STOP_1, {}] }))
+    const d = outboxDeps()
+    const distanceKm = vi.fn(async () => 20)
+    const result = await deliverGnetPrice(row(), d, { store, distanceKm, pricing: async () => RATES })
+    expect(distanceKm).not.toHaveBeenCalled()
+    expect(store.applyPrice).not.toHaveBeenCalled()
+    expect(store.markFailed).toHaveBeenCalledWith(BOOKING_ID)
+    expect(d.store.complete).toHaveBeenCalledWith(KEY, 'failed', 'no_waypoint')
+    expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
+  })
+
+  it('prices through a stop given only by landmark and city (WR-09)', async () => {
+    const landmarkStop = { landmark: 'Old Town Square', city: 'Prague', country: 'CZ' }
+    const store = storeOf(context({ stops: [landmarkStop] }))
+    const distanceKm = vi.fn(async () => 33)
+    const result = await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm, pricing: async () => RATES })
+    expect(distanceKm).toHaveBeenCalledTimes(1)
+    expect((distanceKm.mock.calls as any[][])[0][2].intermediates).toEqual([{ address: 'Old Town Square, Prague, CZ' }])
+    expect(store.applyPrice).toHaveBeenCalled()
+    expect(result).not.toEqual({ outcome: 'failed', code: 'no_waypoint' })
+  })
+
+  it('still gives up with no_waypoint for a stop that has only a landmark (no city); no Google call (WR-09)', async () => {
+    const store = storeOf(context({ stops: [STOP_1, { landmark: 'Old Town Square' }] }))
+    const distanceKm = vi.fn(async () => 20)
+    const result = await deliverGnetPrice(row(), outboxDeps(), { store, distanceKm, pricing: async () => RATES })
+    expect(distanceKm).not.toHaveBeenCalled()
+    expect(store.applyPrice).not.toHaveBeenCalled()
+    expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
+  })
+
+  it('ignores stops for an hourly trip: no Google call, price from hours as without stops', async () => {
+    const base = { tripType: 'hourly' as const, hours: 3, dropOff: null }
+    const withStops = storeOf(context({ ...base, stops: [STOP_1, {}] }))
+    const without = storeOf(context(base))
+    const distanceKm = vi.fn(async () => 20)
+    await deliverGnetPrice(row(), outboxDeps(), { store: withStops, distanceKm, pricing: async () => RATES })
+    await deliverGnetPrice(row(), outboxDeps(), { store: without, distanceKm, pricing: async () => RATES })
+    expect(distanceKm).not.toHaveBeenCalled()
+    expect((withStops.applyPrice.mock.calls as any[][])[0]).toEqual((without.applyPrice.mock.calls as any[][])[0])
+  })
+
+  it('carries 20 stops in one request', async () => {
+    const stops = Array.from({ length: 20 }, (_, i) => ({ address: `Stop ${i + 1}` }))
+    const distanceKm = vi.fn(async () => 120)
+    await deliverGnetPrice(row(), outboxDeps(), {
+      store: storeOf(context({ stops })),
+      distanceKm,
+      pricing: async () => RATES,
+    })
+    expect(distanceKm).toHaveBeenCalledTimes(1)
+    expect((distanceKm.mock.calls as any[][])[0][2].intermediates).toHaveLength(20)
+  })
+
+  it('adds no waiting fee: the price of a trip with stops equals the price of the same distance without them', async () => {
+    const distanceKm = async () => 55
+    const withStops = storeOf(context({ stops: [STOP_1, STOP_2] }))
+    const without = storeOf(context())
+    await deliverGnetPrice(row(), outboxDeps(), { store: withStops, distanceKm, pricing: async () => RATES })
+    await deliverGnetPrice(row(), outboxDeps(), { store: without, distanceKm, pricing: async () => RATES })
+    expect((withStops.applyPrice.mock.calls as any[][])[0]).toEqual((without.applyPrice.mock.calls as any[][])[0])
+  })
+
+  it('logs no stop address or coordinate', async () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      await deliverGnetPrice(row(), outboxDeps(), {
+        store: storeOf(context({ stops: [STOP_1, STOP_2] })),
+        distanceKm: async () => 30,
+        pricing: async () => RATES,
+      })
+      const output = [...spy.mock.calls, ...errSpy.mock.calls].map((c) => c.join(' ')).join('\n')
+      expect(output).not.toContain('Stop one')
+      expect(output).not.toContain('Stop two')
+      expect(output).not.toContain('50.2')
+    } finally {
+      spy.mockRestore()
+      errSpy.mockRestore()
+    }
   })
 })
 

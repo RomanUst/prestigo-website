@@ -6,6 +6,8 @@ import { buildDriverCash, buildTripView } from '@/lib/driver-trip-step'
 import { getNoShowView } from '@/lib/no-show'
 import { getNoShowThresholds, isAirportPickup } from '@/lib/no-show-wait'
 import { loadStopsSafe } from '@/lib/booking-stops'
+import { loadDriverReservationContent, type DriverReservationView } from '@/lib/reservation-content'
+import { airportLine, clientNameDisplay, formatBookedDuration, leadPassengerLabel } from '@/lib/reservation-display'
 import { tourDisplay } from '@/components/admin/bookingTypes'
 import { freeWaitUntilMs } from '@/lib/airport-pickup'
 import { pickupInstantMs } from '@/lib/prague-date'
@@ -36,10 +38,8 @@ interface TripSheetBookingRow {
   destination_lng: number | null
   client_first_name: string
   client_last_name: string
-  client_phone: string | null
   flight_number: string | null
   flight_iata: string | null
-  special_requests: string | null
   vehicle_class: string
   distance_km: number | null
   completed_at: string | null
@@ -87,7 +87,7 @@ const TRIP_SELECT =
   'id, driver_id, status, trip_note, ' +
   'bookings!inner(id, booking_reference, booking_source, pickup_utc, pickup_date, pickup_time, ' +
   'origin_address, destination_address, origin_lat, origin_lng, destination_lat, destination_lng, ' +
-  'client_first_name, client_last_name, client_phone, flight_number, flight_iata, special_requests, ' +
+  'client_first_name, client_last_name, flight_number, flight_iata, ' +
   'vehicle_class, distance_km, completed_at, no_show_requested_at, status, driver_id, ' +
   'payment_mode, payment_state, payment_amount_minor, payment_currency, ' +
   'landing_date, landing_time, pickup_offset_min, trip_type, hours, tour_title, tour_extra_hours, tour_description), ' +
@@ -97,6 +97,12 @@ const TRIP_SELECT =
 // select is the Phase 87 string untouched, so the token page still matches neither amount_eur nor price.
 function tripSelect(showDriverFee: boolean): string {
   return showDriverFee ? TRIP_SELECT.replace('tour_description), ', 'tour_description, driver_price_czk), ') : TRIP_SELECT
+}
+
+function hourlyDuration(reservation: DriverReservationView, hours: number | null): string | null {
+  const stored = reservation.ok ? reservation.bookedMinutes : null
+  if (typeof stored === 'number' && stored > 0) return formatBookedDuration(stored)
+  return typeof hours === 'number' && hours > 0 ? formatBookedDuration(hours * 60) : null
 }
 
 function coords(lat: number | null, lng: number | null): { lat: number; lng: number } | null {
@@ -215,7 +221,26 @@ export default async function TripScreenForToken({
     waitMinutes: stop.waitMinutes,
     lat: stop.lat,
     lng: stop.lng,
+    // Phase 96 (RECV-05, D-15): the airport line of an airport stop, built from three explicit fields (never a spread).
+    airport: airportLine({
+      airportIata: stop.parts?.airportIata ?? null,
+      airlineCode: stop.parts?.airlineCode ?? null,
+      flightNumber: stop.parts?.flightNumber ?? null,
+    }),
   }))
+  // Phase 96 (RECV-04, D-05, T-96-32/33): the passengers, the name sign and the phone numbers reach this screen only
+  // through the one gated loader, after the view-state checks above (an ended or completed link never gets here). The
+  // client phone is no longer part of TRIP_SELECT, so the page cannot hand a number to the browser by any other route.
+  const reservation = await loadDriverReservationContent({ bookingId: booking.id, nowMs })
+  // The card above the map: lead passenger and ' +N'; on a loader failure the booking's own name, placeholders read as
+  // 'Name not given'. Never a phone number.
+  const leadLabel = reservation.ok
+    ? leadPassengerLabel({ passengers: reservation.passengers, passengerCount: reservation.passengerCount })
+    : clientNameDisplay({
+        firstName: booking.client_first_name,
+        lastName: booking.client_last_name,
+        bookingSource: booking.booking_source,
+      }).text
   const landing =
     booking.landing_date && booking.landing_time && typeof booking.pickup_offset_min === 'number'
       ? { date: booking.landing_date, time: booking.landing_time, offsetMin: booking.pickup_offset_min }
@@ -238,13 +263,17 @@ export default async function TripScreenForToken({
         destinationAddress: booking.destination_address ?? '',
         origin: coords(booking.origin_lat, booking.origin_lng),
         destination: coords(booking.destination_lat, booking.destination_lng),
-        passengerName: `${booking.client_first_name} ${booking.client_last_name}`.trim(),
-        passengerPhone: booking.client_phone || null,
+        passengerName: leadLabel,
+        reservation,
         vehicleLabel: formatVehicleLabel(booking.vehicle_class),
         vehicleInfo: driver?.vehicle_info ?? null,
         driverName: driver?.name?.trim() || null,
         flight: booking.flight_number ?? booking.flight_iata ?? null,
-        clientNotes: booking.special_requests,
+        // Phase 96 (D-13): a partner stop never shows waiting allowance or fee text; decided on the booking source, so it
+        // also holds when the content loader failed.
+        isPartner: booking.booking_source === 'gnet',
+        // Phase 96 (D-14, RECV-07): the minutes the partner sent, else hours x 60; null duration reads just 'Hourly trip'.
+        hourly: booking.trip_type === 'hourly' ? { duration: hourlyDuration(reservation, booking.hours ?? null) } : null,
         distanceKm: booking.distance_km,
         landing,
         freeWaitUntil,
