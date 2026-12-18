@@ -1,4 +1,13 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
+import {
+  DECLINE_REASON_CODES,
+  GNET_PUSH_CODES,
+  GNET_PUSH_MAX_AUTO_RETRIES,
+  gnetChainRank,
+  type GnetDeclineReason,
+  type GnetPushCode,
+  type GnetPushSummary,
+} from '@/lib/gnet-push-state'
 
 /**
  * What an operator needs to see on a GNet booking: the partner's requested type, the class it maps to, whether that
@@ -86,4 +95,154 @@ export async function attachGnetInfo<T extends { id: string; booking_source?: st
     const gnet = byBooking.get(row.id)
     return gnet ? { ...row, gnet } : row
   })
+}
+
+// == Phase 97: the status push summary ================================================================================
+
+/** One gnet_status_pushes row as the summary reads it (explicit columns, never extras). */
+export interface GnetLedgerSummaryRow {
+  seq: number
+  code: string
+  kind: string
+  state: string
+  failed_attempts: number
+  last_error: string | null
+  last_attempt_at: string | null
+  next_attempt_at: string | null
+  delivered_at: string | null
+}
+
+/** The gnet_bookings columns the summary needs. */
+export interface GnetPushStateColumns {
+  exchange_closed_at: string | null
+  exchange_closed_code: string | null
+  declined_at: string | null
+  decline_reason_code: string | null
+  decline_comment: string | null
+  closed_total_eur: number | string | null
+  agreed_amount_eur: number | string | null
+}
+
+const OPEN_STATES = new Set(['pending', 'sending', 'failed', 'exhausted', 'refused'])
+const ERROR_MAX = 200
+
+const LEDGER_COLUMNS =
+  'booking_id, seq, code, kind, state, failed_attempts, last_error, last_attempt_at, next_attempt_at, delivered_at'
+const PUSH_STATE_COLUMNS =
+  'exchange_closed_at, exchange_closed_code, declined_at, decline_reason_code, decline_comment, closed_total_eur, agreed_amount_eur'
+
+function isPushCode(code: string): code is GnetPushCode {
+  return (GNET_PUSH_CODES as readonly string[]).includes(code)
+}
+
+function cut(text: string | null | undefined): string | null {
+  if (typeof text !== 'string' || text === '') return null
+  return text.slice(0, ERROR_MAX)
+}
+
+function positiveNumber(value: unknown): number | null {
+  const n = Number(value)
+  return value !== null && value !== undefined && Number.isFinite(n) && n > 0 ? n : null
+}
+
+function reasonOrOther(code: string | null): GnetDeclineReason {
+  return (DECLINE_REASON_CODES as readonly string[]).includes(code ?? '') ? (code as GnetDeclineReason) : 'other'
+}
+
+/**
+ * Pure: the push summary of one booking from its ledger rows (any order), its gnet_bookings state columns and its
+ * booking status and amount. Free-text errors are cut to 200 characters; nothing here reads raw_payload or extras.
+ */
+export function summarizeGnetPush(input: {
+  rows: GnetLedgerSummaryRow[]
+  gnet: GnetPushStateColumns
+  booking: { status: string; amount_eur: number | string | null }
+}): GnetPushSummary {
+  const rows = [...input.rows].sort((a, b) => a.seq - b.seq)
+  const { gnet, booking } = input
+
+  let furthestDelivered: GnetPushCode | null = null
+  let furthestRank = 0
+  let lastDelivered: GnetPushSummary['lastDelivered'] = null
+  for (const row of rows) {
+    if (row.state !== 'delivered' || !isPushCode(row.code)) continue
+    if (row.delivered_at) lastDelivered = { code: row.code, at: row.delivered_at }
+    if (row.kind !== 'status') continue
+    const rank = gnetChainRank(row.code)
+    if (rank !== null && rank > furthestRank) {
+      furthestRank = rank
+      furthestDelivered = row.code
+    }
+  }
+
+  const open = rows.filter((row) => OPEN_STATES.has(row.state))
+  const head = open[0]
+  const failed: GnetPushSummary['failed'] =
+    head && (head.state === 'failed' || head.state === 'exhausted') && isPushCode(head.code)
+      ? {
+          code: head.code,
+          at: head.last_attempt_at,
+          error: cut(head.last_error),
+          nextAttemptAt: head.next_attempt_at,
+          retriesLeft: Math.max(0, GNET_PUSH_MAX_AUTO_RETRIES + 1 - head.failed_attempts),
+          exhausted: head.state === 'exhausted',
+        }
+      : null
+
+  const refused = rows.find((row) => row.code === 'CANCEL' && row.state === 'refused')
+  const refusedCancel = refused ? { at: refused.last_attempt_at, error: cut(refused.last_error) } : null
+
+  const exchangeOpen = !gnet.exchange_closed_at
+  const waiting = open.length
+  const closeRequested = rows.some((row) => row.kind === 'status' && row.code === 'CLOSE' && row.state !== 'superseded')
+  const awaitingClose = booking.status === 'completed' && exchangeOpen
+
+  return {
+    furthestDelivered,
+    lastDelivered,
+    failed,
+    refusedCancel,
+    waiting,
+    exchangeClosed: gnet.exchange_closed_at
+      ? { code: gnet.exchange_closed_code ?? null, at: gnet.exchange_closed_at }
+      : null,
+    declined: gnet.declined_at
+      ? {
+          reasonCode: reasonOrOther(gnet.decline_reason_code),
+          comment: gnet.decline_comment ?? null,
+          at: gnet.declined_at,
+        }
+      : null,
+    awaitingClose,
+    closeRequested,
+    closePrefillEur: positiveNumber(gnet.agreed_amount_eur) ?? positiveNumber(booking.amount_eur),
+    canResend: waiting > 0 && exchangeOpen,
+  }
+}
+
+/**
+ * The push summary of one booking, fresh from the database (the answer of the office actions). Null on any read
+ * failure or when the booking is not a GNet booking: a summary is display data and never breaks an answer.
+ */
+export async function loadGnetPushSummary(bookingId: string): Promise<GnetPushSummary | null> {
+  try {
+    const supabase = createSupabaseServiceClient()
+    const [ledger, gnet, booking] = await Promise.all([
+      supabase.from('gnet_status_pushes').select(LEDGER_COLUMNS).eq('booking_id', bookingId),
+      supabase.from('gnet_bookings').select(PUSH_STATE_COLUMNS).eq('booking_id', bookingId).maybeSingle(),
+      supabase.from('bookings').select('status, amount_eur').eq('id', bookingId).maybeSingle(),
+    ])
+    if (ledger.error || gnet.error || booking.error || !gnet.data || !booking.data) {
+      console.error(`[gnet-booking-info] push summary read failed booking=${bookingId}`)
+      return null
+    }
+    return summarizeGnetPush({
+      rows: (ledger.data as unknown as GnetLedgerSummaryRow[] | null) ?? [],
+      gnet: gnet.data as unknown as GnetPushStateColumns,
+      booking: booking.data as unknown as { status: string; amount_eur: number | string | null },
+    })
+  } catch (err) {
+    console.error(`[gnet-booking-info] push summary failed: ${err instanceof Error ? err.message : 'unknown'}`)
+    return null
+  }
 }

@@ -119,3 +119,39 @@ export function declineProviderNote(code: GnetDeclineReason, comment: string | n
   const note = sanitizeDeclineComment(comment)
   return note ? `${phrase} ${note}` : phrase
 }
+
+/**
+ * What the admin screens read about the status exchange of one partner booking (plan 97-08). Built
+ * server-side from the ledger (lib/gnet-booking-info.ts summarizeGnetPush), rendered by the booking
+ * view, the list and the board. Plain data, client-safe.
+ */
+export interface GnetPushSummary {
+  /** Highest chain code (CONFIRMED .. CLOSE) whose status row was delivered. */
+  furthestDelivered: GnetPushCode | null
+  /** The most recent delivery, any code. */
+  lastDelivered: { code: GnetPushCode; at: string } | null
+  /** The head open row when it is failed or exhausted. */
+  failed: {
+    code: GnetPushCode
+    at: string | null
+    error: string | null
+    nextAttemptAt: string | null
+    retriesLeft: number
+    exhausted: boolean
+  } | null
+  /** GNet refused our CANCEL (D-19): the partner must cancel on their side. */
+  refusedCancel: { at: string | null; error: string | null } | null
+  /** Rows still to deliver: pending, sending, failed, exhausted, refused. */
+  waiting: number
+  /** The exchange is over (D-17). `code` can be PARTNER_CANCEL. */
+  exchangeClosed: { code: string | null; at: string } | null
+  declined: { reasonCode: GnetDeclineReason; comment: string | null; at: string } | null
+  /** A completed trip whose exchange is still open: the office decides when to close it (D-13). */
+  awaitingClose: boolean
+  /** A CLOSE row that is not superseded exists. */
+  closeRequested: boolean
+  /** The total the Close trip dialog starts with (D-14). */
+  closePrefillEur: number | null
+  /** waiting > 0 and the exchange is open. */
+  canResend: boolean
+}
