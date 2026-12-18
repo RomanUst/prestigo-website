@@ -42,6 +42,11 @@ Not in this phase: status delivery and REJECT (97); fleet directory, vehicle as 
 ### Addresses
 - **D-15:** The driver sees each address as one readable line as today, plus an airport line (airport code, airline, flight number) on an airport leg. In the admin booking view the single line stays and the separate parts (line, city, state, postcode, country) open underneath it for pickup, drop-off and each stop — that is the FI-4 evidence.
 
+### Gap closure decisions (owner, 2026-12-18)
+- **D-16 (answers Q1, extends D-08/D-09/D-10):** On a partner UPDATE, a trip, pickup, drop-off, stop or driver note whose text is new to the booking (changed text, a new note, a note sent again after it was dropped, a stop note moved by a stop removal) arrives hidden from the driver until the office switches it on. Text the office already decided keeps its decision; the name sign always follows the partner; the affiliate note is never shown. The D-09 defaults apply only to the first write of a reservation. Implemented as rule R5 in migration 110.
+- **D-17 (answers Q2, extends D-05):** Phone numbers close when the booking is completed, cancelled or a no-show, and at the latest 12 hours after pickup plus the booked duration (`PHONE_TRAIL_MS`).
+- **D-18 (answers Q3):** An erasure request from a passenger who is not the lead passenger erases the personal data of the whole booking (names, contacts, addresses, notes, raw payload); accounting data stays.
+
 ### Carried forward (locked earlier — not re-discussed)
 - Partner-supplied text is untrusted: plain text only, never HTML.
 - Pickup time is shown as sent, no timezone captions (Phase 95 D-11).
