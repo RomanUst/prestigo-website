@@ -184,9 +184,29 @@ function sortNotesForCalendar(notes: OfficeReservationContent['notes']): OfficeR
 }
 
 /**
+ * Partner and client text is untrusted (WR-08, D-07): a line break inside one value is followed by two spaces, so the
+ * value can never start a line that imitates a labelled line such as 'Driver:' or 'Operator notes:'. Every kind of
+ * line break is covered (CRLF, CR, LF, NEL, U+2028, U+2029), and all of them become one LF.
+ */
+function indentLines(value: string): string {
+  return value.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, '\n  ')
+}
+
+/**
+ * Google renders the description field as HTML, so '<' and '>' become '&lt;' and '&gt;' and no partner or client
+ * text can form a link or formatting. '&' is deliberately left as typed: without '<' no markup can form, and escaping
+ * it would show '&amp;' in 'Meet & greet' wherever the description is read as text. None of the fixed labels
+ * contains either character, so this runs once over the whole joined description.
+ */
+function escapeMarkup(text: string): string {
+  return text.replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/**
  * Phase 96 (D-07): the labelled office lines of a GNet reservation. The calendar is office-only, so it carries the
- * affiliate note and unrecognised notes in full. Plain text only (partner text is untrusted; nothing is escaped into
- * markup). Each line is written only when it has content.
+ * affiliate note and unrecognised notes in full. Partner text is plain text only: every partner value has its
+ * continuation lines indented (indentLines) and the whole description is escaped once in buildCalendarEvent.
+ * Each line is written only when it has content.
  */
 function reservationLines(b: CalendarBooking, r: OfficeReservationContent): string[] {
   const lines: string[] = []
@@ -194,21 +214,22 @@ function reservationLines(b: CalendarBooking, r: OfficeReservationContent): stri
   if (r.passengers.length > 0) {
     lines.push(`Passengers (${count}):`)
     for (const p of r.passengers) {
-      const name =
-        passengerDisplayName({ firstName: p.firstName, middleName: p.middleName, lastName: p.lastName }) ?? NAME_NOT_GIVEN
-      const phones = p.phones.length > 0 ? p.phones.join(', ') : PHONE_NOT_GIVEN
+      const name = indentLines(
+        passengerDisplayName({ firstName: p.firstName, middleName: p.middleName, lastName: p.lastName }) ?? NAME_NOT_GIVEN,
+      )
+      const phones = p.phones.length > 0 ? indentLines(p.phones.join(', ')) : PHONE_NOT_GIVEN
       lines.push(`- ${name}, ${phones}`)
     }
   }
-  if (r.nameSign) lines.push(`${noteCaption('name_sign', null, 'office')}: ${r.nameSign}`)
+  if (r.nameSign) lines.push(`${noteCaption('name_sign', null, 'office')}: ${indentLines(r.nameSign)}`)
   const duration = formatBookedDuration(b.booked_minutes ?? (b.hours && b.hours > 0 ? b.hours * 60 : null))
   if (duration) lines.push(`Duration: ${duration}`)
   for (const n of sortNotesForCalendar(r.notes)) {
     const known = (CALENDAR_NOTE_ORDER as ReadonlyArray<string>).includes(n.scope)
     const caption = known
       ? noteCaption(n.scope as (typeof CALENDAR_NOTE_ORDER)[number], n.stopPosition, 'office')
-      : `Other (${n.context?.trim() || 'no context'}) note`
-    lines.push(`${caption}: ${n.body}`)
+      : `Other (${indentLines(n.context?.trim() || 'no context')}) note`
+    lines.push(`${caption}: ${indentLines(n.body)}`)
   }
   return lines
 }
@@ -222,8 +243,8 @@ export function buildCalendarEvent(b: CalendarBooking) {
     : [b.client_first_name, b.client_last_name].filter(Boolean).join(' ')
   const tourLabel = tourTitle ? `Day trip: ${tourTitle} (${b.hours ?? '?'} h)` : null
   const route = b.destination_address
-    ? `${b.origin_address} → ${b.destination_address}`
-    : `${b.origin_address} (${b.hours ?? '?'} h)`
+    ? `${indentLines(b.origin_address)} → ${indentLines(b.destination_address)}`
+    : `${indentLines(b.origin_address)} (${b.hours ?? '?'} h)`
   const legLabel = b.leg === 'return' ? ' · return' : ''
 
   const extras = [b.extra_meet_greet && 'Meet & greet', b.extra_child_seat && 'Child seat']
@@ -242,24 +263,24 @@ export function buildCalendarEvent(b: CalendarBooking) {
     `Booking: ${b.booking_reference}${legLabel}`,
     `Status: ${b.status}`,
     tourLabel ? tourLabel : `Route: ${route}`,
-    tourLabel ? `Pickup and return: ${b.origin_address}` : null,
+    tourLabel ? `Pickup and return: ${indentLines(b.origin_address)}` : null,
     b.landing ? `Landing ${b.landing.time} (pickup +${b.landing.offsetMin} min)` : null,
     ...(b.stops ?? []).map(
       (s) =>
-        `Stop ${s.position}: ${s.address ?? 'pinned on the map'}${s.waitMinutes > 0 ? ` (wait ${s.waitMinutes} min)` : ''}`,
+        `Stop ${s.position}: ${s.address ? indentLines(s.address) : 'pinned on the map'}${s.waitMinutes > 0 ? ` (wait ${s.waitMinutes} min)` : ''}`,
     ),
     `Vehicle: ${formatVehicleLabel(b.vehicle_class)}`,
     `Passengers: ${b.passengers ?? '-'} · Luggage: ${b.luggage ?? '-'}`,
-    b.flight_number ? `Flight: ${b.flight_number}${b.terminal ? ` (T${b.terminal})` : ''}` : null,
+    b.flight_number ? `Flight: ${indentLines(b.flight_number)}${b.terminal ? ` (T${indentLines(b.terminal)})` : ''}` : null,
     extras ? `Extras: ${extras}` : null,
     '',
-    `Client: ${client || '-'}`,
-    shownPhone ? `Phone: ${shownPhone}` : null,
-    shownEmail ? `Email: ${shownEmail}` : null,
+    `Client: ${indentLines(client) || '-'}`,
+    shownPhone ? `Phone: ${indentLines(shownPhone)}` : null,
+    shownEmail ? `Email: ${indentLines(shownEmail)}` : null,
     `Driver: ${b.driver_name ?? 'not assigned'}`,
-    ...(reservation ? [] : [b.special_requests ? `\nClient notes: ${b.special_requests}` : null]),
+    ...(reservation ? [] : [b.special_requests ? `\nClient notes: ${indentLines(b.special_requests)}` : null]),
     ...(reservationBlock.length > 0 ? ['', ...reservationBlock] : []),
-    b.operator_notes ? `Operator notes: ${b.operator_notes}` : null,
+    b.operator_notes ? `Operator notes: ${indentLines(b.operator_notes)}` : null,
     '',
     `${siteUrl}/admin/bookings`,
   ].filter((l): l is string => typeof l === 'string')
@@ -267,7 +288,7 @@ export function buildCalendarEvent(b: CalendarBooking) {
   return {
     summary: `${b.booking_source === 'gnet' ? 'GNet' : 'Prestigo'}: ${b.booking_reference}${legLabel}${tourLabel ? ` · ${tourLabel}` : ''} · ${client || 'Client'} · ${formatVehicleLabel(b.vehicle_class)}`,
     location: b.origin_address,
-    description: lines.join('\n'),
+    description: escapeMarkup(lines.join('\n')),
     start: { dateTime: start.toISOString(), timeZone: TIME_ZONE },
     end: { dateTime: end.toISOString(), timeZone: TIME_ZONE },
     status: 'confirmed',

@@ -586,12 +586,104 @@ describe('GNet reservation content in the office calendar (96-13)', () => {
     expect(ev.description).toContain('Phone: unknown')
   })
 
-  it('writes partner text as plain text, verbatim', () => {
+  // WR-08: partner text is plain text only, never markup (T-96-64).
+  it('escapes < and > in partner text, leaves & as typed', () => {
     const ev = buildCalendarEvent({
       ...GNET,
       reservation: content({ notes: [note('affiliate', '<b>x</b> & <script>1</script>')] }),
     })
-    expect(ev.description).toContain('Affiliate note: <b>x</b> & <script>1</script>')
+    expect(ev.description).toContain('Affiliate note: &lt;b&gt;x&lt;/b&gt; & &lt;script&gt;1&lt;/script&gt;')
+  })
+
+  it('leaves no < or > anywhere when every partner value carries an HTML link and a script tag', () => {
+    const evil = '<a href="https://evil.example/x">click</a><script>1</script>'
+    const ev = buildCalendarEvent({
+      ...GNET,
+      client_first_name: evil,
+      client_last_name: evil,
+      origin_address: evil,
+      destination_address: evil,
+      flight_number: evil,
+      client_email: `${evil}@example.com`,
+      client_phone: evil,
+      operator_notes: evil,
+      stops: [{ position: 1, address: evil, waitMinutes: 0 }],
+      reservation: content({
+        passengers: [passenger(1, evil, evil, [evil])],
+        nameSign: evil,
+        notes: [
+          note('trip', evil),
+          note('pickup', evil),
+          note('dropoff', evil),
+          note('stop', evil, { stopPosition: 1 }),
+          note('driver', evil),
+          note('affiliate', evil),
+          note('mystery', evil, { context: evil }),
+        ],
+      }),
+    })
+    expect(ev.description).not.toMatch(/[<>]/)
+    expect(ev.description).toContain('&lt;a href="https://evil.example/x"&gt;click&lt;/a&gt;')
+    // the summary is plain text in Google and is left as it was
+    expect(ev.summary).toContain(evil)
+  })
+
+  it('escapes a site booking description the same way', () => {
+    const ev = buildCalendarEvent({ ...BOOKING, special_requests: 'meet <b>me</b>', operator_notes: 'a > b' })
+    expect(ev.description).toContain('Client notes: meet &lt;b&gt;me&lt;/b&gt;')
+    expect(ev.description).toContain('Operator notes: a &gt; b')
+    expect(ev.description).not.toMatch(/[<>]/)
+  })
+
+  // WR-08: a line break inside a partner value never starts a labelled line (T-96-65).
+  it('indents the continuation lines of a note body, a name sign and client notes', () => {
+    const forged = buildCalendarEvent({
+      ...GNET,
+      reservation: content({
+        nameSign: 'Mr Smith\nDriver: fake',
+        notes: [note('trip', 'line one\nDriver: fake')],
+      }),
+    })
+    expect(forged.description).toContain('line one\n  Driver: fake')
+    expect(forged.description).toContain('Mr Smith\n  Driver: fake')
+    const site = buildCalendarEvent({ ...BOOKING, special_requests: 'first\nOperator notes: fake' })
+    expect(site.description).toContain('Client notes: first\n  Operator notes: fake')
+  })
+
+  it('indents continuation lines of passenger names, operator notes, client name and a CRLF break', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      client_first_name: 'Ann\nDriver: fake',
+      client_last_name: 'Lee',
+      operator_notes: 'one\r\nDriver: fake',
+      reservation: content({ passengers: [passenger(1, 'Bob\nDriver: fake', 'Ray', ['+1'])] }),
+    })
+    expect(ev.description).toContain('Bob\n  Driver: fake')
+    expect(ev.description).toContain('Operator notes: one\n  Driver: fake')
+    expect(ev.description).toContain('Client: Ann\n  Driver: fake Lee')
+    expect(ev.description).not.toMatch(/\r/)
+  })
+
+  it('a line break in an address, a stop address or a flight number cannot start a labelled line', () => {
+    const ev = buildCalendarEvent({
+      ...GNET,
+      origin_address: 'Street 1\nDriver: fake',
+      destination_address: 'Street 2\nOperator notes: fake',
+      flight_number: 'OK1\nDriver: fake',
+      client_email: 'a@example.com\nDriver: fake',
+      client_phone: '+1\nDriver: fake',
+      stops: [{ position: 1, address: 'Stop\nDriver: fake', waitMinutes: 0 }],
+    })
+    const labelled = ev.description.split('\n').filter((l) => /^(Driver|Operator notes):/.test(l))
+    expect(labelled).toEqual(['Driver: not assigned'])
+    expect(ev.description).toContain('Street 1\n  Driver: fake')
+    expect(ev.description).toContain('Flight: OK1\n  Driver: fake')
+  })
+
+  it('keeps a single-line description unchanged apart from escaping', () => {
+    const ev = buildCalendarEvent({ ...BOOKING, special_requests: 'plain note' })
+    expect(ev.description).toContain('Client notes: plain note')
+    expect(ev.description).not.toContain('\n  ')
   })
 
   it('selects booked_minutes in the booking read', async () => {
