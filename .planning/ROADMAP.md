@@ -270,7 +270,30 @@ Plans:
   4. Dispatch declines a received reservation from the admin and gives a reason; GNet receives REJECT with that reason (the declined outcome of FI-18).
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
 
-**Plans**: TBD
+**Plans**: 0/12 plans complete
+
+Plans:
+
+**Wave 1**
+- [ ] 97-01-PLAN.md — Migration 111: per-code delivery ledger `gnet_status_pushes`, plan/claim/record and decline/close/resend functions, backfill, text test, smoke script
+- [ ] 97-02-PLAN.md — Wire format: EUR fee line on every priced message, REJECT with the reason in `providerNote`, timeout on every GNet call
+- [ ] 97-12-PLAN.md — Caller contract (`force` becomes `kind: 'update'`) and caller tests moved to the push seam, before the engine rewrite
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 97-03-PLAN.md — [BLOCKING, not autonomous] Apply migration 111 live: decision checkpoint, rolled-back smoke, backfill evidence, post-deploy checklist with the owner-run robot pass
+- [ ] 97-04-PLAN.md — Delivery engine in `lib/gnet-push.ts` over the ledger: plan, claim, send, record; in order, once; no automatic CLOSE
+- [ ] 97-05-PLAN.md — Cancellation: the admin cancel dialog sends CANCEL, a refused cancel is shown, a partner CANCEL closes the exchange
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 97-06-PLAN.md — Automatic retry through the `gnet.push` outbox job: one minute apart, first attempt plus five retries
+- [ ] 97-07-PLAN.md — Driver change and price change reach the partner under the once-only rule; STAT-07 traceability split
+- [ ] 97-08-PLAN.md — Admin routes Send again, Decline and Close trip; `push` summary on list and board rows
+- [ ] 97-11-PLAN.md — Operator alerts: retries exhausted, GNet sign-in refused (at most hourly)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 97-09-PLAN.md — Booking view: GNet exchange block, Send again, Decline reservation dialog, Close trip dialog
+- [ ] 97-10-PLAN.md — Markers in the bookings list and on the dispatch board; partner-price save note
+
 **Security-relevant**: no — no new public surface; the GNet token and credentials stay in env.
 **Planning notes**: `lib/gnet-push.ts` claims a status then pushes (at-most-once per status) and records `last_push_error`, which the code comment says is never surfaced to the admin and never retried; the sign-in path is `lib/gnet-token.ts` (getToken2, then the Core login `legacy` token). Decide whether retries ride the existing scheduler (QStash / cron) or a new one.
 
