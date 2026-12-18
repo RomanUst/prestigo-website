@@ -161,7 +161,7 @@ export async function POST(
         )
       }
     }
-    // else: status not in valid transition AND not 'assigned' (e.g. pending) —
+    // else: status not in valid transition AND not assigned / in progress (e.g. pending) —
     // driver_assignments row is still created; bookings.status untouched (admin must
     // first confirm the booking via PATCH /api/admin/bookings before assigning).
   }
