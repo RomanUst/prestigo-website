@@ -157,3 +157,114 @@ describe('GnetPushBlock - failure and Send again (tracer)', () => {
     expect(failure.querySelector('img')).toBeNull()
   })
 })
+
+describe('GnetPushBlock - partner versus ours, closed, refused cancel, declined', () => {
+  it('reads "Partner has EN_ROUTE, we show Assigned" without any dialog', () => {
+    render(
+      <GnetPushBlock
+        booking={booking(basePush({ furthestDelivered: 'EN_ROUTE', lastDelivered: { code: 'EN_ROUTE', at: '2026-12-18T10:00:00.000Z' } }), 'assigned')}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('gnet-push-partner-b1').textContent).toBe('Partner has EN_ROUTE, we show Assigned')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows no partner-versus-ours line when the partner is level with us', () => {
+    render(
+      <GnetPushBlock booking={booking(basePush({ furthestDelivered: 'ASSIGNED' }), 'assigned')} onPatched={vi.fn()} />,
+    )
+    expect(screen.queryByTestId('gnet-push-partner-b1')).toBeNull()
+  })
+
+  it('shows the closed line and offers no Send again or Close trip', () => {
+    render(
+      <GnetPushBlock
+        booking={booking(
+          basePush({
+            exchangeClosed: { code: 'CLOSE', at: '2026-12-18T10:00:00.000Z' },
+            canResend: true,
+            awaitingClose: true,
+          }),
+          'completed',
+        )}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('gnet-push-closed-b1').textContent).toBe(
+      'Exchange with the partner is closed: last code CLOSE, 18 Dec, 11:00',
+    )
+    expect(screen.queryByTestId('gnet-push-resend-b1')).toBeNull()
+    expect(screen.queryByTestId('gnet-push-close-b1')).toBeNull()
+  })
+
+  it('shows the refused cancel in the danger colour', () => {
+    render(
+      <GnetPushBlock
+        booking={booking(basePush({ refusedCancel: { at: '2026-12-18T10:00:00.000Z', error: 'no' } }), 'cancelled')}
+        onPatched={vi.fn()}
+      />,
+    )
+    const line = screen.getByTestId('gnet-push-refused-cancel-b1')
+    expect(line.textContent).toBe('GNet refused the cancel. The partner must cancel the trip on their side.')
+    expect(line.style.color).toBe('var(--status-danger-fg)')
+  })
+
+  it('shows "Declined by us" with the reason label and the comment as literal text', () => {
+    render(
+      <GnetPushBlock
+        booking={booking(
+          basePush({ declined: { reasonCode: 'too_late', comment: '<b>x</b>', at: '2026-12-18T10:00:00.000Z' } }),
+          'cancelled',
+        )}
+        onPatched={vi.fn()}
+      />,
+    )
+    const chip = screen.getByTestId('gnet-push-declined-b1')
+    expect(chip.textContent).toContain('Declined by us')
+    expect(chip.textContent).toContain('Received too late')
+    expect(chip.textContent).toContain('<b>x</b>')
+    expect(chip.querySelector('b')).toBeNull()
+  })
+
+  it('shows Awaiting close and Close trip for a completed trip, and hides the button once CLOSE was requested', () => {
+    const { rerender } = render(
+      <GnetPushBlock booking={booking(basePush({ awaitingClose: true, closePrefillEur: 120.5 }), 'completed')} onPatched={vi.fn()} />,
+    )
+    expect(screen.getByTestId('gnet-push-awaiting-close-b1').textContent).toContain('Awaiting close')
+    expect(screen.getByTestId('gnet-push-close-b1').textContent).toBe('Close trip')
+    rerender(
+      <GnetPushBlock
+        booking={booking(basePush({ awaitingClose: true, closeRequested: true, closePrefillEur: 120.5 }), 'completed')}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('gnet-push-awaiting-close-b1')).toBeTruthy()
+    expect(screen.queryByTestId('gnet-push-close-b1')).toBeNull()
+  })
+
+  it('opens the Close dialog prefilled from the summary and patches the row with the returned summary', async () => {
+    const fresh = basePush({ closeRequested: true, awaitingClose: true })
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true, closed_total_eur: 120.5, push: fresh }) })
+    const onPatched = vi.fn()
+    render(
+      <GnetPushBlock booking={booking(basePush({ awaitingClose: true, closePrefillEur: 120.5 }), 'completed')} onPatched={onPatched} />,
+    )
+    fireEvent.click(screen.getByTestId('gnet-push-close-b1'))
+    expect((screen.getByLabelText('Total for the partner (EUR)') as HTMLInputElement).value).toBe('120.50')
+    fireEvent.click(screen.getByRole('button', { name: 'Send CLOSE' }))
+    await waitFor(() => expect(onPatched).toHaveBeenCalledTimes(1))
+    expect(mockFetch.mock.calls[0][0]).toBe('/api/admin/bookings/b1/gnet-close')
+    expect(onPatched).toHaveBeenCalledWith('b1', { gnet: { push: fresh } })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('contains no euro sign in the three components', async () => {
+    const { readFileSync } = await import('node:fs')
+    for (const f of ['GnetPushBlock', 'GnetDeclineDialog', 'GnetCloseTripDialog']) {
+      const src = readFileSync(`components/admin/gnet/${f}.tsx`, 'utf8')
+      expect(src.includes('\u20ac')).toBe(false)
+      expect(src.includes('dangerouslySetInnerHTML')).toBe(false)
+    }
+  })
+})

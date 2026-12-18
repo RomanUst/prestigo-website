@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { GnetDeclineDialog } from '@/components/admin/gnet/GnetDeclineDialog'
+import { GnetCloseTripDialog } from '@/components/admin/gnet/GnetCloseTripDialog'
 import { BookingDetailPanel } from '@/components/admin/BookingDetailPanel'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { BookingMovesApi } from '@/components/admin/useBookingMoves'
@@ -297,5 +298,74 @@ describe('BookingDetailPanel - Decline reservation for a pending GNet booking', 
     expect(call![0]).toBe('b1')
     expect(call![1].gnet.push.declined.reasonCode).toBe('no_vehicle')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+})
+
+// == Close trip dialog ===========================================================================================
+
+describe('GnetCloseTripDialog', () => {
+  function renderClose(over: Partial<React.ComponentProps<typeof GnetCloseTripDialog>> = {}) {
+    const props = { bookingId: 'b1', prefillEur: 120.5, open: true, onClose: vi.fn(), onClosed: vi.fn(), ...over }
+    render(<GnetCloseTripDialog {...props} />)
+    return props
+  }
+  const input = () => screen.getByLabelText('Total for the partner (EUR)') as HTMLInputElement
+  const send = () => screen.getByRole('button', { name: 'Send CLOSE' }) as HTMLButtonElement
+
+  it('starts at the prefilled total with two decimals and explains what GNet receives', () => {
+    renderClose()
+    expect(input().value).toBe('120.50')
+    expect(
+      screen.getByText('GNet receives one all-inclusive line equal to this total. The agreed price stays as it is.'),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeTruthy()
+  })
+
+  it('starts empty and disabled when there is no prefill', () => {
+    renderClose({ prefillEur: null })
+    expect(input().value).toBe('')
+    expect(send().disabled).toBe(true)
+  })
+
+  it.each(['0', '12.345', '100000.01', '-5', ''])('disables confirm for %j and says why', (value) => {
+    renderClose()
+    fireEvent.change(input(), { target: { value } })
+    expect(send().disabled).toBe(true)
+    if (value !== '') expect(screen.getByTestId('gnet-close-hint').textContent).toMatch(/above 0/)
+  })
+
+  it.each(['0.01', '100000', '99.9'])('accepts %j', (value) => {
+    renderClose()
+    fireEvent.change(input(), { target: { value } })
+    expect(send().disabled).toBe(false)
+  })
+
+  it('posts the total once for a double click and reports the returned summary', async () => {
+    let resolve!: (v: unknown) => void
+    mockFetch.mockReturnValue(new Promise((r) => { resolve = r }))
+    const props = renderClose()
+    fireEvent.change(input(), { target: { value: '130' } })
+    const button = send()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const [url, init] = mockFetch.mock.calls[0]
+    expect(url).toBe('/api/admin/bookings/b1/gnet-close')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ total_eur: 130 })
+    const push = basePush({ closeRequested: true })
+    await act(async () => {
+      resolve({ ok: true, status: 200, json: async () => ({ ok: true, closed_total_eur: 130, push }) })
+    })
+    await waitFor(() => expect(props.onClosed).toHaveBeenCalledWith(push))
+  })
+
+  it('shows the error and stays open when the server refuses', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 422, json: async () => ({ error: 'exchange_closed' }) })
+    const props = renderClose()
+    fireEvent.click(send())
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('exchange_closed'))
+    expect(props.onClosed).not.toHaveBeenCalled()
+    expect(send().disabled).toBe(false)
   })
 })
