@@ -270,7 +270,7 @@ Plans:
   4. Dispatch declines a received reservation from the admin and gives a reason; GNet receives REJECT with that reason (the declined outcome of FI-18).
   5. A failed push shows on the booking in the admin (what failed and when), is retried automatically and can be re-sent by hand; a GNet sign-in failure raises an alert to the operator (FI-9 keeps passing under failures).
 
-**Plans**: 5/12 plans executed
+**Plans**: 6/12 plans executed
 
 Plans:
 
@@ -285,7 +285,7 @@ Plans:
 - [x] 97-05-PLAN.md — Cancellation: the admin cancel dialog sends CANCEL, a refused cancel is shown, a partner CANCEL closes the exchange
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 97-06-PLAN.md — Automatic retry through the `gnet.push` outbox job: one minute apart, first attempt plus five retries
+- [x] 97-06-PLAN.md — Automatic retry through the `gnet.push` outbox job: one minute apart, first attempt plus five retries
 - [ ] 97-07-PLAN.md — Driver change and price change reach the partner under the once-only rule; STAT-07 traceability split
 - [ ] 97-08-PLAN.md — Admin routes Send again, Decline and Close trip; `push` summary on list and board rows
 - [ ] 97-11-PLAN.md — Operator alerts: retries exhausted, GNet sign-in refused (at most hourly)
@@ -488,7 +488,7 @@ Plans:
 | 94. Driver Cabinet | v5.0 | — | Complete | 2026-11-26 |
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
-| 97. Reliable Status Delivery | v6.0 | 5/12 | In Progress|  |
+| 97. Reliable Status Delivery | v6.0 | 6/12 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 0/0 | Not started | - |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
