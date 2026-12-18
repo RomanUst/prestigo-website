@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 96
 current_phase_name: Reservation Content — Passengers, Addresses, Stops & Notes
 status: executing
-stopped_at: Completed 96-21-PLAN.md
-last_updated: "2026-12-18T06:10:50.700Z"
+stopped_at: Completed 96-22-PLAN.md
+last_updated: "2026-12-18T06:15:17.712Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 96 execution started
-state_head: 6f43937bc3b678d8dcf42cb4a1983e43dc0ceb7d
+state_head: ecefceb823072855171e401eeb8c3abdbbb09b3a
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 38
-  completed_plans: 35
+  completed_plans: 36
   percent: 13
 ---
 
@@ -223,6 +223,7 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-19: partner UPDATE text the booking did not hold is stored hidden (R5, open question Q1); passenger erasure match erases the whole booking (Q3)
 - [Phase 96]: 96-20: phone window follows gnet_bookings.pickup_tz; numbers close on terminal status and at pickup + booked duration + 12 h (PHONE_TRAIL_MS, open question Q2); driver count = max(stated, rows); accept page refuses a replaced driver (null booking driver stays valid)
 - [Phase 96]: 96-21: landmark routable only with a city; calendar escapes < and > once and indents partner continuation lines; stripUnsafeText drops prototype keys
+- [Phase 96]: 96-22: partner UPDATE is one rpc gnet_apply_update call; any error, rejected call or unknown answer is 503 (retry); route writes nothing else; deploy waits for 96-24 SMOKE_OK_110
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -413,8 +414,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T06:10:50.601Z
-Stopped at: Completed 96-21-PLAN.md
+Last session: 2026-12-18T06:15:17.596Z
+Stopped at: Completed 96-22-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -528,6 +529,7 @@ Resume file: None
 | Phase 96 P19 | 25min | 3 tasks | 4 files |
 | Phase 96 P20 | 20min | 3 tasks | 9 files |
 | Phase 96 P21 | 15min | 3 tasks | 8 files |
+| Phase 96 P22 | 12min | 2 tasks | 2 files |
 
 ## Operator Next Steps
 
