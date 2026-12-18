@@ -6,6 +6,19 @@ import {
   type GnetPushDetails,
   type GnetVehicle,
 } from '@/lib/gnet-client'
+import { publishOutboxDispatch } from '@/lib/outbox'
+import {
+  DECLINE_REASON_CODES,
+  GNET_PUSH_LEASE_SECONDS,
+  GNET_PUSH_MAX_AUTO_RETRIES,
+  GNET_PUSH_RETRY_SECONDS,
+  GNET_PUSH_SEND_GAP_MS,
+  GNET_PUSH_WATCHDOG_SECONDS,
+  declineProviderNote,
+  isGnetPriceBearing,
+  type GnetDeclineReason,
+  type GnetPushCode,
+} from '@/lib/gnet-push-state'
 
 type SvcClient = ReturnType<typeof createSupabaseServiceClient>
 
@@ -21,6 +34,9 @@ const FLEET_COLOUR = 'Black'
 
 // drivers.vehicle_info is free text; it is sent as the plate only when it looks like one.
 const PLATE_RE = /^[A-Z0-9][A-Z0-9 -]{3,11}$/i
+
+/** A drain claims at most this many rows in one run; the watchdog re-drives anything left. */
+const MAX_CLAIMS_PER_DRAIN = 10
 
 /**
  * Driver and vehicle for the push, read fresh so a just-assigned driver is included.
@@ -76,140 +92,443 @@ async function loadPushDetails(
   return details
 }
 
+// == Types ==========================================================================================================
+
+/** Where a drain was started from: the request's after() callback, the outbox watchdog, or an office action. */
+export type GnetDrainSource = 'after' | 'retry' | 'manual'
+
+/** One claimed ledger row, as gnet_push_claim hands it out. */
+export interface GnetLedgerRow {
+  id: string
+  booking_id: string
+  seq: number
+  code: GnetPushCode
+  kind: 'status' | 'update'
+  extras: Record<string, unknown>
+  failed_attempts: number
+}
+
+export interface GnetDrainResult {
+  sent: GnetPushCode[]
+  stop: {
+    reason:
+      | 'nothing_open'
+      | 'exchange_closed'
+      | 'no_row'
+      | 'busy'
+      | 'not_due'
+      | 'exhausted'
+      | 'refused'
+      | 'failed'
+      | 'error'
+    code?: GnetPushCode
+    nextAttemptAt?: string | null
+    /** true only on the drain whose record made the row exhausted (the sixth failed attempt). */
+    exhausted?: boolean
+    error?: string
+  }
+}
+
+/** The three operations of the ledger. The rules live in migration 111; this is only the wire. */
+export interface GnetPushLedger {
+  plan(input: {
+    bookingId: string
+    target: GnetPushCode | null
+    kind: 'status' | 'update'
+    extras?: Record<string, unknown>
+  }): Promise<{ planned: number; reason: string | null; watchdogKey: string | null }>
+  claim(
+    bookingId: string,
+    leaseSeconds: number,
+  ): Promise<{ row: GnetLedgerRow | null; reason: string | null; code?: GnetPushCode; nextAttemptAt?: string | null }>
+  record(input: {
+    id: string
+    result: 'delivered' | 'failed' | 'refused'
+    error: string | null
+    retrySeconds: number
+    maxAutoRetries: number
+  }): Promise<{ state: string; failedAttempts: number; exhausted: boolean; closed: boolean; nextAttemptAt: string | null }>
+}
+
+/** Everything the engine reads at send time to build one message. */
+export interface GnetSendContext {
+  gnetResNo: string
+  /** gnet_bookings.agreed_amount_eur */
+  agreedAmountEur: number | null
+  /** gnet_bookings.closed_total_eur, set by the office's Close trip action */
+  closedTotalEur: number | null
+  /** bookings.amount_eur */
+  bookingAmountEur: number | null
+  declineReasonCode: string | null
+  declineComment: string | null
+  /** transactionId, providerResNo, chauffeur and vehicle, read fresh (loadPushDetails) */
+  details: GnetPushDetails
+}
+
+export interface GnetPushEngineDeps {
+  ledger?: GnetPushLedger
+  send?: typeof pushGnetStatus
+  loadContext?: (bookingId: string) => Promise<GnetSendContext | null>
+  sleep?: (ms: number) => Promise<void>
+  publish?: typeof publishOutboxDispatch
+}
+
+// == Ledger over the migration 111 RPCs ==============================================================================
+
+function ledgerError(fn: string, err: { code?: string | null }): Error {
+  const e = new Error(`${fn} failed${err.code ? ` (${err.code})` : ''}`)
+  e.name = 'GnetLedgerError'
+  return e
+}
+
 /**
- * Single GNet status push (Phase 87 D-04). Before this helper the same block
- * existed twice: the admin PATCH status branch and the driver-assign route.
- *
- * Fire-and-forget by contract: the caller schedules it inside after(), and it
- * never throws into the request — a failed push is logged and recorded on
- * gnet_bookings (last_push_error), never surfaced to the admin (STATUS-02).
- *
- * Idempotent per status (D-04, DRV-05): claim-then-push. One conditional
- * update of gnet_bookings sets last_push_status = X, last_push_error = null,
- * last_pushed_at = now WHERE booking_id = id AND (last_push_status IS NULL OR
- * last_push_status <> X OR last_push_error IS NOT NULL), and GNet is called
- * only when that update claimed a row. A repeat of the same status after a
- * success claims nothing and sends nothing; after a failure (error set,
- * status kept at X) the next call claims again and retries.
- *
- * Delivery semantics: at-most-once per status across a crash. The claim
- * commits before the GNet call, so a process that dies between the claim and
- * the recorded outcome leaves last_push_status = X with last_push_error null
- * and that status is never retried (the booking's next status still reaches
- * GNet). The reverse order (push, then record) would duplicate on retry,
- * which D-04 forbids.
- *
- * X comes only from the fixed prestigoToGnetStatus map, so the or-filter
- * string never contains user input.
- *
- * Returns without any query when the booking is not a GNet booking or the
- * Prestigo status has no GNet equivalent (prestigoToGnetStatus returns null).
- *
- * logTag keeps today's two console prefixes: '[gnet-status-push]' for the
- * status service, '[assign:gnet-push]' for the assign route.
+ * RPC-backed ledger. The service client is created inside each call (never at module level), and
+ * every method throws on an RPC error: the engine decides what a ledger failure means.
  */
-export async function pushGnetForTransition(input: {
-  bookingId: string
-  bookingSource: string | null
-  status: string
-  amountEur: unknown
-  logTag: string
-  /**
-   * 'status' (default): a status transition. 'update': a driver or agreed-price change; the current
-   * status goes out again even when it was already pushed. Plan 97-04 makes 'update' repeat the
-   * furthest code GNet already has (D-08, D-21).
-   */
-  kind?: 'status' | 'update'
-}): Promise<void> {
-  const { bookingId, bookingSource, status, amountEur, logTag, kind = 'status' } = input
-  const force = kind === 'update'
+export function createGnetPushLedger(): GnetPushLedger {
+  return {
+    async plan(input) {
+      const svc = createSupabaseServiceClient()
+      const { data, error } = await svc.rpc('gnet_push_plan', {
+        p_booking_id: input.bookingId,
+        p_target: input.target,
+        p_kind: input.kind,
+        p_extras: input.extras ?? {},
+      })
+      if (error) throw ledgerError('gnet_push_plan', error)
+      const r = (data ?? {}) as { planned?: unknown; reason?: unknown; watchdog_key?: unknown }
+      return {
+        planned: Number(r.planned ?? 0),
+        reason: typeof r.reason === 'string' ? r.reason : null,
+        watchdogKey: typeof r.watchdog_key === 'string' ? r.watchdog_key : null,
+      }
+    },
+
+    async claim(bookingId, leaseSeconds) {
+      const svc = createSupabaseServiceClient()
+      const { data, error } = await svc.rpc('gnet_push_claim', {
+        p_booking_id: bookingId,
+        p_lease_seconds: leaseSeconds,
+      })
+      if (error) throw ledgerError('gnet_push_claim', error)
+      const r = (data ?? {}) as {
+        row?: GnetLedgerRow | null
+        reason?: unknown
+        code?: unknown
+        next_attempt_at?: unknown
+      }
+      return {
+        row: r.row ?? null,
+        reason: typeof r.reason === 'string' ? r.reason : null,
+        code: typeof r.code === 'string' ? (r.code as GnetPushCode) : undefined,
+        nextAttemptAt: typeof r.next_attempt_at === 'string' ? r.next_attempt_at : null,
+      }
+    },
+
+    async record(input) {
+      const svc = createSupabaseServiceClient()
+      const { data, error } = await svc.rpc('gnet_push_record', {
+        p_id: input.id,
+        p_result: input.result,
+        p_error: input.error,
+        p_retry_seconds: input.retrySeconds,
+        p_max_auto_retries: input.maxAutoRetries,
+      })
+      if (error) throw ledgerError('gnet_push_record', error)
+      const r = (data ?? {}) as {
+        state?: unknown
+        failed_attempts?: unknown
+        exhausted?: unknown
+        closed?: unknown
+        next_attempt_at?: unknown
+      }
+      return {
+        state: typeof r.state === 'string' ? r.state : 'unknown',
+        failedAttempts: Number(r.failed_attempts ?? 0),
+        exhausted: r.exhausted === true,
+        closed: r.closed === true,
+        nextAttemptAt: typeof r.next_attempt_at === 'string' ? r.next_attempt_at : null,
+      }
+    },
+  }
+}
+
+// == Send context and message ========================================================================================
+
+function positive(value: unknown): number | null {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+/** Default context loader: gnet_bookings (explicit columns), bookings.amount_eur, then chauffeur and vehicle. */
+async function loadSendContext(bookingId: string): Promise<GnetSendContext | null> {
+  const svc = createSupabaseServiceClient()
+  const { data: gnet, error } = await svc
+    .from('gnet_bookings')
+    .select('gnet_res_no, transaction_id, raw_payload, agreed_amount_eur, closed_total_eur, decline_reason_code, decline_comment')
+    .eq('booking_id', bookingId)
+    .maybeSingle()
+  if (error) throw new Error('gnet_bookings read failed')
+  if (!gnet) return null
+
+  const { data: booking, error: bookingErr } = await svc
+    .from('bookings')
+    .select('amount_eur')
+    .eq('id', bookingId)
+    .maybeSingle()
+  if (bookingErr) throw new Error('bookings read failed')
+
+  const details = await loadPushDetails(svc, bookingId, gnet)
+  return {
+    gnetResNo: String(gnet.gnet_res_no),
+    agreedAmountEur: positive(gnet.agreed_amount_eur),
+    closedTotalEur: positive(gnet.closed_total_eur),
+    bookingAmountEur: positive(booking?.amount_eur),
+    declineReasonCode: typeof gnet.decline_reason_code === 'string' ? gnet.decline_reason_code : null,
+    declineComment: typeof gnet.decline_comment === 'string' ? gnet.decline_comment : null,
+    details,
+  }
+}
+
+/**
+ * One message from one claimed row (pure). The price is read at send time: the agreed partner price
+ * when positive, else the booking amount; it travels on the seven chain codes only, and CLOSE
+ * carries the total the office confirmed with Close trip. CANCEL, REJECT and NO_SHOW carry none.
+ * REJECT sends only the decline note: no chauffeur, vehicle or price (D-02).
+ */
+export function buildGnetPushRequest(
+  row: GnetLedgerRow,
+  ctx: GnetSendContext,
+): { status: GnetPushCode; totalAmount: string | null; details: GnetPushDetails } {
+  const code = row.code
+
+  if (code === 'REJECT') {
+    const reason: GnetDeclineReason = (DECLINE_REASON_CODES as readonly string[]).includes(ctx.declineReasonCode ?? '')
+      ? (ctx.declineReasonCode as GnetDeclineReason)
+      : 'other'
+    return {
+      status: code,
+      totalAmount: null,
+      details: {
+        transactionId: ctx.details.transactionId ?? null,
+        providerResNo: ctx.details.providerResNo ?? null,
+        providerNote: declineProviderNote(reason, ctx.declineComment),
+      },
+    }
+  }
+
+  let totalAmount: string | null = null
+  if (isGnetPriceBearing(code)) {
+    const amount =
+      (code === 'CLOSE' ? positive(ctx.closedTotalEur) : null) ??
+      positive(ctx.agreedAmountEur) ??
+      positive(ctx.bookingAmountEur)
+    if (amount !== null) totalAmount = amount.toFixed(2)
+  }
+  return { status: code, totalAmount, details: { ...ctx.details } }
+}
+
+// == Errors ==========================================================================================================
+
+function errorClass(err: unknown): string {
+  return err instanceof Error ? err.name || 'Error' : typeof err
+}
+
+/**
+ * How a send error is treated. Tracer: everything is transient; the sign-in and refused kinds
+ * are added with the end-of-exchange work of the same plan.
+ */
+export function classifyGnetPushError(
+  err: unknown,
+  code: GnetPushCode,
+): { kind: 'signin' | 'refused' | 'transient'; message: string } {
+  void code
+  const raw = err instanceof Error ? err.message : String(err)
+  return { kind: 'transient', message: raw.replace(/[\r\n]+/g, ' ').slice(0, 400) }
+}
+
+// == Drain ===========================================================================================================
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Send what the ledger hands out for one booking: claim the head row, send it, record the result,
+ * and claim again, until nothing is due. The SQL decides what is next; this only sends it. Rows planned
+ * by a concurrent call while this runs are picked up by the re-claim, in seq order. Never throws.
+ *
+ * Crash window: a process that dies between the send and the record leaves the row 'sending'; its
+ * lease expires and the watchdog drains it again, so one code can reach GNet twice (at-least-once).
+ */
+export async function drainGnetPushes(
+  bookingId: string,
+  opts: { source: GnetDrainSource; deps?: GnetPushEngineDeps },
+): Promise<GnetDrainResult> {
+  const { source, deps } = opts
+  const sent: GnetPushCode[] = []
+  try {
+    const ledger = deps?.ledger ?? createGnetPushLedger()
+    const send = deps?.send ?? pushGnetStatus
+    const loadContext = deps?.loadContext ?? loadSendContext
+    const sleep = deps?.sleep ?? defaultSleep
+
+    let sends = 0
+    for (let claims = 0; claims < MAX_CLAIMS_PER_DRAIN; claims += 1) {
+      const claim = await ledger.claim(bookingId, GNET_PUSH_LEASE_SECONDS)
+      if (!claim.row) {
+        return {
+          sent,
+          stop: {
+            reason: (claim.reason ?? 'nothing_open') as GnetDrainResult['stop']['reason'],
+            ...(claim.code ? { code: claim.code } : {}),
+            ...(claim.nextAttemptAt !== undefined ? { nextAttemptAt: claim.nextAttemptAt } : {}),
+          },
+        }
+      }
+      const row = claim.row
+
+      // GNet must see two messages of one reservation in order and not in the same instant.
+      if (sends > 0) await sleep(GNET_PUSH_SEND_GAP_MS)
+      sends += 1
+
+      let failure: { kind: 'signin' | 'refused' | 'transient'; message: string } | null = null
+      try {
+        const ctx = await loadContext(bookingId)
+        if (!ctx) throw new Error('gnet_bookings row not found')
+        const req = buildGnetPushRequest(row, ctx)
+        await send(ctx.gnetResNo, req.status, req.totalAmount, req.details)
+      } catch (err) {
+        failure = classifyGnetPushError(err, row.code)
+        console.error(
+          `[gnet-push] send failed booking=${bookingId} code=${row.code} kind=${row.kind} source=${source} error=${errorClass(err)}`,
+        )
+      }
+
+      const rec = await ledger.record({
+        id: row.id,
+        result: failure === null ? 'delivered' : failure.kind === 'refused' ? 'refused' : 'failed',
+        error: failure === null ? null : failure.message,
+        retrySeconds: GNET_PUSH_RETRY_SECONDS,
+        maxAutoRetries: GNET_PUSH_MAX_AUTO_RETRIES,
+      })
+
+      if (failure === null) {
+        if (rec.state === 'delivered') sent.push(row.code)
+        if (rec.closed) return { sent, stop: { reason: 'exchange_closed', code: row.code } }
+        continue
+      }
+
+      // The stop result follows the record result, never only the error kind.
+      if (rec.state === 'exhausted') {
+        return {
+          sent,
+          stop: { reason: 'exhausted', code: row.code, nextAttemptAt: null, exhausted: rec.exhausted, error: failure.message },
+        }
+      }
+      if (rec.state === 'refused') {
+        return { sent, stop: { reason: 'refused', code: row.code, nextAttemptAt: null, error: failure.message } }
+      }
+      if (rec.state === 'failed') {
+        const nextAttemptAt = rec.nextAttemptAt ?? new Date(Date.now() + GNET_PUSH_RETRY_SECONDS * 1000).toISOString()
+        return { sent, stop: { reason: 'failed', code: row.code, nextAttemptAt, error: failure.message } }
+      }
+      // The row changed under us (superseded by a cancel, or taken over): claim again.
+    }
+    return { sent, stop: { reason: 'error', error: 'claim limit reached' } }
+  } catch (err) {
+    console.error(`[gnet-push] drain failed booking=${bookingId} source=${source} error=${errorClass(err)}`)
+    return { sent, stop: { reason: 'error', error: errorClass(err) } }
+  }
+}
+
+/**
+ * Arm the watchdog for what was just planned (a delayed outbox dispatch that retries and recovers a
+ * crash), then drain. Used by the after() path and by the office routes that plan their own rows.
+ */
+export async function deliverPlannedGnetPushes(
+  bookingId: string,
+  watchdogKey: string | null,
+  source: GnetDrainSource,
+  deps?: GnetPushEngineDeps,
+): Promise<GnetDrainResult> {
+  if (watchdogKey) {
+    try {
+      await (deps?.publish ?? publishOutboxDispatch)(watchdogKey, {
+        delaySeconds: GNET_PUSH_WATCHDOG_SECONDS,
+        dedupSuffix: 'p',
+      })
+    } catch {
+      // publishOutboxDispatch never throws; a stub might. The drain below still runs.
+    }
+  }
+  return drainGnetPushes(bookingId, { source, deps })
+}
+
+// == Entry point =====================================================================================================
+
+/**
+ * The single GNet status push of a dispatch step (Phase 87 D-04, rebuilt in Phase 97).
+ * The callers schedule it inside after(); it never throws into the request.
+ *
+ * Plan, claim, send, record. The step is first planned in the status ledger (migration 111, plan
+ * public.gnet_push_plan): the database decides which codes are missing and in which order, back-fills
+ * skipped steps, refuses a step back, a replay and anything after a terminal code. Then the watchdog
+ * is armed and the booking's open rows are drained one at a time (claim the head, send, record) with
+ * a pause between two sends. Every ordering and once-only rule lives in migration 111; this module
+ * only sends what the claim hands out and records what happened.
+ *
+ * Delivery is at-least-once in the crash window: a crash between the send and the record leaves the
+ * row claimed, and the watchdog sends it again once the lease expires. A failed send is recorded on
+ * its row and retried by the watchdog; the sixth failure stops the automatic retries and waits for
+ * the office. COMPLETE is sent alone: CLOSE, the final charge, goes out only from the Close trip
+ * action of the office.
+ *
+ * Accepted case: when the plan call itself fails (the database unreachable right after the status was
+ * written) one line '<logTag> plan failed' is logged and nothing is armed. The next transition's
+ * back-fill re-plans a missed chain code; a missed CANCEL or NO_SHOW is not re-planned automatically
+ * and is visible only in that log line.
+ *
+ * Returns without any query when the booking is not a GNet booking or the Prestigo status has no GNet
+ * equivalent. The price is not taken from the caller: it is read from the booking at send time.
+ *
+ * logTag: '[gnet-status-push]' for the status service, '[assign:gnet-push]' for the assign route.
+ * Logs carry ids, the code and the error class only.
+ */
+export async function pushGnetForTransition(
+  input: {
+    bookingId: string
+    bookingSource: string | null
+    status: string
+    amountEur: unknown
+    logTag: string
+    /**
+     * 'status' (default): a status transition. 'update': a driver or agreed-price change; the furthest
+     * delivered code goes out again with fresh chauffeur, vehicle and price data (D-08, D-21).
+     */
+    kind?: 'status' | 'update'
+  },
+  deps?: GnetPushEngineDeps,
+): Promise<void> {
+  const { bookingId, bookingSource, status, logTag, kind = 'status' } = input
 
   if (bookingSource !== 'gnet') return
-  const gnetStatus = prestigoToGnetStatus(status)
-  if (!gnetStatus) return
+  let target: GnetPushCode | null = null
+  if (kind === 'status') {
+    target = prestigoToGnetStatus(status)
+    if (!target) return
+  }
 
   try {
-    // D-05: use the service client inside after() — the session client may be gone
-    const svcSupabase = createSupabaseServiceClient()
-
-    const nowIso = new Date().toISOString()
-    const claimBase = svcSupabase
-      .from('gnet_bookings')
-      .update({ last_push_status: gnetStatus, last_push_error: null, last_pushed_at: nowIso })
-      .eq('booking_id', bookingId)
-    const claim = force
-      ? claimBase
-      : claimBase.or(`last_push_status.is.null,last_push_status.neq.${gnetStatus},last_push_error.not.is.null`)
-    const { data: claimed, error: claimErr } = await claim.select(
-      'id, gnet_res_no, transaction_id, raw_payload, agreed_amount_eur',
-    )
-
-    if (claimErr) {
-      console.error(`${logTag} claim failed`, { bookingId, gnetStatus, error: claimErr.message })
-      return
-    }
-
-    const gnetRow = claimed?.[0]
-    if (!gnetRow) {
-      // Nothing claimed: either already pushed (silent) or no row at all (log).
-      const { data: existing } = await svcSupabase
-        .from('gnet_bookings')
-        .select('id')
-        .eq('booking_id', bookingId)
-        .maybeSingle()
-      if (!existing) {
-        // booking_source === 'gnet' but no gnet_bookings row — log and exit
-        console.error(`${logTag} no gnet_bookings row for`, bookingId)
-      }
-      return
-    }
-
-    // STATUS-01: push the mapped status
+    const ledger = deps?.ledger ?? createGnetPushLedger()
+    let plan: { planned: number; reason: string | null; watchdogKey: string | null }
     try {
-      // The price is the one agreed with the partner: it goes out from CONFIRMED on,
-      // never with a cancellation (the farm-in reply carries no price either).
-      // The office's agreed figure (with cents) wins over the booking's whole-number amount.
-      const agreed = Number((gnetRow as { agreed_amount_eur?: unknown }).agreed_amount_eur)
-      const amount = Number.isFinite(agreed) && agreed > 0 ? agreed : Number(amountEur)
-      const totalAmount =
-        gnetStatus !== 'CANCEL' && gnetStatus !== 'NO_SHOW' && Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : null
-      const details = await loadPushDetails(svcSupabase, bookingId, gnetRow)
-      await pushGnetStatus(gnetRow.gnet_res_no, gnetStatus, totalAmount, details)
-      // GNet closes a finished trip with a separate CLOSE carrying the final charge:
-      // one all-inclusive line, so the lines add up to the total.
-      if (gnetStatus === 'COMPLETE') {
-        const fees = totalAmount
-          ? [{ type: 'CHARGE', code: 'base', description: 'Transfer, all inclusive', fee: totalAmount, currency: 'EUR' }]
-          : null
-        await pushGnetStatus(gnetRow.gnet_res_no, 'CLOSE', totalAmount, { ...details, fees })
-      }
+      plan = await ledger.plan({ bookingId, target, kind })
     } catch (err) {
-      // STATUS-02: never block admin — swallow, log and record the error.
-      // last_push_status stays X (STATUS-03) so the next call retries.
-      const pushError = err instanceof Error ? err.message : String(err)
-      console.error(`${logTag} failed`, {
-        bookingId,
-        gnetResNo: gnetRow.gnet_res_no,
-        gnetStatus,
-        error: pushError,
-      })
-      const { error: auditErr } = await svcSupabase
-        .from('gnet_bookings')
-        .update({ last_push_error: pushError })
-        .eq('id', gnetRow.id)
-      if (auditErr) {
-        console.error(`${logTag} audit update failed`, {
-          bookingId,
-          gnetResNo: gnetRow.gnet_res_no,
-          error: auditErr.message,
-        })
-      }
+      console.error(`${logTag} plan failed booking=${bookingId} target=${target ?? 'update'} error=${errorClass(err)}`)
+      return
     }
+    await deliverPlannedGnetPushes(bookingId, plan.watchdogKey, 'after', { ...deps, ledger })
   } catch (err) {
     // Never block the caller
-    console.error(`${logTag} unexpected error`, {
-      bookingId,
-      error: err instanceof Error ? err.message : String(err),
-    })
+    console.error(`${logTag} unexpected error booking=${bookingId} error=${errorClass(err)}`)
   }
 }
