@@ -797,3 +797,102 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_claim_auth_alert(integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_claim_auth_alert(integer) TO service_role;
+
+-- == 12. gnet_push_backfill_legacy ====================================================================================
+-- The old engine stored one value, last_push_status (the code it claimed), plus last_push_error. This turns that summary
+-- into truthful ledger rows for every gnet_bookings row that has an open exchange and no ledger row yet, so the next
+-- transition neither re-sends a code GNet already has nor shows a false "awaiting close" (RESEARCH Pitfall 4).
+--   * a chain code keeps its rank when last_push_error is empty, one rank less when an error is set (the claimed code
+--     did not arrive); delivered rows 1..rank are inserted;
+--   * COMPLETE with no error also counts CLOSE as delivered (the old engine sent CLOSE in the same call): rank 7;
+--   * CANCEL or NO_SHOW with no error is one delivered row and ends the exchange;
+--   * a booking that is already completed, cancelled or no_show gets exchange_closed_at = last_pushed_at (or now), the
+--     closing code being the highest delivered code or NULL.
+-- Safe to run again at any time: it only fills bookings the new engine has never touched (plan 97-03 runs it once more
+-- after the deploy for bookings created in between). Returns the number of gnet_bookings rows it wrote to.
+CREATE OR REPLACE FUNCTION public.gnet_push_backfill_legacy()
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  r             record;
+  v_rank        integer;
+  v_wrote       boolean;
+  v_stamp       boolean;
+  v_closed_code text;
+  v_touched     integer := 0;
+BEGIN
+  FOR r IN
+    SELECT g.booking_id, g.last_push_status, g.last_push_error, g.last_pushed_at, b.status AS booking_status
+      FROM public.gnet_bookings g
+      JOIN public.bookings b ON b.id = g.booking_id
+     WHERE g.exchange_closed_at IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM public.gnet_status_pushes p WHERE p.booking_id = g.booking_id
+       )
+     ORDER BY g.created_at
+       FOR UPDATE OF g
+  LOOP
+    v_wrote := false;
+    v_closed_code := NULL;
+    v_rank := public.gnet_push_chain_rank(r.last_push_status);
+
+    IF v_rank IS NOT NULL THEN
+      IF r.last_push_error IS NOT NULL THEN
+        v_rank := v_rank - 1;
+      ELSIF r.last_push_status = 'COMPLETE' THEN
+        v_rank := 7;
+      END IF;
+      IF v_rank >= 1 THEN
+        INSERT INTO public.gnet_status_pushes (booking_id, code, kind, state, delivered_at)
+        SELECT r.booking_id, c.code, 'status', 'delivered', COALESCE(r.last_pushed_at, now())
+          FROM (VALUES ('CONFIRMED'), ('ASSIGNED'), ('EN_ROUTE'), ('ON_LOCATION'),
+                       ('PASSENGER_ON_BOARD'), ('COMPLETE'), ('CLOSE')) AS c(code)
+         WHERE public.gnet_push_chain_rank(c.code) <= v_rank
+         ORDER BY public.gnet_push_chain_rank(c.code)
+        ON CONFLICT DO NOTHING;
+        v_wrote := true;
+        IF v_rank = 7 THEN
+          v_closed_code := 'CLOSE';
+        END IF;
+      END IF;
+    ELSIF r.last_push_status IN ('CANCEL', 'NO_SHOW') AND r.last_push_error IS NULL THEN
+      INSERT INTO public.gnet_status_pushes (booking_id, code, kind, state, delivered_at)
+      VALUES (r.booking_id, r.last_push_status, 'status', 'delivered', COALESCE(r.last_pushed_at, now()))
+      ON CONFLICT DO NOTHING;
+      v_wrote := true;
+      v_closed_code := r.last_push_status;
+    END IF;
+
+    v_stamp := v_closed_code IS NOT NULL OR r.booking_status IN ('completed', 'cancelled', 'no_show');
+    IF v_stamp THEN
+      IF v_closed_code IS NULL THEN
+        SELECT p.code INTO v_closed_code
+          FROM public.gnet_status_pushes p
+         WHERE p.booking_id = r.booking_id AND p.state = 'delivered'
+         ORDER BY p.seq DESC
+         LIMIT 1;
+      END IF;
+      UPDATE public.gnet_bookings g
+         SET exchange_closed_at = COALESCE(r.last_pushed_at, now()),
+             exchange_closed_code = v_closed_code
+       WHERE g.booking_id = r.booking_id
+         AND g.exchange_closed_at IS NULL;
+    END IF;
+
+    IF v_wrote OR v_stamp THEN
+      v_touched := v_touched + 1;
+    END IF;
+  END LOOP;
+
+  RETURN v_touched;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_push_backfill_legacy() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_push_backfill_legacy() TO service_role;
+
+-- One run at apply time (25 production rows). Plan 97-03 runs it again after the deploy.
+SELECT public.gnet_push_backfill_legacy();
