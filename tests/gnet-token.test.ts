@@ -105,6 +105,7 @@ describe('getGnetToken', () => {
     mockFetch
       .mockResolvedValueOnce(upstashGetMiss()) // Upstash GET miss
       .mockResolvedValueOnce(gnetAuthFail())   // GNet auth 500
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: false, message: 'Unauthorized' }), { status: 401 })) // core refusal
 
     let caughtError: unknown
     try {
@@ -241,15 +242,68 @@ describe('getGnetToken', () => {
     expect((err as Error).message).not.toContain('test-pw')
   })
 
-  it('a timed-out core request ends as an AUTH_FAILED reason, not a hang', async () => {
+  // Plan 97-17 (WR-08): a Core login outage is not a refusal. NETWORK_ERROR / PARSE_ERROR are retried quietly;
+  // only a real refusal ends as AUTH_FAILED (and so raises the D-11a sign-in alert).
+  function gatewayRefusesCore(core: () => Response | Promise<Response>) {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).includes('getToken2')) return new Response(JSON.stringify('Unauthorized'), { status: 200 })
-      throw new DOMException('The operation timed out.', 'TimeoutError')
+      return core()
     }))
-    const { getGnetToken } = await import('@/lib/gnet-token')
-    await expect(getGnetToken(true)).rejects.toThrow('core login fetch failed')
+  }
+
+  it('a timed-out core request is a NETWORK_ERROR (the outage), not a hang and not a refusal', async () => {
+    gatewayRefusesCore(() => {
+      throw new DOMException('The operation timed out.', 'TimeoutError')
+    })
+    const { getGnetToken: get, GnetTokenError: FreshError } = await import('@/lib/gnet-token')
+    const err = await get(true).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(FreshError)
+    expect((err as GnetTokenError).code).toBe('NETWORK_ERROR')
+    expect((err as Error).message).toContain('core login fetch failed')
+    expect((err as Error).message).toContain('getToken2 answered "Unauthorized"')
+    expect((err as Error).message).toContain('GNet login unavailable')
+    expect((err as Error).message).not.toContain('test-pw')
+  })
+
+  it.each([500, 503, 408, 429])('a core login answering %i is a NETWORK_ERROR', async (status) => {
+    gatewayRefusesCore(() => new Response(JSON.stringify({ success: false, message: 'busy' }), { status }))
+    const { getGnetToken: get } = await import('@/lib/gnet-token')
+    const err = await get(true).catch((e: unknown) => e)
+    expect((err as GnetTokenError).code).toBe('NETWORK_ERROR')
+    expect((err as Error).message).toContain(`core login returned ${status}`)
+  })
+
+  it('a core login answering 200 with a body that is not JSON is a PARSE_ERROR', async () => {
+    gatewayRefusesCore(() => new Response('<html>maintenance</html>', { status: 200 }))
+    const { getGnetToken: get } = await import('@/lib/gnet-token')
+    const err = await get(true).catch((e: unknown) => e)
+    expect((err as GnetTokenError).code).toBe('PARSE_ERROR')
+    expect((err as Error).message).toContain('core login returned 200, not JSON')
+  })
+
+  it.each([401, 403])('a core login answering %i with success false stays an AUTH_FAILED refusal', async (status) => {
+    gatewayRefusesCore(() => new Response(JSON.stringify({ success: false, message: 'Unauthorized' }), { status }))
+    const { getGnetToken: get } = await import('@/lib/gnet-token')
+    const err = await get(true).catch((e: unknown) => e)
+    expect((err as GnetTokenError).code).toBe('AUTH_FAILED')
+  })
+
+  it('a core login asking for an email code (mfaRequired) stays an AUTH_FAILED refusal', async () => {
+    gatewayRefusesCore(() => new Response(JSON.stringify({ success: true, mfaRequired: true }), { status: 200 }))
+    const { getGnetToken: get } = await import('@/lib/gnet-token')
+    const err = await get(true).catch((e: unknown) => e)
+    expect((err as GnetTokenError).code).toBe('AUTH_FAILED')
+    expect((err as Error).message).toContain('core login asks for an email code')
+  })
+
+  it('a core login with no legacy token stays an AUTH_FAILED refusal', async () => {
+    gatewayRefusesCore(() => new Response(JSON.stringify({ success: true }), { status: 200 }))
+    const { getGnetToken: get } = await import('@/lib/gnet-token')
+    const err = await get(true).catch((e: unknown) => e)
+    expect((err as GnetTokenError).code).toBe('AUTH_FAILED')
+    expect((err as Error).message).toContain('core login gave no legacy token')
   })
 })
 

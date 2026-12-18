@@ -20,7 +20,7 @@ process.env.RESEND_API_KEY = 're_test_key'
 
 import { sendGnetPushAlert } from '@/lib/email'
 import { drainGnetPushes, type GnetPushEngineDeps } from '@/lib/gnet-push'
-import { GnetClientError } from '@/lib/gnet-client'
+import { GnetClientError, pushGnetStatus } from '@/lib/gnet-client'
 import { GnetTokenError } from '@/lib/gnet-token'
 import { GNET_AUTH_ALERT_WINDOW_SECONDS } from '@/lib/gnet-push-state'
 import { createLedgerDouble, type LedgerDouble } from './helpers/gnet-ledger-double'
@@ -345,6 +345,71 @@ describe('sign-in alert (D-11a)', () => {
     }
     expect(alerts.exhausted).toHaveBeenCalledTimes(1)
     expect(alerts.signin).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('GNet login outage versus refusal, end to end (review WR-08)', () => {
+  function stubLogin(core: () => Response | Promise<Response>) {
+    vi.stubEnv('GNET_UID', 'test-uid')
+    vi.stubEnv('GNET_PW', 'test-pw')
+    vi.stubEnv('GNET_GRIDDID', 'grid-1')
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('getToken2')) return new Response(JSON.stringify('Unauthorized'), { status: 200 })
+      return core()
+    }))
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it('a Core login outage is not a sign-in refusal: failed with a retry time, no claim, no mail', async () => {
+    stubLogin(() => new Response('upstream down', { status: 503 }))
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const { deps, alerts } = setup(d, pushGnetStatus)
+    const claim = vi.spyOn(d.ledger, 'claimAuthAlert')
+
+    const r = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(r.stop.reason).toBe('failed')
+    expect(r.stop.nextAttemptAt).toEqual(expect.any(String))
+    expect(d.rows[0]).toMatchObject({ state: 'failed', failed_attempts: 1 })
+    expect(claim).not.toHaveBeenCalled()
+    expect(alerts.signin).not.toHaveBeenCalled()
+    expect(sendStub).not.toHaveBeenCalled()
+  })
+
+  it('a Core login outage that lasts six attempts ends in the exhausted alert naming the last error', async () => {
+    stubLogin(() => new Response('upstream down', { status: 503 }))
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const { deps, alerts } = setup(d, pushGnetStatus)
+    for (let n = 1; n <= 6; n += 1) {
+      await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+      d.advance(61_000)
+    }
+    expect(alerts.signin).not.toHaveBeenCalled()
+    expect(alerts.exhausted).toHaveBeenCalledTimes(1)
+    expect(alerts.exhausted.mock.calls[0][0].lastError).toContain('core login returned 503')
+  })
+
+  it('a Core login that refuses (401, success false) claims the sign-in alert and sends it once', async () => {
+    stubLogin(() => new Response(JSON.stringify({ success: false, message: 'Unauthorized' }), { status: 401 }))
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const { deps, alerts } = setup(d, pushGnetStatus)
+    const claim = vi.spyOn(d.ledger, 'claimAuthAlert')
+
+    const r = await drainGnetPushes(d.bookingId, { source: 'after', deps })
+
+    expect(r.stop.reason).toBe('failed')
+    expect(claim).toHaveBeenCalledTimes(1)
+    expect(alerts.signin).toHaveBeenCalledTimes(1)
+    expect(alerts.signin.mock.calls[0][0]).toBe('GnetTokenError AUTH_FAILED')
   })
 })
 

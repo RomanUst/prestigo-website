@@ -12,6 +12,10 @@ export const GNET_TOKEN_TIMEOUT_MS = 10_000
 // times out falls back to the in-memory token, so the cache can slow a send by this long at most, never stall it.
 export const GNET_UPSTASH_TIMEOUT_MS = 3_000
 
+/**
+ * MISSING_CREDENTIALS and AUTH_FAILED are sign-in problems (a refusal, D-11a: the operator is told). NETWORK_ERROR
+ * and PARSE_ERROR are an outage of a login service: retried like any transient failure, no sign-in alert.
+ */
 export type GnetTokenErrorCode =
   | 'MISSING_CREDENTIALS'
   | 'AUTH_FAILED'
@@ -121,23 +125,38 @@ async function fetchGatewayToken(uid: string, pw: string): Promise<{ token: stri
  * Core login (docs.grdd.dev/connect-api/get-token): the GNet username and password give
  * a `legacy` token, which is the one sent in the `token` header. Used when the Gateway
  * login gives no token.
+ *
+ * An outage is told apart from a refusal (plan 97-17, review WR-08): a failed or timed-out request, a 5xx, a 408
+ * or a 429 answer throws NETWORK_ERROR, and a 2xx answer that is not JSON throws PARSE_ERROR. Both are retried
+ * quietly and never raise the sign-in alert. Only a real refusal comes back as a `reason` (401 or 403,
+ * success !== true, an email-code prompt, no legacy token) and ends as AUTH_FAILED.
  */
 async function fetchCoreLegacyToken(uid: string, pw: string): Promise<{ token: string } | { reason: string }> {
   const url = process.env.GNET_CORE_TOKEN_URL?.replace(/\\n$/, '').trim() ?? 'https://core.grdd.net/api/token'
-  let status = 0
-  let body: { success?: unknown; legacy?: unknown; message?: unknown; mfaRequired?: unknown } | null = null
+  let res: Response
   try {
-    const res = await fetch(url, {
+    res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid, pw }),
       cache: 'no-store',
       signal: AbortSignal.timeout(GNET_TOKEN_TIMEOUT_MS),
     })
-    status = res.status
+  } catch (err) {
+    throw new GnetTokenError('NETWORK_ERROR', 'core login fetch failed', err)
+  }
+  const status = res.status
+  if (status >= 500 || status === 408 || status === 429) {
+    throw new GnetTokenError('NETWORK_ERROR', `core login returned ${status}`)
+  }
+  let body: { success?: unknown; legacy?: unknown; message?: unknown; mfaRequired?: unknown } | null = null
+  try {
     body = await res.json()
   } catch {
-    return { reason: status ? `core login returned ${status}, not JSON` : 'core login fetch failed' }
+    if (status >= 200 && status < 300) {
+      throw new GnetTokenError('PARSE_ERROR', `core login returned ${status}, not JSON`)
+    }
+    return { reason: `core login returned ${status}, not JSON` }
   }
   if (body?.mfaRequired) return { reason: 'core login asks for an email code' }
   if (status < 200 || status >= 300 || body?.success !== true) {
@@ -157,11 +176,22 @@ async function fetchNewToken(): Promise<string> {
   }
   const gateway = await fetchGatewayToken(uid, pw)
   if ('token' in gateway) return gateway.token
-  const core = await fetchCoreLegacyToken(uid, pw)
+  let core: { token: string } | { reason: string }
+  try {
+    core = await fetchCoreLegacyToken(uid, pw)
+  } catch (err) {
+    // The Core login is the working path, so its outage is the outage of the login: keep its code (retried, no
+    // sign-in alert) and add the Gateway answer for the log.
+    if (err instanceof GnetTokenError) {
+      throw new GnetTokenError(err.code, `GNet login unavailable: ${gateway.reason}; ${err.message}`, err.cause ?? err)
+    }
+    throw err
+  }
   if ('token' in core) {
     console.info('[gnet-token] using core legacy token', { gateway: gateway.reason })
     return core.token
   }
+  // Both logins answered and neither gave a token: a refusal (D-11a).
   throw new GnetTokenError('AUTH_FAILED', `GNet login failed: ${gateway.reason}; ${core.reason}`)
 }
 
