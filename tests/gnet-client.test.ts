@@ -21,7 +21,7 @@ vi.mock('@/lib/gnet-token', () => ({
 process.env.GNET_API_URL = 'https://api.test.grdd.net'
 process.env.GNET_GRIDDID = 'prestigo-test'
 
-import { pushGnetStatus, GnetClientError, type GnetStatus } from '@/lib/gnet-client'
+import { pushGnetStatus, gnetBaseFee, GnetClientError, type GnetStatus } from '@/lib/gnet-client'
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -49,6 +49,7 @@ describe('pushGnetStatus happy path', () => {
     expect(JSON.parse(init.body as string)).toEqual({
       status: 'CONFIRMED', totalAmount: '120.00', resNo: 'RES-123', requesterResNo: 'RES-123',
       griddID: 'prestigo-test',
+      fees: [{ type: 'CHARGE', code: 'base', description: 'Transfer, all inclusive', fee: '120.00', currency: 'EUR' }],
       UTCtimestamp: expect.any(String), LocalTimestamp: expect.any(String),
     })
     expect(mockGetGnetToken).toHaveBeenCalledTimes(1)
@@ -281,5 +282,85 @@ describe('GnetStatus type', () => {
     const _: GnetStatus = 'INVALID'
     // This test just needs to exist — tsc validates the @ts-expect-error
     expect(true).toBe(true)
+  })
+})
+
+// ── Phase 97: EUR on every price (D-18, STAT-03) ─────────────────────────────
+
+async function postedBody(
+  status: GnetStatus,
+  price: string | null,
+  details: Parameters<typeof pushGnetStatus>[3] = {},
+): Promise<Record<string, unknown>> {
+  mockGetGnetToken.mockResolvedValue('tok-1')
+  mockFetch.mockResolvedValue(new Response('"OK"', { status: 200 }))
+  await pushGnetStatus('RES', status, price, details)
+  const [, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+  return JSON.parse(init.body as string) as Record<string, unknown>
+}
+
+describe('pushGnetStatus: explicit EUR on every priced body', () => {
+  it('sends one base line in EUR equal to the total on a priced CONFIRMED', async () => {
+    const body = await postedBody('CONFIRMED', '120.00', {})
+    expect(body.totalAmount).toBe('120.00')
+    expect(body.fees).toEqual([
+      { type: 'CHARGE', code: 'base', description: 'Transfer, all inclusive', fee: '120.00', currency: 'EUR' },
+    ])
+  })
+
+  it('gnetBaseFee builds the single all-inclusive EUR line', () => {
+    expect(gnetBaseFee('88.84')).toEqual({
+      type: 'CHARGE', code: 'base', description: 'Transfer, all inclusive', fee: '88.84', currency: 'EUR',
+    })
+  })
+
+  it('sends neither totalAmount nor fees on CANCEL without a price', async () => {
+    const body = await postedBody('CANCEL', null, {})
+    expect(body).not.toHaveProperty('totalAmount')
+    expect(body).not.toHaveProperty('fees')
+  })
+
+  it('sends neither on NO_SHOW and REJECT without a price', async () => {
+    for (const status of ['NO_SHOW', 'REJECT'] as const) {
+      mockFetch.mockReset()
+      const body = await postedBody(status, null, {})
+      expect(body).not.toHaveProperty('totalAmount')
+      expect(body).not.toHaveProperty('fees')
+    }
+  })
+
+  it('keeps the caller\'s fee lines when given, never replaces them', async () => {
+    const fees = [
+      { type: 'CHARGE', code: 'base', description: 'Transfer', fee: '100.00', currency: 'EUR' },
+      { type: 'CHARGE', code: 'wait', description: 'Waiting', fee: '20.00', currency: 'EUR' },
+    ]
+    const body = await postedBody('CLOSE', '120.00', { fees })
+    expect(body.fees).toEqual(fees)
+  })
+
+  it('boundary: 0.01 goes out as 0.01 with an EUR line of 0.01', async () => {
+    const body = await postedBody('CONFIRMED', '0.01', {})
+    expect(body.totalAmount).toBe('0.01')
+    expect(body.fees).toEqual([gnetBaseFee('0.01')])
+  })
+
+  it('boundary: 0, negative, NaN and non-numeric prices send no price and no fees', async () => {
+    for (const price of ['0', '0.00', '-5.00', 'NaN', 'abc', '', 'Infinity', null]) {
+      mockFetch.mockReset()
+      const body = await postedBody('CONFIRMED', price, { fees: [gnetBaseFee('9.00')] })
+      expect(body, `price ${String(price)}`).not.toHaveProperty('totalAmount')
+      expect(body, `price ${String(price)}`).not.toHaveProperty('fees')
+    }
+  })
+
+  it('precision: total and fee line are the same toFixed(2) string', async () => {
+    const body = await postedBody('CONFIRMED', '88.8', {})
+    expect(body.totalAmount).toBe('88.80')
+    expect((body.fees as Array<{ fee: string }>)[0].fee).toBe('88.80')
+    mockFetch.mockReset()
+    const rounded = await postedBody('CONFIRMED', '10.005', {})
+    const total = rounded.totalAmount as string
+    expect(total).toBe((Number('10.005')).toFixed(2))
+    expect((rounded.fees as Array<{ fee: string }>)[0].fee).toBe(total)
   })
 })

@@ -4,6 +4,7 @@
  */
 
 import { getGnetToken, GnetTokenError } from '@/lib/gnet-token'
+import { GNET_PRICE_CURRENCY } from '@/lib/gnet-push-state'
 
 export type GnetStatus =
   | 'CONFIRMED'
@@ -80,8 +81,39 @@ export type GnetPushDetails = {
   providerResNo?: string | null
   chauffeur?: GnetChauffeur | null
   vehicle?: GnetVehicle | null
-  /** Charge lines; GNet wants them on CLOSE and they must add up to totalAmount. */
+  /**
+   * Charge lines that must add up to totalAmount. When a price is sent and no lines are given,
+   * buildStatusBody adds one all-inclusive EUR line (gnetBaseFee); given lines are sent as they are.
+   * Ignored when no price is sent.
+   */
   fees?: GnetFee[] | null
+}
+
+/**
+ * The one all-inclusive charge line of a price, in an explicit currency (D-18). fees[].currency is
+ * the only currency field GNet documents, so every priced status body carries it.
+ */
+export function gnetBaseFee(totalAmount: string): GnetFee {
+  return {
+    type: 'CHARGE',
+    code: 'base',
+    description: 'Transfer, all inclusive',
+    fee: totalAmount,
+    currency: GNET_PRICE_CURRENCY,
+  }
+}
+
+/**
+ * The price as the wire string amount.toFixed(2), or null when it is not a positive finite number
+ * (0, negative, NaN, empty, null). The total and the fee line share this one string, so the line
+ * equals the total to the cent with no second rounding.
+ */
+function wireAmount(totalAmount: string | null): string | null {
+  if (totalAmount === null || totalAmount === undefined) return null
+  const n = typeof totalAmount === 'string' && totalAmount.trim() === '' ? NaN : Number(totalAmount)
+  if (!Number.isFinite(n) || n <= 0) return null
+  const fixed = n.toFixed(2)
+  return fixed === '0.00' ? null : fixed
 }
 
 /** Wall-clock time in Prague as YYYY-MM-DDTHH:MM:SS (GNet's LocalTimestamp). */
@@ -114,11 +146,15 @@ function buildStatusBody(
     LocalTimestamp: pragueLocalTimestamp(now),
   }
   if (details.transactionId) body.transactionId = details.transactionId
-  // The price goes out only when the caller passes one (agreed, from confirmation on).
-  if (totalAmount !== null) body.totalAmount = totalAmount
+  // The price goes out only when the caller passes a positive one (agreed, from confirmation on),
+  // and it never travels without an explicit EUR line (D-18, STAT-03). No price: no fees either.
+  const amount = wireAmount(totalAmount)
+  if (amount !== null) {
+    body.totalAmount = amount
+    body.fees = details.fees?.length ? details.fees : [gnetBaseFee(amount)]
+  }
   if (details.chauffeur) body.chauffeur = details.chauffeur
   if (details.vehicle) body.vehicle = details.vehicle
-  if (details.fees?.length) body.fees = details.fees
   return body
 }
 
