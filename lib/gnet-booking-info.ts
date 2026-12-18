@@ -27,6 +27,11 @@ export interface AdminBookingGnet {
     /** True when the partner row has no account number (a service record, not a real partner account). */
     is_service_record: boolean
   } | null
+  /**
+   * Phase 97: the status exchange with the partner (what is delivered, what failed, what waits). Optional so rows and
+   * fixtures without it keep compiling; missing and null both mean "no summary". Null when the ledger read failed.
+   */
+  push?: GnetPushSummary | null
 }
 
 interface GnetRow {
@@ -35,6 +40,13 @@ interface GnetRow {
   mapped_vehicle_class: string | null
   mapping_exact: boolean | null
   price_calc_state: AdminBookingGnet['price_calc_state']
+  exchange_closed_at?: string | null
+  exchange_closed_code?: string | null
+  declined_at?: string | null
+  decline_reason_code?: string | null
+  decline_comment?: string | null
+  closed_total_eur?: number | string | null
+  agreed_amount_eur?: number | string | null
   partner:
     | { id: string; name: string; account_number: string | null; review_state: 'to_review' | 'reviewed' }
     | Array<{ id: string; name: string; account_number: string | null; review_state: 'to_review' | 'reviewed' }>
@@ -44,6 +56,8 @@ interface GnetRow {
 // Explicit column list: no raw_payload, no pickup_tz / pickup_tz_source, no passenger data (T-95-19).
 const GNET_INFO_SELECT =
   'booking_id, requested_vehicle_type, mapped_vehicle_class, mapping_exact, price_calc_state, ' +
+  'exchange_closed_at, exchange_closed_code, declined_at, decline_reason_code, decline_comment, ' +
+  'closed_total_eur, agreed_amount_eur, ' +
   'partner:gnet_partners(id, name, account_number, review_state)'
 
 /**
@@ -51,7 +65,9 @@ const GNET_INFO_SELECT =
  * untouched. Display enrichment must never break the list: on any failure the rows come back unchanged and the log
  * carries the error message only.
  */
-export async function attachGnetInfo<T extends { id: string; booking_source?: string | null }>(
+export async function attachGnetInfo<
+  T extends { id: string; booking_source?: string | null; status?: string | null; amount_eur?: number | string | null },
+>(
   rows: T[],
 ): Promise<Array<T & { gnet?: AdminBookingGnet }>> {
   const ids = rows.filter((row) => row.booking_source === 'gnet').map((row) => row.id)
@@ -71,9 +87,15 @@ export async function attachGnetInfo<T extends { id: string; booking_source?: st
     return rows
   }
 
+  // One more query for the ledger of every GNet booking on the page. A failure leaves push null and the rest intact.
+  const ledgerByBooking = await readLedgerRows(ids)
+  const bookingById = new Map(rows.map((row) => [row.id, row] as const))
+
   const byBooking = new Map<string, AdminBookingGnet>()
   for (const r of data) {
     const p = Array.isArray(r.partner) ? (r.partner[0] ?? null) : r.partner
+    const own = bookingById.get(r.booking_id)
+    const ledgerRows = ledgerByBooking === null ? null : (ledgerByBooking.get(r.booking_id) ?? [])
     byBooking.set(r.booking_id, {
       requested_vehicle_type: r.requested_vehicle_type ?? null,
       mapped_vehicle_class: r.mapped_vehicle_class ?? null,
@@ -88,6 +110,22 @@ export async function attachGnetInfo<T extends { id: string; booking_source?: st
             is_service_record: p.account_number === null || p.account_number === undefined,
           }
         : null,
+      push:
+        ledgerRows === null
+          ? null
+          : summarizeGnetPush({
+              rows: ledgerRows,
+              gnet: {
+                exchange_closed_at: r.exchange_closed_at ?? null,
+                exchange_closed_code: r.exchange_closed_code ?? null,
+                declined_at: r.declined_at ?? null,
+                decline_reason_code: r.decline_reason_code ?? null,
+                decline_comment: r.decline_comment ?? null,
+                closed_total_eur: r.closed_total_eur ?? null,
+                agreed_amount_eur: r.agreed_amount_eur ?? null,
+              },
+              booking: { status: own?.status ?? '', amount_eur: own?.amount_eur ?? null },
+            }),
     })
   }
 
@@ -243,6 +281,28 @@ export async function loadGnetPushSummary(bookingId: string): Promise<GnetPushSu
     })
   } catch (err) {
     console.error(`[gnet-booking-info] push summary failed: ${err instanceof Error ? err.message : 'unknown'}`)
+    return null
+  }
+}
+
+/** The ledger rows of many bookings in one query, grouped by booking. Null on any failure (logged by message only). */
+async function readLedgerRows(bookingIds: string[]): Promise<Map<string, GnetLedgerSummaryRow[]> | null> {
+  try {
+    const supabase = createSupabaseServiceClient()
+    const res = await supabase.from('gnet_status_pushes').select(LEDGER_COLUMNS).in('booking_id', bookingIds)
+    if (res.error) {
+      console.error(`[gnet-booking-info] push ledger read failed: ${res.error.message}`)
+      return null
+    }
+    const grouped = new Map<string, GnetLedgerSummaryRow[]>()
+    for (const row of (res.data as unknown as Array<GnetLedgerSummaryRow & { booking_id: string }> | null) ?? []) {
+      const list = grouped.get(row.booking_id) ?? []
+      list.push(row)
+      grouped.set(row.booking_id, list)
+    }
+    return grouped
+  } catch (err) {
+    console.error(`[gnet-booking-info] push ledger read failed: ${err instanceof Error ? err.message : 'unknown'}`)
     return null
   }
 }

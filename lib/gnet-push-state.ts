@@ -7,6 +7,8 @@
  * lists below.
  */
 
+import { BOOKING_STATUS_LABELS } from '@/lib/booking-status'
+
 /** The seven codes of the forward chain, in order. */
 export const GNET_CHAIN_CODES = [
   'CONFIRMED',
@@ -154,4 +156,70 @@ export interface GnetPushSummary {
   closePrefillEur: number | null
   /** waiting > 0 and the exchange is open. */
   canResend: boolean
+}
+
+// == Display helpers (plan 97-08): pure text and markers the admin screens share ===================================
+
+// Own copy of the booking-status to chain-code map (lib/gnet-client.ts is server-side, this module is not). CANCEL,
+// NO_SHOW and the pre-confirmation statuses are off the chain and have no entry.
+const BOOKING_STATUS_TO_CHAIN_CODE: Record<string, (typeof GNET_CHAIN_CODES)[number]> = {
+  confirmed: 'CONFIRMED',
+  assigned: 'ASSIGNED',
+  en_route: 'EN_ROUTE',
+  on_location: 'ON_LOCATION',
+  on_board: 'PASSENGER_ON_BOARD',
+  completed: 'COMPLETE',
+}
+
+/**
+ * D-05: 'Partner has <CODE>, we show <Status label>', only when the furthest delivered chain code is ahead of the
+ * booking's own code. CLOSE is the office's closing step, not a trip step, so it never counts. Null when there is
+ * nothing to say (partner level, behind, nothing delivered, or the booking status is off the chain).
+ */
+export function partnerVersusOursLine(furthestDelivered: string | null | undefined, bookingStatus: string): string | null {
+  if (!furthestDelivered || furthestDelivered === 'CLOSE') return null
+  const partnerRank = gnetChainRank(furthestDelivered)
+  const ownCode = BOOKING_STATUS_TO_CHAIN_CODE[bookingStatus]
+  const ownRank = ownCode ? gnetChainRank(ownCode) : null
+  if (partnerRank === null || ownRank === null || partnerRank <= ownRank) return null
+  const label = (BOOKING_STATUS_LABELS as Record<string, string>)[bookingStatus] ?? bookingStatus
+  return `Partner has ${furthestDelivered}, we show ${label}`
+}
+
+function isoDate(iso: string): string {
+  const t = Date.parse(iso)
+  return Number.isNaN(t) ? iso : new Date(t).toISOString().slice(0, 10)
+}
+
+/** D-17: the sentence for a closed exchange. The caller may pass its own date formatter (default: ISO date). */
+export function exchangeClosedLine(
+  closed: { code: string | null; at: string },
+  formatDate: (iso: string) => string = isoDate,
+): string {
+  const prefix = 'Exchange with the partner is closed: '
+  const date = formatDate(closed.at)
+  return closed.code ? `${prefix}last code ${closed.code}, ${date}` : `${prefix}no code was sent, ${date}`
+}
+
+/** D-19: GNet refused our CANCEL; only the partner can end the trip now. */
+export const REFUSED_CANCEL_TEXT = 'GNet refused the cancel. The partner must cancel the trip on their side.'
+
+export type GnetPushMarkerKind = 'push_failed' | 'cancel_refused' | 'awaiting_close' | 'declined'
+
+export const GNET_PUSH_MARKER_LABELS: Record<GnetPushMarkerKind, string> = {
+  push_failed: 'GNet push failed',
+  cancel_refused: 'GNet refused cancel',
+  awaiting_close: 'Awaiting close',
+  declined: 'Declined by us',
+}
+
+/** The list and board markers of one booking, in display order. No summary means no markers. */
+export function gnetPushMarkers(push: GnetPushSummary | null | undefined): GnetPushMarkerKind[] {
+  if (!push) return []
+  const markers: GnetPushMarkerKind[] = []
+  if (push.failed) markers.push('push_failed')
+  if (push.refusedCancel) markers.push('cancel_refused')
+  if (push.awaitingClose) markers.push('awaiting_close')
+  if (push.declined) markers.push('declined')
+  return markers
 }
