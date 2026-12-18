@@ -2,13 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const { mockGetAdminUser, mockFrom } = vi.hoisted(() => ({
+const { mockGetAdminUser, mockFrom, mockRpc } = vi.hoisted(() => ({
   mockGetAdminUser: vi.fn(),
   mockFrom: vi.fn(),
+  mockRpc: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase/server', () => ({ getAdminUser: mockGetAdminUser }))
-vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom }) }))
+vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom, rpc: mockRpc }) }))
 
 import { PATCH } from '@/app/api/admin/bookings/[id]/notes/route'
 
@@ -21,141 +22,156 @@ const req = (body: unknown, raw?: string) =>
     body: raw ?? JSON.stringify(body),
   })
 
-type Call = { table: string; op: string; args: unknown[] }
-let calls: Call[]
-let writes: Array<{ table: string; payload: Record<string, unknown> }>
+const BODY = 'Gate code 1234'
+const valid = (over: Record<string, unknown> = {}) => ({ scope: 'driver', visible_to_driver: false, body: BODY, ...over })
 
+let tables: string[]
+
+// Only the bookings read goes through from(); the note flag and its audit row go through one rpc call (WR-10).
 function install(opts: {
   booking?: Record<string, unknown> | null
-  note?: Record<string, unknown> | null
-  updated?: unknown[]
-  auditError?: { message: string } | null
+  bookingError?: { message: string } | null
+  rpc?: { data: unknown; error: { code?: string; message: string } | null } | (() => never)
 }) {
   const booking = opts.booking === undefined ? { id: ID, booking_source: 'gnet' } : opts.booking
-  const note = opts.note === undefined ? { id: 'n1', visible_to_driver: true } : opts.note
-  const updated = opts.updated ?? [{ id: 'n1' }]
   mockFrom.mockImplementation((table: string) => {
+    tables.push(table)
     const chain: Record<string, unknown> = {}
-    const record = (op: string) => (...args: unknown[]) => {
-      calls.push({ table, op, args })
-      return chain
-    }
-    for (const op of ['select', 'eq', 'neq', 'is']) chain[op] = record(op)
-    chain.maybeSingle = async () => ({ data: table === 'bookings' ? booking : note, error: null })
-    chain.update = (payload: Record<string, unknown>) => {
-      writes.push({ table, payload })
-      calls.push({ table, op: 'update', args: [payload] })
-      // the chain ends in .select('id')
-      const result = { data: updated, error: null }
-      const wrap = (): Record<string, unknown> => {
-        const o: Record<string, unknown> = {
-          eq: (...a: unknown[]) => { calls.push({ table, op: 'eq', args: a }); return o },
-          neq: (...a: unknown[]) => { calls.push({ table, op: 'neq', args: a }); return o },
-          select: async () => result,
-        }
-        return o
-      }
-      return wrap()
-    }
-    chain.insert = async (rows: Array<Record<string, unknown>>) => {
-      writes.push({ table, payload: rows[0] })
-      return { error: opts.auditError ?? null }
-    }
+    for (const op of ['select', 'eq']) chain[op] = () => chain
+    chain.maybeSingle = async () => ({ data: booking, error: opts.bookingError ?? null })
     return chain
+  })
+  const r = opts.rpc ?? { data: { status: 'updated', old_value: 'on', new_value: 'off' }, error: null }
+  mockRpc.mockImplementation(async () => {
+    if (typeof r === 'function') return r()
+    return r
   })
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  calls = []
-  writes = []
+  tables = []
   mockGetAdminUser.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
 })
 
 describe('PATCH /api/admin/bookings/[id]/notes', () => {
-  it('switches a driver note off, writes the audit row and answers 200', async () => {
+  it('switches a driver note off through one rpc call and answers 200', async () => {
     install({})
-    const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
+    const res = await PATCH(req(valid()), params)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ success: true, scope: 'driver', stop_position: null, visible_to_driver: false })
-    expect(writes[0]).toEqual({ table: 'booking_notes', payload: { visible_to_driver: false } })
-    expect(writes[1]).toEqual({
-      table: 'booking_edit_audit_log',
-      payload: {
-        booking_id: ID,
-        field: 'note_visibility:driver',
-        old_value: 'on',
-        new_value: 'off',
-        operator_id: 'admin-1',
-      },
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(mockRpc).toHaveBeenCalledWith('admin_set_note_visibility', {
+      p_booking_id: ID,
+      p_scope: 'driver',
+      p_stop_position: null,
+      p_expected_body: BODY,
+      p_visible: false,
+      p_operator_id: 'admin-1',
     })
+    // no separate write to the notes or the audit log: the function writes both in one transaction (WR-10)
+    expect(tables).toEqual(['bookings'])
   })
 
-  it('audits a stop note as note_visibility:stop:{n} and reads it by position', async () => {
-    install({ note: { id: 'n2', visible_to_driver: false } })
-    const res = await PATCH(req({ scope: 'stop', stop_position: 2, visible_to_driver: true }), params)
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ scope: 'stop', stop_position: 2, visible_to_driver: true })
-    expect(writes[1].payload).toMatchObject({ field: 'note_visibility:stop:2', old_value: 'off', new_value: 'on' })
-    expect(calls).toContainEqual({ table: 'booking_notes', op: 'eq', args: ['stop_position', 2] })
-  })
-
-  it('reads a non-stop note with stop_position IS NULL', async () => {
+  it('sends the stop position for a stop note and p_stop_position null for any other scope', async () => {
     install({})
-    await PATCH(req({ scope: 'trip', visible_to_driver: false }), params)
-    expect(calls).toContainEqual({ table: 'booking_notes', op: 'is', args: ['stop_position', null] })
-    expect(calls).toContainEqual({ table: 'booking_notes', op: 'eq', args: ['booking_id', ID] })
+    await PATCH(req(valid({ scope: 'stop', stop_position: 2, visible_to_driver: true })), params)
+    expect(mockRpc.mock.calls[0][1]).toMatchObject({ p_scope: 'stop', p_stop_position: 2, p_visible: true })
+    await PATCH(req(valid({ scope: 'trip' })), params)
+    expect(mockRpc.mock.calls[1][1]).toMatchObject({ p_scope: 'trip', p_stop_position: null })
   })
 
-  it('the update query excludes the affiliate and the name sign scopes again', async () => {
-    install({})
-    await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
-    expect(calls).toContainEqual({ table: 'booking_notes', op: 'neq', args: ['scope', 'affiliate'] })
-    expect(calls).toContainEqual({ table: 'booking_notes', op: 'neq', args: ['scope', 'name_sign'] })
-  })
-
-  it('an unchanged value is a 200 without an audit row', async () => {
-    install({ note: { id: 'n1', visible_to_driver: true } })
-    const res = await PATCH(req({ scope: 'driver', visible_to_driver: true }), params)
+  it('an unchanged answer is a 200 carrying the stored value', async () => {
+    install({ rpc: { data: { status: 'unchanged', visible_to_driver: true }, error: null } })
+    const res = await PATCH(req(valid({ visible_to_driver: true })), params)
     expect(res.status).toBe(200)
-    expect(writes.map((w) => w.table)).toEqual(['booking_notes'])
+    expect(await res.json()).toEqual({ success: true, scope: 'driver', stop_position: null, visible_to_driver: true })
   })
 
-  it('an audit failure does not fail the request and logs the message only', async () => {
+  it('a stop note answer echoes the stop position', async () => {
+    install({})
+    const res = await PATCH(req(valid({ scope: 'stop', stop_position: 3 })), params)
+    expect(await res.json()).toMatchObject({ success: true, scope: 'stop', stop_position: 3, visible_to_driver: false })
+  })
+
+  it('404 note_not_found when the function finds no such switchable note', async () => {
+    install({ rpc: { data: { status: 'not_found' }, error: null } })
+    const res = await PATCH(req(valid()), params)
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'note_not_found' })
+  })
+
+  it('409 note_changed when the stored text differs from the text the office saw (CR-01)', async () => {
+    install({ rpc: { data: { status: 'changed' }, error: null } })
+    const res = await PATCH(req(valid({ visible_to_driver: true })), params)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'note_changed' })
+  })
+
+  it('an rpc error answers 500 and logs the code only, never the note text', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    install({ auditError: { message: 'audit down' } })
-    const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
-    expect(res.status).toBe(200)
-    expect(spy).toHaveBeenCalledWith('[admin/booking-notes.PATCH] audit insert failed:', 'audit down')
+    install({ rpc: { data: null, error: { code: '23514', message: `audit failed for ${BODY}` } } })
+    const res = await PATCH(req(valid()), params)
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'DB update failed' })
+    const logged = JSON.stringify(spy.mock.calls)
+    expect(logged).toContain('23514')
+    expect(logged).not.toContain(BODY)
     spy.mockRestore()
   })
 
-  describe('refusals answer before any write', () => {
-    it('an oversized body is refused before any auth call', async () => {
-      install({})
-      const big = new Request(`https://rideprestigo.com/api/admin/bookings/${ID}/notes`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'content-length': '5000' },
-        body: JSON.stringify({ scope: 'driver', visible_to_driver: false }),
-      })
-      const res = await PATCH(big, params)
-      expect(res.status).toBe(413)
-      expect(mockGetAdminUser).not.toHaveBeenCalled()
-      expect(mockFrom).not.toHaveBeenCalled()
-    })
+  it('a thrown rpc answers 500', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    install({ rpc: () => { throw new Error(`boom ${BODY}`) } })
+    const res = await PATCH(req(valid()), params)
+    expect(res.status).toBe(500)
+    expect(JSON.stringify(spy.mock.calls)).not.toContain(BODY)
+    spy.mockRestore()
+  })
 
+  it.each([[null], [{}], [{ status: 'weird' }]])('an unknown rpc answer %j is a 500', async (data) => {
+    install({ rpc: { data, error: null } })
+    const res = await PATCH(req(valid()), params)
+    expect(res.status).toBe(500)
+  })
+
+  it('a body of 16 000 bytes passes the size guard, a larger one is refused before any auth call', async () => {
+    install({})
+    const ok = new Request(`https://rideprestigo.com/api/admin/bookings/${ID}/notes`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'content-length': '16000' },
+      body: JSON.stringify(valid()),
+    })
+    expect((await PATCH(ok, params)).status).toBe(200)
+    mockGetAdminUser.mockClear()
+    mockFrom.mockClear()
+    const big = new Request(`https://rideprestigo.com/api/admin/bookings/${ID}/notes`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'content-length': '16001' },
+      body: JSON.stringify(valid()),
+    })
+    const res = await PATCH(big, params)
+    expect(res.status).toBe(413)
+    expect(mockGetAdminUser).not.toHaveBeenCalled()
+    expect(mockFrom).not.toHaveBeenCalled()
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+  })
+
+  describe('refusals answer before any write', () => {
     it('401 without an admin session, before anything is read', async () => {
       mockGetAdminUser.mockResolvedValue({ user: null, error: '401' })
-      const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
+      const res = await PATCH(req(valid()), params)
       expect(res.status).toBe(401)
       expect(mockFrom).not.toHaveBeenCalled()
+      expect(mockRpc).not.toHaveBeenCalled()
     })
 
     it('403 for a signed-in non-admin, before anything is read', async () => {
       mockGetAdminUser.mockResolvedValue({ user: null, error: '403' })
-      const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
+      const res = await PATCH(req(valid()), params)
       expect(res.status).toBe(403)
       expect(mockFrom).not.toHaveBeenCalled()
+      expect(mockRpc).not.toHaveBeenCalled()
     })
 
     it('the admin guard runs before the id and the body are looked at', async () => {
@@ -166,9 +182,10 @@ describe('PATCH /api/admin/bookings/[id]/notes', () => {
 
     it('400 for an id that is not a uuid', async () => {
       install({})
-      const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), { params: Promise.resolve({ id: 'x' }) })
+      const res = await PATCH(req(valid()), { params: Promise.resolve({ id: 'x' }) })
       expect(res.status).toBe(400)
       expect(mockFrom).not.toHaveBeenCalled()
+      expect(mockRpc).not.toHaveBeenCalled()
     })
 
     it('400 for malformed JSON', async () => {
@@ -176,55 +193,58 @@ describe('PATCH /api/admin/bookings/[id]/notes', () => {
       const res = await PATCH(req(null, '{not json'), params)
       expect(res.status).toBe(400)
       expect(mockFrom).not.toHaveBeenCalled()
+      expect(mockRpc).not.toHaveBeenCalled()
     })
 
     it.each([
-      ['affiliate', { scope: 'affiliate', visible_to_driver: true }],
-      ['name_sign', { scope: 'name_sign', visible_to_driver: true }],
-      ['an unknown scope', { scope: 'nope', visible_to_driver: true }],
-      ['stop without a position', { scope: 'stop', visible_to_driver: true }],
-      ['trip with a position', { scope: 'trip', stop_position: 1, visible_to_driver: true }],
-      ['stop position 0', { scope: 'stop', stop_position: 0, visible_to_driver: true }],
-      ['stop position 21', { scope: 'stop', stop_position: 21, visible_to_driver: true }],
-      ['a non-boolean switch', { scope: 'driver', visible_to_driver: 'yes' }],
-      ['a missing switch', { scope: 'driver' }],
+      ['affiliate', valid({ scope: 'affiliate', visible_to_driver: true })],
+      ['name_sign', valid({ scope: 'name_sign', visible_to_driver: true })],
+      ['an unknown scope', valid({ scope: 'nope', visible_to_driver: true })],
+      ['stop without a position', valid({ scope: 'stop', visible_to_driver: true })],
+      ['trip with a position', valid({ scope: 'trip', stop_position: 1, visible_to_driver: true })],
+      ['stop position 0', valid({ scope: 'stop', stop_position: 0, visible_to_driver: true })],
+      ['stop position 21', valid({ scope: 'stop', stop_position: 21, visible_to_driver: true })],
+      ['a non-boolean switch', valid({ visible_to_driver: 'yes' })],
+      ['a missing switch', { scope: 'driver', body: BODY }],
+      ['a missing body', { scope: 'driver', visible_to_driver: false }],
+      ['an empty body', valid({ body: '' })],
+      ['a body over 4000 characters', valid({ body: 'x'.repeat(4001) })],
+      ['a non-string body', valid({ body: 42 })],
     ])('422 for %s', async (_name, body) => {
       install({})
       const res = await PATCH(req(body), params)
       expect(res.status).toBe(422)
       expect(mockFrom).not.toHaveBeenCalled()
-      expect(writes).toEqual([])
+      expect(mockRpc).not.toHaveBeenCalled()
+    })
+
+    it('a body of exactly 4000 characters passes the schema', async () => {
+      install({})
+      const res = await PATCH(req(valid({ body: 'x'.repeat(4000) })), params)
+      expect(res.status).toBe(200)
     })
 
     it('422 not_gnet for a site booking', async () => {
       install({ booking: { id: ID, booking_source: 'online' } })
-      const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
+      const res = await PATCH(req(valid()), params)
       expect(res.status).toBe(422)
       expect(await res.json()).toEqual({ error: 'not_gnet' })
-      expect(writes).toEqual([])
+      expect(mockRpc).not.toHaveBeenCalled()
     })
 
     it('404 for an unknown booking', async () => {
       install({ booking: null })
-      const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
+      const res = await PATCH(req(valid()), params)
       expect(res.status).toBe(404)
       expect(await res.json()).toEqual({ error: 'booking_not_found' })
-      expect(writes).toEqual([])
+      expect(mockRpc).not.toHaveBeenCalled()
     })
 
-    it('404 note_not_found for a GNet booking without that note', async () => {
-      install({ note: null })
-      const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
-      expect(res.status).toBe(404)
-      expect(await res.json()).toEqual({ error: 'note_not_found' })
-      expect(writes).toEqual([])
-    })
-
-    it('404 note_not_found when the guarded update touches no row (affiliate id slipped in)', async () => {
-      install({ updated: [] })
-      const res = await PATCH(req({ scope: 'driver', visible_to_driver: false }), params)
-      expect(res.status).toBe(404)
-      expect(writes.map((w) => w.table)).toEqual(['booking_notes'])
+    it('500 when the booking read fails, with no rpc call', async () => {
+      install({ booking: null, bookingError: { message: 'down' } })
+      const res = await PATCH(req(valid()), params)
+      expect(res.status).toBe(500)
+      expect(mockRpc).not.toHaveBeenCalled()
     })
   })
 })

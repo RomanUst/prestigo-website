@@ -346,9 +346,12 @@ type NoteRow = {
   visible: boolean
   pending: boolean
   failed: boolean
+  /** The last try was refused because the partner changed the text meanwhile (HTTP 409 note_changed). */
+  changed: boolean
 }
 
 const SWITCH_ERROR = 'Could not change visibility. Try again.'
+const NOTE_CHANGED_ERROR = 'The partner changed this note. Close and reopen the booking to read the new text.'
 
 const visuallyHidden: React.CSSProperties = {
   position: 'absolute',
@@ -396,6 +399,7 @@ export function GnetNotesBlock({ booking }: { booking: Pick<AdminBooking, 'id' |
       visible: n.scope === 'affiliate' ? false : n.visibleToDriver,
       pending: false,
       failed: false,
+      changed: false,
     })),
   )
   const [announcement, setAnnouncement] = useState('')
@@ -411,7 +415,7 @@ export function GnetNotesBlock({ booking }: { booking: Pick<AdminBooking, 'id' |
     if (inFlight.current.has(key)) return
     inFlight.current.add(key)
     const next = !row.visible
-    patchRow(key, { visible: next, pending: true, failed: false })
+    patchRow(key, { visible: next, pending: true, failed: false, changed: false })
     try {
       const res = await fetch(`/api/admin/bookings/${booking.id}/notes`, {
         method: 'PATCH',
@@ -420,14 +424,20 @@ export function GnetNotesBlock({ booking }: { booking: Pick<AdminBooking, 'id' |
           scope: row.scope,
           ...(row.scope === 'stop' ? { stop_position: row.stopPosition } : {}),
           visible_to_driver: next,
+          // The text the office is looking at: the server refuses the switch when the stored text differs (CR-01).
+          body: row.body,
         }),
       })
+      if (res.status === 409) {
+        patchRow(key, { visible: row.visible, pending: false, failed: true, changed: true })
+        return
+      }
       if (!res.ok) throw new Error('patch failed')
       patchRow(key, { pending: false })
       const caption = noteCaption(row.scope, row.stopPosition, 'office', row.context)
       setAnnouncement(`${caption} is now ${next ? 'shown to' : 'hidden from'} the driver.`)
     } catch {
-      patchRow(key, { visible: row.visible, pending: false, failed: true })
+      patchRow(key, { visible: row.visible, pending: false, failed: true, changed: false })
     } finally {
       inFlight.current.delete(key)
     }
@@ -492,7 +502,7 @@ export function GnetNotesBlock({ booking }: { booking: Pick<AdminBooking, 'id' |
                 </div>
                 {row.failed && (
                   <span id={errorId} role="alert" data-testid={errorId} style={errorStyle}>
-                    {SWITCH_ERROR}
+                    {row.changed ? NOTE_CHANGED_ERROR : SWITCH_ERROR}
                   </span>
                 )}
               </>

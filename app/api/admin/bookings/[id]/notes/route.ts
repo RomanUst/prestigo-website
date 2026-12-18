@@ -1,8 +1,13 @@
 // The office's "Show to driver" switch for one partner note of a GNet booking (Phase 96, D-08..D-10, NOTE-02).
-// PATCH changes visible_to_driver of one note and writes one audit row. The affiliate note and the name sign can never
-// be switched here: the schema refuses them (422) and the update query excludes them a second time; the database CHECK
-// booking_notes_affiliate_hidden_check is the last line. CSRF (Origin) is enforced for /api/admin by middleware.
+// PATCH changes visible_to_driver of one note through ONE database call, rpc('admin_set_note_visibility'): the flag and
+// its booking_edit_audit_log row commit together (WR-10), so a switch that reaches the driver always has its record and
+// a database error changes nothing. The call carries the note text the office is looking at and the function refuses
+// when the stored text differs (the partner changed it meanwhile): HTTP 409 note_changed (CR-01 at the switch).
+// The affiliate note and the name sign can never be switched here: the schema refuses them (422) and the function
+// refuses them again (not_found -> 404); the database CHECK booking_notes_affiliate_hidden_check is the last line.
+// CSRF (Origin) is enforced for /api/admin by middleware.
 // Logs carry ids and codes only, never a note body or a partner name.
+// Deploy order: the function exists after migration 110 is applied (plan 96-24); do not merge before that.
 
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -18,6 +23,8 @@ const patchSchema = z
     scope: z.enum(['trip', 'pickup', 'dropoff', 'stop', 'driver', 'other']),
     stop_position: z.number().int().min(1).max(20).optional(),
     visible_to_driver: z.boolean(),
+    // The note text the office saw; the function compares it with the stored text under the content lock (CR-01).
+    body: z.string().min(1).max(4000),
   })
   .refine((v) => (v.scope === 'stop') === (v.stop_position !== undefined), {
     message: 'stop_position is required for a stop note and not allowed for any other note',
@@ -33,7 +40,7 @@ async function guard(): Promise<{ userId: string | null } | NextResponse> {
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   // 1. Body size
-  const bodyCheck = enforceMaxBody(request, 2_000)
+  const bodyCheck = enforceMaxBody(request, 16_000)
   if (bodyCheck) return bodyCheck
 
   // 2. Admin guard
@@ -55,7 +62,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid payload', details: parsed.error.flatten() }, { status: 422 })
   }
-  const { scope, visible_to_driver: visible } = parsed.data
+  const { scope, visible_to_driver: visible, body: expectedBody } = parsed.data
   const stopPosition = scope === 'stop' ? (parsed.data.stop_position ?? null) : null
 
   const supabase = createSupabaseServiceClient()
@@ -70,47 +77,42 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!booking) return NextResponse.json({ error: 'booking_not_found' }, { status: 404 })
   if (booking.booking_source !== 'gnet') return NextResponse.json({ error: 'not_gnet' }, { status: 422 })
 
-  // 6. The note exists on THIS booking (read scoped by booking_id, so another booking's note is unreachable)
-  const noteQuery = supabase
-    .from('booking_notes')
-    .select('id, visible_to_driver')
-    .eq('booking_id', id.data)
-    .eq('scope', scope)
-  const { data: note, error: noteError } = await (stopPosition === null
-    ? noteQuery.is('stop_position', null)
-    : noteQuery.eq('stop_position', stopPosition)
-  ).maybeSingle()
-  if (noteError) return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
-  if (!note) return NextResponse.json({ error: 'note_not_found' }, { status: 404 })
-
-  // 7. Update by note id; the two excluded scopes are filtered again here whatever the schema let through
-  const { data: updated, error: updateError } = await supabase
-    .from('booking_notes')
-    .update({ visible_to_driver: visible })
-    .eq('id', note.id)
-    .neq('scope', 'affiliate')
-    .neq('scope', 'name_sign')
-    .select('id')
-  if (updateError) {
-    console.error('[admin/booking-notes.PATCH] update failed:', updateError.message)
+  // 6. One call: the function locks the note, compares the text, writes the flag and the audit row in one transaction
+  let answer: unknown
+  try {
+    const { data, error } = await supabase.rpc('admin_set_note_visibility', {
+      p_booking_id: id.data,
+      p_scope: scope,
+      p_stop_position: stopPosition,
+      p_expected_body: expectedBody,
+      p_visible: visible,
+      p_operator_id: auth.userId,
+    })
+    if (error) {
+      console.error('[admin/booking-notes.PATCH] switch failed:', error.code ?? 'unknown')
+      return NextResponse.json({ error: 'DB update failed' }, { status: 500 })
+    }
+    answer = data
+  } catch {
+    console.error('[admin/booking-notes.PATCH] switch threw')
     return NextResponse.json({ error: 'DB update failed' }, { status: 500 })
   }
-  if (!updated || updated.length === 0) return NextResponse.json({ error: 'note_not_found' }, { status: 404 })
 
-  // 8. Audit: who changed what, from and to. Nothing to record when the value did not change.
-  if (note.visible_to_driver !== visible) {
-    const field = scope === 'stop' ? `note_visibility:stop:${stopPosition}` : `note_visibility:${scope}`
-    const { error: auditError } = await supabase.from('booking_edit_audit_log').insert([
-      {
-        booking_id: id.data,
-        field,
-        old_value: note.visible_to_driver ? 'on' : 'off',
-        new_value: visible ? 'on' : 'off',
-        operator_id: auth.userId,
-      },
-    ])
-    if (auditError) console.error('[admin/booking-notes.PATCH] audit insert failed:', auditError.message)
+  const status = (answer as { status?: unknown } | null)?.status
+  if (status === 'not_found') return NextResponse.json({ error: 'note_not_found' }, { status: 404 })
+  if (status === 'changed') return NextResponse.json({ error: 'note_changed' }, { status: 409 })
+  if (status === 'updated') {
+    return NextResponse.json({ success: true, scope, stop_position: stopPosition, visible_to_driver: visible })
   }
-
-  return NextResponse.json({ success: true, scope, stop_position: stopPosition, visible_to_driver: visible })
+  if (status === 'unchanged') {
+    const stored = (answer as { visible_to_driver?: unknown }).visible_to_driver
+    return NextResponse.json({
+      success: true,
+      scope,
+      stop_position: stopPosition,
+      visible_to_driver: typeof stored === 'boolean' ? stored : visible,
+    })
+  }
+  console.error('[admin/booking-notes.PATCH] unexpected answer')
+  return NextResponse.json({ error: 'DB update failed' }, { status: 500 })
 }

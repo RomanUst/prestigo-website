@@ -49,7 +49,7 @@ describe('GnetNotesBlock - the switch (tracer)', () => {
     const [url, init] = mockFetch.mock.calls[0]
     expect(url).toBe('/api/admin/bookings/b1/notes')
     expect(init.method).toBe('PATCH')
-    expect(JSON.parse(init.body)).toEqual({ scope: 'driver', visible_to_driver: false })
+    expect(JSON.parse(init.body)).toEqual({ scope: 'driver', visible_to_driver: false, body: 'driver body' })
     expect(sw.disabled).toBe(true)
 
     // a second toggle while pending is ignored
@@ -70,7 +70,7 @@ describe('GnetNotesBlock - the switch (tracer)', () => {
     await waitFor(() =>
       expect(screen.getByTestId('gnet-notes-live-b1').textContent).toBe('Stop 2 note is now shown to the driver.'),
     )
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ scope: 'stop', stop_position: 2, visible_to_driver: true })
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ scope: 'stop', stop_position: 2, visible_to_driver: true, body: 'stop body' })
   })
 })
 
@@ -182,5 +182,49 @@ describe('GnetNotesBlock - failure', () => {
     fireEvent.click(sw)
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(sw.checked).toBe(false)
+  })
+})
+
+describe('GnetNotesBlock - the partner changed the note (409, CR-01)', () => {
+  const CHANGED = 'The partner changed this note. Close and reopen the booking to read the new text.'
+
+  it('sends the body the office sees, in the PATCH', async () => {
+    mockFetch.mockResolvedValue(ok)
+    render(<GnetNotesBlock booking={booking([note('pickup', { body: 'Meet at gate 4' })])} />)
+    fireEvent.click(screen.getByTestId('gnet-note-switch-b1-pickup'))
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled())
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).body).toBe('Meet at gate 4')
+  })
+
+  it('a 409 reverts the switch, re-enables it, shows the changed-note message and announces nothing', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'note_changed' }) })
+    render(<GnetNotesBlock booking={booking([note('trip'), note('driver')])} />)
+    const sw = screen.getByTestId('gnet-note-switch-b1-driver') as HTMLInputElement
+    fireEvent.click(sw)
+    await waitFor(() => expect(screen.getByRole('alert')).toBeDefined())
+
+    expect(sw.checked).toBe(true)
+    expect(sw.disabled).toBe(false)
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe(CHANGED)
+    expect(sw.getAttribute('aria-describedby')).toBe(alert.id)
+    expect(within(screen.getByTestId('gnet-note-b1-driver')).getByRole('alert')).toBe(alert)
+    expect(within(screen.getByTestId('gnet-note-b1-trip')).queryByRole('alert')).toBeNull()
+    expect(screen.getByTestId('gnet-notes-live-b1').textContent).toBe('')
+  })
+
+  it('another failure keeps the generic message, and a later try clears the changed message', async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
+      .mockResolvedValueOnce(ok)
+    render(<GnetNotesBlock booking={booking([note('driver')])} />)
+    const sw = screen.getByTestId('gnet-note-switch-b1-driver') as HTMLInputElement
+    fireEvent.click(sw)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(CHANGED))
+    fireEvent.click(sw)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Could not change visibility. Try again.'))
+    fireEvent.click(sw)
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 })
