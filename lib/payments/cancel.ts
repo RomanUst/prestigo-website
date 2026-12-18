@@ -18,7 +18,9 @@
 // on_board trip, and must acknowledge the outcome it was shown. A failed money step keeps the cancel: a refund_failed
 // ledger row, an operator alert and a money_failed answer.
 //
-// Partner bookings get a status change only (assertMoneyEligible, Pitfall 15).
+// Partner bookings get a status change only on the money side (assertMoneyEligible, Pitfall 15), plus CANCEL sent to
+// GNet after the response (Phase 97, STAT-02): an assigned-or-later trip is sent too, GNet may refuse it, the booking
+// then shows the refusal and nothing retries it automatically (D-19).
 //
 // A trip that belongs to a quote (quote_id set, Phase 92 D-11, D-12) is always free on the trip side: whoever cancels and
 // however late, no fee case is opened and nothing is kept. The only money a client can lose on a quote is the deposit,
@@ -35,6 +37,7 @@ import {
   type StatusActor,
 } from '@/lib/booking-status-service'
 import { getAcceptedDriver, sendDriverCancelledEmail } from '@/lib/email'
+import { pushGnetForTransition } from '@/lib/gnet-push'
 import { logEmail } from '@/lib/email-log'
 import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
 import { evaluateCancellation, policyFromSnapshot, proposedFeeMinor, tripFactsFromRow } from '@/lib/cancellation-policy'
@@ -468,9 +471,29 @@ async function runCancel(input: CancelBookingInput, holder: { applied: AppliedCa
     }
   }
 
-  // Partner bookings: the status change was all there was to do.
+  // Partner bookings: the status change plus the CANCEL to GNet (RESEARCH C1). Without it the partner was never told of
+  // a cancel made on our side. An assigned-or-later trip is sent too: GNet may refuse it, the engine records the refusal,
+  // the booking shows it and nothing retries it (D-19). The push runs after the response and never blocks or fails the
+  // cancel (T-97-16): a missing request scope is caught here.
   if (partner) {
     clientMail(booking, previousStatus, freeNotice(initiator, 'none'))
+    try {
+      after(async () => {
+        try {
+          await pushGnetForTransition({
+            bookingId,
+            bookingSource: 'gnet',
+            status: 'cancelled',
+            amountEur: booking.amount_eur,
+            logTag: '[cancel:gnet-push]',
+          })
+        } catch {
+          console.error('[cancel:gnet-push] push rejected', { bookingId })
+        }
+      })
+    } catch {
+      console.warn('[cancel:gnet-push] after() unavailable, CANCEL not scheduled', { bookingId })
+    }
     return { kind: 'ok', outcome, money: 'none' }
   }
 

@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // the status compare-and-set runs FIRST, only the writer whose cancel applied refunds (pay-now) or releases the
 // hold (card_hold), and a money failure after the cancel keeps the booking cancelled (502 refund_failed + ledger
 // row + operator alert). After the money step succeeded the client gets the cancelled email; the route still
-// deactivates no link, schedules nothing and pushes nothing to GNet.
+// deactivates no link and schedules nothing; a partner booking pushes CANCEL to GNet after the response (plan 97-05).
 
 const {
   mockGetAdminUser,
