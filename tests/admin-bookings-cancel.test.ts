@@ -21,6 +21,7 @@ const {
   mockScheduleQStash,
   mockDeactivateLink,
   mockPushGnetStatus,
+  mockPushGnetForTransition,
   mockAfter,
   mockSendPaymentEmail,
 } = vi.hoisted(() => {
@@ -38,6 +39,7 @@ const {
     mockScheduleQStash: vi.fn(),
     mockDeactivateLink: vi.fn(),
     mockPushGnetStatus: vi.fn(),
+    mockPushGnetForTransition: vi.fn(),
     mockAfter: vi.fn(),
     mockSendPaymentEmail: vi.fn(),
   }
@@ -91,6 +93,9 @@ vi.mock('@/lib/gnet-client', async (importActual) => {
   const actual = await importActual<typeof import('@/lib/gnet-client')>()
   return { ...actual, pushGnetStatus: mockPushGnetStatus }
 })
+
+// Plan 97-05: a partner cancel sends CANCEL to GNet through the engine seam, after the response.
+vi.mock('@/lib/gnet-push', () => ({ pushGnetForTransition: mockPushGnetForTransition }))
 
 import { POST } from '@/app/api/admin/bookings/cancel/route'
 import { czkToEur } from '@/lib/currency'
@@ -164,6 +169,7 @@ function expectNoSideEffects() {
   expect(mockScheduleQStash).not.toHaveBeenCalled()
   expect(mockDeactivateLink).not.toHaveBeenCalled()
   expect(mockPushGnetStatus).not.toHaveBeenCalled()
+  expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   // The only deferred work of a cancel is the client's mail and the driver / operator notices (plan 89-27).
   expect(mockAfter.mock.calls.length).toBeLessThanOrEqual(2)
   expect(mockSendPaymentEmail).not.toHaveBeenCalled()
@@ -627,15 +633,83 @@ describe('POST /api/admin/bookings/cancel', () => {
       expect(mockSendCancelled).not.toHaveBeenCalled()
     })
 
-    it.each([
-      ['an abandoned unpaid checkout', { status: 'unpaid' }],
-      ['a partner passenger', { status: 'confirmed', booking_source: 'gnet' }],
-    ])('sends nothing to %s', async (_name, extra) => {
-      wireSupabase({ booking: { id: ID, payment_intent_id: null, ...CLIENT, ...extra } })
+    it('sends nothing to an abandoned unpaid checkout', async () => {
+      wireSupabase({ booking: { id: ID, payment_intent_id: null, ...CLIENT, status: 'unpaid' } })
       await POST(makeRequest({ id: ID }))
       // The client's mail is never registered; only the driver / operator notices are.
       expect(mockAfter).toHaveBeenCalledTimes(1)
       expect(mockSendPaymentEmail).not.toHaveBeenCalled()
+    })
+
+    it('sends no email to a partner passenger: the client mail is not registered, the CANCEL push and the notices are', async () => {
+      wireSupabase({ booking: { id: ID, payment_intent_id: null, ...CLIENT, status: 'confirmed', booking_source: 'gnet' } })
+      await POST(makeRequest({ id: ID }))
+      expect(mockAfter).toHaveBeenCalledTimes(2)
+      expect(mockSendPaymentEmail).not.toHaveBeenCalled()
+    })
+  })
+
+  // ── Plan 97-05 (STAT-02, D-01, D-19): the dialog's cancel of a partner booking sends CANCEL to GNet ──────────────
+
+  describe('GNet CANCEL push of a partner booking', () => {
+    /** The after() callbacks run as the runtime would once the response is out. */
+    async function runAfterCallbacks() {
+      for (const [cb] of mockAfter.mock.calls.splice(0)) await (cb as () => Promise<void>)()
+    }
+
+    it.each([['confirmed'], ['assigned'], ['en_route']])(
+      'a %s partner booking: CANCEL goes through pushGnetForTransition once, after the response',
+      async (status) => {
+        wireSupabase({ booking: { id: ID, status, booking_source: 'gnet', payment_intent_id: null, amount_eur: 95 } })
+        const res = await POST(makeRequest({ id: ID }))
+        expect(res.status).toBe(200)
+        expect(mockPushGnetForTransition).not.toHaveBeenCalled()
+        await runAfterCallbacks()
+        expect(mockPushGnetForTransition).toHaveBeenCalledTimes(1)
+        expect(mockPushGnetForTransition).toHaveBeenCalledWith({
+          bookingId: ID,
+          bookingSource: 'gnet',
+          status: 'cancelled',
+          amountEur: 95,
+          logTag: '[cancel:gnet-push]',
+        })
+        // The legacy direct push stays unused.
+        expect(mockPushGnetStatus).not.toHaveBeenCalled()
+      },
+    )
+
+    it('a site booking never pushes to GNet', async () => {
+      wireSupabase({ booking: { id: ID, status: 'confirmed', payment_intent_id: null } })
+      await POST(makeRequest({ id: ID }))
+      await runAfterCallbacks()
+      expect(mockPushGnetForTransition).not.toHaveBeenCalled()
+    })
+
+    it('without a request scope (after() throws) the cancel answer is unchanged', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockAfter.mockImplementation(() => {
+        throw new Error('after() outside a request scope')
+      })
+      wireSupabase({ booking: { id: ID, status: 'assigned', booking_source: 'gnet', payment_intent_id: null } })
+      const res = await POST(makeRequest({ id: ID }))
+      expect(res.status).toBe(200)
+      expect(mockPushGnetForTransition).not.toHaveBeenCalled()
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('[cancel:gnet-push]'), expect.anything())
+      warnSpy.mockRestore()
+      errorSpy.mockRestore()
+      mockAfter.mockReset()
+    })
+
+    it('a cancel that did not apply (409 status_conflict) pushes nothing', async () => {
+      wireSupabase({
+        booking: { id: ID, status: 'confirmed', booking_source: 'gnet', payment_intent_id: null },
+        rpcResult: { applied: false, current_status: 'completed' },
+      })
+      const res = await POST(makeRequest({ id: ID }))
+      expect(res.status).toBe(409)
+      await runAfterCallbacks()
+      expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     })
   })
 

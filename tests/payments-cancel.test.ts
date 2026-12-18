@@ -11,7 +11,7 @@ import { createFakeStripe, type FakeStripe } from './helpers/fake-stripe'
  * the client-only rules, the failure paths (a failed money step keeps the cancel) and the races.
  */
 
-const { world, mockEmail, mockAlert, mockDeactivateLink, mockGetAdminUser, mockPaymentEmail } = vi.hoisted(() => ({
+const { world, mockEmail, mockAlert, mockDeactivateLink, mockGetAdminUser, mockPaymentEmail, mockPushGnet, afterState } = vi.hoisted(() => ({
   world: {
     db: null as unknown as FakePaymentsDb,
     stripe: null as unknown,
@@ -24,6 +24,9 @@ const { world, mockEmail, mockAlert, mockDeactivateLink, mockGetAdminUser, mockP
   mockDeactivateLink: vi.fn(),
   mockGetAdminUser: vi.fn(),
   mockPaymentEmail: vi.fn(),
+  mockPushGnet: vi.fn(),
+  // after() callbacks are captured so a test can run them after the reply; afterState.throws simulates no request scope.
+  afterState: { callbacks: [] as Array<() => unknown>, throws: false },
 }))
 
 /** advance_booking_status (migration 084) is not part of the payments fake: a compare-and-set on bookings.status. */
@@ -46,6 +49,15 @@ vi.mock('@/lib/supabase', () => ({
   }),
 }))
 vi.mock('@/lib/supabase/server', () => ({ getAdminUser: mockGetAdminUser }))
+vi.mock('next/server', async (importActual) => ({
+  ...(await importActual<typeof import('next/server')>()),
+  after: (cb: () => unknown) => {
+    if (afterState.throws) throw new Error('after() outside a request scope')
+    afterState.callbacks.push(cb)
+  },
+}))
+// Plan 97-05: the CANCEL push of a partner booking is pinned at the pushGnetForTransition seam.
+vi.mock('@/lib/gnet-push', () => ({ pushGnetForTransition: mockPushGnet }))
 vi.mock('@/lib/payments/stripe', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/payments/stripe')>()),
   getPaymentsStripe: () => world.stripe,
@@ -170,6 +182,9 @@ beforeEach(() => {
   world.advanceCalls = []
   world.beforeAdvance = null
   world.advanceError = false
+  afterState.callbacks.length = 0
+  afterState.throws = false
+  mockPushGnet.mockResolvedValue(undefined)
   mockAlert.mockResolvedValue('sent')
   mockDeactivateLink.mockResolvedValue(undefined)
   mockPaymentEmail.mockResolvedValue('sent')
@@ -753,6 +768,81 @@ describe('partner and manual bookings (Pitfall 15)', () => {
     expect(fake.calls).toHaveLength(0)
     expect(cases()).toHaveLength(0)
     expect(ledger()).toHaveLength(0)
+  })
+})
+
+/** Runs every after() callback registered so far, each isolated like the runtime would. */
+async function runAfterCallbacks() {
+  for (const cb of afterState.callbacks.splice(0)) await cb()
+}
+
+describe('partner CANCEL push (97-05: STAT-02, D-01, D-19, T-97-16, T-97-18)', () => {
+  const partnerRow = { booking_source: 'gnet', payment_mode: 'partner', payment_state: 'none', amount_eur: 80 }
+
+  it.each([['confirmed'], ['assigned']])('a %s partner booking cancelled by the office pushes CANCEL once, after the cancel applied', async (status) => {
+    seed({ ...partnerRow, status })
+    expect(await run('admin_client', LATE_NOW)).toEqual({ kind: 'ok', outcome: 'late', money: 'none' })
+    expect(row().status).toBe('cancelled')
+    // Scheduled after the response, not run inline.
+    expect(mockPushGnet).not.toHaveBeenCalled()
+    await runAfterCallbacks()
+    expect(mockPushGnet).toHaveBeenCalledTimes(1)
+    expect(mockPushGnet).toHaveBeenCalledWith({
+      bookingId: ID,
+      bookingSource: 'gnet',
+      status: 'cancelled',
+      amountEur: 80,
+      logTag: '[cancel:gnet-push]',
+    })
+  })
+
+  it('a quote-level cancel (client mail suppressed) still tells the partner', async () => {
+    seed({ ...partnerRow })
+    await run('admin_prestigo', LATE_NOW, { suppressClientEmail: true })
+    await runAfterCallbacks()
+    expect(mockPushGnet).toHaveBeenCalledTimes(1)
+  })
+
+  it('a site booking never pushes to GNet', async () => {
+    seed({ payment_state: 'card_saved' })
+    await run('admin_client', LATE_NOW)
+    await runAfterCallbacks()
+    expect(mockPushGnet).not.toHaveBeenCalled()
+  })
+
+  it('without a request scope the cancel still returns its normal result', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seed({ ...partnerRow })
+    afterState.throws = true
+    expect(await run('admin_client', LATE_NOW)).toEqual({ kind: 'ok', outcome: 'late', money: 'none' })
+    expect(row().status).toBe('cancelled')
+    expect(mockPushGnet).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[cancel:gnet-push]'), expect.anything())
+    warn.mockRestore()
+  })
+
+  it('a push that rejects never breaks the callback chain of the cancel', async () => {
+    seed({ ...partnerRow })
+    mockPushGnet.mockRejectedValue(new Error('boom'))
+    expect(await run('admin_client', LATE_NOW)).toMatchObject({ kind: 'ok' })
+    await expect(runAfterCallbacks()).resolves.toBeUndefined()
+  })
+
+  it('a cancel that did not apply (lost race) pushes nothing', async () => {
+    seed({ ...partnerRow })
+    world.beforeAdvance = () => {
+      row().status = 'completed'
+    }
+    expect(await run('admin_client', LATE_NOW)).toMatchObject({ kind: 'conflict' })
+    await runAfterCallbacks()
+    expect(mockPushGnet).not.toHaveBeenCalled()
+  })
+
+  it('a booking that cannot be cancelled pushes nothing', async () => {
+    seed({ ...partnerRow, status: 'completed' })
+    expect(await run('admin_client', LATE_NOW)).toMatchObject({ kind: 'not_cancellable' })
+    await runAfterCallbacks()
+    expect(mockPushGnet).not.toHaveBeenCalled()
   })
 })
 
