@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { GnetPushBlock } from '@/components/admin/gnet/GnetPushBlock'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { GnetPushSummary } from '@/lib/gnet-push-state'
+import { formatCloseAmount } from '@/lib/gnet-close-lines'
 
 const mockFetch = vi.fn()
 
@@ -47,13 +48,14 @@ const failedPush = (over: Partial<GnetPushSummary> = {}, failed: Partial<NonNull
     ...over,
   })
 
-const booking = (push: GnetPushSummary | null | undefined, status = 'assigned') =>
+const booking = (push: GnetPushSummary | null | undefined, status = 'assigned', extra: Record<string, unknown> = {}) =>
   ({
     id: 'b1',
     status,
     booking_source: 'gnet',
     gnet: { push },
-  }) as unknown as Pick<AdminBooking, 'id' | 'status' | 'gnet'>
+    ...extra,
+  }) as unknown as Pick<AdminBooking, 'id' | 'status' | 'gnet' | 'driver_id' | 'trip_vehicle'>
 
 describe('GnetPushBlock - failure and Send again (tracer)', () => {
   it('shows which code did not arrive, why, when the next attempt is and how many codes wait behind it', () => {
@@ -291,5 +293,239 @@ describe('GnetPushBlock - partner versus ours, closed, refused cancel, declined'
       expect(src.includes('\u20ac')).toBe(false)
       expect(src.includes('dangerouslySetInnerHTML')).toBe(false)
     }
+  })
+})
+
+// == Phase 98: close versions, correction, no-vehicle line =========================================================
+
+const version = (n: number, chip: string, over: Record<string, unknown> = {}) => ({
+  version: n,
+  createdAt: `2026-12-${20 + n}T10:00:00.000Z`,
+  createdBy: 'office@example.com',
+  baseEur: 100,
+  lines: [
+    { kind: 'pickup', position: null, minutes: 40, chargedMinutes: 25, amountEur: 25 },
+    { kind: 'stop', position: 2, minutes: 20, chargedMinutes: 20, amountEur: 25 },
+    { kind: 'stop', position: 1, minutes: 5, chargedMinutes: 5, amountEur: 0 },
+  ],
+  totalEur: 150,
+  chip,
+  ...over,
+})
+
+const closedPush = (over: Partial<GnetPushSummary> = {}) =>
+  basePush({
+    exchangeClosed: { code: 'CLOSE', at: '2026-12-20T10:00:00.000Z' },
+    correctableUntil: '2027-01-19T10:00:00.000Z',
+    correctionOpen: true,
+    ...over,
+  })
+
+function stubVersions(versions: unknown[], post?: () => Promise<unknown>) {
+  mockFetch.mockImplementation((_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      return post
+        ? post()
+        : Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, push: closedPush({ waiting: 1 }) }) })
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        bookedClass: 'business',
+        classLabel: 'Business',
+        rateEur: 12.5,
+        baseEur: 100,
+        pickup: { scheduledAt: null, onBoardAt: null, freeMinutes: 15, airportMeet: false, waitedMinutes: null },
+        stops: [],
+        versions,
+        inForceVersion: (versions as Array<{ version: number; chip: string }>).find((v) => v.chip === 'in_force')?.version ?? null,
+        correctableUntil: '2027-01-19T10:00:00.000Z',
+        exchangeClosedCode: 'CLOSE',
+        }),
+    })
+  })
+}
+
+describe('GnetPushBlock - close versions (S8)', () => {
+  it('loads the versions lazily from the close context of a closed exchange', async () => {
+    stubVersions([version(1, 'in_force')])
+    render(<GnetPushBlock booking={booking(closedPush(), 'completed')} onPatched={vi.fn()} />)
+    await screen.findByTestId('gnet-close-versions-b1')
+    expect(mockFetch.mock.calls[0][0]).toBe('/api/admin/bookings/b1/gnet-close')
+    expect(mockFetch.mock.calls[0][1]?.method).toBeUndefined()
+  })
+
+  it('populated: the newest version is open with In force, the older two sit under Earlier versions (2) as Replaced', async () => {
+    stubVersions([version(1, 'replaced'), version(2, 'replaced'), version(3, 'in_force')])
+    render(<GnetPushBlock booking={booking(closedPush(), 'completed')} onPatched={vi.fn()} />)
+    await screen.findByTestId('gnet-close-versions-b1')
+    const block = screen.getByTestId('gnet-close-versions-b1')
+    expect(block.textContent).toContain('Close versions')
+    const newest = screen.getByTestId('gnet-close-version-b1-3')
+    expect(newest.textContent).toContain('Version 3')
+    expect(newest.textContent).toContain('In force')
+    expect(newest.textContent).toContain('23 Dec, 11:00, by office@example.com')
+    expect(newest.textContent).toContain(`Base fare${formatCloseAmount(10000)}`)
+    expect(newest.textContent).toContain(`Waiting at pickup, 25 min${formatCloseAmount(2500)}`)
+    expect(newest.textContent).toContain(`Waiting at stop 2, 20 min${formatCloseAmount(2500)}`)
+    // a zero line is never listed
+    expect(newest.textContent).not.toContain('Waiting at stop 1')
+    expect(newest.textContent).toContain(`Total${formatCloseAmount(15000)}`)
+    const details = block.querySelector('details') as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    expect(details.querySelector('summary')?.textContent).toBe('Earlier versions (2)')
+    expect(details.textContent).toContain('Version 2')
+    expect(details.textContent).toContain('Version 1')
+    expect(details.textContent).toContain('Replaced')
+    expect(details.textContent).not.toContain('In force')
+  })
+
+  it('shows the four chips: not delivered yet and replaced before sending as well', async () => {
+    stubVersions([version(1, 'replaced_before_sending'), version(2, 'in_force'), version(3, 'not_delivered')])
+    render(<GnetPushBlock booking={booking(closedPush(), 'completed')} onPatched={vi.fn()} />)
+    await screen.findByTestId('gnet-close-versions-b1')
+    expect(screen.getByTestId('gnet-close-version-b1-3').textContent).toContain('Not delivered yet')
+    expect(screen.getByTestId('gnet-close-version-b1-2').textContent).toContain('In force')
+    expect(screen.getByTestId('gnet-close-version-b1-1').textContent).toContain('Replaced before sending')
+  })
+
+  it('one version shows no Earlier versions disclosure', async () => {
+    stubVersions([version(1, 'in_force')])
+    render(<GnetPushBlock booking={booking(closedPush(), 'completed')} onPatched={vi.fn()} />)
+    await screen.findByTestId('gnet-close-versions-b1')
+    expect(screen.queryByText(/Earlier versions/)).toBeNull()
+  })
+
+  it('a legacy closed trip shows one Version 1 row with its total only', async () => {
+    stubVersions([version(1, 'in_force', { createdBy: 'legacy', lines: [], baseEur: 120, totalEur: 120 })])
+    render(<GnetPushBlock booking={booking(closedPush(), 'completed')} onPatched={vi.fn()} />)
+    await screen.findByTestId('gnet-close-versions-b1')
+    const row = screen.getByTestId('gnet-close-version-b1-1')
+    expect(row.textContent).toContain('Version 1')
+    expect(row.textContent).toContain(`Total${formatCloseAmount(12000)}`)
+    expect(row.textContent).not.toContain('Base fare')
+    expect(row.textContent).not.toContain('by legacy')
+  })
+
+  it('an open trip shows no Close versions block and reads nothing', () => {
+    stubVersions([])
+    render(<GnetPushBlock booking={booking(basePush({ awaitingClose: true }), 'completed')} onPatched={vi.fn()} />)
+    expect(screen.queryByTestId('gnet-close-versions-b1')).toBeNull()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('while the window is open: Correct close and the date; after it: Corrections ended and no button', async () => {
+    stubVersions([version(1, 'in_force')])
+    const { unmount } = render(<GnetPushBlock booking={booking(closedPush(), 'completed')} onPatched={vi.fn()} />)
+    expect(screen.getByTestId('gnet-push-correct-b1').textContent).toBe('Correct close')
+    expect(screen.getByTestId('gnet-push-correct-until-b1').textContent).toBe('You can correct this until 19 Jan, 11:00.')
+    expect(screen.queryByTestId('gnet-push-corrections-ended-b1')).toBeNull()
+    await screen.findByTestId('gnet-close-versions-b1')
+    unmount()
+    render(<GnetPushBlock booking={booking(closedPush({ correctionOpen: false }), 'completed')} onPatched={vi.fn()} />)
+    expect(screen.queryByTestId('gnet-push-correct-b1')).toBeNull()
+    expect(screen.getByTestId('gnet-push-corrections-ended-b1').textContent).toBe(
+      'Corrections ended 19 Jan, 11:00. The exchange is closed.',
+    )
+    await screen.findByTestId('gnet-close-versions-b1')
+  })
+
+  it('a partner-cancelled exchange offers no correction and no ended line', () => {
+    render(
+      <GnetPushBlock
+        booking={booking(
+          basePush({ exchangeClosed: { code: 'PARTNER_CANCEL', at: '2026-12-20T10:00:00.000Z' }, correctableUntil: null }),
+          'cancelled',
+        )}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.queryByTestId('gnet-push-correct-b1')).toBeNull()
+    expect(screen.queryByTestId('gnet-push-corrections-ended-b1')).toBeNull()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('Correct close opens the dialog in correct mode, posts the correction, patches the row and reloads the versions', async () => {
+    stubVersions([version(1, 'in_force')])
+    const onPatched = vi.fn()
+    render(<GnetPushBlock booking={booking(closedPush(), 'completed')} onPatched={onPatched} />)
+    await screen.findByTestId('gnet-close-versions-b1')
+    fireEvent.click(screen.getByTestId('gnet-push-correct-b1'))
+    await screen.findByTestId('gnet-close-correction-banner')
+    expect(screen.getByRole('dialog').textContent).toContain('Correct close')
+    expect(screen.getByTestId('gnet-close-correction-banner').textContent).toContain('You are correcting version 1.')
+    expect((screen.getByLabelText('Base fare (EUR)') as HTMLInputElement).value).toBe('100.00')
+    const before = mockFetch.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Send corrected CLOSE' }))
+    await waitFor(() => expect(onPatched).toHaveBeenCalledTimes(1))
+    const post = mockFetch.mock.calls.find((c) => c[1]?.method === 'POST')
+    expect(post?.[0]).toBe('/api/admin/bookings/b1/gnet-close-correct')
+    expect(onPatched).toHaveBeenCalledWith('b1', { gnet: { push: closedPush({ waiting: 1 }) } })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // the list is read again after the correction left
+    await waitFor(() => expect(mockFetch.mock.calls.length).toBeGreaterThan(before + 1))
+  })
+
+  it('a window_over refusal shows the window-over line in the dialog', async () => {
+    stubVersions([version(1, 'in_force')], async () => ({ ok: false, status: 422, json: async () => ({ error: 'window_over' }) }))
+    render(<GnetPushBlock booking={booking(closedPush(), 'completed')} onPatched={vi.fn()} />)
+    await screen.findByTestId('gnet-close-versions-b1')
+    fireEvent.click(screen.getByTestId('gnet-push-correct-b1'))
+    await screen.findByTestId('gnet-close-correction-banner')
+    fireEvent.click(screen.getByRole('button', { name: 'Send corrected CLOSE' }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe('The correction period has ended. The close can no longer be changed.'),
+    )
+  })
+
+  it('a failed correction keeps the failure line and an enabled Send again beside the closed line', async () => {
+    stubVersions([version(1, 'in_force')])
+    render(
+      <GnetPushBlock
+        booking={booking(
+          closedPush({
+            waiting: 1,
+            canResend: true,
+            failed: {
+              code: 'CLOSE',
+              at: '2026-12-21T10:00:00.000Z',
+              error: 'GNet returned 500',
+              nextAttemptAt: null,
+              retriesLeft: 0,
+              exhausted: true,
+            },
+          }),
+          'completed',
+        )}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('gnet-push-closed-b1')).toBeTruthy()
+    expect(screen.getByTestId('gnet-push-failure-b1').textContent).toContain('CLOSE did not reach GNet.')
+    const resend = screen.getByTestId('gnet-push-resend-b1') as HTMLButtonElement
+    expect(resend.disabled).toBe(false)
+    expect(resend.textContent).toBe('Send again')
+    await screen.findByTestId('gnet-close-versions-b1')
+  })
+
+  it('shows the muted no-vehicle line when a driver is assigned and no vehicle is chosen', () => {
+    const { rerender } = render(
+      <GnetPushBlock booking={booking(basePush(), 'assigned', { driver_id: 'd1', trip_vehicle: null })} onPatched={vi.fn()} />,
+    )
+    expect(screen.getByTestId('gnet-push-no-vehicle-b1').textContent).toBe('Vehicle: not chosen. GNet has no vehicle details.')
+    rerender(
+      <GnetPushBlock
+        booking={booking(basePush(), 'assigned', { driver_id: 'd1', trip_vehicle: { id: 'v1' } })}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.queryByTestId('gnet-push-no-vehicle-b1')).toBeNull()
+    rerender(
+      <GnetPushBlock booking={booking(basePush(), 'confirmed', { driver_id: null, trip_vehicle: null })} onPatched={vi.fn()} />,
+    )
+    expect(screen.queryByTestId('gnet-push-no-vehicle-b1')).toBeNull()
+    rerender(<GnetPushBlock booking={booking(basePush(), 'assigned', { driver_id: 'd1' })} onPatched={vi.fn()} />)
+    expect(screen.queryByTestId('gnet-push-no-vehicle-b1')).toBeNull()
   })
 })

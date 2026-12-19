@@ -1,8 +1,11 @@
 'use client'
-import React, { useRef, useState } from 'react'
-import { BadgeShell } from '../StatusBadge'
+import React, { useEffect, useRef, useState } from 'react'
+import { BadgeShell, type BadgeFamily } from '../StatusBadge'
 import type { AdminBooking } from '../bookingTypes'
 import { GnetCloseTripDialog } from './GnetCloseTripDialog'
+import { formatPushTime } from './pushTime'
+import { formatCloseAmount } from '@/lib/gnet-close-lines'
+import type { CloseChip, CloseVersionView } from '@/lib/gnet-close-data'
 import {
   DECLINE_REASON_LABELS,
   REFUSED_CANCEL_TEXT,
@@ -22,19 +25,8 @@ const dangerText: React.CSSProperties = { color: 'var(--status-danger-fg)', ...w
 
 const RESEND_ERROR = 'Could not send again. Try again in a moment.'
 
-const timeFormat = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/Prague',
-  day: '2-digit',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-})
-
-/** "18 Dec, 11:00" in Prague time; the input as given when it is not a date. */
-export function formatPushTime(iso: string): string {
-  const t = Date.parse(iso)
-  return Number.isNaN(t) ? iso : timeFormat.format(new Date(t))
-}
+// Kept as a named export of this module for its importers; the implementation is shared with the close dialog.
+export { formatPushTime }
 
 function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many
@@ -55,8 +47,76 @@ function failureLine(failed: NonNullable<GnetPushSummary['failed']>): string {
   return parts.join(' ')
 }
 
+// Phase 98 (D-21, D-22): the GNet block also lists every CLOSE version that was sent, offers a corrected CLOSE while the
+// 30-day window is open, and says when the partner trip has a driver but no vehicle (the partner gets no vehicle details).
+const CHIPS: Record<CloseChip, { label: string; family: BadgeFamily }> = {
+  in_force: { label: 'In force', family: 'ok' },
+  replaced: { label: 'Replaced', family: 'neutral' },
+  not_delivered: { label: 'Not delivered yet', family: 'amber' },
+  replaced_before_sending: { label: 'Replaced before sending', family: 'neutral' },
+}
+
+const money = (eur: number) => formatCloseAmount(Math.round(eur * 100))
+
+const versionRowStyle: React.CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  gap: '16px',
+  ...wrapText,
+}
+
+function CloseVersionRow({ bookingId, version }: { bookingId: string; version: CloseVersionView }) {
+  const chip = CHIPS[version.chip] ?? CHIPS.not_delivered
+  // A legacy close (one stored total, no lines) shows its total only.
+  const legacy = version.createdBy === 'legacy'
+  const actor = version.createdBy && !legacy ? `, by ${version.createdBy}` : ''
+  return (
+    <div
+      data-testid={`gnet-close-version-${bookingId}-${version.version}`}
+      style={{
+        borderTop: '1px solid var(--admin-border)',
+        padding: '16px 0',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px',
+      }}
+    >
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+        <span style={{ fontWeight: 'var(--admin-fw-strong)' }}>{`Version ${version.version}`}</span>
+        <BadgeShell family={chip.family} label={chip.label} />
+        {version.createdAt && <span style={mutedLabel}>{`${formatPushTime(version.createdAt)}${actor}`}</span>}
+      </div>
+      <dl style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        {!legacy && (
+          <div style={versionRowStyle}>
+            <dt>Base fare</dt>
+            <dd style={amountStyle}>{money(version.baseEur)}</dd>
+          </div>
+        )}
+        {!legacy &&
+          version.lines
+            .filter((line) => line.amountEur > 0)
+            .map((line) => (
+              <div key={line.kind === 'pickup' ? 'pickup' : `stop-${line.position}`} style={versionRowStyle}>
+                <dt>
+                  {line.kind === 'pickup'
+                    ? `Waiting at pickup, ${line.chargedMinutes} min`
+                    : `Waiting at stop ${line.position}, ${line.chargedMinutes} min`}
+                </dt>
+                <dd style={amountStyle}>{money(line.amountEur)}</dd>
+              </div>
+            ))}
+        <div style={{ ...versionRowStyle, fontWeight: 'var(--admin-fw-strong)' }}>
+          <dt>Total</dt>
+          <dd style={amountStyle}>{money(version.totalEur)}</dd>
+        </div>
+      </dl>
+    </div>
+  )
+}
+
 export interface GnetPushBlockProps {
-  booking: Pick<AdminBooking, 'id' | 'status' | 'gnet'>
+  booking: Pick<AdminBooking, 'id' | 'status' | 'gnet' | 'driver_id' | 'trip_vehicle'>
   onPatched: (id: string, patch: Partial<AdminBooking>) => void
 }
 
@@ -65,7 +125,12 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
   const push = booking.gnet?.push ?? null
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [closeOpen, setCloseOpen] = useState(false)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [dialogMode, setDialogMode] = useState<'close' | 'correct'>('close')
+  // The CLOSE versions, loaded lazily once the exchange is closed (or a CLOSE is queued). reloadKey forces a fresh read
+  // after a close or a correction was sent from this block.
+  const [versions, setVersions] = useState<CloseVersionView[] | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
   // A second click before React re-renders must not send a second request.
   const inFlight = useRef(false)
 
@@ -101,10 +166,49 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
   }
 
   const closed = push?.exchangeClosed ?? null
+  const closedByClose = closed?.code === 'CLOSE'
+  const wantsVersions = closedByClose || !!push?.closeRequested
+  const versionsSignature = `${closed?.at ?? ''}|${push?.lastDelivered?.at ?? ''}|${push?.waiting ?? 0}|${push?.failed?.at ?? ''}`
+
+  useEffect(() => {
+    if (!wantsVersions) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch(`/api/admin/bookings/${id}/gnet-close`, { cache: 'no-store' })
+        if (!res.ok) return
+        const data = await res.json()
+        if (!cancelled && Array.isArray(data?.versions)) setVersions(data.versions as CloseVersionView[])
+      } catch {
+        // The list is an extra: the closed line above already says what matters.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [id, wantsVersions, versionsSignature, reloadKey])
+
+  const shownVersions = wantsVersions && versions && versions.length > 0 ? [...versions].sort((x, y) => y.version - x.version) : []
   const partnerLine = push ? partnerVersusOursLine(push.furthestDelivered, booking.status) : null
-  const canResend = !!push && push.canResend && !closed
+  // A closed exchange offers Send again only for a failed correction (D-21).
+  const canResend = !!push && push.canResend && (!closed || push.failed !== null)
+  const canCorrect = !!push && closedByClose && push.correctionOpen
   const canClose = !!push && push.awaitingClose && !push.closeRequested && !closed
   const awaitingClose = !!push && push.awaitingClose && !closed
+
+  function failureBlock(failed: NonNullable<GnetPushSummary['failed']>, waiting: number) {
+    return (
+      <div data-testid={`gnet-push-failure-${id}`} style={dangerText}>
+        {failureLine(failed)}
+        {waiting > 1 && (
+          <>
+            {' '}
+            {waiting - 1} more {plural(waiting - 1, 'code', 'codes')} waiting behind it.
+          </>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div
@@ -118,15 +222,7 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
           {closed ? (
             <span data-testid={`gnet-push-closed-${id}`}>{exchangeClosedLine(closed, formatPushTime)}</span>
           ) : push.failed ? (
-            <div data-testid={`gnet-push-failure-${id}`} style={dangerText}>
-              {failureLine(push.failed)}
-              {push.waiting > 1 && (
-                <>
-                  {' '}
-                  {push.waiting - 1} more {plural(push.waiting - 1, 'code', 'codes')} waiting behind it.
-                </>
-              )}
-            </div>
+            failureBlock(push.failed, push.waiting)
           ) : push.lastDelivered ? (
             <span>
               Last code sent: {push.lastDelivered.code}, {formatPushTime(push.lastDelivered.at)}.
@@ -134,12 +230,18 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
           ) : (
             <span style={mutedLabel}>Nothing sent to GNet yet.</span>
           )}
+          {closed && push.failed && failureBlock(push.failed, push.waiting)}
           {push.refusedCancel && (
             <div data-testid={`gnet-push-refused-cancel-${id}`} style={dangerText}>
               {REFUSED_CANCEL_TEXT}
             </div>
           )}
           {partnerLine && <span data-testid={`gnet-push-partner-${id}`}>{partnerLine}</span>}
+          {booking.driver_id && booking.trip_vehicle === null && (
+            <span data-testid={`gnet-push-no-vehicle-${id}`} style={mutedLabel}>
+              Vehicle: not chosen. GNet has no vehicle details.
+            </span>
+          )}
           {(push.declined || awaitingClose) && (
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
               {push.declined && (
@@ -180,7 +282,8 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
                   data-testid={`gnet-push-close-${id}`}
                   onClick={(e) => {
                     e.stopPropagation()
-                    setCloseOpen(true)
+                    setDialogMode('close')
+                    setDialogOpen(true)
                   }}
                   style={{ ...actionButton, cursor: 'pointer' }}
                 >
@@ -194,15 +297,58 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
               {error}
             </div>
           )}
-          {canClose && (
+          {shownVersions.length > 0 && (
+            <div data-testid={`gnet-close-versions-${id}`} style={{ display: 'flex', flexDirection: 'column' }}>
+              <span style={{ fontSize: 'var(--admin-fs-label)', fontWeight: 'var(--admin-fw-strong)', color: 'var(--admin-text-muted)' }}>
+                Close versions
+              </span>
+              <CloseVersionRow bookingId={id} version={shownVersions[0]} />
+              {shownVersions.length > 1 && (
+                <details style={{ borderTop: '1px solid var(--admin-border)' }}>
+                  <summary style={{ cursor: 'pointer', minHeight: '44px', display: 'flex', alignItems: 'center' }}>
+                    {`Earlier versions (${shownVersions.length - 1})`}
+                  </summary>
+                  {shownVersions.slice(1).map((version) => (
+                    <CloseVersionRow key={version.version} bookingId={id} version={version} />
+                  ))}
+                </details>
+              )}
+            </div>
+          )}
+          {canCorrect && push.correctableUntil && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
+              <button
+                type="button"
+                data-testid={`gnet-push-correct-${id}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setDialogMode('correct')
+                  setDialogOpen(true)
+                }}
+                style={{ ...actionButton, cursor: 'pointer' }}
+              >
+                Correct close
+              </button>
+              <span data-testid={`gnet-push-correct-until-${id}`} style={mutedLabel}>
+                {`You can correct this until ${formatPushTime(push.correctableUntil)}.`}
+              </span>
+            </div>
+          )}
+          {closedByClose && !push.correctionOpen && push.correctableUntil && (
+            <span data-testid={`gnet-push-corrections-ended-${id}`} style={mutedLabel}>
+              {`Corrections ended ${formatPushTime(push.correctableUntil)}. The exchange is closed.`}
+            </span>
+          )}
+          {(canClose || canCorrect) && (
             <GnetCloseTripDialog
               booking={{ id }}
-              mode="close"
-              open={closeOpen}
-              onClose={() => setCloseOpen(false)}
+              mode={dialogMode}
+              open={dialogOpen}
+              onClose={() => setDialogOpen(false)}
               onDone={(next) => {
-                setCloseOpen(false)
+                setDialogOpen(false)
                 patchPush(next)
+                setReloadKey((k) => k + 1)
               }}
             />
           )}
@@ -223,3 +369,5 @@ const actionButton: React.CSSProperties = {
   fontSize: 'var(--admin-fs-body)',
   fontWeight: 'var(--admin-fw-strong)',
 }
+
+const amountStyle: React.CSSProperties = { margin: 0, fontVariantNumeric: 'tabular-nums', textAlign: 'right' }
