@@ -8,8 +8,8 @@ const driverPatchSchema = z.object({
   name: safeString(200).min(1).optional(),
   email: safeEmail(200).optional(),
   phone: safeString(200).optional().nullable(),
-  vehicle_info: safeString(200).optional().nullable(),
-  vehicle_plate: safeString(16).optional().nullable(),
+  // Phase 98 (D-01, D-02): null clears the default vehicle.
+  default_vehicle_id: z.string().uuid().nullable().optional(),
 })
 
 export async function PATCH(
@@ -39,10 +39,21 @@ export async function PATCH(
   if (parsed.data.name !== undefined) updateData.name = parsed.data.name
   if (parsed.data.email !== undefined) updateData.email = parsed.data.email
   if (parsed.data.phone !== undefined) updateData.phone = parsed.data.phone ?? ''  // NOT NULL in schema
-  if (parsed.data.vehicle_info !== undefined) updateData.vehicle_info = parsed.data.vehicle_info
-  if (parsed.data.vehicle_plate !== undefined) updateData.vehicle_plate = parsed.data.vehicle_plate?.trim() || null  // '' -> null
+  if (parsed.data.default_vehicle_id !== undefined) updateData.default_vehicle_id = parsed.data.default_vehicle_id
 
   const supabase = createSupabaseServiceClient()
+
+  // A default vehicle must exist and be switched on (T-98-18). Null clears it and needs no check.
+  if (parsed.data.default_vehicle_id) {
+    const { data: vehicle, error: vehicleError } = await supabase
+      .from('fleet_vehicles')
+      .select('id, active')
+      .eq('id', parsed.data.default_vehicle_id)
+      .maybeSingle()
+    if (vehicleError) return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
+    if (!vehicle) return NextResponse.json({ error: 'vehicle_not_found' }, { status: 422 })
+    if (vehicle.active !== true) return NextResponse.json({ error: 'vehicle_inactive' }, { status: 422 })
+  }
   const { data, error: dbError } = await supabase
     .from('drivers')
     .update(updateData)

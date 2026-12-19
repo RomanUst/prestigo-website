@@ -311,6 +311,35 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
     expect(res.status).toBe(401)
   })
 
+  // Phase 98 (98-07): the read now has two queries (the newest assignment and the booking facts), so the mock is
+  // table-based.
+  function installAssignmentRead(assignment: Record<string, unknown> | null, booking: Record<string, unknown> | null) {
+    const selects: Record<string, string> = {}
+    stubSupabaseFrom.mockImplementation((table: string) => {
+      if (table === 'driver_assignments') {
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: assignment, error: null })
+        const limitFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
+        const orderFn = vi.fn().mockReturnValue({ limit: limitFn })
+        const eqFn = vi.fn().mockReturnValue({ order: orderFn })
+        const selectFn = vi.fn().mockImplementation((cols: string) => {
+          selects[table] = cols
+          return { eq: eqFn }
+        })
+        return { select: selectFn }
+      }
+      if (table === 'bookings') {
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: booking, error: null })
+        const selectFn = vi.fn().mockImplementation((cols: string) => {
+          selects[table] = cols
+          return { eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }
+        })
+        return { select: selectFn }
+      }
+      throw new Error(`unexpected table ${table}`)
+    })
+    return selects
+  }
+
   it('Test 7: returns 200 with latest assignment (driver name joined)', async () => {
     const mockAssignment = {
       id: 'a1a2a3a4-0000-0000-0000-000000000001',
@@ -321,15 +350,11 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
       trip_progress: 'on_board',
       trip_note: null,
       trip_progress_updated_at: '2026-05-01T11:00:00Z',
+      vehicle_id: null,
       drivers: { name: 'John Driver', email: 'driver@example.com' },
+      fleet_vehicles: null,
     }
-
-    const maybeSingleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
-    const limitFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
-    const orderFn = vi.fn().mockReturnValue({ limit: limitFn })
-    const eqFn = vi.fn().mockReturnValue({ order: orderFn })
-    const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-    stubSupabaseFrom.mockReturnValue({ select: selectFn })
+    installAssignmentRead(mockAssignment, { vehicle_class: 'business', booking_source: 'website', status: 'assigned', driver_id: driverId })
 
     const res = await assignmentGet(makeAssignmentGetRequest(), {
       params: Promise.resolve({ id: bookingId }),
@@ -343,13 +368,43 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
     expect(json.assignment.trip_progress).toBe('on_board')
   })
 
+  it('Test 7b (98-07): the answer carries vehicle_id, the embedded fleet vehicle and the booking facts', async () => {
+    const vehicle = {
+      id: 'b0000001-0000-4000-8000-000000000001',
+      make: 'Mercedes-Benz',
+      model: 'S-Class',
+      color: 'Black',
+      plate: '1AB 2345',
+      year: 2024,
+      vehicle_class: 'first_class',
+      active: true,
+    }
+    const selects = installAssignmentRead(
+      {
+        id: 'a1a2a3a4-0000-0000-0000-000000000001',
+        driver_id: driverId,
+        status: 'accepted',
+        created_at: '2026-05-01T10:00:00Z',
+        vehicle_id: vehicle.id,
+        drivers: { name: 'John Driver', email: 'driver@example.com' },
+        fleet_vehicles: vehicle,
+      },
+      { vehicle_class: 'business', booking_source: 'gnet', status: 'assigned', driver_id: driverId },
+    )
+
+    const res = await assignmentGet(makeAssignmentGetRequest(), { params: Promise.resolve({ id: bookingId }) })
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.assignment.vehicle_id).toBe(vehicle.id)
+    expect(json.assignment.fleet_vehicles).toEqual(vehicle)
+    expect(json.booking).toEqual({ vehicle_class: 'business', booking_source: 'gnet', status: 'assigned', driver_id: driverId })
+    expect(selects['driver_assignments']).toContain('vehicle_id')
+    expect(selects['driver_assignments']).toContain('fleet_vehicles(')
+    expect(selects['bookings']).toBe('vehicle_class, booking_source, status, driver_id')
+  })
+
   it('Test 8: returns 200 with null when no assignment exists', async () => {
-    const maybeSingleFn = vi.fn().mockResolvedValue({ data: null, error: null })
-    const limitFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
-    const orderFn = vi.fn().mockReturnValue({ limit: limitFn })
-    const eqFn = vi.fn().mockReturnValue({ order: orderFn })
-    const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-    stubSupabaseFrom.mockReturnValue({ select: selectFn })
+    installAssignmentRead(null, { vehicle_class: 'business', booking_source: 'website', status: 'confirmed', driver_id: null })
 
     const res = await assignmentGet(makeAssignmentGetRequest(), {
       params: Promise.resolve({ id: bookingId }),
@@ -358,6 +413,7 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
     const json = await res.json()
     expect(json).toHaveProperty('assignment')
     expect(json.assignment).toBeNull()
+    expect(json.booking.vehicle_class).toBe('business')
   })
 })
 

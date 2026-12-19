@@ -197,43 +197,120 @@ describe('DRIVER-01: PATCH /api/admin/drivers/[id]', () => {
   })
 })
 
-describe('DCAB-03 / D-03: vehicle_plate on the driver CRUD routes', () => {
-  it('create stores a trimmed plate, empty becomes null, over 16 characters is a 400', async () => {
+describe('Phase 98 (D-01, D-02, D-04): default_vehicle_id replaces the free-text vehicle fields', () => {
+  const V_ON = 'b0000001-0000-4000-8000-000000000001'
+  const V_OFF = 'b0000004-0000-4000-8000-000000000004'
+  const V_NONE = 'b0000009-0000-4000-8000-000000000009'
+  const FLEET: Record<string, { id: string; active: boolean }> = {
+    [V_ON]: { id: V_ON, active: true },
+    [V_OFF]: { id: V_OFF, active: false },
+  }
+
+  function installCreate() {
     const selectFn = vi.fn().mockResolvedValue({ data: [mockDriver], error: null })
     const insertFn = vi.fn().mockReturnValue({ select: selectFn })
-    supabaseServiceStub.from.mockReturnValue({ insert: insertFn })
+    supabaseServiceStub.from.mockImplementation((table: string) => {
+      if (table === 'fleet_vehicles') {
+        return {
+          select: () => ({
+            eq: (_c: string, id: string) => ({ maybeSingle: async () => ({ data: FLEET[id] ?? null, error: null }) }),
+          }),
+        }
+      }
+      return { insert: insertFn }
+    })
+    return insertFn
+  }
 
-    const ok = await POST(makePostRequest({ name: 'John', email: 'john@example.com', vehicle_plate: '  1AB 2345 ' }))
-    expect(ok.status).toBe(201)
-    expect(insertFn.mock.calls[0][0].vehicle_plate).toBe('1AB 2345')
-
-    const empty = await POST(makePostRequest({ name: 'John', email: 'john@example.com', vehicle_plate: '   ' }))
-    expect(empty.status).toBe(201)
-    expect(insertFn.mock.calls[1][0].vehicle_plate).toBeNull()
-
-    const tooLong = await POST(makePostRequest({ name: 'John', email: 'john@example.com', vehicle_plate: 'X'.repeat(17) }))
-    expect(tooLong.status).toBe(400)
-    expect(insertFn).toHaveBeenCalledTimes(2)
-  })
-
-  it('patch passes the trimmed plate, an empty string clears it, over 16 characters is a 400', async () => {
+  function installPatch() {
     const selectFn = vi.fn().mockResolvedValue({ data: [mockDriver], error: null })
     const eqFn = vi.fn().mockReturnValue({ select: selectFn })
     const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
-    supabaseServiceStub.from.mockReturnValue({ update: updateFn })
+    supabaseServiceStub.from.mockImplementation((table: string) => {
+      if (table === 'fleet_vehicles') {
+        return {
+          select: () => ({
+            eq: (_c: string, id: string) => ({ maybeSingle: async () => ({ data: FLEET[id] ?? null, error: null }) }),
+          }),
+        }
+      }
+      return { update: updateFn }
+    })
+    return updateFn
+  }
+
+  it('create stores the default vehicle of an active vehicle', async () => {
+    const insertFn = installCreate()
+    const res = await POST(makePostRequest({ name: 'John', email: 'john@example.com', default_vehicle_id: V_ON }))
+    expect(res.status).toBe(201)
+    expect(insertFn.mock.calls[0][0].default_vehicle_id).toBe(V_ON)
+  })
+
+  it('create without a default stores null', async () => {
+    const insertFn = installCreate()
+    const res = await POST(makePostRequest({ name: 'John', email: 'john@example.com' }))
+    expect(res.status).toBe(201)
+    expect(insertFn.mock.calls[0][0].default_vehicle_id).toBeNull()
+  })
+
+  it('create refuses an unknown vehicle (422 vehicle_not_found) and a switched-off one (422 vehicle_inactive)', async () => {
+    const insertFn = installCreate()
+    const unknown = await POST(makePostRequest({ name: 'John', email: 'john@example.com', default_vehicle_id: V_NONE }))
+    expect(unknown.status).toBe(422)
+    expect((await unknown.json()).error).toBe('vehicle_not_found')
+    const off = await POST(makePostRequest({ name: 'John', email: 'john@example.com', default_vehicle_id: V_OFF }))
+    expect(off.status).toBe(422)
+    expect((await off.json()).error).toBe('vehicle_inactive')
+    expect(insertFn).not.toHaveBeenCalled()
+  })
+
+  it('create with a malformed vehicle id is a 400', async () => {
+    const insertFn = installCreate()
+    const res = await POST(makePostRequest({ name: 'John', email: 'john@example.com', default_vehicle_id: 'nope' }))
+    expect(res.status).toBe(400)
+    expect(insertFn).not.toHaveBeenCalled()
+  })
+
+  it('create never writes the old free-text columns, even when the body still carries them', async () => {
+    const insertFn = installCreate()
+    const res = await POST(
+      makePostRequest({ name: 'John', email: 'john@example.com', vehicle_info: 'BMW X5', vehicle_plate: '1AB 2345' }),
+    )
+    expect(res.status).toBe(201)
+    const written = insertFn.mock.calls[0][0] as Record<string, unknown>
+    expect(written).not.toHaveProperty('vehicle_info')
+    expect(written).not.toHaveProperty('vehicle_plate')
+  })
+
+  it('patch sets a default, null clears it, an unknown or switched-off vehicle is a 422', async () => {
+    const updateFn = installPatch()
     const params = { params: Promise.resolve({ id: driverId }) }
 
-    const ok = await PATCH(makePatchRequest(driverId, { vehicle_plate: ' 2AB 3456 ' }), params)
-    expect(ok.status).toBe(200)
-    expect(updateFn.mock.calls[0][0]).toEqual({ vehicle_plate: '2AB 3456' })
+    const set = await PATCH(makePatchRequest(driverId, { default_vehicle_id: V_ON }), params)
+    expect(set.status).toBe(200)
+    expect(updateFn.mock.calls[0][0]).toEqual({ default_vehicle_id: V_ON })
 
-    const cleared = await PATCH(makePatchRequest(driverId, { vehicle_plate: '' }), params)
+    const cleared = await PATCH(makePatchRequest(driverId, { default_vehicle_id: null }), params)
     expect(cleared.status).toBe(200)
-    expect(updateFn.mock.calls[1][0]).toEqual({ vehicle_plate: null })
+    expect(updateFn.mock.calls[1][0]).toEqual({ default_vehicle_id: null })
 
-    const tooLong = await PATCH(makePatchRequest(driverId, { vehicle_plate: 'X'.repeat(17) }), params)
-    expect(tooLong.status).toBe(400)
+    const unknown = await PATCH(makePatchRequest(driverId, { default_vehicle_id: V_NONE }), params)
+    expect(unknown.status).toBe(422)
+    expect((await unknown.json()).error).toBe('vehicle_not_found')
+    const off = await PATCH(makePatchRequest(driverId, { default_vehicle_id: V_OFF }), params)
+    expect(off.status).toBe(422)
+    expect((await off.json()).error).toBe('vehicle_inactive')
     expect(updateFn).toHaveBeenCalledTimes(2)
+  })
+
+  it('patch never writes the old free-text columns', async () => {
+    const updateFn = installPatch()
+    const res = await PATCH(
+      makePatchRequest(driverId, { name: 'Updated', vehicle_info: 'BMW X5', vehicle_plate: '1AB 2345' }),
+      { params: Promise.resolve({ id: driverId }) },
+    )
+    expect(res.status).toBe(200)
+    expect(updateFn.mock.calls[0][0]).toEqual({ name: 'Updated' })
   })
 })
 
