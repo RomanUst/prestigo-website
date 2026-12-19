@@ -132,6 +132,9 @@ export function declineProviderNote(code: GnetDeclineReason, comment: string | n
   return note ? `${phrase} ${note}` : phrase
 }
 
+/** D-21: a corrected CLOSE is accepted for this many days after the exchange was closed by CLOSE (migration 114). */
+export const CLOSE_CORRECTION_WINDOW_DAYS = 30
+
 /**
  * What the admin screens read about the status exchange of one partner booking (plan 97-08). Built
  * server-side from the ledger (lib/gnet-booking-info.ts summarizeGnetPush), rendered by the booking
@@ -164,8 +167,15 @@ export interface GnetPushSummary {
   closeRequested: boolean
   /** The total the Close trip dialog starts with (D-14). */
   closePrefillEur: number | null
-  /** waiting > 0 and the exchange is open. */
+  /**
+   * waiting > 0 and either the exchange is open, or it was closed by CLOSE, the window is still open and every open row
+   * is a CLOSE correction (D-21).
+   */
   canResend: boolean
+  /** D-21: the instant a corrected CLOSE can still be sent (exchange closed by CLOSE + 30 days); null when not closed by CLOSE. */
+  correctableUntil: string | null
+  /** D-21: the exchange was closed by CLOSE and now is before correctableUntil. */
+  correctionOpen: boolean
 }
 
 // == Display helpers (plan 97-08): pure text and markers the admin screens share ===================================

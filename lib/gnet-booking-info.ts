@@ -1,5 +1,6 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import {
+  CLOSE_CORRECTION_WINDOW_DAYS,
   DECLINE_REASON_CODES,
   GNET_PUSH_CODES,
   GNET_PUSH_MAX_AUTO_RETRIES,
@@ -195,6 +196,8 @@ export function summarizeGnetPush(input: {
   rows: GnetLedgerSummaryRow[]
   gnet: GnetPushStateColumns
   booking: { status: string; amount_eur: number | string | null }
+  /** The clock of the correction window (D-21); defaults to Date.now(). */
+  nowMs?: number
 }): GnetPushSummary {
   const rows = [...input.rows].sort((a, b) => a.seq - b.seq)
   const { gnet, booking } = input
@@ -235,6 +238,18 @@ export function summarizeGnetPush(input: {
   const closeRequested = rows.some((row) => row.kind === 'status' && row.code === 'CLOSE' && row.state !== 'superseded')
   const awaitingClose = booking.status === 'completed' && exchangeOpen
 
+  // D-21: an exchange closed by CLOSE can be corrected for 30 days (the window of migration 114, inclusive).
+  let correctableUntil: string | null = null
+  if (gnet.exchange_closed_at && gnet.exchange_closed_code === 'CLOSE') {
+    const closedMs = Date.parse(gnet.exchange_closed_at)
+    if (Number.isFinite(closedMs)) {
+      correctableUntil = new Date(closedMs + CLOSE_CORRECTION_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString()
+    }
+  }
+  const nowMs = input.nowMs ?? Date.now()
+  const correctionOpen = correctableUntil !== null && nowMs <= Date.parse(correctableUntil)
+  const onlyCloseCorrections = open.length > 0 && open.every((row) => row.kind === 'update' && row.code === 'CLOSE')
+
   return {
     furthestDelivered,
     lastDelivered,
@@ -254,7 +269,9 @@ export function summarizeGnetPush(input: {
     awaitingClose,
     closeRequested,
     closePrefillEur: positiveNumber(gnet.agreed_amount_eur) ?? positiveNumber(booking.amount_eur),
-    canResend: waiting > 0 && exchangeOpen,
+    canResend: waiting > 0 && (exchangeOpen || (correctionOpen && onlyCloseCorrections)),
+    correctableUntil,
+    correctionOpen,
   }
 }
 

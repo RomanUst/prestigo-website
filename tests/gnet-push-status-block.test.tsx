@@ -26,6 +26,8 @@ const basePush = (over: Partial<GnetPushSummary> = {}): GnetPushSummary => ({
   closeRequested: false,
   closePrefillEur: null,
   canResend: false,
+  correctableUntil: null,
+  correctionOpen: false,
   ...over,
 })
 

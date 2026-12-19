@@ -357,6 +357,81 @@ describe('summarizeGnetPush', () => {
   })
 })
 
+describe('summarizeGnetPush: the correction window of a CLOSE (Phase 98, D-21)', () => {
+  const CLOSED_AT = '2026-12-21T10:00:00Z'
+  const closedBy = (code: string) => ({
+    ...NO_GNET_STATE,
+    exchange_closed_at: CLOSED_AT,
+    exchange_closed_code: code,
+    closed_total_eur: 100,
+  })
+  const closeDelivered = ledgerRow({ seq: 1, code: 'CLOSE', state: 'delivered', delivered_at: CLOSED_AT })
+  const correction = (over: Partial<GnetLedgerSummaryRow> = {}) =>
+    ledgerRow({ seq: 2, code: 'CLOSE', kind: 'update', state: 'failed', failed_attempts: 1, ...over })
+  const T = Date.parse(CLOSED_AT)
+  const DAY = 24 * 60 * 60 * 1000
+  const run = (code: string, rows: GnetLedgerSummaryRow[], nowMs: number) =>
+    summarizeGnetPush({ rows, gnet: closedBy(code), booking: { status: 'completed', amount_eur: 80 }, nowMs })
+
+  it('a CLOSE-closed exchange is correctable until T + 30 days; correctionOpen is true before, false after', () => {
+    const inside = run('CLOSE', [closeDelivered], T + 29 * DAY)
+    expect(inside.correctableUntil).toBe(new Date(T + 30 * DAY).toISOString())
+    expect(inside.correctionOpen).toBe(true)
+    // the window is inclusive: a correction at exactly 30 days is still accepted by the database
+    expect(run('CLOSE', [closeDelivered], T + 30 * DAY).correctionOpen).toBe(true)
+    const after = run('CLOSE', [closeDelivered], T + 30 * DAY + 1)
+    expect(after.correctableUntil).toBe(new Date(T + 30 * DAY).toISOString())
+    expect(after.correctionOpen).toBe(false)
+  })
+
+  it('a CANCEL-closed exchange has no window; an open exchange has none either', () => {
+    const cancelled = run('CANCEL', [], T + DAY)
+    expect(cancelled.correctableUntil).toBeNull()
+    expect(cancelled.correctionOpen).toBe(false)
+    const open = summarizeGnetPush({ rows: [], gnet: NO_GNET_STATE, booking: { status: 'completed', amount_eur: 80 } })
+    expect(open.correctableUntil).toBeNull()
+    expect(open.correctionOpen).toBe(false)
+  })
+
+  it('without nowMs the real clock decides', () => {
+    const s = summarizeGnetPush({
+      rows: [closeDelivered],
+      gnet: { ...NO_GNET_STATE, exchange_closed_at: new Date(Date.now() - DAY).toISOString(), exchange_closed_code: 'CLOSE' },
+      booking: { status: 'completed', amount_eur: 80 },
+    })
+    expect(s.correctionOpen).toBe(true)
+  })
+
+  it('canResend is true for one failed update/CLOSE row on a CLOSE-closed exchange inside the window, false after it', () => {
+    expect(run('CLOSE', [closeDelivered, correction()], T + 5 * DAY).canResend).toBe(true)
+    expect(run('CLOSE', [closeDelivered, correction()], T + 31 * DAY).canResend).toBe(false)
+  })
+
+  it('canResend stays false on a closed exchange when the open row is not a CLOSE correction', () => {
+    const otherUpdate = ledgerRow({ seq: 2, code: 'ASSIGNED', kind: 'update', state: 'failed' })
+    const statusRow = ledgerRow({ seq: 2, code: 'CLOSE', kind: 'status', state: 'failed' })
+    expect(run('CLOSE', [closeDelivered, otherUpdate], T + DAY).canResend).toBe(false)
+    expect(run('CLOSE', [closeDelivered, statusRow], T + DAY).canResend).toBe(false)
+    // mixed open rows: one non-correction row keeps it false
+    expect(run('CLOSE', [closeDelivered, correction(), otherUpdate], T + DAY).canResend).toBe(false)
+    // a CANCEL-closed exchange never resends, even with a CLOSE update row
+    expect(run('CANCEL', [correction()], T + DAY).canResend).toBe(false)
+  })
+
+  it('nothing waiting means nothing to resend even inside the window', () => {
+    expect(run('CLOSE', [closeDelivered, correction({ state: 'delivered', delivered_at: CLOSED_AT })], T + DAY).canResend).toBe(false)
+  })
+
+  it('an open exchange keeps the old rule: waiting rows can be resent', () => {
+    const s = summarizeGnetPush({
+      rows: [ledgerRow({ seq: 1, code: 'ASSIGNED', state: 'failed' })],
+      gnet: NO_GNET_STATE,
+      booking: { status: 'assigned', amount_eur: 80 },
+    })
+    expect(s.canResend).toBe(true)
+  })
+})
+
 describe('attachGnetInfo: the push summary (Phase 97)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

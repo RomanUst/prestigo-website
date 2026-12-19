@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
+import { CLOSE_CORRECTION_WINDOW_DAYS } from '@/lib/gnet-push-state'
 import { pickupInstantMs } from '@/lib/prague-date'
 import { isAirportPickup } from '@/lib/no-show-wait'
 import {
@@ -32,8 +33,6 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ServiceClient = { from: (table: string) => any }
 
-/** D-21: a correction is accepted for 30 days after the exchange was closed by CLOSE. */
-export const CLOSE_CORRECTION_WINDOW_DAYS = 30
 const WINDOW_MS = CLOSE_CORRECTION_WINDOW_DAYS * 24 * 60 * 60 * 1000
 
 export const DEFAULT_PICKUP_FREE_CITY_MIN = 15
