@@ -159,6 +159,29 @@ describe('FOLLOW-02: BookingChangeHistory — populated + grouping', () => {
     expect(document.body.textContent).not.toMatch(/pickup_offset_min|landing_date|landing_time/)
   })
 
+  it('Phase 98: the vehicle, fleet release and corrected close fields read as words', async () => {
+    const at = '2026-01-20T08:00:00.000Z'
+    const row = (id: string, field: string, o: string, n: string) => ({
+      id, field, old_value: o, new_value: n, operator_id: 'operator-a', changed_at: at, notified: false,
+    })
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        rows: [
+          row('r1', 'vehicle', 'E-Class · 1AB 2345', 'S-Class · 3EF 4567'),
+          row('r2', 'fleet_release', 'E-Class · 1AB 2345', 'vehicle switched off'),
+          row('r3', 'gnet_close_correct', 'v1', 'v2'),
+        ],
+      }),
+    )
+
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText('Vehicle: E-Class · 1AB 2345 → S-Class · 3EF 4567')).toBeTruthy())
+    expect(screen.getByText('Driver and vehicle removed: E-Class · 1AB 2345 → vehicle switched off')).toBeTruthy()
+    expect(screen.getByText('Corrected close: v1 → v2')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/fleet_release|gnet_close_correct/)
+  })
+
   it('does not refetch on a parent re-render (lazy, fetch-once guard)', async () => {
     mockFetch.mockResolvedValue(jsonResponse({ rows: [] }))
 

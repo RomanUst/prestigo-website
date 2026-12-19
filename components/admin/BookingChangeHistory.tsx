@@ -39,6 +39,11 @@ const FIELD_LABELS: Record<string, string> = {
   landing_date: 'Landing date',
   landing_time: 'Landing time',
   pickup_offset_min: 'Minutes after landing',
+  // Phase 98: the assigned vehicle changed, the vehicle switch-off took the driver and vehicle off the trip, and the
+  // office sent a corrected CLOSE to GNet.
+  vehicle: 'Vehicle',
+  fleet_release: 'Driver and vehicle removed',
+  gnet_close_correct: 'Corrected close',
 }
 
 const NOTE_VISIBILITY_PREFIX = 'note_visibility:'
