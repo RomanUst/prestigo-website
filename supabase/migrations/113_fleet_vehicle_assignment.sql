@@ -80,6 +80,9 @@ AS $$
 $$;
 
 REVOKE EXECUTE ON FUNCTION public.fleet_vehicle_trip_set(uuid) FROM PUBLIC, anon, authenticated;
+-- Supabase default privileges also hand EXECUTE to service_role on every new public function; the helper is called
+-- only by the two definer functions below (which run as its owner), so service_role loses it too.
+REVOKE EXECUTE ON FUNCTION public.fleet_vehicle_trip_set(uuid) FROM service_role;
 
 -- == 4. fleet_vehicle_trips: preview before a switch-off ==============================================================
 -- {trips: [...], started: [...], default_drivers: [...]}. A trip that is not yet under way is listed with the result the

@@ -114,6 +114,7 @@ describe('113 task 1: fleet_vehicle_trip_set', () => {
     expect(m113).toContain(
       'REVOKE EXECUTE ON FUNCTION public.fleet_vehicle_trip_set(uuid) FROM PUBLIC, anon, authenticated;',
     )
+    expect(m113).toContain('REVOKE EXECUTE ON FUNCTION public.fleet_vehicle_trip_set(uuid) FROM service_role;')
   })
 })
 
