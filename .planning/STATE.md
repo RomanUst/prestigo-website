@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 98
 current_phase_name: Chauffeur, Vehicle & Closing Charges
 status: executing
-stopped_at: Completed 98-13-PLAN.md
-last_updated: "2026-12-19T08:21:17.398Z"
+stopped_at: Completed 98-14-PLAN.md
+last_updated: "2026-12-19T08:25:53.088Z"
 last_activity: 2026-12-19
 last_activity_desc: Phase 98 execution started
-state_head: cb76fd56a883c5519c173e7427c658dbf4791332
+state_head: d83a8f878b4f86c9b4f6ddca0942dd9c2f2aea8b
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 73
-  completed_plans: 70
+  completed_plans: 71
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 98 (Chauffeur, Vehicle & Closing Charges) — EXECUTING
-Plan: 16 of 18
+Plan: 17 of 18
 Status: Ready to execute
 Last activity: 2026-12-19 — Phase 98 execution started
 
@@ -257,6 +257,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-11: vehicle choice in the assign dialog is derived until touched (Keep, else usable default, else Choose another / No vehicle yet); Change vehicle never calls onAssigned or the assign route
 - [Phase 98]: 98-12: empty minutes field sends no line; no waiting rate disables the minute fields and sends the base fare only; Send again on a closed exchange only for a failed correction
 - [Phase 98]: 98-13: driver sheet reads the assignment's fleet vehicle (display only); stop marks shown only while on_board, mark sent without position when the phone gives none (12 s hard cap), server time shown
+- [Phase 98]: 98-14: calendar Car line follows the current assignment in any status (office-only); client reminders show driver and car only from an ACCEPTED current assignment
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -447,8 +448,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-19T08:21:17.263Z
-Stopped at: Completed 98-13-PLAN.md
+Last session: 2026-12-19T08:25:52.960Z
+Stopped at: Completed 98-14-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -594,6 +595,7 @@ Resume file: None
 | Phase 98 P11 | 25min | 3 tasks | 8 files |
 | Phase 98 P12 | 8 min | 3 tasks | 8 files |
 | Phase 98 P13 | 22min | 3 tasks | 9 files |
+| Phase 98 P14 | 12min | 3 tasks | 10 files |
 
 ## Operator Next Steps
 
