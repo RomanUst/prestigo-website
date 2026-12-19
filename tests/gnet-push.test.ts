@@ -308,26 +308,39 @@ describe('review WR-06: booking read error is a failed attempt, never a send wit
 
   /**
    * The default context loader against a mocked client: gnet_bookings, the bookings amount read, the bookings read of
-   * loadPushDetails (second bookings call) and the drivers read each answer what the test says.
+   * loadPushDetails (second bookings call), the drivers read, and (only when the driver row exists) the two reads of
+   * loadCurrentAssignment: the bookings driver_id read (third bookings call) and the driver_assignments read, each
+   * answers what the test says. The assignment answer is the rows of driver_assignments with an embedded fleet vehicle.
    */
-  function wire(answers: { bookingDetails: Answer; driver?: Answer }) {
+  function wire(answers: { bookingDetails: Answer; driver?: Answer; assignment?: Answer; rawPayload?: unknown }) {
+    const driverIdOfBooking =
+      answers.bookingDetails !== 'throw' && answers.bookingDetails.data
+        ? ((answers.bookingDetails.data as { driver_id?: string | null }).driver_id ?? null)
+        : null
     const bookingsReads: Answer[] = [
       { data: { amount_eur: 120 }, error: null },
       answers.bookingDetails,
+      { data: { driver_id: driverIdOfBooking }, error: null },
     ]
     mockFrom.mockImplementation((table: string) => {
       const answer = (): Promise<unknown> => {
         let a: Answer
         if (table === 'gnet_bookings') {
-          a = { data: { gnet_res_no: 'RES-1', transaction_id: 'TX-1', raw_payload: null, agreed_amount_eur: 120, closed_total_eur: null, decline_reason_code: null, decline_comment: null }, error: null }
+          a = { data: { gnet_res_no: 'RES-1', transaction_id: 'TX-1', raw_payload: answers.rawPayload ?? null, agreed_amount_eur: 120, closed_total_eur: null, decline_reason_code: null, decline_comment: null }, error: null }
         } else if (table === 'bookings') {
           a = bookingsReads.shift() as Answer
+        } else if (table === 'driver_assignments') {
+          a = answers.assignment ?? { data: [], error: null }
+        } else if (table === 'gnet_close_versions') {
+          a = { data: [], error: null }
         } else {
           a = answers.driver ?? { data: null, error: null }
         }
         return a === 'throw' ? Promise.reject(new Error('socket hang up')) : Promise.resolve(a)
       }
-      return { select: () => ({ eq: () => ({ maybeSingle: answer }) }) }
+      // driver_assignments is awaited right after .eq(); the other reads end in .maybeSingle()
+      const thenable = { maybeSingle: answer, then: (res: never, rej: never) => answer().then(res, rej) }
+      return { select: () => ({ eq: () => ({ ...thenable, order: () => thenable }) }) }
     })
     let claims = 0
     mockRpc.mockImplementation(async (fn: string) => {
@@ -402,5 +415,155 @@ describe('review WR-06: booking read error is a failed attempt, never a send wit
     expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
     expect((mockPushGnetStatus.mock.calls[0][3] as { chauffeur?: unknown }).chauffeur).toBeUndefined()
     expect(recorded().map((r) => r.p_result)).toEqual(['delivered'])
+  })
+  // == Phase 98 (plan 98-05): chauffeur from the driver card, vehicle from the fleet record ==========================
+
+  const fleetVehicle = {
+    id: 'veh-1',
+    make: 'Mercedes-Benz',
+    model: 'E-Class',
+    color: 'Black',
+    plate: '1AB 2345',
+    year: 2024,
+    vehicle_class: 'business',
+    active: true,
+  }
+  const assignmentOn = (vehicle: unknown): Answer => ({
+    data: [
+      {
+        id: 'as-1',
+        booking_id: BOOKING_ID,
+        driver_id: 'drv-1',
+        status: 'accepted',
+        created_at: '2026-12-18T10:00:00Z',
+        released_at: null,
+        vehicle_id: vehicle ? 'veh-1' : null,
+        fleet_vehicles: vehicle,
+      },
+    ],
+    error: null,
+  })
+  const driverCard = (name: string, phone: string | null): Answer => ({
+    data: { id: 'drv-1', name, phone, vehicle_info: 'OLD 1234', email: 'jan@example.com' },
+    error: null,
+  })
+  const sentDetails = () => mockPushGnetStatus.mock.calls[0][3] as { chauffeur?: Record<string, unknown>; vehicle?: Record<string, unknown> }
+
+  it('ASSIGNED carries the driver card chauffeur and the fleet vehicle of the current assignment', async () => {
+    wire({
+      bookingDetails: bookingOk,
+      driver: driverCard('Jan Novak Svoboda', ' +420 111 '),
+      assignment: assignmentOn(fleetVehicle),
+      rawPayload: { preferredVehicleType: 'SEDAN' },
+    })
+
+    await drain()
+
+    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
+    expect(sentDetails().chauffeur).toEqual({
+      chauffeurId: 'drv-1',
+      firstName: 'Jan',
+      lastName: 'Novak Svoboda',
+      phoneNumber: '+420 111',
+    })
+    expect(sentDetails().vehicle).toEqual({
+      vehicleType: 'SEDAN',
+      vehicleId: 'veh-1',
+      make: 'Mercedes-Benz',
+      model: 'E-Class',
+      plateNo: '1AB 2345',
+      vColor: 'Black',
+      year: '2024',
+    })
+    expect(recorded().map((r) => r.p_result)).toEqual(['delivered'])
+  })
+
+  it('the chauffeur block holds only id, name and the card phone (T-98-12): no email, no picture, no old free-text plate', async () => {
+    wire({ bookingDetails: bookingOk, driver: driverCard('Jan Novak', '+420 111'), assignment: assignmentOn(fleetVehicle) })
+
+    await drain()
+
+    expect(Object.keys(sentDetails().chauffeur ?? {}).sort()).toEqual(['chauffeurId', 'firstName', 'lastName', 'phoneNumber'])
+    expect(JSON.stringify(sentDetails())).not.toContain('OLD 1234')
+  })
+
+  it('a one-word driver name sends firstName only and an empty phone sends no phoneNumber', async () => {
+    wire({ bookingDetails: bookingOk, driver: driverCard('  Jan ', '   '), assignment: assignmentOn(fleetVehicle) })
+
+    await drain()
+
+    expect(sentDetails().chauffeur).toEqual({ chauffeurId: 'drv-1', firstName: 'Jan' })
+  })
+
+  it('a null phone sends no phoneNumber', async () => {
+    wire({ bookingDetails: bookingOk, driver: driverCard('Jan Novak', null), assignment: assignmentOn(fleetVehicle) })
+
+    await drain()
+
+    expect(sentDetails().chauffeur).toEqual({ chauffeurId: 'drv-1', firstName: 'Jan', lastName: 'Novak' })
+  })
+
+  it('a driver whose current assignment has no vehicle sends the chauffeur and no vehicle key at all', async () => {
+    wire({
+      bookingDetails: bookingOk,
+      driver: driverCard('Jan Novak', '+420 111'),
+      assignment: assignmentOn(null),
+      rawPayload: { preferredVehicleType: 'SEDAN' },
+    })
+
+    await drain()
+
+    expect(sentDetails().chauffeur).toBeDefined()
+    expect('vehicle' in (sentDetails() as object)).toBe(false)
+    expect(recorded().map((r) => r.p_result)).toEqual(['delivered'])
+  })
+
+  it('a driver with no assignment row at all sends the chauffeur and no vehicle', async () => {
+    wire({ bookingDetails: bookingOk, driver: driverCard('Jan Novak', '+420 111') })
+
+    await drain()
+
+    expect(sentDetails().chauffeur).toBeDefined()
+    expect('vehicle' in (sentDetails() as object)).toBe(false)
+  })
+
+  it('no driver: neither chauffeur nor vehicle, whatever the booking class is', async () => {
+    wire({ bookingDetails: { data: { booking_reference: 'PRG-1', vehicle_class: 'first_class', driver_id: null }, error: null } })
+
+    await drain()
+
+    expect('chauffeur' in (sentDetails() as object)).toBe(false)
+    expect('vehicle' in (sentDetails() as object)).toBe(false)
+  })
+
+  it('an assignment read error throws: the attempt is recorded failed and nothing is sent', async () => {
+    wire({
+      bookingDetails: bookingOk,
+      driver: driverCard('Jan Novak', '+420 111'),
+      assignment: { data: null, error: { code: '57014' } },
+    })
+
+    const result = await drain()
+
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(recorded().map((r) => r.p_result)).toEqual(['failed'])
+    expect(result.stop.reason).toBe('failed')
+    const lastFailed = mockRpc.mock.calls.filter((c) => c[0] === 'gnet_push_record').map((c) => c[1] as { p_error: string })
+    expect(lastFailed[0].p_error).toBe('assignment read failed')
+  })
+
+  it('an assignment read that throws is a failed attempt too', async () => {
+    wire({ bookingDetails: bookingOk, driver: driverCard('Jan Novak', '+420 111'), assignment: 'throw' })
+
+    await drain()
+
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(recorded().map((r) => r.p_result)).toEqual(['failed'])
+  })
+
+  it('lib/gnet-push.ts no longer holds the class model map, the fixed colour, the plate regex or the free-text column', async () => {
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync('lib/gnet-push.ts', 'utf8')
+    expect(source).not.toMatch(/MODEL_BY_CLASS|FLEET_COLOUR|PLATE_RE|vehicle_info/)
   })
 })

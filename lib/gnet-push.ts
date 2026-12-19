@@ -10,6 +10,8 @@ import {
 import { GnetTokenError } from '@/lib/gnet-token'
 import { enqueueOutboxEventOutcome, gnetPushReplanKey, publishOutboxDispatch } from '@/lib/outbox'
 import { sendGnetPushAlert } from '@/lib/email'
+import { fleetVehicleToGnet } from '@/lib/fleet'
+import { loadCurrentAssignment } from '@/lib/fleet-vehicle'
 import {
   DECLINE_REASON_CODES,
   GNET_AUTH_ALERT_WINDOW_SECONDS,
@@ -26,19 +28,6 @@ import {
 
 type SvcClient = ReturnType<typeof createSupabaseServiceClient>
 
-// Fleet model per own vehicle class; which GNet types map to which class lives in the gnet_vehicle_types table.
-const MODEL_BY_CLASS: Record<string, string> = {
-  business: 'E-Class',
-  first_class: 'S-Class',
-  business_van: 'V-Class',
-}
-
-// The whole fleet is black.
-const FLEET_COLOUR = 'Black'
-
-// drivers.vehicle_info is free text; it is sent as the plate only when it looks like one.
-const PLATE_RE = /^[A-Z0-9][A-Z0-9 -]{3,11}$/i
-
 /** The plan RPC is tried this many times before a re-plan row is queued instead (WR-05). */
 export const GNET_PUSH_PLAN_ATTEMPTS = 3
 /** Wait between two plan attempts. */
@@ -49,6 +38,13 @@ const MAX_CLAIMS_PER_DRAIN = 10
 
 /**
  * Driver and vehicle for the push, read fresh so a just-assigned driver is included.
+ *
+ * The chauffeur comes from the driver card (STAT-04, D-13): the id, the name split on whitespace (first token, the rest
+ * as the last name) and the card's own phone, trimmed and left out when empty. No email, no picture.
+ * The vehicle comes only from the fleet record of the booking's current assignment (STAT-05, D-02), plus the partner's
+ * own requested vehicleType. A driver with no fleet vehicle on the current assignment goes out with no vehicle block at
+ * all: nothing is guessed or filled from a constant (RESEARCH Pitfall 7).
+ *
  * A read error throws (WR-06): the attempt fails and the watchdog retries it a minute later (D-10). Sending
  * without the chauffeur would be recorded delivered and never repeated, so the code would reach GNet without the
  * driver for good. A booking with no driver, a driver_id with no driver row and a missing booking row (no error)
@@ -69,35 +65,32 @@ async function loadPushDetails(
   if (!booking) return details
   details.providerResNo = (booking.booking_reference as string | null) ?? null
 
-  const vehicle: GnetVehicle = {}
-  const gnetType = (gnetRow.raw_payload as { preferredVehicleType?: unknown } | null)?.preferredVehicleType
-  if (typeof gnetType === 'string' && gnetType) vehicle.vehicleType = gnetType
-  const model = MODEL_BY_CLASS[booking.vehicle_class as string]
-  if (model) {
-    vehicle.make = 'Mercedes-Benz'
-    vehicle.model = model
-    vehicle.vColor = FLEET_COLOUR
-  }
+  if (!booking.driver_id) return details
+  const { data: driver, error: driverErr } = await svc
+    .from('drivers')
+    .select('id, name, phone')
+    .eq('id', booking.driver_id as string)
+    .maybeSingle()
+  if (driverErr) throw new Error('drivers read failed')
+  if (!driver) return details
 
-  if (booking.driver_id) {
-    const { data: driver, error: driverErr } = await svc
-      .from('drivers')
-      .select('id, name, phone, vehicle_info')
-      .eq('id', booking.driver_id as string)
-      .maybeSingle()
-    if (driverErr) throw new Error('drivers read failed')
-    if (driver) {
-      const [firstName, ...rest] = String(driver.name ?? '').trim().split(/\s+/)
-      const chauffeur: GnetChauffeur = { chauffeurId: String(driver.id) }
-      if (firstName) chauffeur.firstName = firstName
-      if (rest.length) chauffeur.lastName = rest.join(' ')
-      if (driver.phone) chauffeur.phoneNumber = String(driver.phone)
-      details.chauffeur = chauffeur
-      const info = typeof driver.vehicle_info === 'string' ? driver.vehicle_info.trim() : ''
-      if (info && PLATE_RE.test(info)) vehicle.plateNo = info
-      // Vehicle goes out together with the driver, never before one is assigned.
-      if (Object.keys(vehicle).length) details.vehicle = vehicle
+  const [firstName, ...rest] = String(driver.name ?? '').trim().split(/\s+/)
+  const chauffeur: GnetChauffeur = { chauffeurId: String(driver.id) }
+  if (firstName) chauffeur.firstName = firstName
+  if (rest.length) chauffeur.lastName = rest.join(' ')
+  const phone = String(driver.phone ?? '').trim()
+  if (phone) chauffeur.phoneNumber = phone
+  details.chauffeur = chauffeur
+
+  // The vehicle goes out together with the driver, never before one is assigned, and only from the fleet record.
+  const current = await loadCurrentAssignment(svc, bookingId)
+  if (current?.vehicle) {
+    const gnetType = (gnetRow.raw_payload as { preferredVehicleType?: unknown } | null)?.preferredVehicleType
+    const vehicle: GnetVehicle = {
+      ...(typeof gnetType === 'string' && gnetType ? { vehicleType: gnetType } : {}),
+      ...fleetVehicleToGnet(current.vehicle),
     }
+    details.vehicle = vehicle
   }
   return details
 }
