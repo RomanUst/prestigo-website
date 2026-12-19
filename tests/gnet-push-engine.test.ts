@@ -836,6 +836,67 @@ describe('buildGnetPushRequest', () => {
   })
 })
 
+describe('vehicle change after ASSIGNED: ordering and adjacency (STAT-07, D-10)', () => {
+  const car = (plate: string) => ({ vehicleId: 'veh-' + plate, make: 'Mercedes-Benz', model: 'E-Class', plateNo: plate })
+
+  it('a change after ASSIGNED was delivered plans one update row behind every earlier row', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    d.details.vehicle = car('1AB 2345')
+    const { deps, send } = setup(d)
+
+    await push(d, deps, 'assigned', { kind: 'update' })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    const update = d.rows.filter((r) => r.kind === 'update')
+    expect(update).toHaveLength(1)
+    expect(update[0].code).toBe('ASSIGNED')
+    expect(update[0].seq).toBe(Math.max(...d.rows.map((r) => r.seq)))
+    expect(send.mock.calls[0][3].vehicle).toMatchObject({ plateNo: '1AB 2345' })
+  })
+
+  it('a second change while that row is still open is covered_by_open and the open row reads the newest vehicle at send time', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    const { deps, send } = setup(d)
+    d.details.vehicle = car('1AB 2345')
+    const first = await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })
+    expect(first.planned).toBe(1)
+
+    d.details.vehicle = car('9ZZ 9999')
+    const second = await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })
+    expect(second).toMatchObject({ planned: 0, reason: 'covered_by_open' })
+
+    await drainGnetPushes(d.bookingId, { source: 'manual', deps })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][3].vehicle).toMatchObject({ plateNo: '9ZZ 9999' })
+  })
+
+  it('before ASSIGNED is delivered nothing extra is planned: the open ASSIGNED row reads the vehicle itself', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    const { deps, send } = setup(d)
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'ASSIGNED', kind: 'status' })
+
+    d.details.vehicle = car('1AB 2345')
+    expect(await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })).toMatchObject({
+      planned: 0,
+      reason: 'covered_by_open',
+    })
+    d.details.vehicle = car('5CD 6789')
+    await drainGnetPushes(d.bookingId, { source: 'manual', deps })
+
+    expect(d.rows.filter((r) => r.kind === 'update')).toHaveLength(0)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][3].vehicle).toMatchObject({ plateNo: '5CD 6789' })
+  })
+
+  it('nothing delivered at all: an update plans nothing', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    expect(await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })).toMatchObject({
+      planned: 0,
+      reason: 'nothing_delivered',
+    })
+  })
+})
+
 describe('corrected CLOSE over the ledger double (migration 114: claim carve-out, 30-day window)', () => {
   const CHAIN_TO_COMPLETE: GnetPushCode[] = ['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD', 'COMPLETE']
   const lineSet = (inputs: Parameters<typeof buildCloseLines>[0]['inputs'], baseEur = 100) => {
