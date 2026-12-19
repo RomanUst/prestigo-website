@@ -324,7 +324,7 @@ Plans:
   3. Closing a trip sends CLOSE with charge lines (base fare and any extras such as waiting or parking) that add up to the total; the operator can correct the lines and send CLOSE again (FI-15 Pass).
   4. Changing the driver or the vehicle at any step after assignment sends the new chauffeur and vehicle to GNet (the FI-16 warning, seen three times in the baseline, is cleared). The driver-change part ships in Phase 97 (97 D-08); this phase adds the vehicle record to the same update.
 
-**Plans**: 13/18 plans executed
+**Plans**: 14/18 plans executed
 
 Plans:
 **Wave 1**
@@ -345,7 +345,7 @@ Plans:
 **Wave 3** *(blocked on Wave 2 completion)*
 - [x] 98-10-PLAN.md — Fleet screens and driver card default vehicle
 - [x] 98-11-PLAN.md — Assignment dialog (assign / change driver / change vehicle) and booking vehicle row
-- [ ] 98-12-PLAN.md — Close dialog with lines, corrected close, versions in the GNet block, free-minutes settings card
+- [x] 98-12-PLAN.md — Close dialog with lines, corrected close, versions in the GNet block, free-minutes settings card
 - [ ] 98-13-PLAN.md — Driver trip sheet: fleet vehicle and stop-marks block
 - [ ] 98-14-PLAN.md — Client reminders (confirmed + assigned), calendar Car line, cancel path on the fleet record
 - [ ] 98-17-PLAN.md — [BLOCKING] Live apply of 113-115 with smokes (owner decision)
@@ -533,7 +533,7 @@ Plans:
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
-| 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 13/18 | In Progress|  |
+| 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 14/18 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
