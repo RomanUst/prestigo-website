@@ -497,3 +497,200 @@ describe('Switch on (S1)', () => {
     expect(within(screen.getByTestId(`fleet-row-${IDS.off}`)).getByText('Switched off')).toBeTruthy()
   })
 })
+
+describe('Switch-off dialog (S3, D-05)', () => {
+  const TRIP_GNET = {
+    bookingId: 'b1',
+    reference: 'GN-1001',
+    pickupDate: '2026-12-24',
+    pickupTime: '10:30:00',
+    driverName: 'Ana Novak',
+    source: 'gnet',
+    result: 'back_to_confirmed',
+  }
+  const TRIP_SITE = {
+    bookingId: 'b2',
+    reference: 'PR-2002',
+    pickupDate: '2026-12-25',
+    pickupTime: '08:15:00',
+    driverName: 'Ben',
+    source: 'site',
+    result: 'status_unchanged',
+  }
+
+  function stubPreview(preview: unknown, status = 200) {
+    extra = (key, init) => {
+      if (key === `GET /api/admin/fleet/${IDS.e1}/trips`) return json(preview, status)
+      if (key === `PATCH /api/admin/fleet/${IDS.e1}` && patchHandler) return patchHandler(init)
+      return undefined as never
+    }
+  }
+
+  let patchHandler: ((init?: RequestInit) => Response | Promise<Response>) | null = null
+  beforeEach(() => {
+    patchHandler = null
+  })
+
+  async function openSwitchOff() {
+    const user = userEvent.setup()
+    await renderTable()
+    await user.click(within(screen.getByTestId(`fleet-row-${IDS.e1}`)).getByRole('button', { name: /^Switch off / }))
+    const dialog = await screen.findByRole('dialog')
+    return { user, dialog }
+  }
+
+  it('opens "Switch off {Short label}?" with the loading line and the confirm button disabled until the list loads', async () => {
+    let release: (r: Response) => void = () => {}
+    extra = (key) =>
+      key === `GET /api/admin/fleet/${IDS.e1}/trips` ? new Promise<Response>((resolve) => (release = resolve)) : (undefined as never)
+    const { dialog } = await openSwitchOff()
+    expect(within(dialog).getByRole('heading', { name: 'Switch off E-Class · 1AB 2345?' })).toBeTruthy()
+    expect(within(dialog).getByText('Checking trips that use this vehicle...')).toBeTruthy()
+    expect((within(dialog).getByRole('button', { name: 'Switch off' }) as HTMLButtonElement).disabled).toBe(true)
+    release(json({ trips: [], started: [], defaultDrivers: [] }))
+    await waitFor(() => expect(within(dialog).queryByText('Checking trips that use this vehicle...')).toBeNull())
+    expect((within(dialog).getByRole('button', { name: 'Switch off' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('no trips: the short body, no table, buttons Keep vehicle and Switch off', async () => {
+    stubPreview({ trips: [], started: [], defaultDrivers: [] })
+    const { dialog } = await openSwitchOff()
+    expect(await within(dialog).findByText('The vehicle will no longer be offered when you assign a trip. Finished trips keep it.')).toBeTruthy()
+    expect(within(dialog).queryByRole('table')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Keep vehicle' })).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Switch off' })).toBeTruthy()
+  })
+
+  it('two trips: count line, consequence, partner note, table rows with results and the GNet chip, default line', async () => {
+    stubPreview({ trips: [TRIP_GNET, TRIP_SITE], started: [], defaultDrivers: ['Ana Novak', 'Eva Kral'] })
+    const { dialog } = await openSwitchOff()
+    expect(await within(dialog).findByText('2 trips use this vehicle and have not started.')).toBeTruthy()
+    expect(within(dialog).getByText(/^If you switch it off, each trip loses its driver and vehicle/)).toBeTruthy()
+    expect(within(dialog).getByText('Partner trips: nothing is sent to GNet now. The next assignment sends the new driver and vehicle.')).toBeTruthy()
+    expect(within(dialog).getByText('Default vehicle is cleared for: Ana Novak, Eva Kral.')).toBeTruthy()
+
+    const table = within(dialog).getByRole('table')
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Reference', 'Pickup', 'Driver', 'Result'])
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('GN-1001')).toBeTruthy()
+    expect(within(rows[0]).getByText('2026-12-24 10:30')).toBeTruthy()
+    expect(rows[0].textContent).toContain('Driver and vehicle removed, back to Confirmed')
+    expect(within(rows[0]).getByText('GNet')).toBeTruthy()
+    expect(rows[1].textContent).toContain('Driver and vehicle removed, status unchanged')
+    expect(within(rows[1]).queryByText('GNet')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Switch off and release 2 trips' })).toBeTruthy()
+  })
+
+  it('backstop: a pending or unpaid trip shows "status unchanged" while an Assigned trip shows "back to Confirmed"', async () => {
+    stubPreview({
+      trips: [
+        { ...TRIP_SITE, bookingId: 'p1', reference: 'PR-PENDING', result: 'status_unchanged' },
+        { ...TRIP_SITE, bookingId: 'p2', reference: 'PR-ASSIGNED', result: 'back_to_confirmed' },
+      ],
+      started: [],
+      defaultDrivers: [],
+    })
+    const { dialog } = await openSwitchOff()
+    const pendingRow = (await within(dialog).findByText('PR-PENDING')).closest('tr') as HTMLElement
+    const assignedRow = within(dialog).getByText('PR-ASSIGNED').closest('tr') as HTMLElement
+    expect(pendingRow.textContent).toContain('Driver and vehicle removed, status unchanged')
+    expect(pendingRow.textContent).not.toContain('back to Confirmed')
+    expect(assignedRow.textContent).toContain('Driver and vehicle removed, back to Confirmed')
+  })
+
+  it('one trip: singular count line and button', async () => {
+    stubPreview({ trips: [TRIP_SITE], started: [], defaultDrivers: [] })
+    const { dialog } = await openSwitchOff()
+    expect(await within(dialog).findByText('1 trip uses this vehicle and has not started.')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Switch off and release 1 trip' })).toBeTruthy()
+    // No GNet trip listed: no partner note.
+    expect(within(dialog).queryByText(/Partner trips: nothing is sent to GNet now/)).toBeNull()
+  })
+
+  it('started trips are flagged and never listed as released', async () => {
+    stubPreview({ trips: [], started: ['PR-9001', 'PR-9002'], defaultDrivers: [] })
+    const { dialog } = await openSwitchOff()
+    expect(await within(dialog).findByText('On the road now, not changed: PR-9001, PR-9002. Check them by hand.')).toBeTruthy()
+  })
+
+  it('caps the trip list at 280px with its own scroll and a sticky header row', async () => {
+    stubPreview({ trips: [TRIP_GNET], started: [], defaultDrivers: [] })
+    const { dialog } = await openSwitchOff()
+    const table = await within(dialog).findByRole('table')
+    const scroller = table.parentElement as HTMLElement
+    expect(scroller.style.maxHeight).toBe('280px')
+    expect(scroller.style.overflow).toBe('auto')
+    expect(within(table).getAllByRole('columnheader')[0].style.position).toBe('sticky')
+  })
+
+  it('a failed preview shows the alert and keeps confirm disabled', async () => {
+    stubPreview({ error: 'x' }, 500)
+    const { dialog } = await openSwitchOff()
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toBe('Could not load the trips. Close this dialog and try again.')
+    expect((within(dialog).getByRole('button', { name: 'Switch off' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('confirm sends exactly one PATCH {active:false, confirm:true}, ignores a second click, then marks the row off and announces', async () => {
+    stubPreview({ trips: [TRIP_GNET, TRIP_SITE], started: [], defaultDrivers: ['Ana Novak'] })
+    let release: (r: Response) => void = () => {}
+    let body: Record<string, unknown> | null = null
+    patchHandler = (init) => {
+      body = JSON.parse(String(init?.body))
+      return new Promise<Response>((resolve) => (release = resolve))
+    }
+    const { user, dialog } = await openSwitchOff()
+    const confirmButton = await within(dialog).findByRole('button', { name: 'Switch off and release 2 trips' })
+    await user.click(confirmButton)
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Switching off...' })).toBeTruthy())
+    const pendingButton = within(dialog).getByRole('button', { name: 'Switching off...' }) as HTMLButtonElement
+    expect(pendingButton.disabled).toBe(true)
+    expect((within(dialog).getByRole('button', { name: 'Keep vehicle' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(pendingButton)
+    // Pending: Esc and a click on the scrim do not dismiss the dialog.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('dialog'))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+
+    release(json({ ok: true, released: 2, started: [], clearedDefaults: 1 }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(calls(`PATCH /api/admin/fleet/${IDS.e1}`)).toHaveLength(1)
+    expect(body).toEqual({ active: false, confirm: true })
+
+    const row = screen.getByTestId(`fleet-row-${IDS.e1}`)
+    expect(within(row).getByText('Switched off')).toBeTruthy()
+    expect(within(row).getByRole('button', { name: /Switch on/ })).toBeTruthy()
+    // The server cleared the defaults of the vehicle.
+    expect(within(row).queryByText('Ana Novak')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Vehicle switched off. 2 trips went back to the office.')
+  })
+
+  it('announces the singular and the empty result', async () => {
+    const { switchOffMessage } = await import('@/components/admin/fleet/FleetSwitchOffDialog')
+    expect(switchOffMessage(1)).toBe('Vehicle switched off. 1 trip went back to the office.')
+    expect(switchOffMessage(0)).toBe('Vehicle switched off.')
+    expect(switchOffMessage(3)).toBe('Vehicle switched off. 3 trips went back to the office.')
+  })
+
+  it('a failed release shows the release error and re-enables both buttons', async () => {
+    stubPreview({ trips: [TRIP_SITE], started: [], defaultDrivers: [] })
+    patchHandler = () => json({ error: 'switch_off_failed' }, 409)
+    const { user, dialog } = await openSwitchOff()
+    await user.click(await within(dialog).findByRole('button', { name: 'Switch off and release 1 trip' }))
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toBe('Could not switch the vehicle off. Nothing was changed. Try again.')
+    expect((within(dialog).getByRole('button', { name: 'Keep vehicle' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((within(dialog).getByRole('button', { name: 'Switch off and release 1 trip' }) as HTMLButtonElement).disabled).toBe(false)
+    // The row did not change.
+    expect(within(screen.getByTestId(`fleet-row-${IDS.e1}`)).queryByText('Switched off')).toBeNull()
+  })
+
+  it('Keep vehicle closes the dialog without a PATCH', async () => {
+    stubPreview({ trips: [TRIP_SITE], started: [], defaultDrivers: [] })
+    const { user, dialog } = await openSwitchOff()
+    await user.click(within(dialog).getByRole('button', { name: 'Keep vehicle' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(calls('PATCH')).toHaveLength(0)
+  })
+})

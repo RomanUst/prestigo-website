@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { BadgeShell } from '@/components/admin/StatusBadge'
 import FleetVehicleForm from '@/components/admin/fleet/FleetVehicleForm'
+import FleetSwitchOffDialog, { switchOffMessage } from '@/components/admin/fleet/FleetSwitchOffDialog'
 import {
   bodyText,
   primaryButton,
@@ -47,6 +48,7 @@ export default function FleetTable() {
   const [loadError, setLoadError] = useState(false)
   const [hovered, setHovered] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(null)
+  const [switchOff, setSwitchOff] = useState<FleetRow | null>(null)
   // One polite live region for the results of this page: { text, error }.
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const switchingOn = useRef(new Set<string>())
@@ -89,6 +91,16 @@ export default function FleetTable() {
   }, [])
 
   const closeForm = useCallback(() => setForm(null), [])
+  const closeSwitchOff = useCallback(() => setSwitchOff(null), [])
+
+  // The confirmed switch-off: the row turns into a Switched off row (the server cleared its defaults and released its
+  // trips), without a refetch.
+  const handleSwitchedOff = useCallback((vehicle: FleetRow, released: number) => {
+    setVehicles((prev) =>
+      prev.map((v) => (v.id === vehicle.id ? { ...v, active: false, defaultFor: [], futureTripCount: 0 } : v)),
+    )
+    setNotice({ text: switchOffMessage(released), error: false })
+  }, [])
 
   const handleSwitchOn = useCallback(async (vehicle: FleetRow) => {
     if (switchingOn.current.has(vehicle.id)) return
@@ -210,6 +222,10 @@ export default function FleetTable() {
                   hovered={hovered === v.id}
                   onHover={(on) => setHovered(on ? v.id : null)}
                   onEdit={() => setForm({ mode: 'edit', vehicleId: v.id })}
+                  onSwitchOff={() => {
+                    setNotice(null)
+                    setSwitchOff(v)
+                  }}
                   onSwitchOn={() => void handleSwitchOn(v)}
                 />
               ))
@@ -225,6 +241,8 @@ export default function FleetTable() {
         onSaved={handleSaved}
         onClose={closeForm}
       />
+
+      <FleetSwitchOffDialog vehicle={switchOff} onClose={closeSwitchOff} onSwitchedOff={handleSwitchedOff} />
     </div>
   )
 }
@@ -234,12 +252,14 @@ function FleetRowView({
   hovered,
   onHover,
   onEdit,
+  onSwitchOff,
   onSwitchOn,
 }: {
   vehicle: FleetRow
   hovered: boolean
   onHover: (on: boolean) => void
   onEdit: () => void
+  onSwitchOff: () => void
   onSwitchOn: () => void
 }) {
   const off = !vehicle.active
@@ -282,9 +302,13 @@ function FleetRowView({
           <button type="button" onClick={onEdit} aria-label={`Edit vehicle ${short}`} style={textButton}>
             Edit vehicle
           </button>
-          {off && (
+          {off ? (
             <button type="button" onClick={onSwitchOn} aria-label={`Switch on ${short}`} style={textButton}>
               Switch on
+            </button>
+          ) : (
+            <button type="button" onClick={onSwitchOff} aria-label={`Switch off ${short}`} style={textButton}>
+              Switch off
             </button>
           )}
         </div>
