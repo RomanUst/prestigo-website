@@ -23,8 +23,11 @@ import {
   vehicleClassMap,
   STATUS_LABELS,
   gnetDisplay,
+  lacksVehicle,
+  NO_VEHICLE_HELPER,
   type AdminBooking,
 } from './bookingTypes'
+import { vehicleShortLabel } from '@/lib/fleet'
 import { clientNameDisplay, leadPassengerLabel, passengerDisplayName } from '@/lib/reservation-display'
 
 type Booking = AdminBooking
@@ -47,6 +50,23 @@ function leadNameOf(b: Booking): string {
     passengerCount: b.passengers,
     fallbackName: fallback,
   })
+}
+
+// Phase 98 (D-02, D-06): muted second line under the class label. The short label of the assigned car when there is
+// one; muted "No vehicle" when a driver is set on a trip that is not over and no car was chosen; nothing otherwise.
+// Text only, no chip (the Phase 95 rule against chip stacks in the class cell).
+function TripVehicleLine({ booking }: { booking: Booking }) {
+  const text = booking.trip_vehicle ? vehicleShortLabel(booking.trip_vehicle) : lacksVehicle(booking) ? 'No vehicle' : null
+  if (!text) return null
+  return (
+    <div
+      data-testid={`trip-vehicle-line-${booking.id}`}
+      title={booking.trip_vehicle ? undefined : NO_VEHICLE_HELPER}
+      style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)', overflowWrap: 'anywhere' }}
+    >
+      {text}
+    </div>
+  )
 }
 
 // Phase 95 plan 11 (MAP-01, D-08): second line of the Vehicle cell for a GNet booking, `Requested: {TYPE}` plus the
@@ -398,10 +418,18 @@ export default function BookingsTable({
       size: 120,
       cell: ({ row, getValue }) => {
         const v = getValue<string>()
-        if (row.original.booking_source !== 'gnet') return <span>{vehicleClassMap[v] ?? v}</span>
+        if (row.original.booking_source !== 'gnet') {
+          return (
+            <span style={{ display: 'block', minWidth: 0 }}>
+              <span style={{ display: 'block' }}>{vehicleClassMap[v] ?? v}</span>
+              <TripVehicleLine booking={row.original} />
+            </span>
+          )
+        }
         return (
           <span style={{ display: 'block', minWidth: 0 }}>
             <span style={{ display: 'block' }}>{vehicleClassMap[v] ?? v}</span>
+            <TripVehicleLine booking={row.original} />
             <GnetRequestedLine booking={row.original} />
           </span>
         )
@@ -895,6 +923,7 @@ export default function BookingsTable({
                     <span>{booking.pickup_date} · {booking.pickup_time}</span>
                     <span>{vehicleClassMap[booking.vehicle_class] ?? booking.vehicle_class}</span>
                   </div>
+                  <TripVehicleLine booking={booking} />
                   <GnetRequestedLine booking={booking} />
 
                   {/* Amount */}

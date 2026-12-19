@@ -439,6 +439,88 @@ describe('BookingDetailPanel', () => {
 // Phase 90 plan 05: the provider that hosts the side panel, the move dialogs and the selection for every view.
 // ---------------------------------------------------------------------------------------------------------------
 
+// Phase 98 plan 16 (D-02): an ended booking hides the assignment section, so the grid names the car read-only.
+describe('BookingDetailPanel - Assigned vehicle cell (Phase 98 plan 16)', () => {
+  const eClass = {
+    id: 'v1',
+    make: 'Mercedes-Benz',
+    model: 'E-Class',
+    color: 'Black',
+    plate: '1AB 2345',
+    year: 2024,
+    vehicle_class: 'business',
+    active: true,
+  }
+
+  beforeEach(() => {
+    stubFetch()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the full label of the car on a completed booking', () => {
+    render(
+      <BookingDetailPanel
+        booking={makeBooking({ status: 'completed', driver_id: 'd1', trip_vehicle: eClass })}
+        moves={fakeMoves()}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Assigned vehicle')).toBeDefined()
+    expect(screen.getByTestId('assigned-vehicle-value').textContent).toBe('Mercedes-Benz E-Class, Black, 1AB 2345')
+  })
+
+  it('shows a muted dash when the ended booking has no vehicle', () => {
+    render(
+      <BookingDetailPanel
+        booking={makeBooking({ status: 'cancelled', driver_id: 'd1', trip_vehicle: null })}
+        moves={fakeMoves()}
+        onPatched={vi.fn()}
+      />,
+    )
+    const value = screen.getByTestId('assigned-vehicle-value')
+    expect(value.textContent).toBe('-')
+    expect(value.style.color).toBe('var(--warmgrey)')
+  })
+
+  it('shows no read-only cell while the booking is open (the assignment section shows the car instead)', () => {
+    render(
+      <BookingDetailPanel
+        booking={makeBooking({ status: 'assigned', driver_id: 'd1', trip_vehicle: eClass })}
+        moves={fakeMoves()}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText('Assigned vehicle')).toBeNull()
+    expect(screen.queryByTestId('assigned-vehicle-value')).toBeNull()
+  })
+
+  it('keeps the Phase 95 partner Vehicle row separate from the Assigned vehicle cell', () => {
+    render(
+      <BookingDetailPanel
+        booking={makeBooking({
+          booking_source: 'gnet',
+          status: 'completed',
+          trip_vehicle: eClass,
+          gnet: {
+            requested_vehicle_type: 'SUV',
+            mapped_vehicle_class: 'business',
+            mapping_exact: true,
+            price_calc_state: 'done',
+            partner: null,
+          },
+        })}
+        moves={fakeMoves()}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Vehicle')).toBeDefined()
+    expect(screen.getByText('Assigned vehicle')).toBeDefined()
+  })
+})
+
 describe('BookingPanelProvider', () => {
   let api: BookingPanelValue
   let events: BookingEvent[]

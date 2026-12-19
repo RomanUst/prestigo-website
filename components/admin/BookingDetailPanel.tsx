@@ -18,7 +18,8 @@ import { PaymentLinkSection } from './PaymentLinkSection'
 import { DriverAssignmentSection } from '@/components/admin/DriverAssignmentSection'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { formatMinor } from '@/lib/payments/money'
-import type { BookingStatus } from '@/lib/booking-status'
+import { TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
+import { vehicleLabel } from '@/lib/fleet'
 import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking, type AdminLocationParts } from './bookingTypes'
 import type { BookingMovesApi } from './useBookingMoves'
 import {
@@ -356,6 +357,20 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
           <div style={{ gridColumn: '1 / -1' }}>
             <DetailField label="Vehicle" value={<GnetVehicleLine booking={booking} />} />
           </div>
+        )}
+        {/* Phase 98 (D-02): the assignment section is hidden once a trip has ended, so the car stays readable here. A
+            different label from the Phase 95 partner "Vehicle" row above, which names the booked class, not a car. */}
+        {TERMINAL_BOOKING_STATUSES.has(booking.status as BookingStatus) && (
+          <DetailField
+            label="Assigned vehicle"
+            value={
+              booking.trip_vehicle ? (
+                <span data-testid="assigned-vehicle-value">{vehicleLabel(booking.trip_vehicle)}</span>
+              ) : (
+                <span data-testid="assigned-vehicle-value" style={{ color: 'var(--warmgrey)' }}>-</span>
+              )
+            }
+          />
         )}
         {booking.booking_source === 'gnet' && booking.gnet?.partner && (
           <DetailField label="Partner" value={<GnetPartnerValue booking={booking} />} />

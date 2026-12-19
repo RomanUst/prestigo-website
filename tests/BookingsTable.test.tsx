@@ -2220,3 +2220,57 @@ describe('BookingsTable lead passenger (Phase 96 plan 15)', () => {
     await waitFor(() => expect(table.getByText('Ivan Petrov')).toBeDefined())
   })
 })
+
+describe('BookingsTable assigned vehicle line (Phase 98 plan 16, D-02, D-06)', () => {
+  const eClass = {
+    id: 'v1',
+    make: 'Mercedes-Benz',
+    model: 'E-Class',
+    color: 'Black',
+    plate: '1AB 2345',
+    year: 2024,
+    vehicle_class: 'business',
+    active: true,
+  }
+
+  async function renderList(rows: Array<PartialBooking & Record<string, unknown>>, width = 1024) {
+    Object.defineProperty(window, 'innerWidth', { value: width, writable: true })
+    window.dispatchEvent(new Event('resize'))
+    stubFetchWithBookings(rows as PartialBooking[])
+    const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
+    return renderWithPanel(<BookingsTable />)
+  }
+
+  const row = (over: Record<string, unknown>) =>
+    ({ ...makeBooking({ id: 'p98', booking_reference: 'PRE-P98', status: 'assigned', payment_intent_id: null }), ...over }) as PartialBooking & Record<string, unknown>
+
+  it('desktop: a muted second line names the short label under the class label', async () => {
+    await renderList([row({ driver_id: 'd1', trip_vehicle: eClass })])
+    const table = within(await screen.findByTestId('desktop-table'))
+    const line = await table.findByTestId('trip-vehicle-line-p98')
+    expect(line.textContent).toBe('E-Class · 1AB 2345')
+    expect((line.closest('td') as HTMLElement).textContent).toContain('Business')
+  })
+
+  it('desktop: a driver without a vehicle reads muted "No vehicle" and no chip is added', async () => {
+    await renderList([row({ driver_id: 'd1', trip_vehicle: null })])
+    const table = within(await screen.findByTestId('desktop-table'))
+    const line = await table.findByTestId('trip-vehicle-line-p98')
+    expect(line.textContent).toBe('No vehicle')
+    expect(line.getAttribute('title')).toBe('Vehicle not chosen. Open the booking and choose one.')
+    expect(table.queryByTestId('board-no-vehicle-p98')).toBeNull()
+  })
+
+  it('desktop: an unassigned row shows no second line', async () => {
+    await renderList([row({ driver_id: null, trip_vehicle: null })])
+    const table = within(await screen.findByTestId('desktop-table'))
+    await table.findByText('Business')
+    expect(table.queryByTestId('trip-vehicle-line-p98')).toBeNull()
+  })
+
+  it('mobile: the card carries the same line', async () => {
+    await renderList([row({ driver_id: 'd1', trip_vehicle: eClass })], 375)
+    const cards = within(await screen.findByTestId('mobile-cards'))
+    expect((await cards.findByTestId('trip-vehicle-line-p98')).textContent).toBe('E-Class · 1AB 2345')
+  })
+})
