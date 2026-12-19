@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 98
 current_phase_name: Chauffeur, Vehicle & Closing Charges
 status: executing
-stopped_at: Completed 98-09-PLAN.md
-last_updated: "2026-12-19T07:31:50.173Z"
+stopped_at: Completed 98-15-PLAN.md
+last_updated: "2026-12-19T07:35:31.079Z"
 last_activity: 2026-12-19
 last_activity_desc: Phase 98 execution started
-state_head: e851054b7499c9144de1732cb01f5a9f7a5bc0c1
+state_head: 5fa47a53f5e5fce9c640a261adaa14faade6a0d5
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 73
-  completed_plans: 64
+  completed_plans: 65
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 98 (Chauffeur, Vehicle & Closing Charges) — EXECUTING
-Plan: 10 of 18
+Plan: 11 of 18
 Status: Ready to execute
 Last activity: 2026-12-19 — Phase 98 execution started
 
@@ -251,6 +251,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-07: vehicle change on a running trip is an in-place UPDATE of the current assignment (never an insert), with a GNet update push and a driver push 'Vehicle changed'
 - [Phase 98]: 98-08: close body schema failures answer 422 with the broken field code (bad_base, bad_minutes, invalid_payload); settings schema failures stay 400, airport-below-city is 422
 - [Phase 98]: 98-09: a position without lat, lng and accuracy is dropped and the stop mark is still saved; geolocation=(self) only on /driver/:path*
+- [Phase 98]: 98-15: cabinet ride plate comes from the ride's own assignment vehicle; You tab reads drivers.default_vehicle_id; stats exclude released_at rows
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -441,8 +442,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-19T07:31:50.048Z
-Stopped at: Completed 98-09-PLAN.md
+Last session: 2026-12-19T07:35:30.950Z
+Stopped at: Completed 98-15-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -582,6 +583,7 @@ Resume file: None
 | Phase 98 P07 | 12 min | 3 tasks | 11 files |
 | Phase 98 P08 | 21 min | 3 tasks | 15 files |
 | Phase 98 P09 | 6min | 2 tasks | 6 files |
+| Phase 98 P15 | 9 min | 2 tasks | 8 files |
 
 ## Operator Next Steps
 
