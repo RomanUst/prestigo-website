@@ -18,6 +18,7 @@ const { world, mockResendSend, mockAlert, emailLog, deferred } = vi.hoisted(() =
     stripe: null as unknown,
     assignments: [] as Array<Record<string, unknown>>,
     assignmentsError: false,
+    assignmentSelects: [] as string[],
     openFeeCaseFails: false,
   },
   mockResendSend: vi.fn(),
@@ -40,7 +41,10 @@ async function advanceRpc(args: Record<string, unknown>) {
 /** driver_assignments is not part of the payments fake: a minimal select().eq().eq() chain over world.assignments. */
 function assignmentsQuery() {
   const chain = {
-    select: () => chain,
+    select: (cols?: string) => {
+      world.assignmentSelects.push(String(cols ?? ''))
+      return chain
+    },
     eq: () => chain,
     then: (resolve: (v: unknown) => unknown) =>
       Promise.resolve(
@@ -195,7 +199,7 @@ const ACCEPTED_DRIVER = [
   {
     status: 'accepted',
     trip_token: 'tok-1234',
-    drivers: { name: 'Petr Novak', email: DRIVER_EMAIL, vehicle_info: 'Mercedes V-Class' },
+    drivers: { name: 'Petr Novak', email: DRIVER_EMAIL },
   },
 ]
 
@@ -208,6 +212,7 @@ beforeEach(() => {
   world.stripe = fake.stripe
   world.assignments = []
   world.assignmentsError = false
+  world.assignmentSelects = []
   world.openFeeCaseFails = false
   emailLog.clear()
   deferred.length = 0
@@ -350,6 +355,9 @@ describe('the assigned driver (D-03, T-89-29)', () => {
     expect(mail.html).not.toContain('Anna')
     expect(mail.html).not.toContain('Ivanova')
     expect(mail.html).not.toMatch(/€|EUR|CZK|Kč|\bfee\b|amount/i)
+    // Phase 98 (D-02, 96 D-06): the driver lookup reads no vehicle column and the cancel mail prints no vehicle.
+    expect(world.assignmentSelects).toEqual(['status, trip_token, drivers!inner(name, email)'])
+    expect(mail.html).not.toMatch(/Vehicle|V-Class|E-Class|plate/i)
     expect(mail.replyTo).toBeUndefined()
   })
 
@@ -369,7 +377,7 @@ describe('the assigned driver (D-03, T-89-29)', () => {
   })
 
   it('a driver who only has a pending offer gets none', async () => {
-    world.assignments = [{ status: 'pending', trip_token: 'tok-x', drivers: { name: 'P', email: DRIVER_EMAIL, vehicle_info: '' } }]
+    world.assignments = [{ status: 'pending', trip_token: 'tok-x', drivers: { name: 'P', email: DRIVER_EMAIL } }]
     await run('admin_client', LATE_NOW)
     await drain()
     expect(sentTo(DRIVER_EMAIL)).toHaveLength(0)

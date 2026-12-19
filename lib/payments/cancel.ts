@@ -279,7 +279,7 @@ function scheduleCancelNotices(input: CancelBookingInput, applied: AppliedCancel
 async function notifyAssignedDriver(bookingId: string, booking: BookingRow, cancelledBy: 'client' | 'prestigo'): Promise<void> {
   const { data, error } = await createSupabaseServiceClient()
     .from('driver_assignments')
-    .select('status, trip_token, drivers!inner(name, email, vehicle_info)')
+    .select('status, trip_token, drivers!inner(name, email)')
     .eq('booking_id', bookingId)
     .eq('status', 'accepted')
   if (error) throw new Error('driver lookup failed')

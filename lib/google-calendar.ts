@@ -15,6 +15,7 @@
 import { createSign } from 'crypto'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { formatVehicleLabel, getAcceptedDriver } from '@/lib/email'
+import { pickCurrentAssignment, vehicleLabel } from '@/lib/fleet'
 import { loadStopsSafe } from '@/lib/booking-stops'
 import { loadReservationContentSafe, type OfficeReservationContent } from '@/lib/reservation-content'
 import {
@@ -126,6 +127,8 @@ export interface CalendarBooking {
   extra_child_seat: boolean | null
   extra_meet_greet: boolean | null
   driver_name?: string
+  /** Phase 98 (D-02, D-07): the full label of the fleet vehicle on the current assignment; absent when the trip has none. Office only. */
+  car_label?: string
   /** Phase 91 (STOP-05): the airport landing kept beside the pickup; null / absent for a booking without one. */
   landing?: { date: string; time: string; offsetMin: number } | null
   /** Phase 91 (STOP-04): the stored stops in order; absent or empty for a booking without stops. */
@@ -270,6 +273,7 @@ export function buildCalendarEvent(b: CalendarBooking) {
         `Stop ${s.position}: ${s.address ? indentLines(s.address) : 'pinned on the map'}${s.waitMinutes > 0 ? ` (wait ${s.waitMinutes} min)` : ''}`,
     ),
     `Vehicle: ${formatVehicleLabel(b.vehicle_class)}`,
+    b.car_label ? `Car: ${indentLines(b.car_label)}` : null,
     `Passengers: ${b.passengers ?? '-'} · Luggage: ${b.luggage ?? '-'}`,
     b.flight_number ? `Flight: ${indentLines(b.flight_number)}${b.terminal ? ` (T${indentLines(b.terminal)})` : ''}` : null,
     extras ? `Extras: ${extras}` : null,
@@ -315,7 +319,8 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
       client_first_name, client_last_name, client_phone, client_email,
       flight_number, terminal, special_requests, operator_notes,
       extra_child_seat, extra_meet_greet, landing_date, landing_time, pickup_offset_min,
-      driver_assignments!left(status, drivers(name, email, vehicle_info))
+      driver_id,
+      driver_assignments!left(id, status, driver_id, created_at, released_at, drivers(name, email), fleet_vehicles(make, model, color, plate))
     `)
     .eq('id', bookingId)
     .maybeSingle()
@@ -339,7 +344,15 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
     return { action: res.ok ? 'deleted' : 'skipped', reason: res.ok ? undefined : 'no_event' }
   }
 
-  const assignments = (row.driver_assignments ?? []) as Array<{ status: string; drivers?: unknown }>
+  const assignments = (row.driver_assignments ?? []) as Array<{
+    id: string
+    status: string
+    driver_id: string
+    created_at: string
+    released_at?: string | null
+    drivers?: unknown
+    fleet_vehicles?: unknown
+  }>
   const accepted = getAcceptedDriver(assignments)
   const pending = assignments.find((a) => a.status === 'pending')?.drivers as { name?: string } | undefined
   const driverName = accepted?.name
@@ -347,6 +360,16 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
     : pending?.name
       ? `${pending.name} (awaiting acceptance)`
       : undefined
+
+  // Phase 98 (D-02, D-07): the office event names the fleet vehicle of the current assignment (any status: the office
+  // sees the car the moment it is chosen). A vehicle change re-syncs through the booking trigger.
+  const currentAssignment = pickCurrentAssignment(assignments, (row as unknown as { driver_id?: string | null }).driver_id)
+  const embeddedCar = currentAssignment?.fleet_vehicles
+  const car = (Array.isArray(embeddedCar) ? embeddedCar[0] : embeddedCar) as
+    | { make: string; model: string; color: string | null; plate: string }
+    | undefined
+    | null
+  const carLabel = car ? vehicleLabel(car) || undefined : undefined
 
   // Phase 91 (STOP-04, STOP-05): the landing and the stops go into the description. A stops read that fails never blocks
   // the sync: the event is written without the stop lines.
@@ -399,6 +422,7 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
   const body = buildCalendarEvent({
     ...(row as unknown as CalendarBooking),
     driver_name: driverName,
+    car_label: carLabel,
     landing,
     stops,
     drive_minutes_each_way: driveMinutes,

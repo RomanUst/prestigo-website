@@ -211,6 +211,72 @@ describe('syncBookingToCalendar', () => {
     expect(JSON.parse(apiCalls()[0].body!).description).toContain('Driver: Petr (awaiting acceptance)')
   })
 
+  // ── Phase 98 plan 98-14: the Car line (D-02, D-07, UI-SPEC S14) ──────────────────────────────────────────────
+  const FLEET_CAR = { make: 'Mercedes-Benz', model: 'E-Class', color: 'Black', plate: '1AB 2345' }
+  const withAssignments = (assignments: unknown[], driverId: string | null = 'drv-1') => ({
+    ...BOOKING,
+    status: 'assigned',
+    driver_id: driverId,
+    driver_assignments: assignments,
+  })
+  const asg = (over: Record<string, unknown> = {}) => ({
+    id: 'asg-1',
+    status: 'accepted',
+    driver_id: 'drv-1',
+    created_at: '2026-10-04T08:00:00Z',
+    released_at: null,
+    drivers: { name: 'Petr', email: 'petr@example.com' },
+    fleet_vehicles: FLEET_CAR,
+    ...over,
+  })
+
+  it('reads the embedded fleet assignment and no free-text vehicle column', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const cols = mockSelect.mock.calls[0][0] as string
+    expect(cols).toContain('fleet_vehicles(make, model, color, plate)')
+    expect(cols).toContain('driver_id')
+    expect(cols).not.toContain('vehicle_info')
+  })
+
+  it('writes "Car: ..." right after the Vehicle line when the current assignment has a vehicle', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([asg()]), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    const lines = description.split('\n')
+    const at = lines.findIndex((l) => l.startsWith('Vehicle:'))
+    expect(lines[at + 1]).toBe('Car: Mercedes-Benz E-Class, Black, 1AB 2345')
+    expect(description).toContain('Driver: Petr (accepted)')
+  })
+
+  it('shows the car of a pending current assignment too, and reads a one-element array embed', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([asg({ status: 'pending', fleet_vehicles: [FLEET_CAR] })]), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Car: Mercedes-Benz E-Class, Black, 1AB 2345')
+    expect(description).toContain('Driver: Petr (awaiting acceptance)')
+  })
+
+  it('writes no Car line without a vehicle, without a driver, or when the vehicle belongs to a replaced driver', async () => {
+    for (const data of [
+      withAssignments([asg({ fleet_vehicles: null })]),
+      withAssignments([], null),
+      withAssignments([asg({ driver_id: 'drv-old', released_at: '2026-10-04T09:00:00Z' })], 'drv-2'),
+    ]) {
+      mockMaybeSingle.mockResolvedValue({ data, error: null })
+      calls.length = 0
+      await syncBookingToCalendar(BOOKING_ID)
+      const description = JSON.parse(apiCalls()[0].body!).description as string
+      expect(description).not.toContain('Car:')
+    }
+  })
+
+  it('buildCalendarEvent escapes markup in the car label and omits the line without one', () => {
+    const withCar = buildCalendarEvent({ ...BOOKING, car_label: 'Audi <b>A8</b>, Grey, 2AB 3456' })
+    expect(withCar.description).toContain('Car: Audi &lt;b&gt;A8&lt;/b&gt;, Grey, 2AB 3456')
+    expect(buildCalendarEvent(BOOKING).description).not.toContain('Car:')
+  })
+
   it('selects the landing columns and puts the landing and the stops into the event (STOP-04, STOP-05)', async () => {
     mockMaybeSingle.mockResolvedValue({
       data: { ...BOOKING, landing_date: '2026-10-05', landing_time: '09:30', pickup_offset_min: 30 },
