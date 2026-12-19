@@ -196,11 +196,11 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
           )}
           {canClose && (
             <GnetCloseTripDialog
-              bookingId={id}
-              prefillEur={push.closePrefillEur}
+              booking={{ id }}
+              mode="close"
               open={closeOpen}
               onClose={() => setCloseOpen(false)}
-              onClosed={(next) => {
+              onDone={(next) => {
                 setCloseOpen(false)
                 patchPush(next)
               }}

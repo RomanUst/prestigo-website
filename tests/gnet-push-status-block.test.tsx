@@ -245,18 +245,41 @@ describe('GnetPushBlock - partner versus ours, closed, refused cancel, declined'
     expect(screen.queryByTestId('gnet-push-close-b1')).toBeNull()
   })
 
-  it('opens the Close dialog prefilled from the summary and patches the row with the returned summary', async () => {
+  it('opens the Close dialog from the close context and patches the row with the returned summary', async () => {
     const fresh = basePush({ closeRequested: true, awaitingClose: true })
-    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true, closed_total_eur: 120.5, push: fresh }) })
+    mockFetch.mockImplementation((_url: string, init?: RequestInit) =>
+      Promise.resolve(
+        init?.method === 'POST'
+          ? { ok: true, status: 200, json: async () => ({ ok: true, closed_total_eur: 120.5, push: fresh }) }
+          : {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                bookedClass: 'business',
+                classLabel: 'Business',
+                rateEur: 12.5,
+                baseEur: 120.5,
+                pickup: { scheduledAt: null, onBoardAt: null, freeMinutes: 15, airportMeet: false, waitedMinutes: null },
+                stops: [],
+                versions: [],
+                inForceVersion: null,
+                correctableUntil: null,
+                exchangeClosedCode: null,
+              }),
+            },
+      ),
+    )
     const onPatched = vi.fn()
     render(
       <GnetPushBlock booking={booking(basePush({ awaitingClose: true, closePrefillEur: 120.5 }), 'completed')} onPatched={onPatched} />,
     )
     fireEvent.click(screen.getByTestId('gnet-push-close-b1'))
-    expect((screen.getByLabelText('Total for the partner (EUR)') as HTMLInputElement).value).toBe('120.50')
+    await waitFor(() => expect((screen.getByLabelText('Base fare (EUR)') as HTMLInputElement).value).toBe('120.50'))
     fireEvent.click(screen.getByRole('button', { name: 'Send CLOSE' }))
     await waitFor(() => expect(onPatched).toHaveBeenCalledTimes(1))
     expect(mockFetch.mock.calls[0][0]).toBe('/api/admin/bookings/b1/gnet-close')
+    expect(mockFetch.mock.calls[1][0]).toBe('/api/admin/bookings/b1/gnet-close')
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toEqual({ base_eur: 120.5, minutes: [] })
     expect(onPatched).toHaveBeenCalledWith('b1', { gnet: { push: fresh } })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
