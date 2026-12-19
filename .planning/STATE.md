@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 98
 current_phase_name: Chauffeur, Vehicle & Closing Charges
 status: executing
-stopped_at: Completed 98-01-PLAN.md
-last_updated: "2026-12-19T06:32:02.424Z"
+stopped_at: Completed 98-02-PLAN.md
+last_updated: "2026-12-19T06:39:56.509Z"
 last_activity: 2026-12-19
 last_activity_desc: Phase 98 execution started
-state_head: 7e93fb45563b9f0fd4e90748bb25197c2655a7d2
+state_head: ebc5f3573e233dd6bff06a997d515f657c0fd908
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 73
-  completed_plans: 56
+  completed_plans: 57
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 98 (Chauffeur, Vehicle & Closing Charges) — EXECUTING
-Plan: 2 of 18
+Plan: 3 of 18
 Status: Ready to execute
 Last activity: 2026-12-19 — Phase 98 execution started
 
@@ -242,6 +242,7 @@ Recent decisions affecting current work:
 - [Phase 97]: 97-16: loadPushDetails throws on bookings/drivers read errors so the attempt fails and the watchdog retries (WR-06)
 - [Phase 97]: 97-17: a Core login outage is NETWORK_ERROR/PARSE_ERROR (retried, no sign-in alert); missing GNET_GRIDDID is MISSING_CONFIG with its own mail wording; sendGnetPushAlert reports success and an unsent sign-in mail releases the throttle window
 - [Phase 98]: 98-01: fleet_vehicle_trip_set is revoked from service_role too (Supabase default grants); release re-checks the live assignment after locking each booking
+- [Phase 98]: 98-02: CLOSE lines are recomputed in SQL (gnet_close_lines_total); a corrected CLOSE is an update/CLOSE ledger row inserted by gnet_close_correct inside 30 days, passed through a closed exchange only by the claim and manual re-send carve-out
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -432,8 +433,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-19T06:32:02.282Z
-Stopped at: Completed 98-01-PLAN.md
+Last session: 2026-12-19T06:39:56.360Z
+Stopped at: Completed 98-02-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -565,6 +566,7 @@ Resume file: None
 | Phase 97 P16 | 25min | 3 tasks | 9 files |
 | Phase 97 P17 | 30min | 3 tasks | 9 files |
 | Phase 98 P01 | 5 min | 3 tasks | 3 files |
+| Phase 98 P02 | 12min | 3 tasks | 5 files |
 
 ## Operator Next Steps
 
