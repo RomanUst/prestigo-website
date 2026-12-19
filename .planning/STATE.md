@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 98
 current_phase_name: Chauffeur, Vehicle & Closing Charges
 status: executing
-stopped_at: Completed 98-16-PLAN.md
-last_updated: "2026-12-19T07:43:17.275Z"
+stopped_at: Completed 98-10-PLAN.md
+last_updated: "2026-12-19T07:57:06.647Z"
 last_activity: 2026-12-19
 last_activity_desc: Phase 98 execution started
-state_head: 586cf4b7148d864d742a2432439c5bb4e613e3c2
+state_head: 758cf0192d784a5c84a5de8657fd54ab255cb52d
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 73
-  completed_plans: 66
+  completed_plans: 67
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 98 (Chauffeur, Vehicle & Closing Charges) — EXECUTING
-Plan: 12 of 18
+Plan: 13 of 18
 Status: Ready to execute
 Last activity: 2026-12-19 — Phase 98 execution started
 
@@ -253,6 +253,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-09: a position without lat, lng and accuracy is dropped and the stop mark is still saved; geolocation=(self) only on /driver/:path*
 - [Phase 98]: 98-15: cabinet ride plate comes from the ride's own assignment vehicle; You tab reads drivers.default_vehicle_id; stats exclude released_at rows
 - [Phase 98]: 98-16: No vehicle mark needs trip_vehicle === null and skips terminal bookings on both board and list (shared lacksVehicle)
+- [Phase 98]: 98-10: Default for drivers lists every driver (no active flag on drivers); switched-off vehicle edit form hides default drivers; a failed fleet or roster read never clears a link
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -443,8 +444,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-19T07:43:17.150Z
-Stopped at: Completed 98-16-PLAN.md
+Last session: 2026-12-19T07:57:06.508Z
+Stopped at: Completed 98-10-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -586,6 +587,7 @@ Resume file: None
 | Phase 98 P09 | 6min | 2 tasks | 6 files |
 | Phase 98 P15 | 9 min | 2 tasks | 8 files |
 | Phase 98 P16 | 11 min | 3 tasks | 14 files |
+| Phase 98 P10 | 28min | 3 tasks | 11 files |
 
 ## Operator Next Steps
 
