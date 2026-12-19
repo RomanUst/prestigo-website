@@ -12,6 +12,7 @@ import { enqueueOutboxEventOutcome, gnetPushReplanKey, publishOutboxDispatch } f
 import { sendGnetPushAlert } from '@/lib/email'
 import { fleetVehicleToGnet } from '@/lib/fleet'
 import { loadCurrentAssignment } from '@/lib/fleet-vehicle'
+import { closeVersionToFees, centsToWire, type CloseLine } from '@/lib/gnet-close-lines'
 import {
   DECLINE_REASON_CODES,
   GNET_AUTH_ALERT_WINDOW_SECONDS,
@@ -32,6 +33,13 @@ type SvcClient = ReturnType<typeof createSupabaseServiceClient>
 export const GNET_PUSH_PLAN_ATTEMPTS = 3
 /** Wait between two plan attempts. */
 export const GNET_PUSH_PLAN_RETRY_MS = 500
+
+/**
+ * Pause after a delivered status ASSIGNED when another row follows in the same drain (STAT-04, FI-13): GNet should see
+ * ASSIGNED, with the chauffeur and the vehicle, as its own state before EN_ROUTE. It lives here and not in
+ * gnet-push-state.ts, which holds the codes and the ledger's own numbers.
+ */
+export const GNET_PUSH_ASSIGNED_GAP_MS = 5000
 
 /** A drain claims at most this many rows in one run; the watchdog re-drives anything left. */
 const MAX_CLAIMS_PER_DRAIN = 10
@@ -180,6 +188,17 @@ export interface GnetPushLedger {
   releaseAuthAlert(): Promise<void>
 }
 
+/**
+ * One stored gnet_close_versions row in whole cents, with its charge lines (plan 98-05). The lines are the ones
+ * lib/gnet-close-lines.ts builds, so closeVersionToFees can turn them into wire fees.
+ */
+export interface GnetCloseVersionWire {
+  version: number
+  baseCents: number
+  lines: CloseLine[]
+  totalCents: number
+}
+
 /** Everything the engine reads at send time to build one message. */
 export interface GnetSendContext {
   gnetResNo: string
@@ -193,6 +212,11 @@ export interface GnetSendContext {
   declineComment: string | null
   /** transactionId, providerResNo, chauffeur and vehicle, read fresh (loadPushDetails) */
   details: GnetPushDetails
+  /**
+   * Every gnet_close_versions row of the booking, ascending by version. Optional so a stub without closes keeps
+   * compiling; absent or empty means a legacy CLOSE (the single closedTotalEur line).
+   */
+  closeVersions?: GnetCloseVersionWire[]
 }
 
 export interface GnetPushEngineDeps {
@@ -349,6 +373,40 @@ function positive(value: unknown): number | null {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
+const toCents = (value: unknown): number => Math.round(Number(value) * 100)
+
+/**
+ * Every stored CLOSE version of the booking, ascending (migration 114). The lines are stored in the snake_case json
+ * of closeLinesToDbJson; they are read back into CloseLine in whole cents. A read error throws so the attempt fails
+ * and the watchdog retries; a malformed stored line makes buildGnetPushRequest refuse it later (it does not add up).
+ */
+async function loadCloseVersions(svc: SvcClient, bookingId: string): Promise<GnetCloseVersionWire[]> {
+  const { data, error } = await svc
+    .from('gnet_close_versions')
+    .select('version, base_eur, lines, total_eur')
+    .eq('booking_id', bookingId)
+    .order('version', { ascending: true })
+  if (error) throw new Error('gnet_close_versions read failed')
+  const rows = Array.isArray(data) ? (data as Array<Record<string, unknown>>) : []
+  return rows.map((row) => ({
+    version: Number(row.version),
+    baseCents: toCents(row.base_eur),
+    lines: (Array.isArray(row.lines) ? (row.lines as Array<Record<string, unknown>>) : []).map(
+      (line): CloseLine => ({
+        kind: line.kind === 'stop' ? 'stop' : 'pickup',
+        position: line.position == null ? null : Number(line.position),
+        minutes: Number(line.minutes),
+        freeMinutes: Number(line.free_minutes),
+        chargedMinutes: Number(line.charged_minutes),
+        blocks: Number(line.blocks),
+        rateCents: toCents(line.rate_eur),
+        amountCents: toCents(line.amount_eur),
+      }),
+    ),
+    totalCents: toCents(row.total_eur),
+  }))
+}
+
 /** Default context loader: gnet_bookings (explicit columns), bookings.amount_eur, then chauffeur and vehicle. */
 async function loadSendContext(bookingId: string): Promise<GnetSendContext | null> {
   const svc = createSupabaseServiceClient()
@@ -368,6 +426,7 @@ async function loadSendContext(bookingId: string): Promise<GnetSendContext | nul
   if (bookingErr) throw new Error('bookings read failed')
 
   const details = await loadPushDetails(svc, bookingId, gnet)
+  const closeVersions = await loadCloseVersions(svc, bookingId)
   return {
     gnetResNo: String(gnet.gnet_res_no),
     agreedAmountEur: positive(gnet.agreed_amount_eur),
@@ -376,6 +435,7 @@ async function loadSendContext(bookingId: string): Promise<GnetSendContext | nul
     declineReasonCode: typeof gnet.decline_reason_code === 'string' ? gnet.decline_reason_code : null,
     declineComment: typeof gnet.decline_comment === 'string' ? gnet.decline_comment : null,
     details,
+    closeVersions,
   }
 }
 
@@ -406,9 +466,14 @@ async function loadReplanState(bookingId: string): Promise<GnetReplanState | nul
 
 /**
  * One message from one claimed row (pure). The price is read at send time: the agreed partner price
- * when positive, else the booking amount; it travels on the seven chain codes only, and CLOSE
- * carries the total the office confirmed with Close trip. CANCEL, REJECT and NO_SHOW carry none.
- * REJECT sends only the decline note: no chauffeur, vehicle or price (D-02).
+ * when positive, else the booking amount; it travels on the seven chain codes only. CLOSE, the final charge, is built
+ * from the stored version its row names (extras.version; else the latest): totalAmount is that version's total and
+ * details.fees are its base line plus one waiting line per charged stop, in integer cents so the fees add up to the
+ * total to the cent. A corrected CLOSE (kind update, code CLOSE) takes this same path. Without any stored version
+ * (a close from before migration 114) it keeps the single total the office confirmed. CANCEL, REJECT and NO_SHOW
+ * carry no price. REJECT sends only the decline note: no chauffeur, vehicle or price (D-02).
+ * A named version that is not stored, or one whose lines do not add up, throws: the attempt fails and is retried
+ * instead of sending a charge that disagrees with itself.
  */
 export function buildGnetPushRequest(
   row: GnetLedgerRow,
@@ -431,6 +496,19 @@ export function buildGnetPushRequest(
     }
   }
 
+  if (code === 'CLOSE') {
+    const version = pickCloseVersion(row, ctx.closeVersions)
+    if (version) {
+      const sum = version.lines.reduce((acc, line) => acc + line.amountCents, version.baseCents)
+      if (!Number.isInteger(sum) || sum !== version.totalCents) throw new Error('close version does not add up')
+      return {
+        status: code,
+        totalAmount: centsToWire(version.totalCents),
+        details: { ...ctx.details, fees: closeVersionToFees({ baseCents: version.baseCents, lines: version.lines }) },
+      }
+    }
+  }
+
   let totalAmount: string | null = null
   if (isGnetPriceBearing(code)) {
     const amount =
@@ -440,6 +518,19 @@ export function buildGnetPushRequest(
     if (amount !== null) totalAmount = amount.toFixed(2)
   }
   return { status: code, totalAmount, details: { ...ctx.details } }
+}
+
+/** The version a CLOSE row sends: the one in extras.version, else the latest; null when none is stored. */
+function pickCloseVersion(row: GnetLedgerRow, versions: GnetCloseVersionWire[] | undefined): GnetCloseVersionWire | null {
+  if (!versions || versions.length === 0) return null
+  const named = row.extras?.version
+  if (named !== undefined && named !== null && named !== '') {
+    const wanted = Number(named)
+    const found = Number.isInteger(wanted) ? versions.find((v) => v.version === wanted) : undefined
+    if (!found) throw new Error('close version not found')
+    return found
+  }
+  return versions.reduce((latest, v) => (v.version > latest.version ? v : latest))
 }
 
 // == Errors ==========================================================================================================
@@ -634,6 +725,8 @@ export async function drainGnetPushes(
     const sleep = deps?.sleep ?? defaultSleep
 
     let sends = 0
+    // The pause before the next send: longer after a delivered status ASSIGNED (GNET_PUSH_ASSIGNED_GAP_MS).
+    let nextGapMs = GNET_PUSH_SEND_GAP_MS
     for (let claims = 0; claims < MAX_CLAIMS_PER_DRAIN; claims += 1) {
       const claim = await ledger.claim(bookingId, GNET_PUSH_LEASE_SECONDS)
       if (!claim.row) {
@@ -656,7 +749,8 @@ export async function drainGnetPushes(
       }
 
       // GNet must see two messages of one reservation in order and not in the same instant.
-      if (sends > 0) await sleep(GNET_PUSH_SEND_GAP_MS)
+      if (sends > 0) await sleep(nextGapMs)
+      nextGapMs = GNET_PUSH_SEND_GAP_MS
       sends += 1
 
       let failure: { kind: 'signin' | 'refused' | 'transient'; message: string } | null = null
@@ -702,7 +796,10 @@ export async function drainGnetPushes(
       if (failure !== null && failure.kind === 'signin') await alertSignin(deps, ledger, failureError)
 
       if (failure === null) {
-        if (rec.state === 'delivered') sent.push(row.code)
+        if (rec.state === 'delivered') {
+          sent.push(row.code)
+          if (row.kind === 'status' && row.code === 'ASSIGNED') nextGapMs = GNET_PUSH_ASSIGNED_GAP_MS
+        }
         if (rec.closed) return { sent, stop: { reason: 'exchange_closed', code: row.code } }
         continue
       }

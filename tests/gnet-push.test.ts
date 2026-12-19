@@ -312,7 +312,7 @@ describe('review WR-06: booking read error is a failed attempt, never a send wit
    * loadCurrentAssignment: the bookings driver_id read (third bookings call) and the driver_assignments read, each
    * answers what the test says. The assignment answer is the rows of driver_assignments with an embedded fleet vehicle.
    */
-  function wire(answers: { bookingDetails: Answer; driver?: Answer; assignment?: Answer; rawPayload?: unknown }) {
+  function wire(answers: { bookingDetails: Answer; driver?: Answer; assignment?: Answer; rawPayload?: unknown; closeVersions?: Answer; claim?: Record<string, unknown> }) {
     const driverIdOfBooking =
       answers.bookingDetails !== 'throw' && answers.bookingDetails.data
         ? ((answers.bookingDetails.data as { driver_id?: string | null }).driver_id ?? null)
@@ -332,7 +332,7 @@ describe('review WR-06: booking read error is a failed attempt, never a send wit
         } else if (table === 'driver_assignments') {
           a = answers.assignment ?? { data: [], error: null }
         } else if (table === 'gnet_close_versions') {
-          a = { data: [], error: null }
+          a = answers.closeVersions ?? { data: [], error: null }
         } else {
           a = answers.driver ?? { data: null, error: null }
         }
@@ -347,7 +347,7 @@ describe('review WR-06: booking read error is a failed attempt, never a send wit
       if (fn === 'gnet_push_claim') {
         claims += 1
         return claims === 1
-          ? { data: { row: claimRow, reason: null, code: 'ASSIGNED', next_attempt_at: null }, error: null }
+          ? { data: { row: { ...claimRow, ...(answers.claim ?? {}) }, reason: null, code: 'ASSIGNED', next_attempt_at: null }, error: null }
           : { data: { row: null, reason: 'nothing_open', code: null, next_attempt_at: null }, error: null }
       }
       if (fn === 'gnet_push_record') {
@@ -554,6 +554,45 @@ describe('review WR-06: booking read error is a failed attempt, never a send wit
 
   it('an assignment read that throws is a failed attempt too', async () => {
     wire({ bookingDetails: bookingOk, driver: driverCard('Jan Novak', '+420 111'), assignment: 'throw' })
+
+    await drain()
+
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(recorded().map((r) => r.p_result)).toEqual(['failed'])
+  })
+
+  it('CLOSE through the default loader: the stored version rows (snake_case json) become the wire fees that add up', async () => {
+    const lines = [
+      { kind: 'pickup', position: null, minutes: 25, free_minutes: 0, charged_minutes: 25, blocks: 2, rate_eur: 12.5, amount_eur: 25 },
+      { kind: 'stop', position: 1, minutes: 20, free_minutes: 0, charged_minutes: 20, blocks: 2, rate_eur: 12.5, amount_eur: 25 },
+    ]
+    wire({
+      bookingDetails: bookingOk,
+      driver: driverCard('Jan Novak', '+420 111'),
+      assignment: assignmentOn(fleetVehicle),
+      closeVersions: {
+        data: [
+          { version: 1, base_eur: '100.00', lines: [], total_eur: '100.00' },
+          { version: 2, base_eur: '100.00', lines, total_eur: '150.00' },
+        ],
+        error: null,
+      },
+      claim: { code: 'CLOSE', kind: 'update', extras: { version: 2, total_eur: '150.00' } },
+    })
+
+    await drain()
+
+    expect(mockPushGnetStatus).toHaveBeenCalledTimes(1)
+    const [, status, total, details] = mockPushGnetStatus.mock.calls[0] as [string, string, string, { fees: Array<{ fee: string }>; chauffeur?: unknown; vehicle?: unknown }]
+    expect(status).toBe('CLOSE')
+    expect(total).toBe('150.00')
+    expect(details.fees.map((f) => f.fee)).toEqual(['100.00', '25.00', '25.00'])
+    expect(details.chauffeur).toBeDefined()
+    expect(details.vehicle).toBeDefined()
+  })
+
+  it('a gnet_close_versions read error is a failed attempt', async () => {
+    wire({ bookingDetails: bookingOk, closeVersions: { data: null, error: { code: '57014' } } })
 
     await drain()
 

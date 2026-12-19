@@ -15,20 +15,24 @@ import {
   drainGnetPushes,
   GNET_PUSH_PLAN_ATTEMPTS,
   GNET_PUSH_PLAN_RETRY_MS,
+  GNET_PUSH_ASSIGNED_GAP_MS,
   buildGnetPushRequest,
   classifyGnetPushError,
   signinCause,
   type GnetLedgerRow,
   type GnetPushEngineDeps,
   type GnetPushLedger,
+  type GnetCloseVersionWire,
   type GnetSendContext,
 } from '@/lib/gnet-push'
+import { buildCloseLines, closeVersionToFees } from '@/lib/gnet-close-lines'
 import { GnetClientError } from '@/lib/gnet-client'
 import { GnetTokenError } from '@/lib/gnet-token'
 import {
   DECLINE_REASON_CODES,
   GNET_CHAIN_CODES,
   GNET_PUSH_CODES,
+  GNET_PUSH_SEND_GAP_MS,
   declineProviderNote,
   type GnetPushCode,
 } from '@/lib/gnet-push-state'
@@ -327,7 +331,7 @@ describe('deliverPlannedGnetPushes', () => {
 const codesSent = (send: ReturnType<typeof vi.fn>) => send.mock.calls.map((c) => c[1])
 
 describe('order and back-fill (D-05, D-06, D-07)', () => {
-  it('D-06: confirmed then on_board sends the skipped steps in chain order with a 1000 ms gap between sends', async () => {
+  it('D-06: confirmed then on_board sends the skipped steps in chain order, the gap after ASSIGNED is the longer observe gap', async () => {
     const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
     const { deps, send, sleep } = setup(d)
 
@@ -336,8 +340,9 @@ describe('order and back-fill (D-05, D-06, D-07)', () => {
     await push(d, deps, 'on_board')
 
     expect(codesSent(send)).toEqual(['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD'])
-    // four sends in the second drain: a pause before every send after the first
-    expect(sleep.mock.calls).toEqual([[1000], [1000], [1000]])
+    // four sends in the second drain: a pause before every send after the first; the one after ASSIGNED is the
+    // observe gap (plan 98-05) so GNet sees ASSIGNED as its own state before EN_ROUTE
+    expect(sleep.mock.calls).toEqual([[GNET_PUSH_ASSIGNED_GAP_MS], [GNET_PUSH_SEND_GAP_MS], [GNET_PUSH_SEND_GAP_MS]])
     expect(d.deliveredCodes()).toEqual(['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD'])
   })
 
@@ -394,6 +399,50 @@ describe('order and back-fill (D-05, D-06, D-07)', () => {
     const result = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
     expect(send).not.toHaveBeenCalled()
     expect(result).toEqual({ sent: [], stop: { reason: 'nothing_open' } })
+  })
+})
+
+describe('the observe gap after ASSIGNED (plan 98-05, STAT-04, FI-13)', () => {
+  it('after a delivered ASSIGNED followed by another row the engine waits GNET_PUSH_ASSIGNED_GAP_MS once', async () => {
+    expect(GNET_PUSH_ASSIGNED_GAP_MS).toBe(5000)
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    const { deps, send, sleep } = setup(d)
+
+    await push(d, deps, 'en_route')
+
+    expect(codesSent(send)).toEqual(['ASSIGNED', 'EN_ROUTE'])
+    expect(sleep.mock.calls).toEqual([[GNET_PUSH_ASSIGNED_GAP_MS]])
+  })
+
+  it('after any other code the gap stays GNET_PUSH_SEND_GAP_MS', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    const { deps, send, sleep } = setup(d)
+
+    await push(d, deps, 'on_board')
+
+    expect(codesSent(send)).toEqual(['EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD'])
+    expect(sleep.mock.calls).toEqual([[GNET_PUSH_SEND_GAP_MS], [GNET_PUSH_SEND_GAP_MS]])
+  })
+
+  it('an ASSIGNED sent alone does not sleep at all', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    const { deps, sleep } = setup(d)
+
+    await push(d, deps, 'assigned')
+
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
+  it('an update row repeating ASSIGNED is not a status ASSIGNED: the normal gap follows it', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    const { deps, send, sleep } = setup(d)
+    await d.ledger.plan({ bookingId: d.bookingId, target: null, kind: 'update' })
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'EN_ROUTE', kind: 'status' })
+
+    await drainGnetPushes(d.bookingId, { source: 'manual', deps })
+
+    expect(codesSent(send)).toEqual(['ASSIGNED', 'EN_ROUTE'])
+    expect(sleep.mock.calls).toEqual([[GNET_PUSH_SEND_GAP_MS]])
   })
 })
 
@@ -679,6 +728,106 @@ describe('buildGnetPushRequest', () => {
     const r = buildGnetPushRequest(row('CLOSE'), ctx({ agreedAmountEur: 100, closedTotalEur: 150.5 }))
     expect(r.totalAmount).toBe('150.50')
     expect(buildGnetPushRequest(row('COMPLETE'), ctx({ agreedAmountEur: 100, closedTotalEur: 150.5 })).totalAmount).toBe('100.00')
+  })
+
+  // == Phase 98 (plan 98-05): CLOSE from a stored version ===========================================================
+
+  const versionOf = (
+    version: number,
+    baseEur: number,
+    inputs: Parameters<typeof buildCloseLines>[0]['inputs'],
+    rateEur: number | null = 12.5,
+  ): GnetCloseVersionWire => {
+    const built = buildCloseLines({ baseEur, rateEur, inputs })
+    if (!built.ok) throw new Error(`fixture: ${built.error}`)
+    return { version, baseCents: built.baseCents, lines: built.lines, totalCents: built.totalCents }
+  }
+  const v1 = versionOf(1, 100, [
+    { kind: 'pickup', minutes: 25, freeMinutes: 0 },
+    { kind: 'stop', position: 1, minutes: 20 },
+  ])
+  const closeRow = (kind: 'status' | 'update', extras: Record<string, unknown>): GnetLedgerRow => ({
+    id: 'r1', booking_id: 'b1', seq: 1, code: 'CLOSE', kind, extras, failed_attempts: 0,
+  })
+  const feeCents = (fees: Array<{ fee: string }> | null | undefined) =>
+    (fees ?? []).reduce((sum, f) => sum + Math.round(Number(f.fee) * 100), 0)
+
+  it('STAT-06: a CLOSE row names its version: totalAmount and the fee lines come from it and add up to the cent', () => {
+    const r = buildGnetPushRequest(closeRow('status', { version: 1 }), ctx({ closedTotalEur: 999, closeVersions: [v1] }))
+    expect(r.totalAmount).toBe('150.00')
+    expect(r.details.fees).toEqual([
+      expect.objectContaining({ type: 'CHARGE', code: 'base', description: 'Transfer', fee: '100.00', currency: 'EUR' }),
+      expect.objectContaining({ type: 'EXTRA_SERVICE', code: 'waiting', description: 'Waiting at pickup (25 min)', fee: '25.00' }),
+      expect.objectContaining({ type: 'EXTRA_SERVICE', code: 'waiting', description: 'Waiting at stop 1 (20 min)', fee: '25.00' }),
+    ])
+    expect(feeCents(r.details.fees)).toBe(Math.round(Number(r.totalAmount) * 100))
+    expect(r.details.fees).toEqual(closeVersionToFees({ baseCents: v1.baseCents, lines: v1.lines }))
+  })
+
+  it('a corrected CLOSE (update row, code CLOSE) uses the version in its extras, not an older one', () => {
+    const v2 = versionOf(2, 110, [{ kind: 'pickup', minutes: 40, freeMinutes: 15 }])
+    const c = ctx({ closeVersions: [v1, v2] })
+    const r2 = buildGnetPushRequest(closeRow('update', { version: 2 }), c)
+    expect(r2.totalAmount).toBe('135.00')
+    expect(feeCents(r2.details.fees)).toBe(13500)
+    // a retry of the first close still sends the first version
+    const r1 = buildGnetPushRequest(closeRow('status', { version: 1 }), c)
+    expect(r1.totalAmount).toBe('150.00')
+  })
+
+  it('a numeric string in extras.version names the version too (jsonb round trip)', () => {
+    const v2 = versionOf(2, 110, [])
+    expect(buildGnetPushRequest(closeRow('update', { version: '2' }), ctx({ closeVersions: [v1, v2] })).totalAmount).toBe('110.00')
+  })
+
+  it('extras without a version use the latest version', () => {
+    const v2 = versionOf(2, 110, [])
+    const r = buildGnetPushRequest(closeRow('update', {}), ctx({ closeVersions: [v1, v2] }))
+    expect(r.totalAmount).toBe('110.00')
+  })
+
+  it('no versions at all: the old closedTotalEur path, one all-inclusive line added by the client (legacy rows)', () => {
+    const r = buildGnetPushRequest(closeRow('status', {}), ctx({ agreedAmountEur: 100, closedTotalEur: 150.5, closeVersions: [] }))
+    expect(r.totalAmount).toBe('150.50')
+    expect(r.details.fees).toBeUndefined()
+    const noField = buildGnetPushRequest(closeRow('status', {}), ctx({ agreedAmountEur: 100, closedTotalEur: 150.5 }))
+    expect(noField.totalAmount).toBe('150.50')
+  })
+
+  it('a version whose waiting lines are all zero sends one base line, Transfer, all inclusive', () => {
+    const zero = versionOf(1, 120, [{ kind: 'pickup', minutes: 10, freeMinutes: 15 }])
+    const r = buildGnetPushRequest(closeRow('status', { version: 1 }), ctx({ closeVersions: [zero] }))
+    expect(r.totalAmount).toBe('120.00')
+    expect(r.details.fees).toEqual([
+      expect.objectContaining({ type: 'CHARGE', code: 'base', description: 'Transfer, all inclusive', fee: '120.00' }),
+    ])
+  })
+
+  it('the CLOSE body keeps the chauffeur and the vehicle of the current assignment', () => {
+    const details = {
+      transactionId: 'TX-1',
+      providerResNo: 'PR-1',
+      chauffeur: { chauffeurId: 'drv-1', firstName: 'Jan' },
+      vehicle: { vehicleId: 'veh-1', make: 'Mercedes-Benz', model: 'E-Class', plateNo: '1AB 2345' },
+    }
+    const r = buildGnetPushRequest(closeRow('update', { version: 1 }), ctx({ details, closeVersions: [v1] }))
+    expect(r.details.chauffeur).toEqual(details.chauffeur)
+    expect(r.details.vehicle).toEqual(details.vehicle)
+  })
+
+  it('fail closed: a named version that is not stored, or a version whose lines do not add up, is an error not a send', () => {
+    expect(() => buildGnetPushRequest(closeRow('update', { version: 5 }), ctx({ closeVersions: [v1] }))).toThrow('close version not found')
+    const broken: GnetCloseVersionWire = { ...v1, totalCents: v1.totalCents + 1 }
+    expect(() => buildGnetPushRequest(closeRow('status', { version: 1 }), ctx({ closeVersions: [broken] }))).toThrow('close version does not add up')
+  })
+
+  it('other codes never read the versions: ASSIGNED keeps the agreed price and no fee override', () => {
+    const r = buildGnetPushRequest(
+      { id: 'r1', booking_id: 'b1', seq: 1, code: 'ASSIGNED', kind: 'status', extras: { version: 1 }, failed_attempts: 0 },
+      ctx({ agreedAmountEur: 100, closeVersions: [v1] }),
+    )
+    expect(r.totalAmount).toBe('100.00')
+    expect(r.details.fees).toBeUndefined()
   })
 
   it('REJECT with an unknown reason falls back to the generic phrase', () => {
