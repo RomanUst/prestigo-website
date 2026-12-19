@@ -23,6 +23,7 @@ import { buildPolicyBlockHtml } from '@/lib/payments/emails/policy-block'
 import { attachStops, loadStopsByBookingIds } from '@/lib/booking-stops'
 import { attachGnetInfo } from '@/lib/gnet-booking-info'
 import { attachReservationContent } from '@/lib/reservation-content'
+import { attachTripVehicles } from '@/lib/fleet-vehicle'
 import { LANDING_OFFSETS, pickupFromLanding } from '@/lib/airport-pickup'
 
 // The status change itself (VALID_TRANSITIONS check, write, side effects) lives in
@@ -327,7 +328,9 @@ export async function GET(request: Request) {
     // Phase 95: GNet rows also carry their intake snapshot (requested type, mapping, partner). Never throws.
     // Phase 96 (RECV-04): GNet rows also carry the office reservation content (every passenger and phone, the name
     // sign, the address parts, the notes). Admin-guarded above; never throws, rows come back unchanged on a read failure.
-    bookings = await attachReservationContent(await attachGnetInfo(await attachStops(rpcRows)))
+    // Phase 98 (D-02): every row also carries trip_vehicle, the fleet vehicle of its current assignment (or null).
+    // attachTripVehicles never throws; one query for the whole page.
+    bookings = await attachTripVehicles(await attachReservationContent(await attachGnetInfo(await attachStops(rpcRows))))
   } catch (stopsError) {
     console.error('[admin/bookings.GET] stops read failed:', stopsError instanceof Error ? stopsError.message : 'unknown')
     return NextResponse.json({ error: 'DB read failed' }, { status: 500 })

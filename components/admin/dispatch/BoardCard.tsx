@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import { useBookingPanel } from '../BookingPanelProvider'
-import { STATUS_LABELS, gnetDisplay, showsPaymentBadge, tourDisplay, vehicleClassMap, type AdminBooking } from '../bookingTypes'
+import { NO_VEHICLE_HELPER, STATUS_LABELS, gnetDisplay, lacksVehicle, showsPaymentBadge, tourDisplay, vehicleClassMap, type AdminBooking } from '../bookingTypes'
 import { GnetPriceMarker, gnetHasNoPrice } from '../gnet/GnetBookingBits'
 import { GnetPushMarker } from '../gnet/GnetPushMarker'
 import { STATUS_CONFLICT_STYLE } from '../statusConflict'
@@ -12,6 +12,7 @@ import { PaymentStateBadge } from '../PaymentStateBadge'
 import { FeeCaseBadge, CashChip, hasPendingFeeCase } from '../FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from '../NoShowBanner'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { vehicleShortLabel } from '@/lib/fleet'
 import { GNET_PUSH_MARKER_LABELS, gnetPushMarkers } from '@/lib/gnet-push-state'
 import { collapseFlags, pickupLabel } from './boardModel'
 import {
@@ -305,6 +306,18 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
       })
     }
   }
+  // Phase 98 (D-06): appended last, after the GNet chips, so the 3-shown + "+N" collapse keeps the older flags in front.
+  if (lacksVehicle(b)) {
+    flags.push({
+      key: 'no-vehicle',
+      label: 'No vehicle',
+      node: (
+        <span data-testid={`board-no-vehicle-${b.id}`} title={NO_VEHICLE_HELPER}>
+          <BadgeShell family="amber" label="No vehicle" />
+        </span>
+      ),
+    })
+  }
   return flags
 }
 
@@ -376,7 +389,8 @@ function CardContent({
         {/* Pitfall 8: the name comes from driver_id; a driver id the list does not know still reads as assigned. */}
         {booking.driver_id ? (driverName ?? 'Assigned driver') : 'Not assigned'}
         {' · '}
-        {vehicleClassMap[booking.vehicle_class] ?? booking.vehicle_class}
+        {/* Phase 98 (D-02): the assigned car when there is one, else the booked class. */}
+        {booking.trip_vehicle ? vehicleShortLabel(booking.trip_vehicle) : (vehicleClassMap[booking.vehicle_class] ?? booking.vehicle_class)}
       </div>
       {showsPaymentBadge(booking) && (
         <div>

@@ -4,6 +4,7 @@ import { createSupabaseServiceClient } from '@/lib/supabase'
 import { attachStops } from '@/lib/booking-stops'
 import { attachGnetInfo } from '@/lib/gnet-booking-info'
 import { attachReservationContent } from '@/lib/reservation-content'
+import { attachTripVehicles } from '@/lib/fleet-vehicle'
 
 // Admin-only range read for the dispatch board and calendar (DISP-01).
 // Reads through the existing admin_search_bookings RPC; no new SQL.
@@ -99,9 +100,11 @@ export async function GET(request: Request) {
   // calendar read the requested type, the mapping and the price state from one query. attachGnetInfo never throws.
   // Phase 96 (RECV-04): GNet rows also carry the office reservation content (passengers, name sign, address parts,
   // notes), so a card opened from the board shows the same detail as the list. attachReservationContent never throws.
+  // Phase 98 (D-02): every card also carries trip_vehicle, the fleet vehicle of its current assignment (or null).
+  // attachTripVehicles never throws; one query for the whole range.
   let withStops: unknown[]
   try {
-    withStops = await attachReservationContent(await attachGnetInfo(await attachStops(bookings)))
+    withStops = await attachTripVehicles(await attachReservationContent(await attachGnetInfo(await attachStops(bookings))))
   } catch (stopsError) {
     // The message only: a stop address is client PII.
     console.error('[admin/bookings/dispatch.GET] stops read failed:', stopsError instanceof Error ? stopsError.message : 'unknown')

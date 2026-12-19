@@ -979,3 +979,83 @@ describe('DispatchBoard - reservation passengers and seat limit (Phase 96 plan 1
     expect(within(c).queryByTestId('board-gnet-over-capacity-g1')).toBeNull()
   })
 })
+
+// Phase 98 plan 16 (D-02, D-06): the driver line names the car and the amber chip marks a driver with no car.
+describe('DispatchBoard - assigned vehicle (Phase 98 plan 16)', () => {
+  const card = (reference: string) => {
+    const found = screen.getAllByTestId('board-card').find(el => el.getAttribute('data-reference') === reference)
+    if (!found) throw new Error(`no card ${reference}`)
+    return found
+  }
+  const eClass = {
+    id: 'v1',
+    make: 'Mercedes-Benz',
+    model: 'E-Class',
+    color: 'Black',
+    plate: '1AB 2345',
+    year: 2024,
+    vehicle_class: 'business',
+    active: true,
+  }
+  const drivers = [{ id: 'd1', name: 'Jan' }]
+  const NO_VEHICLE_TITLE = 'Vehicle not chosen. Open the booking and choose one.'
+
+  it('reads "{Driver} · {Short label}" when the assignment carries a vehicle, with no chip', async () => {
+    await renderBoard(
+      [makeBooking({ id: 'v1', booking_reference: 'PRE-V1', status: 'assigned', driver_id: 'd1', trip_vehicle: eClass })],
+      { drivers },
+    )
+    const c = card('PRE-V1')
+    expect(within(c).getByTestId('board-driver-line').textContent).toBe('Jan · E-Class · 1AB 2345')
+    expect(within(c).queryByTestId('board-no-vehicle-v1')).toBeNull()
+  })
+
+  it('reads "{Driver} · {Class label}" with the amber No vehicle chip when a driver has no vehicle', async () => {
+    await renderBoard(
+      [makeBooking({ id: 'v2', booking_reference: 'PRE-V2', status: 'assigned', driver_id: 'd1', trip_vehicle: null })],
+      { drivers },
+    )
+    const c = card('PRE-V2')
+    expect(within(c).getByTestId('board-driver-line').textContent).toBe('Jan · Business')
+    const chip = within(c).getByTestId('board-no-vehicle-v2')
+    expect(chip.textContent).toBe('No vehicle')
+    expect(chip.getAttribute('title')).toBe(NO_VEHICLE_TITLE)
+  })
+
+  it('shows no chip on a terminal card, an unassigned card, or a row whose list read carried no trip_vehicle', async () => {
+    await renderBoard(
+      [
+        makeBooking({ id: 'v3', booking_reference: 'PRE-V3', status: 'completed', driver_id: 'd1', trip_vehicle: null }),
+        makeBooking({ id: 'v4', booking_reference: 'PRE-V4', status: 'confirmed', driver_id: null, trip_vehicle: null }),
+        makeBooking({ id: 'v5', booking_reference: 'PRE-V5', status: 'assigned', driver_id: 'd1' }),
+      ],
+      { drivers },
+    )
+    expect(screen.queryByTestId('board-no-vehicle-v3')).toBeNull()
+    expect(screen.queryByTestId('board-no-vehicle-v4')).toBeNull()
+    expect(screen.queryByTestId('board-no-vehicle-v5')).toBeNull()
+    expect(within(card('PRE-V4')).getByTestId('board-driver-line').textContent).toBe('Not assigned · Business')
+  })
+
+  it('flagsOf appends no-vehicle after the GNet flags', () => {
+    const b = makeBooking({ id: 'g9', status: 'assigned', booking_source: 'gnet', driver_id: 'd1', trip_vehicle: null })
+    expect(flagsOf(b).map(f => f.key)).toEqual(['gnet', 'no-vehicle'])
+  })
+
+  // UI-SPEC S9 populated backstop: choosing a vehicle clears the chip on the next read of the board.
+  it('removes the chip when a refetch brings the vehicle the office just chose', async () => {
+    const stub = await renderBoard(
+      [makeBooking({ id: 'v6', booking_reference: 'PRE-V6', status: 'assigned', driver_id: 'd1', trip_vehicle: null })],
+      { drivers },
+    )
+    expect(screen.getByTestId('board-no-vehicle-v6')).toBeDefined()
+
+    stub.setRows([makeBooking({ id: 'v6', booking_reference: 'PRE-V6', status: 'assigned', driver_id: 'd1', trip_vehicle: eClass })])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31_000)
+    })
+
+    expect(screen.queryByTestId('board-no-vehicle-v6')).toBeNull()
+    expect(within(card('PRE-V6')).getByTestId('board-driver-line').textContent).toBe('Jan · E-Class · 1AB 2345')
+  })
+})
