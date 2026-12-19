@@ -315,7 +315,9 @@ describe('BookingDetailPanel', () => {
             }),
           })
         }
-        if (url.endsWith('/assignment')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ assignment: null }) })
+        if (url.endsWith('/assignment')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ assignment: null, booking: { vehicle_class: 'business', booking_source: 'website' } }) })
+        }
         if (url === '/api/admin/drivers') {
           return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: [{ id: DRIVER_ID, name: 'Test Driver', active: true }] }) })
         }
@@ -324,14 +326,16 @@ describe('BookingDetailPanel', () => {
     }
 
     async function assignDriver() {
-      // the status select shares the role; the driver select is the one that lists the driver
+      // Phase 98: the driver is chosen in the assign dialog (the section only shows the Assign driver button)
+      fireEvent.click(await screen.findByRole('button', { name: 'Assign driver' }))
+      const dialog = await screen.findByRole('dialog')
       const select = await waitFor(() => {
-        const found = screen.getAllByRole('combobox').find(el => within(el).queryByText('Test Driver'))
-        expect(found).toBeDefined()
-        return found as HTMLElement
+        const found = within(dialog).getByLabelText('Driver') as HTMLSelectElement
+        expect(within(found).queryByText('Test Driver')).not.toBeNull()
+        return found
       })
       fireEvent.change(select, { target: { value: DRIVER_ID } })
-      fireEvent.click(screen.getByRole('button', { name: /^assign$/i }))
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Assign driver' }))
     }
 
     it('keeps the status the server reported (a pending booking stays pending) and asks the views to refetch', async () => {

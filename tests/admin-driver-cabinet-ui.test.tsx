@@ -422,20 +422,28 @@ describe('DriverAssignmentSection cabinet hint (D-18)', () => {
   const plainId = '44444444-4444-4444-8444-444444444444'
 
   async function renderWithDrivers() {
-    fetchMock
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ assignment: null }) })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          data: [
-            { id: cabinetId, name: 'Cabinet Carl', cabinet_enabled: true },
-            { id: plainId, name: 'Plain Pete', cabinet_enabled: false },
-          ],
-        }),
-      })
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith('/assignment')) {
+        return Promise.resolve({ ok: true, json: async () => ({ assignment: null, booking: { vehicle_class: 'business', booking_source: 'website' } }) })
+      }
+      if (url === '/api/admin/drivers') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            data: [
+              { id: cabinetId, name: 'Cabinet Carl', cabinet_enabled: true },
+              { id: plainId, name: 'Plain Pete', cabinet_enabled: false },
+            ],
+          }),
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ vehicles: [] }) })
+    })
     const user = userEvent.setup()
     render(<DriverAssignmentSection bookingId="b1" bookingStatus="confirmed" />)
-    const select = await screen.findByRole('combobox')
+    // Phase 98: the driver select lives in the assign dialog
+    await user.click(await screen.findByRole('button', { name: 'Assign driver' }))
+    const select = (await screen.findByLabelText('Driver')) as HTMLSelectElement
     await waitFor(() => expect(within(select).getByText('Cabinet Carl')).toBeTruthy())
     return { user, select }
   }
