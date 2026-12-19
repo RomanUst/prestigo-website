@@ -104,7 +104,7 @@ describe('NOTIF-06: admin settings API', () => {
     expect(body.dispatch_default_horizon).toBe('future')
     expect(body.dispatch_horizon_days).toBe(7)
     expect(supabaseServiceStub._chain.select).toHaveBeenCalledWith(
-      'notification_flags, dispatch_default_horizon, dispatch_horizon_days, noshow_wait_city_min, noshow_wait_airport_min, payment_hold_lead_hours, card_flow_mode, card_flow_canary_emails, cancel_free_km_threshold, cancel_free_hours_short, cancel_free_hours_long, cancel_free_hours_hourly, cancel_fee_percent'
+      'notification_flags, dispatch_default_horizon, dispatch_horizon_days, noshow_wait_city_min, noshow_wait_airport_min, pickup_free_wait_city_min, pickup_free_wait_airport_min, payment_hold_lead_hours, card_flow_mode, card_flow_canary_emails, cancel_free_km_threshold, cancel_free_hours_short, cancel_free_hours_long, cancel_free_hours_hourly, cancel_fee_percent'
     )
   })
 
@@ -747,5 +747,123 @@ describe('89-REVIEW-wording WR-07: saving a published setting purges the terms, 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true })
     spy.mockRestore()
+  })
+})
+
+describe('Phase 98 (D-18, D-27): free minutes of a partner pickup in the settings API', () => {
+  const STORED = {
+    noshow_wait_city_min: 30,
+    noshow_wait_airport_min: 60,
+    pickup_free_wait_city_min: 15,
+    pickup_free_wait_airport_min: 60,
+    cancel_free_hours_short: 1,
+    cancel_free_hours_long: 12,
+  }
+
+  function patch(body: unknown) {
+    return new Request('http://localhost/api/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    const chainStub = supabaseServiceStub._chain
+    chainStub.select.mockReturnValue(chainStub)
+    chainStub.update.mockReturnValue(chainStub)
+    armEq()
+    chainStub.single.mockResolvedValue({ data: { ...STORED }, error: null })
+    supabaseServiceStub.from.mockReturnValue(chainStub)
+    getAdminUserMock.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
+  })
+
+  it('GET returns the pair', async () => {
+    supabaseServiceStub._chain.eq.mockReturnValue(supabaseServiceStub._chain)
+    supabaseServiceStub._chain.single.mockResolvedValue({
+      data: { notification_flags: {}, pickup_free_wait_city_min: 15, pickup_free_wait_airport_min: 60 },
+      error: null,
+    })
+    const body = await (await GET()).json()
+    expect(body.pickup_free_wait_city_min).toBe(15)
+    expect(body.pickup_free_wait_airport_min).toBe(60)
+  })
+
+  it('PATCH { pickup_free_wait_city_min: 20 } stores 20 when the stored airport value is at least 20', async () => {
+    const res = await PATCH(patch({ pickup_free_wait_city_min: 20 }))
+    expect(res.status).toBe(200)
+    expect(supabaseServiceStub._chain.update).toHaveBeenCalledWith({ pickup_free_wait_city_min: 20 })
+  })
+
+  it('PATCH { pickup_free_wait_airport_min } alone updates only that column', async () => {
+    const res = await PATCH(patch({ pickup_free_wait_airport_min: 90 }))
+    expect(res.status).toBe(200)
+    expect(supabaseServiceStub._chain.update).toHaveBeenCalledWith({ pickup_free_wait_airport_min: 90 })
+  })
+
+  it('PATCH with both updates both and nothing else', async () => {
+    const res = await PATCH(patch({ pickup_free_wait_city_min: 10, pickup_free_wait_airport_min: 45 }))
+    expect(res.status).toBe(200)
+    expect(supabaseServiceStub._chain.update).toHaveBeenCalledWith({
+      pickup_free_wait_city_min: 10,
+      pickup_free_wait_airport_min: 45,
+    })
+  })
+
+  it('PATCH { pickup_free_wait_airport_min: 10 } with a stored city of 15 is 422 and updates nothing', async () => {
+    const res = await PATCH(patch({ pickup_free_wait_airport_min: 10 }))
+    expect(res.status).toBe(422)
+    expect((await res.json()).error).toBe('pickup_airport_below_city')
+    expect(supabaseServiceStub._chain.update).not.toHaveBeenCalled()
+  })
+
+  it('a city value above the stored airport value is 422', async () => {
+    supabaseServiceStub._chain.single.mockResolvedValue({ data: { ...STORED, pickup_free_wait_airport_min: 30 }, error: null })
+    const res = await PATCH(patch({ pickup_free_wait_city_min: 45 }))
+    expect(res.status).toBe(422)
+    expect((await res.json()).error).toBe('pickup_airport_below_city')
+  })
+
+  it('airport below city within one request is 422; airport equal to city is accepted', async () => {
+    expect((await PATCH(patch({ pickup_free_wait_city_min: 50, pickup_free_wait_airport_min: 40 }))).status).toBe(422)
+    expect((await PATCH(patch({ pickup_free_wait_city_min: 40, pickup_free_wait_airport_min: 40 }))).status).toBe(200)
+  })
+
+  it('accepts 0 and 240 as bounds (min 0, unlike the no-show pair)', async () => {
+    expect((await PATCH(patch({ pickup_free_wait_city_min: 0 }))).status).toBe(200)
+    expect((await PATCH(patch({ pickup_free_wait_city_min: 0, pickup_free_wait_airport_min: 240 }))).status).toBe(200)
+  })
+
+  it.each([
+    { pickup_free_wait_city_min: -1 },
+    { pickup_free_wait_city_min: 241 },
+    { pickup_free_wait_city_min: 2.5 },
+    { pickup_free_wait_city_min: '15' },
+    { pickup_free_wait_city_min: null },
+    { pickup_free_wait_airport_min: -1 },
+    { pickup_free_wait_airport_min: 241 },
+    { pickup_free_wait_airport_min: 59.9 },
+    { pickup_free_wait_airport_min: '60' },
+    { pickup_free_wait_airport_min: null },
+  ])('PATCH %j is refused by the schema (400, the two-step rule) and updates nothing', async body => {
+    const res = await PATCH(patch(body))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('Invalid payload')
+    expect(supabaseServiceStub._chain.update).not.toHaveBeenCalled()
+  })
+
+  it('the pickup pair is independent of the no-show pair (a no-show change does not touch it)', async () => {
+    await PATCH(patch({ noshow_wait_city_min: 35 }))
+    const arg = supabaseServiceStub._chain.update.mock.calls[0][0]
+    expect(arg).not.toHaveProperty('pickup_free_wait_city_min')
+    expect(arg).not.toHaveProperty('pickup_free_wait_airport_min')
+  })
+
+  it('a failed stored-row read is 500 and updates nothing', async () => {
+    supabaseServiceStub._chain.single.mockResolvedValue({ data: null, error: { message: 'boom' } })
+    const res = await PATCH(patch({ pickup_free_wait_airport_min: 90 }))
+    expect(res.status).toBe(500)
+    expect(supabaseServiceStub._chain.update).not.toHaveBeenCalled()
   })
 })

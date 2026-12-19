@@ -43,6 +43,9 @@ const settingsPatchSchema = z
     // migration 084 CHECK)
     noshow_wait_city_min: z.number().int().min(1).max(240).optional(),
     noshow_wait_airport_min: z.number().int().min(1).max(240).optional(),
+    // Phase 98 (D-18, D-27): free minutes of a partner pickup before paid waiting starts; 0..240 like the migration 113 CHECK
+    pickup_free_wait_city_min: z.number().int().min(0).max(240).optional(),
+    pickup_free_wait_airport_min: z.number().int().min(0).max(240).optional(),
     // Phase 88 (D-01): hold lead hours; same 6..96 bounds as the migration 085 CHECK
     payment_hold_lead_hours: z.number().int().min(6).max(96).optional(),
     // Phase 88 (PAYF-05) / Phase 89 (D-17): 'on' opens the flow to every client; same values as the 087 CHECK
@@ -63,6 +66,8 @@ const settingsPatchSchema = z
       d.dispatch_horizon_days !== undefined ||
       d.noshow_wait_city_min !== undefined ||
       d.noshow_wait_airport_min !== undefined ||
+      d.pickup_free_wait_city_min !== undefined ||
+      d.pickup_free_wait_airport_min !== undefined ||
       d.payment_hold_lead_hours !== undefined ||
       d.card_flow_mode !== undefined ||
       d.card_flow_canary_emails !== undefined ||
@@ -83,7 +88,7 @@ export async function GET() {
   const { data, error: dbError } = await supabase
     .from('pricing_globals')
     .select(
-      'notification_flags, dispatch_default_horizon, dispatch_horizon_days, noshow_wait_city_min, noshow_wait_airport_min, payment_hold_lead_hours, card_flow_mode, card_flow_canary_emails, cancel_free_km_threshold, cancel_free_hours_short, cancel_free_hours_long, cancel_free_hours_hourly, cancel_fee_percent'
+      'notification_flags, dispatch_default_horizon, dispatch_horizon_days, noshow_wait_city_min, noshow_wait_airport_min, pickup_free_wait_city_min, pickup_free_wait_airport_min, payment_hold_lead_hours, card_flow_mode, card_flow_canary_emails, cancel_free_km_threshold, cancel_free_hours_short, cancel_free_hours_long, cancel_free_hours_hourly, cancel_fee_percent'
     )
     .eq('id', 1)
     .single()
@@ -96,6 +101,8 @@ export async function GET() {
     dispatch_horizon_days: data.dispatch_horizon_days,
     noshow_wait_city_min: data.noshow_wait_city_min,
     noshow_wait_airport_min: data.noshow_wait_airport_min,
+    pickup_free_wait_city_min: data.pickup_free_wait_city_min,
+    pickup_free_wait_airport_min: data.pickup_free_wait_airport_min,
     payment_hold_lead_hours: data.payment_hold_lead_hours,
     card_flow_mode: data.card_flow_mode,
     card_flow_canary_emails: data.card_flow_canary_emails,
@@ -134,14 +141,17 @@ export async function PATCH(request: Request) {
   const d = parsed.data
   const hoursPair = [d.cancel_free_hours_short, d.cancel_free_hours_long]
   const waitPair = [d.noshow_wait_city_min, d.noshow_wait_airport_min]
-  const needsStored = [hoursPair, waitPair].some(([a, b]) => (a === undefined) !== (b === undefined))
+  const pickupFreePair = [d.pickup_free_wait_city_min, d.pickup_free_wait_airport_min]
+  const needsStored = [hoursPair, waitPair, pickupFreePair].some(([a, b]) => (a === undefined) !== (b === undefined))
 
   let stored: Record<string, unknown> = {}
   if (needsStored) {
     const reader = createSupabaseServiceClient()
     const { data: row, error: readError } = await reader
       .from('pricing_globals')
-      .select('noshow_wait_city_min, noshow_wait_airport_min, cancel_free_hours_short, cancel_free_hours_long')
+      .select(
+        'noshow_wait_city_min, noshow_wait_airport_min, pickup_free_wait_city_min, pickup_free_wait_airport_min, cancel_free_hours_short, cancel_free_hours_long',
+      )
       .eq('id', 1)
       .single()
     if (readError || !row) return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
@@ -163,6 +173,16 @@ export async function PATCH(request: Request) {
   if (cityMin !== null && airportMin !== null && airportMin < cityMin) {
     return NextResponse.json({ error: 'airport_below_city' }, { status: 422 })
   }
+  // Phase 98 (D-27): the airport free minutes are never below the city free minutes; the other value is the stored one
+  // when a request carries only one side.
+  const pickupCity = num(d.pickup_free_wait_city_min, 'pickup_free_wait_city_min')
+  const pickupAirport = num(d.pickup_free_wait_airport_min, 'pickup_free_wait_airport_min')
+  if (pickupCity !== null && pickupAirport !== null && pickupAirport < pickupCity) {
+    return NextResponse.json(
+      { error: 'pickup_airport_below_city', message: 'Airport free minutes must be at least the city free minutes.' },
+      { status: 422 },
+    )
+  }
 
   const updates: Record<string, unknown> = {}
   if (parsed.data.notification_flags !== undefined) {
@@ -179,6 +199,12 @@ export async function PATCH(request: Request) {
   }
   if (parsed.data.noshow_wait_airport_min !== undefined) {
     updates.noshow_wait_airport_min = parsed.data.noshow_wait_airport_min
+  }
+  if (parsed.data.pickup_free_wait_city_min !== undefined) {
+    updates.pickup_free_wait_city_min = parsed.data.pickup_free_wait_city_min
+  }
+  if (parsed.data.pickup_free_wait_airport_min !== undefined) {
+    updates.pickup_free_wait_airport_min = parsed.data.pickup_free_wait_airport_min
   }
   if (parsed.data.payment_hold_lead_hours !== undefined) {
     updates.payment_hold_lead_hours = parsed.data.payment_hold_lead_hours
