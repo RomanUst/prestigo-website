@@ -72,7 +72,7 @@ function assignment(n: number, bookingN: number, over: Record<string, unknown> =
 
 function seed(bookings: unknown[], assignments: unknown[]) {
   h.db = createFakeDriverCabinetDb({
-    drivers: [{ id: DRIVER, name: 'Ana', vehicle_plate: '1AB 2345' }] as never,
+    drivers: [{ id: DRIVER, name: 'Ana' }] as never,
     bookings: bookings as never,
     driver_assignments: assignments as never,
   })

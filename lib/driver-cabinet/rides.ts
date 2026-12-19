@@ -1,9 +1,10 @@
 // Phase 94 plan 94-06 (DCAB-05, DCAB-06; D-03, D-04, D-11, D-12): the rides of one driver.
 //
-// loadDriverRides reads the signed-in driver's pending / accepted assignments (always keyed by driver_id) and the
-// driver's own plate; the pure functions below partition them into Upcoming and Past, group them by Prague day and
-// total the fee of completed rides per Prague month. Only the first name, the route, the class and the driver's own
-// fee leave this module: no other client or money column is ever selected (see RIDE_SELECT).
+// loadDriverRides reads the signed-in driver's pending / accepted assignments (always keyed by driver_id); each row
+// carries the plate of the vehicle of that assignment (Phase 98 D-02, D-11). The pure functions below partition the
+// rows into Upcoming and Past, group them by Prague day and total the fee of completed rides per Prague month. Only
+// the first name, the route, the class and the driver's own fee leave this module: no other client or money column
+// is ever selected (see RIDE_SELECT).
 
 import { getPragueTodayISO, pickupInstantMs } from '@/lib/prague-date'
 import { formatVehicleLabel } from '@/lib/email'
@@ -20,7 +21,7 @@ type ServiceClient = { from: (table: string) => any }
  * the recorded select strings against the forbidden-column list.
  */
 export const RIDE_SELECT =
-  'id, status, created_at, booking_id, bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk, trip_type, tour_title)'
+  'id, status, created_at, booking_id, vehicle_id, fleet_vehicles(plate), bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk, trip_type, tour_title)'
 
 export type RideBadge = 'en_route' | 'on_location' | 'on_board' | 'completed' | 'cancelled' | 'no_show'
 
@@ -49,7 +50,6 @@ export interface DayGroup {
 export interface DriverRidesSource {
   rows: unknown[]
   newestByBooking: Map<string, string>
-  plate: string | null
 }
 
 interface RideBooking {
@@ -72,7 +72,13 @@ interface RideRow {
   status: string
   created_at?: string
   booking_id: string
+  vehicle_id?: string | null
+  fleet_vehicles?: RideVehicle | RideVehicle[] | null
   bookings: RideBooking | RideBooking[] | null
+}
+
+interface RideVehicle {
+  plate?: string | null
 }
 
 /** The started states of a trip: the car is on its way, at the pickup, or carrying the client. */
@@ -86,9 +92,9 @@ function bookingOf(row: RideRow): RideBooking | null {
   return b ?? null
 }
 
-/** The driver's pending and accepted assignments plus the driver's own plate. A failing read yields an empty source. */
+/** The driver's pending and accepted assignments, each with the plate of its own vehicle. A failing read yields an empty source. */
 export async function loadDriverRides(supabase: ServiceClient, driverId: string): Promise<DriverRidesSource> {
-  const empty: DriverRidesSource = { rows: [], newestByBooking: new Map(), plate: null }
+  const empty: DriverRidesSource = { rows: [], newestByBooking: new Map() }
 
   const { data, error } = await supabase
     .from('driver_assignments')
@@ -105,10 +111,13 @@ export async function loadDriverRides(supabase: ServiceClient, driverId: string)
     Array.from(new Set(rows.map((r) => r.booking_id))),
   )
 
-  const { data: driver } = await supabase.from('drivers').select('vehicle_plate').eq('id', driverId).maybeSingle()
-  const plate = plateLabel((driver as { vehicle_plate?: string | null } | null)?.vehicle_plate ?? null)
+  return { rows, newestByBooking }
+}
 
-  return { rows, newestByBooking, plate }
+/** The plate of the vehicle of this assignment (D-02, D-11), or null when the assignment has no vehicle. */
+function plateOf(row: RideRow): string | null {
+  const v = Array.isArray(row.fleet_vehicles) ? row.fleet_vehicles[0] : row.fleet_vehicles
+  return plateLabel(v?.plate ?? null)
 }
 
 function instantOf(b: RideBooking): number {
@@ -123,7 +132,8 @@ interface Entry {
   ms: number
 }
 
-function toEntry(row: RideRow, booking: RideBooking, plate: string | null): Entry {
+function toEntry(row: RideRow, booking: RideBooking): Entry {
+  const plate = plateOf(row)
   const time = typeof booking.pickup_time === 'string' ? booking.pickup_time.slice(0, 5) : ''
   const pickup = booking.origin_address ?? ''
   const dropoff = tourDropoffText(booking.trip_type, booking.tour_title) ?? dropoffText(booking.destination_address)
@@ -197,7 +207,7 @@ export function upcomingGroups(source: DriverRidesSource, todayIso: string = get
     const accepted = row.status === 'accepted' && UPCOMING_STATUSES.has(booking.status)
     const startedPending = row.status === 'pending' && STARTED_STATUSES.has(booking.status)
     if (!accepted && !startedPending) continue
-    entries.push(toEntry(row, booking, source.plate))
+    entries.push(toEntry(row, booking))
   }
   entries.sort((a, b) => a.ms - b.ms)
   return groupByDay(entries, todayIso)
@@ -211,7 +221,7 @@ function pastEntries(source: DriverRidesSource): Entry[] {
     // A pending offer on a cancelled booking was never the driver's ride; on completed / no_show it was (started via link).
     const pendingOnRun = row.status === 'pending' && (booking.status === 'completed' || booking.status === 'no_show')
     if (!accepted && !pendingOnRun) continue
-    entries.push(toEntry(row, booking, source.plate))
+    entries.push(toEntry(row, booking))
   }
   entries.sort((a, b) => b.ms - a.ms)
   return entries

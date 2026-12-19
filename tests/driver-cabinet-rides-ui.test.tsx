@@ -35,6 +35,7 @@ import CabinetTabBar from '@/components/driver/CabinetTabBar'
 
 const DRIVER = 'd0000000-0000-4000-8000-000000000001'
 const OTHER = 'd0000000-0000-4000-8000-000000000002'
+const VEHICLE = 'f0000000-0000-4000-8000-000000000001'
 const TODAY = getPragueTodayISO()
 const TOMORROW = shiftIsoDate(TODAY, 1)
 
@@ -70,17 +71,20 @@ function assignment(n: number, bookingN: number, over: Record<string, unknown> =
     booking_id: bid(bookingN),
     driver_id: DRIVER,
     status: 'accepted',
+    vehicle_id: VEHICLE,
     created_at: new Date(Date.UTC(2026, 10, 1, 8, 0, seq)).toISOString(),
     ...over,
   }
 }
 
-function seed(bookings: unknown[], assignments: unknown[], plate: string | null = '1AB 2345'): FakeDriverCabinetDb {
+// Phase 98 D-02: the plate comes from the fleet vehicle of the assignment, never from the driver row.
+function seed(bookings: unknown[], assignments: unknown[]): FakeDriverCabinetDb {
   const db = createFakeDriverCabinetDb({
     drivers: [
-      { id: DRIVER, name: 'Ana', vehicle_plate: plate },
-      { id: OTHER, name: 'Boris', vehicle_plate: '9ZZ 9999' },
+      { id: DRIVER, name: 'Ana' },
+      { id: OTHER, name: 'Boris' },
     ] as never,
+    fleet_vehicles: [{ id: VEHICLE, make: 'Mercedes-Benz', model: 'V-Class', plate: '1AB 2345', vehicle_class: 'business_van' }] as never,
     bookings: bookings as never,
     driver_assignments: assignments as never,
   })
@@ -147,8 +151,8 @@ describe('/driver/rides (Upcoming)', () => {
     expect(container.textContent).not.toMatch(/€|Kč|CZK|EUR|Novak|9999|2 ?500/)
   })
 
-  it('shows Pending when the driver has no plate and As directed without a drop-off', async () => {
-    seed([booking(1, { destination_address: null })], [assignment(1, 1)], null)
+  it('shows Pending when the ride has no vehicle and As directed without a drop-off', async () => {
+    seed([booking(1, { destination_address: null })], [assignment(1, 1, { vehicle_id: null })])
     render(await RidesPage({}))
     const row = rideLinks()[0]
     expect(row).toHaveTextContent('Pending')
