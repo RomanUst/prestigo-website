@@ -688,7 +688,7 @@ const REMINDER_BOOKING: ReminderEmailBooking = {
   client_email: 'c@example.com',
   driver_name: 'Petr',
   driver_email: 'p@example.com',
-  driver_vehicle_info: 'E-Class 1AB',
+  vehicle_label: 'E-Class 1AB',
 }
 
 describe('96-05 driver reminder emails carry no client data', () => {
@@ -707,6 +707,8 @@ describe('96-05 driver reminder emails carry no client data', () => {
     expectNoClientData(html, arg.subject as string)
     expect(html).not.toContain('PASSENGER')
     expect(html).not.toContain('Not provided')
+    // 96 D-06 / Phase 98: a vehicle label handed to the driver reminder is never printed.
+    expect(html).not.toContain('E-Class 1AB')
     expect(html).toContain(APP_LINE)
     expect(html).toContain('PRG-1')
     expect(html).toContain('15 April 2026 at 14:00')

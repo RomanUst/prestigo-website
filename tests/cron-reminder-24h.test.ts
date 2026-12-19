@@ -86,21 +86,31 @@ const BASE_BOOKING = {
   client_first_name: 'John',
   client_last_name: 'Doe',
   client_phone: '+420123456789',
+  driver_id: null,
   driver_assignments: [],
+}
+
+const FLEET_VEHICLE = { make: 'Mercedes-Benz', model: 'E-Class', color: 'Black', plate: '1AB 2345' }
+const FLEET_LABEL = 'Mercedes-Benz E-Class, Black, 1AB 2345'
+
+function assignment(over: Record<string, unknown> = {}) {
+  return {
+    id: 'asg-1',
+    status: 'accepted',
+    driver_id: 'drv-1',
+    created_at: '2026-04-13T08:00:00Z',
+    released_at: null,
+    drivers: { name: 'Karel Novák', email: 'driver@example.com' },
+    fleet_vehicles: FLEET_VEHICLE,
+    ...over,
+  }
 }
 
 const BOOKING_WITH_DRIVER = {
   ...BASE_BOOKING,
-  driver_assignments: [
-    {
-      status: 'accepted',
-      drivers: {
-        name: 'Karel Novák',
-        email: 'driver@example.com',
-        vehicle_info: 'Mercedes E-Class, 1AB2345',
-      },
-    },
-  ],
+  status: 'assigned',
+  driver_id: 'drv-1',
+  driver_assignments: [assignment()],
 }
 
 const PRICING_GLOBALS_FLAGS_ON = {
@@ -306,5 +316,141 @@ describe('NOTIF-04/DRIVER-06: 24h reminder cron', () => {
     const columns = String(mockSelect.mock.calls[0][0])
     expect(columns).not.toMatch(/client_first_name|client_last_name|client_phone/)
     expect(columns).toContain('client_email')
+  })
+
+  // ── Phase 98 plan 98-14: fleet vehicle, accepted current assignment, assigned bookings (D-02, D-12, D-23) ──
+
+  it('D-23: the query reads confirmed AND assigned bookings and the embedded fleet assignment', async () => {
+    await GET(makeRequest('Bearer test-cron-secret'))
+    expect(mockIn).toHaveBeenCalledWith('status', ['confirmed', 'assigned'])
+    const columns = String(mockSelect.mock.calls[0][0])
+    expect(columns).toContain('fleet_vehicles(make, model, color, plate)')
+    expect(columns).toContain('driver_id')
+    expect(columns).not.toContain('vehicle_info')
+  })
+
+  it('an assigned booking with an accepted current assignment sends the driver name and the full vehicle label', async () => {
+    mockLimit.mockResolvedValue({ data: [BOOKING_WITH_DRIVER], error: null })
+    await GET(makeRequest('Bearer test-cron-secret'))
+    expect(mockSendClientReminderEmail.mock.calls[0][0]).toMatchObject({
+      driver_name: 'Karel Novák',
+      vehicle_label: FLEET_LABEL,
+    })
+    expect(mockSendClientReminderEmail.mock.calls[0][1]).toBe('24h')
+  })
+
+  it('an embedded fleet vehicle returned as a one-element array is read too', async () => {
+    mockLimit.mockResolvedValue({
+      data: [{ ...BOOKING_WITH_DRIVER, driver_assignments: [assignment({ fleet_vehicles: [FLEET_VEHICLE], drivers: [{ name: 'Karel Novák', email: 'driver@example.com' }] })] }],
+      error: null,
+    })
+    await GET(makeRequest('Bearer test-cron-secret'))
+    expect(mockSendClientReminderEmail.mock.calls[0][0]).toMatchObject({ driver_name: 'Karel Novák', vehicle_label: FLEET_LABEL })
+  })
+
+  it('a current assignment still pending sends the client reminder without driver or vehicle, and no driver reminder', async () => {
+    mockLimit.mockResolvedValue({
+      data: [{ ...BOOKING_WITH_DRIVER, driver_assignments: [assignment({ status: 'pending' })] }],
+      error: null,
+    })
+    await GET(makeRequest('Bearer test-cron-secret'))
+    expect(mockSendClientReminderEmail).toHaveBeenCalledTimes(1)
+    const arg = mockSendClientReminderEmail.mock.calls[0][0]
+    expect(arg.driver_name).toBeUndefined()
+    expect(arg.vehicle_label).toBeUndefined()
+    expect(mockSendDriverReminderEmail).not.toHaveBeenCalled()
+  })
+
+  it('an accepted current assignment without a vehicle sends the driver name and no vehicle label', async () => {
+    mockLimit.mockResolvedValue({
+      data: [{ ...BOOKING_WITH_DRIVER, driver_assignments: [assignment({ fleet_vehicles: null })] }],
+      error: null,
+    })
+    await GET(makeRequest('Bearer test-cron-secret'))
+    const arg = mockSendClientReminderEmail.mock.calls[0][0]
+    expect(arg.driver_name).toBe('Karel Novák')
+    expect(arg.vehicle_label).toBeUndefined()
+  })
+
+  it('R11: an older accepted assignment of a replaced driver is ignored', async () => {
+    mockLimit.mockResolvedValue({
+      data: [{
+        ...BOOKING_WITH_DRIVER,
+        driver_id: 'drv-2',
+        driver_assignments: [
+          assignment({ id: 'asg-old', driver_id: 'drv-1', released_at: '2026-04-13T09:00:00Z', drivers: { name: 'Old Driver', email: 'old@example.com' } }),
+          assignment({ id: 'asg-new', driver_id: 'drv-2', status: 'pending', created_at: '2026-04-13T10:00:00Z', drivers: { name: 'New Driver', email: 'new@example.com' } }),
+        ],
+      }],
+      error: null,
+    })
+    await GET(makeRequest('Bearer test-cron-secret'))
+    const arg = mockSendClientReminderEmail.mock.calls[0][0]
+    expect(arg.driver_name).toBeUndefined()
+    expect(arg.vehicle_label).toBeUndefined()
+    expect(mockSendDriverReminderEmail).not.toHaveBeenCalled()
+  })
+
+  it('a booking without driver_id shows no driver even when an accepted row exists', async () => {
+    mockLimit.mockResolvedValue({ data: [{ ...BOOKING_WITH_DRIVER, driver_id: null }], error: null })
+    await GET(makeRequest('Bearer test-cron-secret'))
+    expect(mockSendClientReminderEmail.mock.calls[0][0].driver_name).toBeUndefined()
+  })
+
+  it('96 D-06: the driver reminder gets no vehicle label and its html has no Vehicle row or car text', async () => {
+    mockLimit.mockResolvedValue({ data: [BOOKING_WITH_DRIVER], error: null })
+    await GET(makeRequest('Bearer test-cron-secret'))
+    const arg = mockSendDriverReminderEmail.mock.calls[0][0]
+    expect(arg).not.toHaveProperty('vehicle_label')
+    expect(JSON.stringify(arg)).not.toMatch(/E-Class|1AB 2345|Black/)
+
+    process.env.RESEND_API_KEY = 're_test_key'
+    resendSend.mockResolvedValue({ data: { id: 'x' }, error: null })
+    const actual = await vi.importActual<typeof import('@/lib/email')>('@/lib/email')
+    await actual.sendDriverReminderEmail(arg, '24h')
+    const html = String(resendSend.mock.calls[0][0].html)
+    expect(html).not.toMatch(/Vehicle|E-Class|1AB 2345/)
+  })
+
+  it('T-98-38: a vehicle label with markup is escaped in the client html', async () => {
+    mockLimit.mockResolvedValue({
+      data: [{ ...BOOKING_WITH_DRIVER, driver_assignments: [assignment({ fleet_vehicles: { ...FLEET_VEHICLE, color: '<b>Black</b>' } })] }],
+      error: null,
+    })
+    await GET(makeRequest('Bearer test-cron-secret'))
+    const arg = mockSendClientReminderEmail.mock.calls[0][0]
+
+    process.env.RESEND_API_KEY = 're_test_key'
+    resendSend.mockResolvedValue({ data: { id: 'x' }, error: null })
+    const actual = await vi.importActual<typeof import('@/lib/email')>('@/lib/email')
+    await actual.sendClientReminderEmail(arg, '24h')
+    const html = String(resendSend.mock.calls[0][0].html)
+    expect(html).toContain('Vehicle')
+    expect(html).toContain('Mercedes-Benz E-Class, &lt;b&gt;Black&lt;/b&gt;, 1AB 2345')
+    expect(html).not.toContain('<b>Black</b>')
+  })
+
+  it('UI S13: with a vehicle label the client html shows a Vehicle row, without it only the Name row', async () => {
+    process.env.RESEND_API_KEY = 're_test_key'
+    resendSend.mockResolvedValue({ data: { id: 'x' }, error: null })
+    const actual = await vi.importActual<typeof import('@/lib/email')>('@/lib/email')
+    const base = {
+      booking_reference: 'PRG-001', pickup_date: '2026-04-14', pickup_time: '10:00',
+      origin_address: 'A', destination_address: 'B', vehicle_class: 'business',
+      client_email: 'client@example.com', driver_name: 'Karel Novák', driver_email: 'driver@example.com',
+    }
+    await actual.sendClientReminderEmail({ ...base, vehicle_label: FLEET_LABEL }, '24h')
+    const withCar = String(resendSend.mock.calls[0][0].html)
+    // The booking-details table already has a 'Vehicle' row for the booked class; the driver section adds a second.
+    const vehicleRows = (html: string) => html.split('>Vehicle<').length - 1
+    expect(withCar).toContain('YOUR DRIVER')
+    expect(withCar).toContain(FLEET_LABEL)
+
+    await actual.sendClientReminderEmail(base, '24h')
+    const noCar = String(resendSend.mock.calls[1][0].html)
+    expect(noCar).toContain('YOUR DRIVER')
+    expect(noCar).toContain('Karel Novák')
+    expect(noCar).not.toContain(FLEET_LABEL)
+    expect(vehicleRows(withCar)).toBe(vehicleRows(noCar) + 1)
   })
 })

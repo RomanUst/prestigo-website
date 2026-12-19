@@ -3090,7 +3090,6 @@ export async function sendDriverTripRemovedEmail(data: DriverTripRemovedEmailDat
 export interface DriverInfo {
   name: string
   email: string
-  vehicle_info: string
 }
 
 /**
@@ -3115,7 +3114,11 @@ export interface ReminderEmailBooking {
   // Driver info (optional — only present if driver assigned+accepted)
   driver_name?: string
   driver_email?: string
-  driver_vehicle_info?: string
+  /**
+   * Phase 98 (D-02, D-12): the full label `{Make} {Model}, {Colour}, {PLATE}` of the fleet vehicle on the booking's
+   * current, accepted assignment. Client mail only; the driver reminder never prints a vehicle (96 D-06).
+   */
+  vehicle_label?: string
   // No client name or phone here (D-06): the driver reminder carries date, route and reference only.
   /** Cancellation box and Manage booking button in the booking language (Phase 89, CANC-02); client mail only. */
   policyBlockHtml?: string
@@ -3158,10 +3161,10 @@ function buildClientReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
             <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Name</td>
             <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.driver_name)}</td>
           </tr>
-          ${booking.driver_vehicle_info ? `
+          ${booking.vehicle_label ? `
           <tr>
             <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.driver_vehicle_info)}</td>
+            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.vehicle_label)}</td>
           </tr>
           ` : ''}
         </table>
