@@ -22,6 +22,7 @@ import { parseDriverHelpConfig } from '@/lib/driver-help-contract'
 
 const DRIVER = 'a0000002-0000-4000-8000-000000000002'
 const OTHER = 'a0000009-0000-4000-8000-000000000009'
+const VEHICLE = 'f0000000-0000-4000-8000-000000000001'
 const bid = (n: number) => `b0000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const aid = (n: number) => `c0000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
@@ -69,8 +70,11 @@ beforeEach(() => {
     delete process.env[k]
   }
   db = createFakeDriverCabinetDb({
+    fleet_vehicles: [
+      { id: VEHICLE, make: 'Mercedes-Benz', model: 'E-Class', color: 'Black', plate: ' 1ab 2345 ', vehicle_class: 'business' },
+    ],
     drivers: [
-      { id: DRIVER, name: 'Ana Novak', email: 'ana@example.com', phone: '', vehicle_info: 'Mercedes V-Class', vehicle_plate: ' 1ab 2345 ', cabinet_enabled: true },
+      { id: DRIVER, name: 'Ana Novak', email: 'ana@example.com', phone: '', default_vehicle_id: VEHICLE, cabinet_enabled: true },
       { id: OTHER, name: 'Other Driver', email: 'other@example.com', phone: '+420111222333', cabinet_enabled: true },
     ],
   })
@@ -88,21 +92,32 @@ afterEach(() => {
 })
 
 describe('getDriverProfile', () => {
-  it('returns the six printed fields, an empty phone as null, the plate normalised', async () => {
+  it('returns the printed fields, an empty phone as null, the default vehicle and its plate normalised', async () => {
     const profile = await getDriverProfile(db.client, DRIVER)
     expect(profile).toEqual({
       name: 'Ana Novak',
       phone: null,
       email: 'ana@example.com',
-      vehicleInfo: 'Mercedes V-Class',
+      vehicleInfo: 'Mercedes-Benz E-Class, Black',
       plate: '1AB 2345',
     })
+  })
+
+  it('a default vehicle without a colour reads Make Model only', async () => {
+    db = createFakeDriverCabinetDb({
+      fleet_vehicles: [{ id: VEHICLE, make: 'Mercedes-Benz', model: 'V-Class', color: null, plate: '2CD 3456', vehicle_class: 'business_van' }],
+      drivers: [{ id: DRIVER, name: 'Ana', email: 'a@example.com', default_vehicle_id: VEHICLE, cabinet_enabled: true }],
+    })
+    const profile = await getDriverProfile(db.client, DRIVER)
+    expect(profile?.vehicleInfo).toBe('Mercedes-Benz V-Class')
+    expect(profile?.plate).toBe('2CD 3456')
   })
 
   it('selects only the profile columns and filters on the driver id', async () => {
     await getDriverProfile(db.client, DRIVER)
     const call = db.calls.find((c) => c.table === 'drivers')
-    expect(call?.columns).toBe('name, phone, email, vehicle_info, vehicle_plate')
+    expect(call?.columns).toBe('name, phone, email, default_vehicle_id, fleet_vehicles(make, model, color, plate)')
+    expect(call?.columns).not.toMatch(/vehicle_info|vehicle_plate/)
     expect(call?.filters).toEqual(['eq id'])
   })
 
@@ -110,7 +125,7 @@ describe('getDriverProfile', () => {
     expect(await getDriverProfile(db.client, 'f0000000-0000-4000-8000-000000000000')).toBeNull()
   })
 
-  it('keeps a real phone and maps empty vehicle info to null', async () => {
+  it('keeps a real phone and maps a driver without a default vehicle to null vehicle and plate', async () => {
     const profile = await getDriverProfile(db.client, OTHER)
     expect(profile?.phone).toBe('+420111222333')
     expect(profile?.vehicleInfo).toBeNull()
@@ -134,6 +149,21 @@ describe('getDriverStats', () => {
     const stats = await getDriverStats(db.client, DRIVER)
     expect(stats.offersAcceptedPercent).toBe(75)
     expect(stats.ridesCompleted).toBe(2)
+  })
+
+  it('a released declined row is not an answer: 1 accepted + 1 declined + 1 declined and released -> 50', async () => {
+    db = createFakeDriverCabinetDb({
+      drivers: [{ id: DRIVER, name: 'Ana', email: 'a@example.com', cabinet_enabled: true }],
+      bookings: [booking(1, 'assigned'), booking(2, 'assigned'), booking(3, 'assigned')],
+      driver_assignments: [
+        assignment(1, 1, 'accepted'),
+        assignment(2, 2, 'declined'),
+        { ...assignment(3, 3, 'declined'), released_at: '2026-10-02T09:00:00.000Z' },
+      ],
+    })
+    expect((await getDriverStats(db.client, DRIVER)).offersAcceptedPercent).toBe(50)
+    const stats = db.calls.find((c) => c.table === 'driver_assignments' && c.columns === 'status')
+    expect(stats?.filters).toContain('is released_at')
   })
 
   it('rounds to an integer', async () => {

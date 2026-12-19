@@ -1,8 +1,9 @@
 // Phase 94 plan 94-12 (DCAB-05, DCAB-10; D-13): the signed-in driver's profile and two simple stats for the You tab.
 //
 // Every read is keyed by the driver id of the session (.eq gates), never by anything from the request. The profile
-// holds only the columns the You tab prints; the stats are a count of completed rides and the share of answered
-// offers the driver accepted.
+// holds only the columns the You tab prints (the vehicle comes from the driver's default fleet vehicle, Phase 98 D-01
+// and D-02, never from free text); the stats are a count of completed rides and the share of answered offers the driver
+// accepted (a ride released by a vehicle switch-off is not an answer, D-05).
 
 import { loadDriverRides, pastRideRows } from '@/lib/driver-cabinet/rides'
 import { plateLabel } from '@/lib/driver-cabinet/format'
@@ -25,7 +26,23 @@ export interface DriverStats {
 }
 
 /** Column gate: exactly what the You tab prints. */
-export const PROFILE_SELECT = 'name, phone, email, vehicle_info, vehicle_plate'
+export const PROFILE_SELECT = 'name, phone, email, default_vehicle_id, fleet_vehicles(make, model, color, plate)'
+
+interface ProfileVehicle {
+  make?: string | null
+  model?: string | null
+  color?: string | null
+  plate?: string | null
+}
+
+/** '{Make} {Model}' plus ', {Colour}' when the vehicle has one; null when the vehicle has neither make nor model. */
+function vehicleText(v: ProfileVehicle | null | undefined): string | null {
+  if (!v) return null
+  const name = [textOrNull(v.make), textOrNull(v.model)].filter((p): p is string => p !== null).join(' ')
+  if (name === '') return null
+  const colour = textOrNull(v.color)
+  return colour ? `${name}, ${colour}` : name
+}
 
 function textOrNull(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -41,15 +58,16 @@ export async function getDriverProfile(supabase: ServiceClient, driverId: string
     name?: string | null
     phone?: string | null
     email?: string | null
-    vehicle_info?: string | null
-    vehicle_plate?: string | null
+    default_vehicle_id?: string | null
+    fleet_vehicles?: ProfileVehicle | ProfileVehicle[] | null
   }
+  const vehicle = Array.isArray(row.fleet_vehicles) ? row.fleet_vehicles[0] : row.fleet_vehicles
   return {
     name: typeof row.name === 'string' ? row.name.trim() : '',
     phone: textOrNull(row.phone),
     email: typeof row.email === 'string' ? row.email.trim() : '',
-    vehicleInfo: textOrNull(row.vehicle_info),
-    plate: plateLabel(row.vehicle_plate),
+    vehicleInfo: vehicleText(vehicle),
+    plate: plateLabel(vehicle?.plate),
   }
 }
 
@@ -67,6 +85,7 @@ export async function getDriverStats(supabase: ServiceClient, driverId: string):
     .select('status')
     .eq('driver_id', driverId)
     .in('status', ['accepted', 'declined'])
+    .is('released_at', null)
   let offersAcceptedPercent: number | null = null
   if (!error && Array.isArray(data)) {
     let accepted = 0

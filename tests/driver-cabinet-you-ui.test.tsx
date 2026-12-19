@@ -43,8 +43,14 @@ const CONFIG = {
 const bid = (n: number) => `b0000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const aid = (n: number) => `a0000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
+const VEHICLE = 'f0000000-0000-4000-8000-000000000001'
+
+// Phase 98 D-01, D-02: the vehicle and plate come from the driver's default fleet vehicle.
 function seed(drivers: Array<Record<string, unknown>>, assignments: unknown[] = [], bookings: unknown[] = []) {
   h.db = createFakeDriverCabinetDb({
+    fleet_vehicles: [
+      { id: VEHICLE, make: 'Mercedes-Benz', model: 'V-Class', color: 'Black', plate: '1AB 2345', vehicle_class: 'business_van' },
+    ] as never,
     drivers: drivers as never,
     driver_assignments: assignments as never,
     bookings: bookings as never,
@@ -56,8 +62,7 @@ const full = {
   name: 'Ana Novak',
   email: 'ana.novak@example.com',
   phone: '+420777111222',
-  vehicle_info: 'Mercedes V-Class',
-  vehicle_plate: '1AB 2345',
+  default_vehicle_id: VEHICLE,
   cabinet_enabled: true,
 }
 
@@ -94,14 +99,14 @@ describe('You page profile and stats', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Ana Novak' })).toBeInTheDocument()
     expect(screen.getByText('+420777111222')).toBeInTheDocument()
     expect(screen.getByText('ana.novak@example.com')).toHaveStyle({ overflowWrap: 'anywhere' })
-    expect(screen.getByText('Mercedes V-Class')).toBeInTheDocument()
+    expect(screen.getByText('Mercedes-Benz V-Class, Black')).toBeInTheDocument()
     expect(screen.getByText('1AB 2345')).toBeInTheDocument()
     expect(screen.getByText('To change these details, ask the office.')).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
-  it('missing phone and vehicle show a muted dash, missing plate reads Pending', async () => {
-    seed([{ ...full, phone: '', vehicle_info: null, vehicle_plate: null }])
+  it('missing phone and default vehicle show a muted dash, missing plate reads Pending', async () => {
+    seed([{ ...full, phone: '', default_vehicle_id: null }])
     await renderPage()
     expect(screen.getAllByText('—')).toHaveLength(3) // phone, vehicle, offers-accepted tile
     expect(screen.getByText('Pending')).toBeInTheDocument()
