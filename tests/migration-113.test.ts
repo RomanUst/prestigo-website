@@ -256,3 +256,68 @@ describe('113 task 1: fleet_deactivate_vehicle (D-05)', () => {
     expect(m113).toContain('GRANT EXECUTE ON FUNCTION public.fleet_deactivate_vehicle(uuid, text) TO service_role;')
   })
 })
+
+describe('113 task 2: free-minute settings pair (D-18, D-27)', () => {
+  const flat = norm(m113)
+
+  it('adds the city and airport free minutes with their defaults and named range checks', () => {
+    expect(flat).toContain('ADD COLUMN IF NOT EXISTS pickup_free_wait_city_min integer NOT NULL DEFAULT 15')
+    expect(flat).toContain('ADD COLUMN IF NOT EXISTS pickup_free_wait_airport_min integer NOT NULL DEFAULT 60')
+    expect(flat).toContain('CONSTRAINT pricing_globals_pickup_free_wait_city_min_range')
+    expect(flat).toContain('CHECK (pickup_free_wait_city_min >= 0 AND pickup_free_wait_city_min <= 240)')
+    expect(flat).toContain('CONSTRAINT pricing_globals_pickup_free_wait_airport_min_range')
+    expect(flat).toContain('CHECK (pickup_free_wait_airport_min >= 0 AND pickup_free_wait_airport_min <= 240)')
+  })
+
+  it('keeps the airport value at or above the city value, guarded so a re-apply is harmless', () => {
+    expect(flat).toContain("conname = 'pricing_globals_pickup_free_wait_order'")
+    expect(flat).toContain(
+      'ADD CONSTRAINT pricing_globals_pickup_free_wait_order CHECK (pickup_free_wait_airport_min >= pickup_free_wait_city_min)',
+    )
+  })
+
+  it('does not alter the no-show wait columns', () => {
+    const alters = m113.match(/ALTER TABLE public\.pricing_globals[\s\S]*?;/g) ?? []
+    expect(alters.length).toBeGreaterThanOrEqual(1)
+    for (const a of alters) expect(a).not.toContain('noshow_wait')
+    expect(m113).not.toContain('noshow_wait')
+  })
+})
+
+describe('113 task 2: fleet_vehicles hardening (STAT-05)', () => {
+  const flat = norm(m113)
+
+  it('refuses to continue on classless rows, otherwise makes vehicle_class NOT NULL', () => {
+    expect(flat).toContain("RAISE EXCEPTION 'migration 113: fleet_vehicles has rows without a class'")
+    expect(flat).toContain('WHERE vehicle_class IS NULL')
+    expect(flat).toContain('ALTER TABLE public.fleet_vehicles ALTER COLUMN vehicle_class SET NOT NULL')
+  })
+
+  it('adds the plate format check, guarded by pg_constraint', () => {
+    expect(flat).toContain("conname = 'fleet_vehicles_plate_format_check'")
+    expect(flat).toContain("CHECK (plate ~ '^[A-Z0-9][A-Z0-9 -]{0,15}$')")
+  })
+
+  it('adds a unique index on the normalised plate and leaves the original plate key alone', () => {
+    expect(flat).toContain(
+      "CREATE UNIQUE INDEX IF NOT EXISTS fleet_vehicles_plate_norm_key ON public.fleet_vehicles (upper(regexp_replace(btrim(plate), '\\s+', ' ', 'g')))",
+    )
+    expect(m113).not.toContain('fleet_vehicles_plate_key')
+  })
+})
+
+describe('113 task 2: calendar trigger (RESEARCH R10)', () => {
+  const flat = norm(m113)
+
+  it('re-creates driver_assignments_gcal_sync to fire on status, vehicle_id and released_at', () => {
+    expect(flat).toContain('DROP TRIGGER IF EXISTS driver_assignments_gcal_sync ON public.driver_assignments;')
+    expect(flat).toContain(
+      'CREATE TRIGGER driver_assignments_gcal_sync AFTER INSERT OR UPDATE OF status, vehicle_id, released_at ON public.driver_assignments FOR EACH ROW EXECUTE FUNCTION public.notify_assignment_gcal_sync();',
+    )
+  })
+
+  it('does not redefine the trigger function', () => {
+    expect(m113).not.toContain('FUNCTION public.notify_assignment_gcal_sync() RETURNS')
+    expect(m113).not.toMatch(/CREATE OR REPLACE FUNCTION public\.notify_assignment_gcal_sync/)
+  })
+})

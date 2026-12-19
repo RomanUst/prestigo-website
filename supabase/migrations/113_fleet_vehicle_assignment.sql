@@ -277,3 +277,61 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.fleet_deactivate_vehicle(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fleet_deactivate_vehicle(uuid, text) TO service_role;
+
+-- == 6. pricing_globals: free minutes for paid pickup waiting =========================================================
+-- Paid pickup waiting starts after these free minutes, counted from the scheduled pickup time only (D-24). The pair is
+-- its own pair, separate from noshow_wait_city_min / noshow_wait_airport_min (D-27, which are left untouched here).
+-- Bounds 0..240; the airport value is never below the city value.
+ALTER TABLE public.pricing_globals
+  ADD COLUMN IF NOT EXISTS pickup_free_wait_city_min integer NOT NULL DEFAULT 15
+    CONSTRAINT pricing_globals_pickup_free_wait_city_min_range
+    CHECK (pickup_free_wait_city_min >= 0 AND pickup_free_wait_city_min <= 240),
+  ADD COLUMN IF NOT EXISTS pickup_free_wait_airport_min integer NOT NULL DEFAULT 60
+    CONSTRAINT pricing_globals_pickup_free_wait_airport_min_range
+    CHECK (pickup_free_wait_airport_min >= 0 AND pickup_free_wait_airport_min <= 240);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pricing_globals_pickup_free_wait_order') THEN
+    ALTER TABLE public.pricing_globals
+      ADD CONSTRAINT pricing_globals_pickup_free_wait_order
+      CHECK (pickup_free_wait_airport_min >= pickup_free_wait_city_min);
+  END IF;
+END
+$$;
+
+-- == 7. fleet_vehicles hardening ======================================================================================
+-- The table has no writer yet, so the live row count is expected to be 0; the DO block refuses to continue when a
+-- classless row exists. A plate is upper-case letters, digits, spaces and hyphens (1 to 16 characters), and two plates
+-- that differ only by case or spacing collide on the normalised unique index. The original fleet_vehicles_plate_key stays.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.fleet_vehicles WHERE vehicle_class IS NULL) THEN
+    RAISE EXCEPTION 'migration 113: fleet_vehicles has rows without a class';
+  END IF;
+  ALTER TABLE public.fleet_vehicles ALTER COLUMN vehicle_class SET NOT NULL;
+END
+$$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fleet_vehicles_plate_format_check') THEN
+    ALTER TABLE public.fleet_vehicles
+      ADD CONSTRAINT fleet_vehicles_plate_format_check
+      CHECK (plate ~ '^[A-Z0-9][A-Z0-9 -]{0,15}$');
+  END IF;
+END
+$$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS fleet_vehicles_plate_norm_key
+  ON public.fleet_vehicles (upper(regexp_replace(btrim(plate), '\s+', ' ', 'g')));
+
+-- == 8. calendar: a vehicle-only change re-syncs the office calendar ==================================================
+-- The trigger of migration 063 fired on a status change only. A vehicle change (or a release) leaves the status alone, so
+-- the trigger now also watches vehicle_id and released_at. notify_assignment_gcal_sync() is not redefined.
+DROP TRIGGER IF EXISTS driver_assignments_gcal_sync ON public.driver_assignments;
+CREATE TRIGGER driver_assignments_gcal_sync
+  AFTER INSERT OR UPDATE OF status, vehicle_id, released_at
+  ON public.driver_assignments
+  FOR EACH ROW
+  EXECUTE FUNCTION public.notify_assignment_gcal_sync();
