@@ -156,6 +156,44 @@ describe('next.config.ts headers() — X-Frame-Options excluded for /embed', () 
   })
 })
 
+// Phase 98 plan 98-09 (D-16, RESEARCH R7, T-98-28): the driver's browser may read its position on the
+// driver pages only (the stop marks). Every other path keeps geolocation denied.
+describe('next.config.ts headers(): geolocation on the driver pages only (98-09)', () => {
+  const DRIVER_POLICY = 'camera=(), microphone=(), geolocation=(self)'
+  const DENIED_POLICY = 'camera=(), microphone=(), geolocation=()'
+
+  it.each(['/driver/trip/abc', '/driver/rides', '/driver/trip/a37b7885-a3bc-49c9-9418-d2d4bd7eeede'])(
+    '%s: Permissions-Policy allows geolocation for the same origin',
+    async (pathname) => {
+      const hit = matching(await loadEntries(), pathname)
+      expect(headerOf(hit, 'Permissions-Policy')).toBe(DRIVER_POLICY)
+    },
+  )
+
+  it.each(['/', '/embed', '/embed/chatwoot-dashboard', '/admin/bookings', '/ru/fleet', '/manage/tok', '/quote/tok', '/drivers', '/driver-guide'])(
+    '%s: Permissions-Policy keeps geolocation denied',
+    async (pathname) => {
+      const hit = matching(await loadEntries(), pathname)
+      expect(headerOf(hit, 'Permissions-Policy')).toBe(DENIED_POLICY)
+    },
+  )
+
+  it('geolocation=(self) appears in exactly one entry and the global value still exists', async () => {
+    const entries = await loadEntries()
+    const withSelf = entries.filter((e) =>
+      e.headers.some((h) => h.key === 'Permissions-Policy' && h.value.includes('geolocation=(self)')),
+    )
+    expect(withSelf.map((e) => e.source)).toEqual(['/driver/:path*'])
+    expect(headerOf(matching(entries, '/'), 'Permissions-Policy')).toBe(DENIED_POLICY)
+  })
+
+  it('the /driver Referrer-Policy override is unchanged', async () => {
+    const hit = matching(await loadEntries(), '/driver/trip/abc')
+    expect(headerOf(hit, 'Referrer-Policy')).toBe('no-referrer')
+    expect(headerOf(hit, 'X-Frame-Options')).toBe('DENY')
+  })
+})
+
 // Phase 94 plan 94-08 (D-09, DCAB-12, T-94-38/40): the cabinet service worker is never served stale, has the
 // right content type, and its scope is never widened beyond /driver/.
 describe('next.config.ts headers(): driver service worker and manifest (94-08)', () => {
