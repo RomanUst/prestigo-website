@@ -378,7 +378,11 @@ describe('111 task 1: grants (T-97-01)', () => {
     for (const n of ['gnet_push_plan', 'gnet_push_claim', 'gnet_push_record']) {
       expect(bodyIn(m111, n).length, n).toBeGreaterThan(500)
       const in112 = bodyIn(m112, n)
-      expect(tryBody(n), n).toBe(in112 !== '' ? in112 : bodyIn(m111, n))
+      // Phase 98 (migration 114) re-creates gnet_push_claim with the CLOSE-correction carve-out; its text is pinned in
+      // tests/migration-114.test.ts, so the latest definition of the claim is 114's, and 112's otherwise.
+      const in114 = n === 'gnet_push_claim' ? bodyIn(tryLoad('114_gnet_close_lines_correction.sql'), n) : ''
+      const expected = in114 !== '' ? in114 : in112 !== '' ? in112 : bodyIn(m111, n)
+      expect(tryBody(n), n).toBe(expected)
     }
   })
 })
