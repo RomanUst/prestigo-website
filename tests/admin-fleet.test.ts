@@ -11,6 +11,8 @@ vi.mock('@/lib/supabase/server', () => ({ getAdminUser: mockGetAdminUser }))
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom, rpc: mockRpc }) }))
 
 import { GET, POST } from '@/app/api/admin/fleet/route'
+import { PATCH } from '@/app/api/admin/fleet/[id]/route'
+import { GET as GET_TRIPS } from '@/app/api/admin/fleet/[id]/trips/route'
 
 type Result = { data?: unknown; error?: { code?: string; message: string } | null }
 type Call = { table: string; ops: Array<[string, unknown[]]> }
@@ -231,6 +233,185 @@ describe('GET /api/admin/fleet', () => {
   it('500 when the vehicle read fails', async () => {
     queues.fleet_vehicles = [{ data: null, error: { message: 'down' } }]
     const res = await GET()
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'DB read failed' })
+  })
+})
+
+const VID = VEHICLE.id
+const patch = (body: unknown, id = VID, raw = false) =>
+  PATCH(
+    new Request(`https://rideprestigo.com/api/admin/fleet/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: raw ? (body as string) : JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ id }) },
+  )
+
+describe('PATCH /api/admin/fleet/[id]', () => {
+  it('401 and 403 without an admin, before anything is read', async () => {
+    mockGetAdminUser.mockResolvedValue({ user: null, error: '401' })
+    expect((await patch({ color: 'Grey' })).status).toBe(401)
+    mockGetAdminUser.mockResolvedValue({ user: null, error: '403' })
+    expect((await patch({ color: 'Grey' })).status).toBe(403)
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it('400 for a bad id and for unparseable JSON, 422 for an empty or unknown body', async () => {
+    expect((await patch({ color: 'Grey' }, 'x')).status).toBe(400)
+    expect((await patch('{nope', VID, true)).status).toBe(400)
+    expect((await patch({})).status).toBe(422)
+    expect((await patch({ colour: 'Grey' })).status).toBe(422)
+    expect((await patch({ active: false, color: 'Grey', confirm: true })).status).toBe(422)
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it('404 for an unknown vehicle', async () => {
+    queues.fleet_vehicles = [{ data: null, error: null }]
+    expect((await patch({ color: 'Grey' })).status).toBe(404)
+  })
+
+  it('edits fields and answers the saved vehicle with its default drivers', async () => {
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }, { data: { ...VEHICLE, color: 'Grey' }, error: null }]
+    queues.drivers = [{ data: [{ id: D1, name: 'Ada' }], error: null }]
+    const res = await patch({ color: ' Grey ', plate: '9zz  1' })
+    expect(res.status).toBe(200)
+    expect((await res.json()).vehicle.color).toBe('Grey')
+    const update = opsOf('fleet_vehicles')[1].ops.find(([n]) => n === 'update')
+    expect(update?.[1][0]).toEqual({ color: 'Grey', plate: '9ZZ 1' })
+  })
+
+  it('409 duplicate_plate when the new plate collides', async () => {
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }, { data: null, error: { code: '23505', message: 'dup' } }]
+    const res = await patch({ plate: 'AB 1' })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'duplicate_plate' })
+  })
+
+  it('class change while the vehicle has a trip answers 422 class_locked', async () => {
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }]
+    mockRpc.mockResolvedValue({ data: { trips: [{ booking_id: 'b1' }], started: [], default_drivers: [] }, error: null })
+    const res = await patch({ vehicle_class: 'first_class' })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: 'class_locked' })
+    expect(mockRpc).toHaveBeenCalledWith('fleet_vehicle_trips', { p_vehicle_id: VID })
+    expect(opsOf('fleet_vehicles')).toHaveLength(1)
+  })
+
+  it('a started trip locks the class too', async () => {
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }]
+    mockRpc.mockResolvedValue({ data: { trips: [], started: [{ booking_reference: 'PRG-1' }], default_drivers: [] }, error: null })
+    expect((await patch({ vehicle_class: 'business_van' })).status).toBe(422)
+  })
+
+  it('class change with no trips is applied; the same class asks nothing', async () => {
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }, { data: { ...VEHICLE, vehicle_class: 'first_class' }, error: null }]
+    mockRpc.mockResolvedValue({ data: { trips: [], started: [], default_drivers: [] }, error: null })
+    expect((await patch({ vehicle_class: 'first_class' })).status).toBe(200)
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+
+    mockRpc.mockClear()
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }, { data: VEHICLE, error: null }]
+    expect((await patch({ vehicle_class: 'business' })).status).toBe(200)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('switch on is applied at once', async () => {
+    queues.fleet_vehicles = [{ data: { ...VEHICLE, active: false }, error: null }, { data: VEHICLE, error: null }]
+    const res = await patch({ active: true })
+    expect(res.status).toBe(200)
+    const update = opsOf('fleet_vehicles')[1].ops.find(([n]) => n === 'update')
+    expect(update?.[1][0]).toEqual({ active: true })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('switch off without confirm answers 422 confirm_required and changes nothing', async () => {
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }]
+    const res = await patch({ active: false })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: 'confirm_required' })
+    expect(mockRpc).not.toHaveBeenCalled()
+    expect(opsOf('fleet_vehicles')).toHaveLength(1)
+  })
+
+  it('default_driver_ids replaces the set: others cleared, listed set', async () => {
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }]
+    queues.drivers = [
+      { data: null, error: null },
+      { data: null, error: null },
+      { data: [{ id: D2, name: 'Bo' }], error: null },
+    ]
+    const res = await patch({ default_driver_ids: [D2] })
+    expect(res.status).toBe(200)
+    expect((await res.json()).defaultFor).toEqual([{ id: D2, name: 'Bo' }])
+    const [clear, set] = opsOf('drivers')
+    expect(hasOp(clear, 'update', { default_vehicle_id: null })).toBe(true)
+    expect(hasOp(clear, 'eq', 'default_vehicle_id', VID)).toBe(true)
+    expect(hasOp(clear, 'not', 'id', 'in', `(${D2})`)).toBe(true)
+    expect(hasOp(set, 'update', { default_vehicle_id: VID })).toBe(true)
+    expect(hasOp(set, 'in', 'id', [D2])).toBe(true)
+  })
+
+  it('an empty list clears every default of the vehicle', async () => {
+    queues.fleet_vehicles = [{ data: VEHICLE, error: null }]
+    queues.drivers = [{ data: null, error: null }, { data: [], error: null }]
+    expect((await patch({ default_driver_ids: [] })).status).toBe(200)
+    const [clear] = opsOf('drivers')
+    expect(hasOp(clear, 'update', { default_vehicle_id: null })).toBe(true)
+    expect(clear.ops.some(([n]) => n === 'not')).toBe(false)
+  })
+
+  it('refuses drivers for a switched-off vehicle', async () => {
+    queues.fleet_vehicles = [{ data: { ...VEHICLE, active: false }, error: null }]
+    const res = await patch({ default_driver_ids: [D1] })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: 'vehicle_inactive' })
+  })
+})
+
+describe('GET /api/admin/fleet/[id]/trips', () => {
+  const get = (id = VID) =>
+    GET_TRIPS(new Request(`https://rideprestigo.com/api/admin/fleet/${id}/trips`), { params: Promise.resolve({ id }) })
+
+  it('401, 403 and 400', async () => {
+    mockGetAdminUser.mockResolvedValue({ user: null, error: '401' })
+    expect((await get()).status).toBe(401)
+    mockGetAdminUser.mockResolvedValue({ user: null, error: '403' })
+    expect((await get()).status).toBe(403)
+    mockGetAdminUser.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
+    expect((await get('x')).status).toBe(400)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('maps the RPC answer to the preview', async () => {
+    mockRpc.mockResolvedValue({
+      data: {
+        trips: [
+          { booking_id: 'b1', booking_reference: 'PRG-1', pickup_date: '2026-12-24', pickup_time: '10:00', booking_source: 'gnet', driver_name: 'Ada', result: 'back_to_confirmed' },
+          { booking_id: 'b2', booking_reference: 'PRG-2', pickup_date: '2026-12-25', pickup_time: '11:30', booking_source: 'web', driver_name: null, result: 'status_unchanged' },
+        ],
+        started: [{ booking_id: 'b3', booking_reference: 'PRG-3' }],
+        default_drivers: [{ id: D1, name: 'Ada' }],
+      },
+      error: null,
+    })
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(mockRpc).toHaveBeenCalledWith('fleet_vehicle_trips', { p_vehicle_id: VID })
+    expect(await res.json()).toEqual({
+      trips: [
+        { bookingId: 'b1', reference: 'PRG-1', pickupDate: '2026-12-24', pickupTime: '10:00', driverName: 'Ada', source: 'gnet', result: 'back_to_confirmed' },
+        { bookingId: 'b2', reference: 'PRG-2', pickupDate: '2026-12-25', pickupTime: '11:30', driverName: null, source: 'site', result: 'status_unchanged' },
+      ],
+      started: ['PRG-3'],
+      defaultDrivers: ['Ada'],
+    })
+  })
+
+  it('500 DB read failed on an RPC error', async () => {
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'x' } })
+    const res = await get()
     expect(res.status).toBe(500)
     expect(await res.json()).toEqual({ error: 'DB read failed' })
   })
