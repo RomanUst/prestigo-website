@@ -300,3 +300,102 @@ describe('loadStopsSafe', () => {
     expect(logged).not.toContain('50.2319')
   })
 })
+
+// Phase 98 plan 16 (D-15, T-98-41): attachStops also reads the times the driver marked at each stop, and only the times.
+describe('attachStops with stop marks (Phase 98 plan 16)', () => {
+  const stopRow = (bookingId: string, position: number) => ({
+    booking_id: bookingId,
+    position,
+    address: `Stop ${position}`,
+    lat: 50.2,
+    lng: 12.9,
+    wait_minutes: 20,
+    free_minutes: 15,
+    blocks: 1,
+    fee_per_block_eur: '12.00',
+    fee_eur: '12',
+  })
+
+  /** A client with the two tables attachStops reads; records every select string and filter. */
+  function marksClient(opts: { stops: Array<Record<string, unknown>>; marks?: Array<Record<string, unknown>>; marksError?: boolean; marksThrows?: boolean }) {
+    const selects: Array<{ table: string; columns: string; ids: string[] }> = []
+    const client = {
+      from: (table: string) => ({
+        select: (columns: string) => ({
+          in: (_col: string, ids: string[]) => {
+            selects.push({ table, columns, ids })
+            const result = () => {
+              if (table === 'booking_stops') return { data: opts.stops.filter((r) => ids.includes(String(r.booking_id))), error: null }
+              if (opts.marksThrows) throw new Error('boom')
+              if (opts.marksError) return { data: null, error: { message: 'boom' } }
+              return { data: (opts.marks ?? []).filter((r) => ids.includes(String(r.booking_id))), error: null }
+            }
+            return { order: async () => result() }
+          },
+        }),
+      }),
+    }
+    return { client, selects }
+  }
+
+  it('adds actualArrivedAt and actualLeftAt to the marked stop only and leaves the others as stored', async () => {
+    const { client, selects } = marksClient({
+      stops: [stopRow('b1', 1), stopRow('b1', 2), stopRow('b2', 1)],
+      marks: [{ booking_id: 'b1', stop_position: 2, arrived_at: '2027-06-10T08:50:00+00:00', left_at: null }],
+    })
+    dbHolder.client = client
+
+    const out = await attachStops([{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }])
+
+    expect(out[0].stops[0]).not.toHaveProperty('actualArrivedAt')
+    expect(out[0].stops[1]).toMatchObject({ position: 2, actualArrivedAt: '2027-06-10T08:50:00+00:00', actualLeftAt: null })
+    expect(out[1].stops[0]).not.toHaveProperty('actualArrivedAt')
+    expect(out[2].stops).toEqual([])
+    // one stops query, one marks query, and the marks query asks only about bookings that have stops
+    expect(selects.map((s) => s.table)).toEqual(['booking_stops', 'booking_stop_marks'])
+    expect(selects[1].ids.sort()).toEqual(['b1', 'b2'])
+  })
+
+  it('selects times only: no latitude, longitude or accuracy column is ever requested', async () => {
+    const { client, selects } = marksClient({ stops: [stopRow('b1', 1)], marks: [] })
+    dbHolder.client = client
+    await attachStops([{ id: 'b1' }])
+    const marksSelect = selects.find((s) => s.table === 'booking_stop_marks')
+    expect(marksSelect?.columns).toBe('booking_id, stop_position, arrived_at, left_at')
+    expect(marksSelect?.columns).not.toMatch(/lat|lng|accuracy/)
+  })
+
+  it('makes no marks query when no booking has stops', async () => {
+    const { client, selects } = marksClient({ stops: [] })
+    dbHolder.client = client
+    const out = await attachStops([{ id: 'b1' }])
+    expect(out[0].stops).toEqual([])
+    expect(selects.map((s) => s.table)).toEqual(['booking_stops'])
+  })
+
+  it.each([
+    ['returns a database error', { marksError: true }],
+    ['throws', { marksThrows: true }],
+  ])('leaves the stops unchanged and logs a fixed line when the marks read %s', async (_name, flag) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { client } = marksClient({ stops: [stopRow('b1', 1)], ...flag })
+    dbHolder.client = client
+
+    const out = await attachStops([{ id: 'b1' }])
+
+    expect(out[0].stops).toHaveLength(1)
+    expect(out[0].stops[0]).not.toHaveProperty('actualArrivedAt')
+    expect(JSON.stringify(spy.mock.calls)).not.toContain('Stop 1')
+    expect(JSON.stringify(spy.mock.calls)).not.toContain('b1')
+  })
+
+  it('treats an unparseable mark time as no time', async () => {
+    const { client } = marksClient({
+      stops: [stopRow('b1', 1)],
+      marks: [{ booking_id: 'b1', stop_position: 1, arrived_at: '2027-06-10T08:50:00Z', left_at: 'not a date' }],
+    })
+    dbHolder.client = client
+    const out = await attachStops([{ id: 'b1' }])
+    expect(out[0].stops[0]).toMatchObject({ actualArrivedAt: '2027-06-10T08:50:00Z', actualLeftAt: null })
+  })
+})

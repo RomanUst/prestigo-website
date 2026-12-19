@@ -409,3 +409,53 @@ describe('TripEditPanel notes (Phase 91, Pitfall 10 and D-07, D-18)', () => {
     expect(patchBooking.mock.calls[0][0].override_price).toBeUndefined()
   })
 })
+
+// Phase 98 plan 16 (D-15, UI-SPEC S15): the office sees when the driver was at each stop, as plain text.
+describe('TripRouteSection actual stop times (Phase 98 plan 16)', () => {
+  // June 2027 is summer time: 08:50Z is 10:50 in Prague.
+  const MARKED: AdminBookingStop = { ...KARLOVY_VARY, actualArrivedAt: '2027-06-10T08:50:00Z', actualLeftAt: '2027-06-10T09:10:00Z' }
+  const ARRIVED_ONLY: AdminBookingStop = { ...PILSEN, actualArrivedAt: '2027-06-10T09:40:30Z', actualLeftAt: null }
+
+  it('reads "Actual: at the stop 10:50, left 11:10 (20 min)" for a stop with both times', () => {
+    render(<TripRouteSection booking={makeBooking({ stops: [MARKED] })} />)
+    expect(screen.getByTestId('trip-route-stop-actual-1').textContent).toBe('Actual: at the stop 10:50, left 11:10 (20 min)')
+  })
+
+  it('reads "not marked leaving" for an arrival without a leave time', () => {
+    render(<TripRouteSection booking={makeBooking({ stops: [ARRIVED_ONLY] })} />)
+    expect(screen.getByTestId('trip-route-stop-actual-2').textContent).toBe('Actual: at the stop 11:40, not marked leaving')
+  })
+
+  it('renders nothing for a stop with no mark', () => {
+    render(<TripRouteSection booking={makeBooking({ stops: [KARLOVY_VARY, PILSEN] })} />)
+    expect(screen.queryByTestId('trip-route-stop-actual-1')).toBeNull()
+    expect(screen.queryByTestId('trip-route-stop-actual-2')).toBeNull()
+    expect(screen.queryByText(/Actual:/)).toBeNull()
+  })
+
+  it('keeps the prepaid wait text of a site stop above the actual line', () => {
+    render(<TripRouteSection booking={makeBooking({ stops: [MARKED] })} />)
+    const item = screen.getByTestId('trip-route-stop-1')
+    const text = item.textContent ?? ''
+    expect(text).toContain('45 min')
+    expect(text).toContain('2 × 15 min paid')
+    expect(text.indexOf('2 × 15 min paid')).toBeLessThan(text.indexOf('Actual:'))
+  })
+
+  it('shows the actual line on a partner stop and still no waiting text', () => {
+    render(
+      <TripRouteSection
+        booking={makeBooking({ booking_source: 'gnet', stops: [{ ...MARKED, parts: null }] })}
+      />,
+    )
+    expect(screen.getByTestId('trip-route-stop-actual-1').textContent).toBe('Actual: at the stop 10:50, left 11:10 (20 min)')
+    const item = screen.getByTestId('trip-route-stop-1')
+    expect(item.textContent).not.toMatch(/paid|Free waiting|45 min/)
+    expect(screen.queryByTestId('trip-route-waiting-total')).toBeNull()
+  })
+
+  it('shows no position anywhere in the stop row', () => {
+    const { container } = render(<TripRouteSection booking={makeBooking({ stops: [MARKED] })} />)
+    expect(container.innerHTML).not.toMatch(/accuracy|arrived_lat|left_lat/)
+  })
+})

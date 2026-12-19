@@ -5,7 +5,9 @@ import { formatEUR } from '@/lib/currency'
 import { DetailField } from './DetailField'
 import { MovePickupDialog } from './MovePickupDialog'
 import { GnetAddressParts, GnetAirportLine } from './gnet/GnetBookingBits'
-import type { AdminBooking } from './bookingTypes'
+import type { AdminBooking, AdminBookingStop } from './bookingTypes'
+import { formatPragueTime } from '@/lib/prague-calendar'
+import { minutesBetween } from '@/lib/gnet-close-lines'
 
 // Phase 91 (STOP-04, STOP-05): the route of a booking in the one admin panel shared by the list, the board and the
 // calendar. For an airport pickup it shows the landing time next to the pickup time and the minutes between them;
@@ -30,6 +32,33 @@ const FINAL_STATUSES: readonly string[] = ['completed', 'cancelled', 'no_show']
 
 function clock(value: string | null | undefined): string {
   return typeof value === 'string' ? value.slice(0, 5) : ''
+}
+
+/**
+ * Phase 98 (D-15, UI-SPEC S15): what the driver recorded at a stop, in Prague wall-clock time. Null when the stop has no
+ * mark. Plain text only: no position is shown here and none reaches the list.
+ */
+export function actualStopText(stop: Pick<AdminBookingStop, 'actualArrivedAt' | 'actualLeftAt'>): string | null {
+  const arrivedMs = stop.actualArrivedAt ? Date.parse(stop.actualArrivedAt) : NaN
+  if (!Number.isFinite(arrivedMs)) return null
+  const arrived = formatPragueTime(arrivedMs)
+  const leftMs = stop.actualLeftAt ? Date.parse(stop.actualLeftAt) : NaN
+  if (!Number.isFinite(leftMs)) return `Actual: at the stop ${arrived}, not marked leaving`
+  const minutes = minutesBetween(stop.actualArrivedAt, stop.actualLeftAt) ?? 0
+  return `Actual: at the stop ${arrived}, left ${formatPragueTime(leftMs)} (${minutes} min)`
+}
+
+function ActualStopLine({ stop }: { stop: AdminBookingStop }) {
+  const text = actualStopText(stop)
+  if (!text) return null
+  return (
+    <span
+      data-testid={`trip-route-stop-actual-${stop.position}`}
+      style={{ ...mutedStyle, flexBasis: '100%', fontSize: 'var(--admin-fs-label)' }}
+    >
+      {text}
+    </span>
+  )
 }
 
 export function TripRouteSection({
@@ -112,6 +141,7 @@ export function TripRouteSection({
                 )}
                 <GnetAirportLine bookingId={booking.id} leg={`stop-${stop.position}`} parts={stop.parts} />
                 <GnetAddressParts bookingId={booking.id} leg={`stop-${stop.position}`} parts={stop.parts} />
+                <ActualStopLine stop={stop} />
               </li>
             ))}
           </ol>
@@ -147,6 +177,7 @@ export function TripRouteSection({
                 ) : (
                   <span style={mutedStyle}>Free waiting</span>
                 )}
+                <ActualStopLine stop={stop} />
               </li>
             ))}
           </ol>

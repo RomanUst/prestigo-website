@@ -53,6 +53,10 @@ export interface AdminBookingStop {
   feeEur: number
   // Phase 96 (RECV-05): the address parts of a partner stop, null when none was stored. Optional for old fixtures.
   parts?: AdminLocationParts | null
+  // Phase 98 (D-15): the instants the driver tapped "at the stop" and "left the stop" (ISO). Present only on a stop with a
+  // mark; times only, a position never reaches a list. Optional for old fixtures.
+  actualArrivedAt?: string | null
+  actualLeftAt?: string | null
 }
 
 // Phase 98 (D-02): the fleet vehicle on a trip, field for field the FleetVehicleRow of lib/fleet.ts (kept apart so
