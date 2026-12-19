@@ -82,6 +82,21 @@ describe('pushGnetStatus with reservation details', () => {
     })
   })
 
+  it('keeps vehicle.year and vehicle.vehicleId on the wire', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(new Response('"OK"', { status: 200 }))
+
+    await pushGnetStatus('8531', 'ASSIGNED', '88.84', {
+      transactionId: 'tx-1',
+      vehicle: { vehicleId: 'v1', make: 'Mercedes-Benz', model: 'S-Class', plateNo: '2AB 1', vColor: 'Black', year: '2024' },
+    })
+
+    const [, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string).vehicle).toEqual({
+      vehicleId: 'v1', make: 'Mercedes-Benz', model: 'S-Class', plateNo: '2AB 1', vColor: 'Black', year: '2024',
+    })
+  })
+
   it('sends no price when none is passed', async () => {
     mockGetGnetToken.mockResolvedValue('tok-1')
     mockFetch.mockResolvedValue(new Response('"OK"', { status: 200 }))

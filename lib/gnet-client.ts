@@ -77,6 +77,12 @@ export type GnetVehicle = {
   plateNo?: string
   vColor?: string
   vehicleType?: string
+  /**
+   * year and vehicleId are documented provider-update Vehicle keys; plateNo and vColor are the repo-proven callback
+   * keys (FI-14 passed with them), RESEARCH R1/A3. year is a string like every wire value.
+   */
+  year?: string
+  vehicleId?: string
 }
 
 /** One charge line of GRDD's statusUpdateObj; fee is a string amount. */
