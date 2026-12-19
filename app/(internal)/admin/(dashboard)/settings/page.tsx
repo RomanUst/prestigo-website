@@ -1,6 +1,7 @@
 import NotificationToggles from '@/components/admin/NotificationToggles'
 import DispatchDefault from '@/components/admin/DispatchDefault'
 import NoShowWaitSettings from '@/components/admin/NoShowWaitSettings'
+import PickupFreeWaitSettings from '@/components/admin/PickupFreeWaitSettings'
 import CardFlowSettings from '@/components/admin/CardFlowSettings'
 import CancellationPolicySettings from '@/components/admin/CancellationPolicySettings'
 import { cookies } from 'next/headers'
@@ -58,6 +59,10 @@ export default async function SettingsPage() {
       <NoShowWaitSettings
         initialCityMin={data.noshow_wait_city_min}
         initialAirportMin={data.noshow_wait_airport_min}
+      />
+      <PickupFreeWaitSettings
+        initialCityMin={data.pickup_free_wait_city_min}
+        initialAirportMin={data.pickup_free_wait_airport_min}
       />
       <CardFlowSettings
         initialMode={data.card_flow_mode}
