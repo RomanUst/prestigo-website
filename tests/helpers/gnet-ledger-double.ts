@@ -3,7 +3,9 @@
  * for the engine, deliver, alert and route tests (no database, no network).
  *
  * It MUST follow supabase/migrations/111_gnet_status_pushes.sql as replaced by
- * supabase/migrations/112_gnet_push_review_fixes.sql (plan step f counts a sending row as the furthest
+ * supabase/migrations/112_gnet_push_review_fixes.sql and 114_gnet_close_lines_correction.sql (claim carve-out for a
+ * CLOSE correction, gnet_close_correct, gnet_close_trip_lines, the manual re-send carve-out; plan 98-05)
+ * (plan step f counts a sending row as the furthest
  * code, claim supersedes the heads of a cancelled booking, record supersedes a failure behind a later
  * CANCEL/REJECT, claim returns lease_until and refuses a non-positive lease, record is fenced by that token and
  * answers stale for a result that does not belong to the live claim): gnet_push_plan (steps a-f, back-fill,
@@ -14,7 +16,14 @@
  * lets the TypeScript engine be tested against the same rules. Each function runs synchronously inside
  * its async wrapper, so it is atomic the way the FOR UPDATE lock makes the SQL one.
  *
- * The clock is injectable: setNow / advance move the double's now() for lease and retry checks.
+ * Migration 114 (Phase 98, plan 98-05), and nothing wider: on an exchange closed by CLOSE the claim hands out only open
+ * rows of kind update and code CLOSE (any other closed exchange, and a CLOSE-closed one with no such row, answer
+ * exchange_closed); correctClose mirrors gnet_close_correct (not_closed, the 30-day window measured from
+ * exchangeClosedAt, legacy version-1 snapshot, supersede of unsent corrections, version n+1, one update/CLOSE row);
+ * manualResend mirrors gnet_push_manual_resend with the same carve-out. gnet_close_correct never calls plan, and a
+ * delivered correction never moves exchangeClosedAt or exchangeClosedCode and answers closed false.
+ *
+ * The clock is injectable: setNow / advance move the double's now() for lease, retry and the 30-day window checks.
  */
 import type {
   GnetLedgerRow,
@@ -23,6 +32,8 @@ import type {
 } from '@/lib/gnet-push'
 import type { GnetPushCode } from '@/lib/gnet-push-state'
 import type { GnetPushDetails } from '@/lib/gnet-client'
+import type { GnetCloseVersionWire } from '@/lib/gnet-push'
+import type { CloseLine } from '@/lib/gnet-close-lines'
 
 /** The seven row states of public.gnet_status_pushes (CHECK gnet_status_pushes_state_check). */
 export const LEDGER_STATES = ['pending', 'sending', 'delivered', 'failed', 'exhausted', 'refused', 'superseded'] as const
@@ -58,7 +69,12 @@ export interface GnetBookingState {
   lastPushStatus: string | null
   lastPushError: string | null
   lastPushedAt: string | null
+  /** gnet_close_versions of the booking, ascending (migration 114). */
+  closeVersions: Array<GnetCloseVersionWire & { createdBy?: string }>
 }
+
+/** The corrected-CLOSE window of migration 114: closed_at + 30 days, inclusive. */
+export const CLOSE_CORRECTION_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 
 export interface LedgerSeed {
   bookingId?: string
@@ -97,6 +113,7 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
     lastPushStatus: null,
     lastPushError: null,
     lastPushedAt: null,
+    closeVersions: [],
     ...(seed.gnet ?? {}),
   }
   const booking = { status: seed.booking?.status ?? 'confirmed', amountEur: seed.booking?.amountEur ?? null }
@@ -231,15 +248,24 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
         throw new Error('gnet_push_claim: lease must be positive')
       }
       if (!gnet.exists) return { row: null, reason: 'no_row', code: undefined, nextAttemptAt: null }
-      if (gnet.exchangeClosedAt) return { row: null, reason: 'exchange_closed', code: undefined, nextAttemptAt: null }
+      // 114: an exchange closed with anything but CLOSE stays closed; one closed with CLOSE hands out only open CLOSE
+      // corrections (kind update, code CLOSE).
+      let correctionOnly = false
+      if (gnet.exchangeClosedAt) {
+        if (gnet.exchangeClosedCode !== 'CLOSE') return { row: null, reason: 'exchange_closed', code: undefined, nextAttemptAt: null }
+        correctionOnly = true
+      }
       // 112 (WR-02): for a cancelled booking only a CANCEL or REJECT status row, or a send in flight under a live
       // lease, may stay at the head; any other head is superseded and the claim moves on to the next one.
       let head: LedgerRowState | undefined
       for (;;) {
         head = mine()
           .filter((r) => ['pending', 'sending', 'failed', 'exhausted', 'refused'].includes(r.state))
+          .filter((r) => !correctionOnly || (r.kind === 'update' && r.code === 'CLOSE'))
           .sort((a, b) => a.seq - b.seq)[0]
-        if (!head) return { row: null, reason: 'nothing_open', code: undefined, nextAttemptAt: null }
+        if (!head) {
+          return { row: null, reason: correctionOnly ? 'exchange_closed' : 'nothing_open', code: undefined, nextAttemptAt: null }
+        }
         const terminalHead = head.kind === 'status' && (head.code === 'CANCEL' || head.code === 'REJECT')
         const inFlight = head.state === 'sending' && head.lease_until !== null && Date.parse(head.lease_until) > nowMs
         if (booking.status !== 'cancelled' || terminalHead || inFlight) break
@@ -383,7 +409,130 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
       declineReasonCode: gnet.declineReasonCode,
       declineComment: gnet.declineComment,
       details: { ...details },
+      closeVersions: gnet.closeVersions.map((v) => ({ ...v, lines: v.lines.map((l) => ({ ...l })) })),
     }
+  }
+
+  const refusal = (reason: string, correctableUntil: string | null = null) => ({
+    status: 'refused' as const,
+    reason,
+    version: null,
+    closedTotalEur: null,
+    correctableUntil,
+    watchdogKey: null,
+  })
+
+  function totalOf(baseEur: number, lines: ReadonlyArray<CloseLine>): { baseCents: number; totalCents: number } | null {
+    const baseCents = Math.round(baseEur * 100)
+    const totalCents = lines.reduce((sum, line) => sum + line.amountCents, baseCents)
+    if (!(baseCents > 0 && baseCents <= 10_000_000 && totalCents > 0 && totalCents <= 10_000_000)) return null
+    return { baseCents, totalCents }
+  }
+
+  /** gnet_close_trip_lines: the first close with lines. CLOSE is planned through plan with extras {version 1}. */
+  async function planCloseLines(input: { baseEur: number; lines: ReadonlyArray<CloseLine>; actor?: string }) {
+    if (!gnet.exists) return refusal('not_gnet')
+    if (gnet.exchangeClosedAt) return refusal('exchange_closed')
+    const sums = totalOf(input.baseEur, input.lines)
+    if (!sums) return refusal('bad_lines')
+    if (booking.status !== 'completed') return refusal('not_completed')
+    if (mine().some((r) => r.kind === 'status' && r.code === 'CLOSE' && r.state !== 'superseded')) return refusal('already_closing')
+    const plan = await ledger.plan({
+      bookingId,
+      target: 'CLOSE',
+      kind: 'status',
+      extras: { version: 1, total_eur: (sums.totalCents / 100).toFixed(2) },
+    })
+    if (plan.planned === 0) return refusal(plan.reason ?? 'not_planned')
+    gnet.closeVersions.push({
+      version: 1,
+      baseCents: sums.baseCents,
+      lines: input.lines.map((l) => ({ ...l })),
+      totalCents: sums.totalCents,
+      createdBy: input.actor,
+    })
+    gnet.closedTotalEur = sums.totalCents / 100
+    return { status: 'planned' as const, reason: null, version: 1, closedTotalEur: gnet.closedTotalEur, correctableUntil: null, watchdogKey: plan.watchdogKey }
+  }
+
+  /**
+   * gnet_close_correct: a corrected CLOSE inside 30 days of the delivered one. Never calls plan (a closed exchange
+   * refuses it); inserts its own update/CLOSE row, which the claim carve-out hands out.
+   */
+  async function correctClose(input: { bookingId?: string; baseEur: number; lines: ReadonlyArray<CloseLine>; actor?: string }) {
+    if (input.bookingId !== undefined && input.bookingId !== bookingId) return refusal('not_gnet')
+    if (!gnet.exists) return refusal('not_gnet')
+    if (!gnet.exchangeClosedAt || gnet.exchangeClosedCode !== 'CLOSE') return refusal('not_closed')
+    const until = new Date(Date.parse(gnet.exchangeClosedAt) + CLOSE_CORRECTION_WINDOW_MS).toISOString()
+    if (nowMs > Date.parse(gnet.exchangeClosedAt) + CLOSE_CORRECTION_WINDOW_MS) return refusal('window_over', until)
+
+    const sums = totalOf(input.baseEur, input.lines)
+    if (!sums) return refusal('bad_lines', until)
+
+    let next = gnet.closeVersions.reduce((max, v) => Math.max(max, v.version), 0)
+    if (next === 0) {
+      // A trip closed with the Phase 97 two-argument close has no version row: snapshot it as version 1.
+      const legacy = gnet.closedTotalEur ?? gnet.agreedAmountEur
+      const legacyCents = legacy === null ? null : Math.round(legacy * 100)
+      if (legacyCents === null || legacyCents <= 0 || legacyCents > 10_000_000) return refusal('bad_lines', until)
+      gnet.closeVersions.push({ version: 1, baseCents: legacyCents, lines: [], totalCents: legacyCents, createdBy: 'legacy' })
+      next = 1
+    }
+    next += 1
+
+    for (const r of mine()) {
+      if (r.kind === 'update' && r.code === 'CLOSE' && ['pending', 'failed', 'exhausted', 'refused'].includes(r.state)) {
+        r.state = 'superseded'
+        r.lease_until = null
+        r.next_attempt_at = null
+      }
+    }
+    insert('CLOSE', 'update', { version: next, total_eur: (sums.totalCents / 100).toFixed(2) })
+    gnet.closeVersions.push({
+      version: next,
+      baseCents: sums.baseCents,
+      lines: input.lines.map((l) => ({ ...l })),
+      totalCents: sums.totalCents,
+      createdBy: input.actor,
+    })
+    gnet.closedTotalEur = sums.totalCents / 100
+    return {
+      status: 'planned' as const,
+      reason: null,
+      version: next,
+      closedTotalEur: gnet.closedTotalEur,
+      correctableUntil: until,
+      watchdogKey: `gnet.push:${bookingId}:s${Math.floor(nowMs / 1000)}`,
+    }
+  }
+
+  /** gnet_push_manual_resend (111 body plus the 114 carve-out): "send again" for failed rows of this booking. */
+  async function manualResend() {
+    if (!gnet.exists) return { status: 'no_row' as const, reset: 0, open: 0, watchdogKey: null }
+    let correctionOnly = false
+    if (gnet.exchangeClosedAt) {
+      if (gnet.exchangeClosedCode !== 'CLOSE' || nowMs > Date.parse(gnet.exchangeClosedAt) + CLOSE_CORRECTION_WINDOW_MS) {
+        return { status: 'closed' as const, reset: 0, open: 0, watchdogKey: null }
+      }
+      correctionOnly = true
+    }
+    const scope = mine().filter((r) => !correctionOnly || (r.kind === 'update' && r.code === 'CLOSE'))
+    let reset = 0
+    for (const r of scope) {
+      const stuck = r.state === 'sending' && (r.lease_until === null || Date.parse(r.lease_until) <= nowMs)
+      if (['failed', 'exhausted', 'refused'].includes(r.state) || stuck) {
+        r.state = 'pending'
+        r.failed_attempts = 0
+        r.next_attempt_at = null
+        r.lease_until = null
+        r.last_error = null
+        reset += 1
+      }
+    }
+    const pending = scope.filter((r) => r.state === 'pending').length
+    const open = scope.filter((r) => ['pending', 'sending', 'failed', 'exhausted', 'refused'].includes(r.state)).length
+    if (reset === 0 && pending === 0) return { status: 'nothing' as const, reset: 0, open, watchdogKey: null }
+    return { status: 'queued' as const, reset, open, watchdogKey: `gnet.push:${bookingId}:s${Math.floor(nowMs / 1000)}` }
   }
 
   return {
@@ -413,6 +562,9 @@ export function createLedgerDouble(seed: LedgerSeed = {}) {
       gnet.closedTotalEur = Math.round(totalEur * 100) / 100
       return ledger.plan({ bookingId, target: 'CLOSE', kind: 'status', extras: { total_eur: totalEur.toFixed(2) } })
     },
+    planCloseLines,
+    correctClose,
+    manualResend,
     /** What gnet_decline_reservation would do: store the reason, cancel the booking, plan one REJECT row. */
     async planReject(reasonCode: string, comment: string | null) {
       gnet.declineReasonCode = reasonCode

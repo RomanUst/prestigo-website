@@ -36,7 +36,7 @@ import {
   declineProviderNote,
   type GnetPushCode,
 } from '@/lib/gnet-push-state'
-import { createLedgerDouble, LEDGER_STATES, type LedgerDouble } from './helpers/gnet-ledger-double'
+import { CLOSE_CORRECTION_WINDOW_MS, createLedgerDouble, LEDGER_STATES, type LedgerDouble } from './helpers/gnet-ledger-double'
 import { latestCheckValues, loadMigration } from './helpers/latest-migration'
 
 const TAG = '[test-engine]'
@@ -833,6 +833,278 @@ describe('buildGnetPushRequest', () => {
   it('REJECT with an unknown reason falls back to the generic phrase', () => {
     const r = buildGnetPushRequest(row('REJECT'), ctx({ declineReasonCode: 'weird' }))
     expect(r.details.providerNote).toBe(declineProviderNote('other', null))
+  })
+})
+
+describe('corrected CLOSE over the ledger double (migration 114: claim carve-out, 30-day window)', () => {
+  const CHAIN_TO_COMPLETE: GnetPushCode[] = ['CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION', 'PASSENGER_ON_BOARD', 'COMPLETE']
+  const lineSet = (inputs: Parameters<typeof buildCloseLines>[0]['inputs'], baseEur = 100) => {
+    const built = buildCloseLines({ baseEur, rateEur: 12.5, inputs })
+    if (!built.ok) throw new Error(`fixture: ${built.error}`)
+    return built.lines
+  }
+  const waitingLines = lineSet([{ kind: 'pickup', minutes: 25, freeMinutes: 0 }])
+  const longerLines = lineSet([
+    { kind: 'pickup', minutes: 25, freeMinutes: 0 },
+    { kind: 'stop', position: 1, minutes: 20 },
+  ])
+  const feeCents = (fees: Array<{ fee: string }> | null | undefined) =>
+    (fees ?? []).reduce((sum, f) => sum + Math.round(Number(f.fee) * 100), 0)
+
+  /** A trip whose CLOSE (version 1, with lines) was delivered: the exchange is closed with code CLOSE. */
+  async function closedByClose(over: { agreed?: number } = {}) {
+    const d = createLedgerDouble({
+      gnet: { agreedAmountEur: over.agreed ?? 120 },
+      booking: { status: 'completed' },
+      delivered: CHAIN_TO_COMPLETE,
+    })
+    const ctxs = setup(d)
+    const closed = await d.planCloseLines({ baseEur: 100, lines: waitingLines, actor: 'office' })
+    expect(closed).toMatchObject({ status: 'planned', version: 1 })
+    await deliverPlannedGnetPushes(d.bookingId, closed.watchdogKey, 'manual', ctxs.deps)
+    expect(d.gnet.exchangeClosedCode).toBe('CLOSE')
+    return { d, ...ctxs }
+  }
+
+  it('the first close with lines delivers CLOSE with version 1 fees that add up, and the exchange is over', async () => {
+    const { d, send } = await closedByClose()
+    const [, status, total, details] = send.mock.calls[0]
+    expect(status).toBe('CLOSE')
+    expect(total).toBe('125.00')
+    expect(feeCents(details.fees)).toBe(12500)
+    expect(d.gnet.closeVersions).toHaveLength(1)
+  })
+
+  it('after a delivered status CLOSE the claim answers exchange_closed when no correction row exists', async () => {
+    const { d } = await closedByClose()
+    expect(await d.ledger.claim(d.bookingId, 60)).toMatchObject({ row: null, reason: 'exchange_closed' })
+  })
+
+  it('correctClose plans an update/CLOSE row; the claim hands it out; a delivered correction leaves the exchange stamp alone', async () => {
+    const { d, deps, send } = await closedByClose()
+    const closedAt = d.gnet.exchangeClosedAt
+    send.mockClear()
+
+    const corrected = await d.correctClose({ bookingId: d.bookingId, baseEur: 100, lines: longerLines, actor: 'office' })
+    expect(corrected).toMatchObject({ status: 'planned', version: 2 })
+    expect(d.rows.filter((r) => r.kind === 'update' && r.code === 'CLOSE')).toEqual([
+      expect.objectContaining({ state: 'pending', extras: { version: 2, total_eur: '150.00' } }),
+    ])
+    expect(d.calls.plan.filter((c) => c.target === 'CLOSE')).toHaveLength(1) // only the first close went through plan
+
+    const claim = await d.ledger.claim(d.bookingId, 60)
+    expect(claim.row).toMatchObject({ code: 'CLOSE', kind: 'update' })
+    d.rows.find((r) => r.id === claim.row?.id)!.state = 'pending' // give the row back for the engine run below
+    d.rows.find((r) => r.id === claim.row?.id)!.lease_until = null
+
+    const result = await drainGnetPushes(d.bookingId, { source: 'manual', deps })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    const [, status, total, details] = send.mock.calls[0]
+    expect(status).toBe('CLOSE')
+    expect(total).toBe('150.00')
+    expect(feeCents(details.fees)).toBe(15000)
+    expect(details.fees).toHaveLength(3)
+    expect(result.sent).toEqual(['CLOSE'])
+    expect(d.gnet.exchangeClosedAt).toBe(closedAt)
+    expect(d.gnet.exchangeClosedCode).toBe('CLOSE')
+    expect(d.calls.record.at(-1)).toMatchObject({ result: 'delivered' })
+  })
+
+  it('the record of a delivered correction answers closed false', async () => {
+    const { d } = await closedByClose()
+    await d.correctClose({ baseEur: 100, lines: longerLines })
+    const claim = await d.ledger.claim(d.bookingId, 60)
+    const rec = await d.ledger.record({
+      id: claim.row!.id,
+      result: 'delivered',
+      error: null,
+      retrySeconds: 60,
+      maxAutoRetries: 5,
+      leaseUntil: claim.row!.lease_until,
+    })
+    expect(rec).toMatchObject({ state: 'delivered', closed: false })
+  })
+
+  it('a second correction while the first is pending or failed supersedes it; versions go 2, 3', async () => {
+    const { d, deps } = await closedByClose()
+    const first = await d.correctClose({ baseEur: 100, lines: longerLines })
+    const second = await d.correctClose({ baseEur: 105, lines: waitingLines })
+    expect([first.version, second.version]).toEqual([2, 3])
+    const corrections = d.rows.filter((r) => r.kind === 'update' && r.code === 'CLOSE')
+    expect(corrections.map((r) => r.state)).toEqual(['superseded', 'pending'])
+
+    // a failed correction is superseded too
+    const failing = vi.fn().mockRejectedValue(new Error('GNet timeout'))
+    await drainGnetPushes(d.bookingId, { source: 'manual', deps: { ...deps, send: failing } })
+    expect(d.rows.filter((r) => r.kind === 'update' && r.code === 'CLOSE').at(-1)!.state).toBe('failed')
+    const third = await d.correctClose({ baseEur: 110, lines: [] })
+    expect(third.version).toBe(4)
+    expect(d.rows.filter((r) => r.kind === 'update' && r.code === 'CLOSE').map((r) => r.state)).toEqual([
+      'superseded',
+      'superseded',
+      'pending',
+    ])
+  })
+
+  it('only the newest version goes out: the engine sends version 3 after two quick corrections', async () => {
+    const { d, deps, send } = await closedByClose()
+    await d.correctClose({ baseEur: 100, lines: longerLines })
+    await d.correctClose({ baseEur: 105, lines: [] })
+    send.mockClear()
+
+    await drainGnetPushes(d.bookingId, { source: 'manual', deps })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][2]).toBe('105.00')
+    expect(send.mock.calls[0][3].fees).toEqual([expect.objectContaining({ description: 'Transfer, all inclusive', fee: '105.00' })])
+  })
+
+  it('a failed correction is retried by the next due drain and then delivered', async () => {
+    const { d, deps, send } = await closedByClose()
+    await d.correctClose({ baseEur: 100, lines: longerLines })
+    send.mockClear()
+    send.mockRejectedValueOnce(new Error('GNet timeout'))
+
+    const first = await drainGnetPushes(d.bookingId, { source: 'manual', deps })
+    expect(first.stop.reason).toBe('failed')
+    const early = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(early.stop.reason).toBe('not_due')
+
+    d.advance(61_000)
+    const second = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+    expect(second.sent).toEqual(['CLOSE'])
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(d.gnet.exchangeClosedCode).toBe('CLOSE')
+  })
+
+  it('a trip closed with the old single-total close gets a legacy version 1 snapshot, then version 2', async () => {
+    const d = createLedgerDouble({
+      gnet: { agreedAmountEur: 120 },
+      booking: { status: 'completed' },
+      delivered: CHAIN_TO_COMPLETE,
+    })
+    const { deps, send } = setup(d)
+    const plan = await d.planClose(150.5)
+    await deliverPlannedGnetPushes(d.bookingId, plan.watchdogKey, 'manual', deps)
+    expect(d.gnet.closeVersions).toEqual([])
+
+    const corrected = await d.correctClose({ baseEur: 150.5, lines: waitingLines })
+    expect(corrected).toMatchObject({ status: 'planned', version: 2 })
+    expect(d.gnet.closeVersions[0]).toMatchObject({ version: 1, baseCents: 15050, totalCents: 15050, lines: [], createdBy: 'legacy' })
+    send.mockClear()
+
+    await drainGnetPushes(d.bookingId, { source: 'manual', deps })
+    expect(send.mock.calls[0][2]).toBe('175.50')
+  })
+
+  it('the window: a correction at exactly closed_at + 30 days is accepted, one millisecond later is window_over', async () => {
+    const { d } = await closedByClose()
+    const closedAt = Date.parse(d.gnet.exchangeClosedAt as string)
+
+    d.setNow(closedAt + CLOSE_CORRECTION_WINDOW_MS)
+    expect(await d.correctClose({ baseEur: 100, lines: [] })).toMatchObject({ status: 'planned', version: 2 })
+
+    d.advance(1)
+    expect(await d.correctClose({ baseEur: 100, lines: [] })).toMatchObject({
+      status: 'refused',
+      reason: 'window_over',
+      correctableUntil: new Date(closedAt + CLOSE_CORRECTION_WINDOW_MS).toISOString(),
+    })
+    expect(d.gnet.closeVersions.map((v) => v.version)).toEqual([1, 2])
+  })
+
+  it('a correction on an exchange closed by CANCEL is refused not_closed, and an update/CLOSE row there is never claimed', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED', 'ASSIGNED'] })
+    const { deps, send } = setup(d)
+    d.setBookingStatus('cancelled')
+    await push(d, deps, 'cancelled')
+    expect(d.gnet.exchangeClosedCode).toBe('CANCEL')
+
+    expect(await d.correctClose({ baseEur: 100, lines: [] })).toMatchObject({ status: 'refused', reason: 'not_closed' })
+
+    d.rows.push({
+      id: 'row-x',
+      booking_id: d.bookingId,
+      seq: 99,
+      code: 'CLOSE',
+      kind: 'update',
+      state: 'pending',
+      failed_attempts: 0,
+      last_error: null,
+      last_attempt_at: null,
+      next_attempt_at: null,
+      delivered_at: null,
+      lease_until: null,
+      extras: { version: 2 },
+    })
+    send.mockClear()
+    expect(await d.ledger.claim(d.bookingId, 60)).toMatchObject({ row: null, reason: 'exchange_closed' })
+    expect((await drainGnetPushes(d.bookingId, { source: 'retry', deps })).stop.reason).toBe('exchange_closed')
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('a correction before the exchange is closed is refused not_closed', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, booking: { status: 'completed' }, delivered: CHAIN_TO_COMPLETE })
+    expect(await d.correctClose({ baseEur: 100, lines: [] })).toMatchObject({ status: 'refused', reason: 'not_closed' })
+  })
+
+  it('the claim carve-out is narrow: a CLOSE-closed exchange never hands out another kind or code', async () => {
+    const { d } = await closedByClose()
+    d.rows.push({
+      id: 'row-y',
+      booking_id: d.bookingId,
+      seq: 98,
+      code: 'ASSIGNED',
+      kind: 'update',
+      state: 'pending',
+      failed_attempts: 0,
+      last_error: null,
+      last_attempt_at: null,
+      next_attempt_at: null,
+      delivered_at: null,
+      lease_until: null,
+      extras: {},
+    })
+    expect(await d.ledger.claim(d.bookingId, 60)).toMatchObject({ row: null, reason: 'exchange_closed' })
+    d.rows.pop()
+    d.rows.push({
+      id: 'row-z',
+      booking_id: d.bookingId,
+      seq: 97,
+      code: 'CLOSE',
+      kind: 'status',
+      state: 'pending',
+      failed_attempts: 0,
+      last_error: null,
+      last_attempt_at: null,
+      next_attempt_at: null,
+      delivered_at: null,
+      lease_until: null,
+      extras: {},
+    })
+    expect(await d.ledger.claim(d.bookingId, 60)).toMatchObject({ row: null, reason: 'exchange_closed' })
+  })
+
+  it('manual re-send: a failed correction goes back to pending inside the window; past the window or on another close it answers closed', async () => {
+    const { d, deps } = await closedByClose()
+    await d.correctClose({ baseEur: 100, lines: longerLines })
+    await drainGnetPushes(d.bookingId, { source: 'manual', deps: { ...deps, send: vi.fn().mockRejectedValue(new Error('down')) } })
+    const correction = d.rows.find((r) => r.kind === 'update' && r.code === 'CLOSE')!
+    expect(correction.state).toBe('failed')
+
+    expect(await d.manualResend()).toMatchObject({ status: 'queued', reset: 1 })
+    expect(correction).toMatchObject({ state: 'pending', failed_attempts: 0 })
+
+    correction.state = 'failed'
+    d.setNow(Date.parse(d.gnet.exchangeClosedAt as string) + CLOSE_CORRECTION_WINDOW_MS + 1)
+    expect(await d.manualResend()).toMatchObject({ status: 'closed', reset: 0 })
+    expect(correction.state).toBe('failed')
+
+    const cancelled = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    cancelled.setBookingStatus('cancelled')
+    await push(cancelled, setup(cancelled).deps, 'cancelled')
+    expect(await cancelled.manualResend()).toMatchObject({ status: 'closed' })
   })
 })
 
