@@ -45,6 +45,17 @@ export const driverTripRequestSchema = z.union([
   z.object({ action: z.literal('request_no_show') }).strict(),
   // D-11 (Phase 89): the driver confirms the cash was received. No amount field exists, so one is a 400.
   z.object({ action: z.literal('confirm_cash') }).strict(),
+  // D-15/D-16 (Phase 98): "at the stop" / "left the stop". The time is never sent: the server stamps it.
+  // geo is untyped here on purpose: a bad position is dropped by parseStopGeo and the mark is still saved
+  // (never a 400). Any other key, a stop outside 1..20 or an unknown event is still a 400.
+  z
+    .object({
+      action: z.literal('stop_mark'),
+      stop: z.number().int().min(1).max(20),
+      event: z.enum(['arrive', 'leave']),
+      geo: z.unknown().optional(),
+    })
+    .strict(),
 ])
 
 export type DriverTripRequest = z.infer<typeof driverTripRequestSchema>
