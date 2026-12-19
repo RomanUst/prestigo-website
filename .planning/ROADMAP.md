@@ -324,7 +324,35 @@ Plans:
   3. Closing a trip sends CLOSE with charge lines (base fare and any extras such as waiting or parking) that add up to the total; the operator can correct the lines and send CLOSE again (FI-15 Pass).
   4. Changing the driver or the vehicle at any step after assignment sends the new chauffeur and vehicle to GNet (the FI-16 warning, seen three times in the baseline, is cleared). The driver-change part ships in Phase 97 (97 D-08); this phase adds the vehicle record to the same update.
 
-**Plans**: TBD
+**Plans**: 18 plans
+
+Plans:
+**Wave 1**
+- [ ] 98-01-PLAN.md — Migration 113: default vehicle, released_at, pickup free-minute pair, fleet hardening, calendar trigger, switch-off preview + release RPCs
+- [ ] 98-02-PLAN.md — Migration 114: CLOSE versions, SQL line recompute, first close with lines, 30-day corrected CLOSE, claim/resend carve-out
+- [ ] 98-03-PLAN.md — Migration 115: stop marks table, driver_mark_stop RPC, erasure of mark positions
+- [ ] 98-04-PLAN.md — Pure rules: class rule, labels, GNet vehicle mapping, current-assignment loader, integer-cent close maths
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 98-05-PLAN.md — Push engine: fleet vehicle + card phone on the wire, CLOSE from stored versions, ASSIGNED observe gap, ledger double
+- [ ] 98-06-PLAN.md — Fleet admin API: list/add/edit/default drivers, switch-off preview and confirm, removed-driver notices
+- [ ] 98-07-PLAN.md — Assignment API: assign with vehicle and partner rules, in-place vehicle change, driver default vehicle
+- [ ] 98-08-PLAN.md — Close API: close context, close with lines, corrected close, correction window, free-minute settings
+- [ ] 98-09-PLAN.md — Stop marks server: progress route variant, RPC wrapper, geolocation header for /driver
+- [ ] 98-15-PLAN.md — Driver cabinet: per-ride plate, default vehicle, released rows out of stats
+- [ ] 98-16-PLAN.md — Board, bookings list and detail: vehicle, No vehicle mark, actual stop times
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 98-10-PLAN.md — Fleet screens and driver card default vehicle
+- [ ] 98-11-PLAN.md — Assignment dialog (assign / change driver / change vehicle) and booking vehicle row
+- [ ] 98-12-PLAN.md — Close dialog with lines, corrected close, versions in the GNet block, free-minutes settings card
+- [ ] 98-13-PLAN.md — Driver trip sheet: fleet vehicle and stop-marks block
+- [ ] 98-14-PLAN.md — Client reminders (confirmed + assigned), calendar Car line, cancel path on the fleet record
+- [ ] 98-17-PLAN.md — [BLOCKING] Live apply of 113-115 with smokes (owner decision)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 98-18-PLAN.md — Owner actions: GNet support question, robot pass FI-13..FI-16, deploy-day checks
+
 **UI hint**: yes
 **Planning notes**: Today the vehicle sent to GNet is built from a model-by-class constant, a fixed colour and `drivers.vehicle_info` free text matched against a plate pattern; CLOSE carries one all-inclusive line. Assignment goes through `app/api/admin/bookings/[id]/assign/route.ts`. Check GNet's documented fee types for waiting and parking before fixing the line codes. Owner input 2026-12-16 (Phase 96 discussion): the vehicle is its own record, separate from the driver — a car is either tied to one driver or used in turn by several drivers; and time actually spent at partner stops is charged as a closing line (96 D-13).
 
