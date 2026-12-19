@@ -31,6 +31,7 @@ import { POST } from '@/app/api/admin/bookings/[id]/assign/route'
 
 const bookingId = 'a0000001-0000-4000-8000-000000000001'
 const driverId = 'a0000002-0000-4000-8000-000000000002'
+const vehicleId = 'b0000001-0000-4000-8000-000000000001'
 
 const req = () =>
   new Request(`http://localhost/api/admin/bookings/${bookingId}/assign`, {
@@ -41,6 +42,7 @@ const req = () =>
 
 let bookingUpdates: Array<Record<string, unknown>>
 let assignmentInserts: number
+let assignmentRows: Array<Record<string, unknown>>
 let updateError: { message: string } | null
 
 function install(bookingOverrides: Record<string, unknown>) {
@@ -54,6 +56,7 @@ function install(bookingOverrides: Record<string, unknown>) {
     status: 'en_route',
     booking_source: 'gnet',
     amount_eur: 150,
+    vehicle_class: 'business',
     ...bookingOverrides,
   }
   h.from.mockImplementation((table: string) => {
@@ -62,7 +65,14 @@ function install(bookingOverrides: Record<string, unknown>) {
         select: () => ({
           eq: () => ({
             single: async () => ({
-              data: { id: driverId, name: 'New Driver', email: 'd@example.com', cabinet_enabled: false },
+              data: {
+                id: driverId,
+                name: 'New Driver',
+                email: 'd@example.com',
+                cabinet_enabled: false,
+                phone: '+420111222333',
+                default_vehicle_id: vehicleId,
+              },
               error: null,
             }),
           }),
@@ -78,9 +88,28 @@ function install(bookingOverrides: Record<string, unknown>) {
         },
       }
     }
+    if (table === 'fleet_vehicles') {
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: { id: vehicleId, vehicle_class: 'business', active: true }, error: null }),
+          }),
+        }),
+      }
+    }
+    if (table === 'gnet_status_pushes') {
+      // no ASSIGNED row delivered yet
+      const chain: Record<string, unknown> = {}
+      chain.select = () => chain
+      chain.eq = () => chain
+      chain.in = () => chain
+      chain.limit = async () => ({ data: [], error: null })
+      return chain
+    }
     if (table === 'driver_assignments') {
       return {
-        insert: () => {
+        insert: (row: Record<string, unknown>) => {
+          assignmentRows.push(row)
           assignmentInserts++
           return {
             select: () => ({
@@ -113,6 +142,7 @@ beforeEach(() => {
   h.afterCallbacks.length = 0
   bookingUpdates = []
   assignmentInserts = 0
+  assignmentRows = []
   updateError = null
   h.adminUser.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
   h.push.mockResolvedValue(undefined)
@@ -127,6 +157,8 @@ describe('POST /api/admin/bookings/[id]/assign: driver change (D-08)', () => {
       expect(res.status).toBe(201)
       expect((await res.json()).booking_status).toBe(status)
       expect(bookingUpdates).toEqual([{ driver_id: driverId }])
+      // Phase 98 (D-09): the new assignment row carries the driver's default vehicle
+      expect(assignmentRows).toEqual([{ booking_id: bookingId, driver_id: driverId, vehicle_id: vehicleId }])
       expect(h.rpc).not.toHaveBeenCalled()
       expect(h.push).toHaveBeenCalledTimes(1)
       expect(h.push).toHaveBeenCalledWith({

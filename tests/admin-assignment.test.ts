@@ -575,12 +575,24 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
 //    status write is the advance_booking_status RPC (Phase 87-03) and is not a from() call.
 // 4+: notification_flags select (5d) + async after() gnet calls
 
-// Helper for assign tests
+// Helper for assign tests. Phase 98: table-based, because the route now also reads fleet_vehicles and (on a partner
+// first assign) the gnet_status_pushes ledger; the driver carries a phone and a default vehicle for partner bookings.
+const defaultVehicleId = 'b0000001-0000-4000-8000-000000000001'
+let lastAssignmentInsert: Record<string, unknown> | null = null
+
 function makeFullAssignMock(
   bookingOverrides: Record<string, unknown>,
   opts: { includeBookingsUpdate?: boolean } = {}
 ) {
-  const mockDriver = { id: driverId, name: 'John Driver', email: 'driver@example.com' }
+  void opts
+  lastAssignmentInsert = null
+  const mockDriver = {
+    id: driverId,
+    name: 'John Driver',
+    email: 'driver@example.com',
+    phone: '+420111222333',
+    default_vehicle_id: defaultVehicleId,
+  }
   const mockBooking = {
     id: bookingId,
     booking_reference: 'PRG-001',
@@ -593,44 +605,49 @@ function makeFullAssignMock(
     client_phone: '+420123456789',
     status: 'confirmed',
     booking_source: 'website',
+    vehicle_class: 'business',
     ...bookingOverrides,
   }
   const mockAssignment = { id: 'a1a2a3a4-0000-0000-0000-000000000001', driver_id: driverId, status: 'pending', token: assignmentToken, trip_token: tripToken }
   const mockNotificationFlags = { notification_flags: { driver_assigned: false } }
 
-  let callCount = 0
-  stubSupabaseFrom.mockImplementation(() => {
-    callCount++
-    if (callCount === 1) {
-      // drivers lookup (5a)
+  stubSupabaseFrom.mockImplementation((table: string) => {
+    if (table === 'drivers') {
       const singleFn = vi.fn().mockResolvedValue({ data: mockDriver, error: null })
-      const eqFn = vi.fn().mockReturnValue({ single: singleFn })
-      const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-      return { select: selectFn }
-    } else if (callCount === 2) {
-      // bookings lookup for email + status (5b)
+      return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
+    }
+    if (table === 'bookings') {
       const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
-      const eqFn = vi.fn().mockReturnValue({ single: singleFn })
-      const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-      return { select: selectFn }
-    } else if (callCount === 3) {
-      // insert assignment (5c)
+      return {
+        select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }),
+        update: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ data: null, error: null }) }),
+      }
+    }
+    if (table === 'fleet_vehicles') {
+      const maybeSingleFn = vi.fn().mockResolvedValue({ data: { id: defaultVehicleId, vehicle_class: 'business', active: true }, error: null })
+      return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }) }
+    }
+    if (table === 'gnet_status_pushes') {
+      // no ASSIGNED status row delivered yet
+      const chain: Record<string, unknown> = {}
+      chain.select = () => chain
+      chain.eq = () => chain
+      chain.in = () => chain
+      chain.limit = async () => ({ data: [], error: null })
+      return chain
+    }
+    if (table === 'driver_assignments') {
       const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
       const selectFn = vi.fn().mockReturnValue({ single: singleFn })
-      const insertFn = vi.fn().mockReturnValue({ select: selectFn })
+      const insertFn = vi.fn().mockImplementation((row: Record<string, unknown>) => {
+        lastAssignmentInsert = row
+        return { select: selectFn }
+      })
       return { insert: insertFn }
-    } else if (opts.includeBookingsUpdate && callCount === 4) {
-      // bookings update (5c-bis)
-      const eqFn = vi.fn().mockResolvedValue({ data: null, error: null })
-      const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
-      return { update: updateFn }
-    } else {
-      // notification_flags lookup (5d)
-      const singleFn = vi.fn().mockResolvedValue({ data: mockNotificationFlags, error: null })
-      const eqFn = vi.fn().mockReturnValue({ single: singleFn })
-      const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-      return { select: selectFn }
     }
+    // pricing_globals (notification_flags)
+    const singleFn = vi.fn().mockResolvedValue({ data: mockNotificationFlags, error: null })
+    return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
   })
 
   return { mockDriver, mockBooking, mockAssignment }
@@ -749,6 +766,8 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     })
     // a status transition, not a driver update
     expect(stubPushGnetForTransition.mock.calls[0][0].kind).not.toBe('update')
+    // Phase 98 (D-01, D-09): the driver's default vehicle is written in the same insert
+    expect(lastAssignmentInsert).toEqual({ booking_id: bookingId, driver_id: driverId, vehicle_id: defaultVehicleId })
   })
 
   it('87-03: first assign loses the compare-and-set — assignment kept, no GNet push, logged, 201 with the current status', async () => {

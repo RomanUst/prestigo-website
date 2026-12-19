@@ -10,9 +10,12 @@ import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { advanceBookingStatus } from '@/lib/booking-status-service'
 import { pushGnetForTransition } from '@/lib/gnet-push'
+import { isVehicleAllowedForBooking } from '@/lib/fleet'
 
+// Phase 98 (D-01, D-09): vehicle_id absent = the driver's default vehicle, explicit null = no vehicle.
 const assignSchema = z.object({
   driver_id: z.string().uuid(),
+  vehicle_id: z.string().uuid().nullable().optional(),
 })
 
 export async function POST(
@@ -45,12 +48,13 @@ export async function POST(
   }
 
   const { driver_id: driverId } = parsed.data
+  const explicitVehicle = parsed.data.vehicle_id !== undefined
   const supabase = createSupabaseServiceClient()
 
   // 5a. Verify driver exists
   const { data: driver, error: driverError } = await supabase
     .from('drivers')
-    .select('id, name, email, cabinet_enabled')
+    .select('id, name, email, cabinet_enabled, phone, default_vehicle_id')
     .eq('id', driverId)
     .single()
 
@@ -79,10 +83,62 @@ export async function POST(
     )
   }
 
-  // 5c. Insert assignment (DB generates token + token_expires_at)
+  // 5b-ter. Phase 98: the vehicle of this assignment, resolved and checked on the server (T-98-18). An absent key takes
+  // the driver's default vehicle, explicit null means none. The default is a convenience: when it is switched off or of
+  // a lower class it is dropped silently, while an id the office chose is refused with a code.
+  const isPartner = booking.booking_source === 'gnet'
+  const requestedVehicleId: string | null = explicitVehicle
+    ? (parsed.data.vehicle_id ?? null)
+    : ((driver.default_vehicle_id as string | null | undefined) ?? null)
+  let vehicleId: string | null = null
+  if (requestedVehicleId) {
+    const { data: vehicle, error: vehicleError } = await supabase
+      .from('fleet_vehicles')
+      .select('id, vehicle_class, active')
+      .eq('id', requestedVehicleId)
+      .maybeSingle()
+    if (vehicleError) {
+      console.error('[assign] vehicle read failed:', vehicleError.message)
+      return NextResponse.json({ error: 'Failed to read vehicle' }, { status: 500 })
+    }
+    if (!vehicle) {
+      if (explicitVehicle) {
+        return NextResponse.json({ error: 'vehicle_not_found', message: 'This vehicle does not exist' }, { status: 422 })
+      }
+    } else if (vehicle.active !== true) {
+      if (explicitVehicle) {
+        return NextResponse.json({ error: 'vehicle_inactive', message: 'This vehicle is switched off' }, { status: 422 })
+      }
+    } else if (!isVehicleAllowedForBooking(booking.vehicle_class as string | null, vehicle.vehicle_class as string | null)) {
+      if (explicitVehicle) {
+        return NextResponse.json(
+          { error: 'vehicle_class_not_allowed', message: 'The vehicle class is lower than the booked class' },
+          { status: 422 },
+        )
+      }
+    } else {
+      vehicleId = vehicle.id as string
+    }
+  }
+  // D-06: a partner booking is never assigned without a vehicle. A site booking may be (marked "vehicle not chosen").
+  if (isPartner && !vehicleId) {
+    return NextResponse.json(
+      { error: 'vehicle_required', message: 'A partner booking needs a vehicle before a driver can be assigned' },
+      { status: 422 },
+    )
+  }
+  // STAT-04, D-13: the partner receives the chauffeur's own phone, so a partner booking cannot go to a driver without one.
+  if (isPartner && String(driver.phone ?? '').trim() === '') {
+    return NextResponse.json(
+      { error: 'driver_phone_missing', message: 'This driver has no phone number, add it before assigning a partner booking' },
+      { status: 422 },
+    )
+  }
+
+  // 5c. Insert assignment (DB generates token + token_expires_at). The vehicle is written in the same insert.
   const { data: assignment, error: insertError } = await supabase
     .from('driver_assignments')
-    .insert({ booking_id: bookingId, driver_id: driverId })
+    .insert({ booking_id: bookingId, driver_id: driverId, vehicle_id: vehicleId })
     .select('id, driver_id, status, token, trip_token')
     .single()
 
@@ -117,6 +173,35 @@ export async function POST(
         expectedFrom: previousStatus,
         patch: { driver_id: driverId },
       })
+      if (assignResult.ok && booking.booking_source === 'gnet') {
+        // D-05, D-10: a booking that came back after its vehicle was switched off already has ASSIGNED at GNet, so the
+        // status path above plans nothing the second time. An update carries the new chauffeur and vehicle across.
+        // The assignment is already saved: a failed ledger read is logged and never fails the request.
+        try {
+          const { data: delivered } = await supabase
+            .from('gnet_status_pushes')
+            .select('id')
+            .eq('booking_id', bookingId)
+            .eq('code', 'ASSIGNED')
+            .eq('kind', 'status')
+            .in('state', ['delivered', 'sending'])
+            .limit(1)
+          if (Array.isArray(delivered) && delivered.length > 0) {
+            after(() =>
+              pushGnetForTransition({
+                bookingId,
+                bookingSource: 'gnet',
+                status: 'assigned',
+                amountEur: booking.amount_eur,
+                logTag: '[assign:gnet-after-release]',
+                kind: 'update',
+              }),
+            )
+          }
+        } catch {
+          console.error('[assign] ledger read failed')
+        }
+      }
       if (!assignResult.ok) {
         if (assignResult.code === 'conflict') {
           // Lost the race (e.g. the booking was cancelled meanwhile): the assignment row stays,
@@ -243,6 +328,7 @@ export async function POST(
         id: assignment.id,
         driver_id: assignment.driver_id,
         status: assignment.status,
+        vehicle_id: vehicleId,
         // SEC-18: token omitted — used only server-side for email URL, must not be returned to browser
       },
       booking_status: reportedStatus,
