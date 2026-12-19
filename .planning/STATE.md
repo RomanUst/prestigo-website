@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 98
 current_phase_name: Chauffeur, Vehicle & Closing Charges
 status: executing
-stopped_at: Completed 98-07-PLAN.md
-last_updated: "2026-12-19T07:19:26.760Z"
+stopped_at: Completed 98-08-PLAN.md
+last_updated: "2026-12-19T07:28:26.270Z"
 last_activity: 2026-12-19
 last_activity_desc: Phase 98 execution started
-state_head: 7e1e2ea2b041ebb2696e9fa4e3e82c3d02a396f7
+state_head: 40741f0df3eeca9be32bc36dd440985a3d1091be
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 73
-  completed_plans: 62
+  completed_plans: 63
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 98 (Chauffeur, Vehicle & Closing Charges) — EXECUTING
-Plan: 8 of 18
+Plan: 9 of 18
 Status: Ready to execute
 Last activity: 2026-12-19 — Phase 98 execution started
 
@@ -249,6 +249,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-06: a vehicle switch-off is a request of its own (active:false cannot be combined with other edits); default drivers cannot be set on a switched-off vehicle
 - [Phase 98]: 98-07: partner assign needs a vehicle and a driver phone (422 vehicle_required / driver_phone_missing); an unusable driver default vehicle is dropped silently, an explicit unusable id is refused
 - [Phase 98]: 98-07: vehicle change on a running trip is an in-place UPDATE of the current assignment (never an insert), with a GNet update push and a driver push 'Vehicle changed'
+- [Phase 98]: 98-08: close body schema failures answer 422 with the broken field code (bad_base, bad_minutes, invalid_payload); settings schema failures stay 400, airport-below-city is 422
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -439,8 +440,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-19T07:19:26.613Z
-Stopped at: Completed 98-07-PLAN.md
+Last session: 2026-12-19T07:28:26.135Z
+Stopped at: Completed 98-08-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -578,6 +579,7 @@ Resume file: None
 | Phase 98 P05 | 9 min | 3 tasks | 4 files |
 | Phase 98 P06 | 12min | 3 tasks | 8 files |
 | Phase 98 P07 | 12 min | 3 tasks | 11 files |
+| Phase 98 P08 | 21 min | 3 tasks | 15 files |
 
 ## Operator Next Steps
 
