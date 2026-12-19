@@ -69,13 +69,15 @@ afterEach(() => {
 })
 
 describe('AdminSidebar GNet entry (D-10)', () => {
-  it('sits directly after Drivers and before Promos, separate from Accounts', () => {
+  // Phase 98 D-03: Fleet sits right after Drivers, so GNet now follows Fleet.
+  it('sits after Drivers and Fleet and before Promos, separate from Accounts', () => {
     nav.pathname = '/admin/bookings'
     render(<AdminSidebar />)
     const hrefs = screen.getAllByRole('link').map((l) => l.getAttribute('href'))
     const i = hrefs.indexOf('/admin/gnet')
     expect(i).toBeGreaterThan(-1)
-    expect(hrefs[i - 1]).toBe('/admin/drivers')
+    expect(hrefs[i - 2]).toBe('/admin/drivers')
+    expect(hrefs[i - 1]).toBe('/admin/fleet')
     expect(hrefs[i + 1]).toBe('/admin/promo-codes')
   })
 

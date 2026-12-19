@@ -238,7 +238,7 @@ describe('Driver trip screen: tour booking', () => {
         passengerName: 'Alice Smith',
         reservation: { ok: false },
         vehicleLabel: 'Business Class',
-        vehicleInfo: null,
+        vehicle: null,
         driverName: 'John Driver',
         flight: null,
         distanceKm: 150,
