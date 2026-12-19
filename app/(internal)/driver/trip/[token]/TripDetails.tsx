@@ -8,6 +8,23 @@ import { BadgeShell } from '@/components/admin/StatusBadge'
 import type { DriverNoteScope } from '@/lib/reservation-content'
 import { noteCaption } from '@/lib/reservation-display'
 
+/** The fleet vehicle as the driver sheet shows it (colour is null when the office left it empty). */
+export interface DriverVehicle {
+  make: string
+  model: string
+  colour: string | null
+  plate: string
+}
+
+function vehicleName(v: DriverVehicle): string {
+  return [v.make, v.model].map((s) => s.trim()).filter(Boolean).join(' ')
+}
+
+/** Collapsed sheet line: '{Make} {Model} · {PLATE}'; a missing part drops together with its separator. */
+export function vehicleCollapsedLine(v: DriverVehicle): string {
+  return [vehicleName(v), v.plate.trim()].filter(Boolean).join(' \u00b7 ')
+}
+
 const NOTE_MAX = 2000
 const NOTE_ERROR = 'Could not send the note. Try again.'
 
@@ -18,8 +35,8 @@ export interface TripDetailsProps {
   bookingReference: string
   driverName: string | null
   vehicleLabel: string
-  /** Free text from the driver profile; usually holds the plate. */
-  vehicleInfo: string | null
+  /** Phase 98 (D-02, D-11): the trip's fleet vehicle, display only; null shows 'Not chosen yet. Ask the office.' */
+  vehicle: DriverVehicle | null
   flight: string | null
   /**
    * Phase 96 (NOTE-02): the driver-visible notes of the gated loader, in display order; [] when there are none or the
@@ -91,7 +108,7 @@ export default function TripDetails({
   bookingReference,
   driverName,
   vehicleLabel,
-  vehicleInfo,
+  vehicle,
   flight,
   partnerNotes,
   pickupTime,
@@ -170,11 +187,18 @@ export default function TripDetails({
       <DetailRow caption="Vehicle class">
         <p style={valueStyle}>{vehicleLabel}</p>
       </DetailRow>
-      {vehicleInfo ? (
-        <DetailRow caption="Vehicle">
-          <p style={valueStyle}>{vehicleInfo}</p>
-        </DetailRow>
-      ) : null}
+      <DetailRow caption="Vehicle">
+        {vehicle ? (
+          <div data-testid="driver-vehicle-row" style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+            <p style={valueStyle}>{[vehicleName(vehicle), vehicle.colour?.trim() ?? ''].filter(Boolean).join(', ')}</p>
+            {vehicle.plate.trim() ? (
+              <p style={{ ...valueStyle, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>{vehicle.plate.trim()}</p>
+            ) : null}
+          </div>
+        ) : (
+          <p style={{ ...valueStyle, color: 'var(--admin-text-muted)' }}>Not chosen yet. Ask the office.</p>
+        )}
+      </DetailRow>
       {flight ? (
         <DetailRow caption="Flight">
           <p style={valueStyle}>{flight}</p>

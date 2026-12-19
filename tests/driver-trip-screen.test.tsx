@@ -83,7 +83,7 @@ function makeProps(
       passengerName: 'Alice Smith',
       reservation: makeReservation(),
       vehicleLabel: 'Business Class',
-      vehicleInfo: 'Black Mercedes E-Class',
+      vehicle: { make: 'Mercedes-Benz', model: 'E-Class', colour: 'Black', plate: '1AB 2345' },
       driverName: 'John Driver',
       flight: null,
       distanceKm: 12.4,
@@ -872,18 +872,30 @@ describe('TripScreen: passenger card, map and navigation (D-18)', () => {
     expect(screen.getByText('Vehicle class')).toBeInTheDocument()
     expect(screen.getByText('Business Class')).toBeInTheDocument()
     expect(screen.getByText('Vehicle')).toBeInTheDocument()
-    expect(screen.getByText('Black Mercedes E-Class')).toBeInTheDocument()
+    expect(screen.getByText('Mercedes-Benz E-Class, Black')).toBeInTheDocument()
+    expect(screen.getByText('1AB 2345')).toBeInTheDocument()
+    // the collapsed line sits under the pickup date
+    expect(screen.getByTestId('driver-vehicle-line')).toHaveTextContent('Mercedes-Benz E-Class \u00b7 1AB 2345')
   })
 
-  it('expanded: no Driver or Vehicle row when the driver profile has neither', () => {
+  it('expanded: no Driver row without a driver name; no vehicle shows the ask-the-office text and no collapsed line', () => {
     const props = makeProps()
-    props.trip.vehicleInfo = null
+    props.trip.vehicle = null
     props.trip.driverName = null
     render(<TripScreen {...props} />)
     openSheet()
     expect(screen.getByText('Business Class')).toBeInTheDocument()
     expect(screen.queryByText('Driver')).not.toBeInTheDocument()
-    expect(screen.queryByText('Vehicle')).not.toBeInTheDocument()
+    expect(screen.getByText('Vehicle')).toBeInTheDocument()
+    expect(screen.getByText('Not chosen yet. Ask the office.')).toBeInTheDocument()
+    expect(screen.queryByTestId('driver-vehicle-line')).not.toBeInTheDocument()
+  })
+
+  it('the vehicle is display only: no control to change it (D-08)', () => {
+    render(<TripScreen {...makeProps()} />)
+    openSheet()
+    const row = screen.getByTestId('driver-vehicle-row')
+    expect(row.querySelector('button, a, input, select')).toBeNull()
   })
 
   it('renders one SMS and one Call link per number with named aria-labels and 48px targets (D-01)', () => {

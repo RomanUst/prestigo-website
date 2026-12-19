@@ -319,7 +319,7 @@ function tripProps(extra: Partial<TripScreenProps> = {}): TripScreenProps {
       passengerName: 'Alice Smith',
       reservation: { ok: false },
       vehicleLabel: 'Business Class',
-      vehicleInfo: 'Black Mercedes E-Class',
+      vehicle: { make: 'Mercedes-Benz', model: 'E-Class', colour: 'Black', plate: '1AB 2345' },
       driverName: 'John Driver',
       flight: null,
       distanceKm: 12.4,
@@ -443,7 +443,9 @@ describe('TripScreenForToken options', () => {
         driver_id: DRIVER,
         driver_price_czk: 2500,
       },
-      drivers: { name: 'John Driver', vehicle_info: 'Black Mercedes E-Class' },
+      drivers: { name: 'John Driver' },
+      vehicle_id: 'veh-1',
+      fleet_vehicles: { make: 'Mercedes-Benz', model: 'E-Class', color: 'Black', plate: '1AB 2345' },
     }
   }
 

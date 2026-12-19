@@ -17,6 +17,7 @@ import { driverFeeLabel } from '@/lib/driver-cabinet/format'
 import InvalidTripLinkView from './InvalidTripLinkView'
 import TripCompleted from './TripCompleted'
 import TripScreen from './TripScreen'
+import type { TripScreenProps } from './TripScreen'
 
 // Explicit row shape for the trip-sheet join query. createSupabaseServiceClient()
 // is not generic-typed against Database (matches the rest of this codebase's
@@ -68,7 +69,15 @@ interface TripSheetBookingRow {
 
 interface TripSheetDriverRow {
   name: string | null
-  vehicle_info: string | null
+}
+
+// Phase 98 (D-02, D-11): the car the office put on THIS assignment, read from the fleet record. PostgREST may return the
+// embedded row as an object or as a one-element array, so the loader normalises it.
+interface TripSheetVehicleRow {
+  make: string | null
+  model: string | null
+  color: string | null
+  plate: string | null
 }
 
 interface TripSheetAssignmentRow {
@@ -78,6 +87,8 @@ interface TripSheetAssignmentRow {
   trip_note: string | null
   bookings: TripSheetBookingRow | null
   drivers: TripSheetDriverRow | null
+  vehicle_id?: string | null
+  fleet_vehicles?: TripSheetVehicleRow | TripSheetVehicleRow[] | null
 }
 
 // D-06: the driver never sees an amount, so bookings.amount_eur is not selected at all. The one scoped exception
@@ -91,12 +102,24 @@ const TRIP_SELECT =
   'vehicle_class, distance_km, completed_at, no_show_requested_at, status, driver_id, ' +
   'payment_mode, payment_state, payment_amount_minor, payment_currency, ' +
   'landing_date, landing_time, pickup_offset_min, trip_type, hours, tour_title, tour_extra_hours, tour_description), ' +
-  'drivers(name, vehicle_info)'
+  'drivers(name), ' +
+  'vehicle_id, fleet_vehicles(make, model, color, plate)'
 
 // Phase 94 (D-11, Pitfall 6): the cabinet adds exactly one column, the driver's own fee. Without showDriverFee the
 // select is the Phase 87 string untouched, so the token page still matches neither amount_eur nor price.
 function tripSelect(showDriverFee: boolean): string {
   return showDriverFee ? TRIP_SELECT.replace('tour_description), ', 'tour_description, driver_price_czk), ') : TRIP_SELECT
+}
+
+// The trip's vehicle for the sheet: null when none is chosen or the row has no make, model and plate at all.
+function tripVehicle(value: TripSheetAssignmentRow['fleet_vehicles']): TripScreenProps['trip']['vehicle'] {
+  const row = Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
+  if (!row) return null
+  const make = (row.make ?? '').trim()
+  const model = (row.model ?? '').trim()
+  const plate = (row.plate ?? '').trim()
+  if (!make && !model && !plate) return null
+  return { make, model, colour: (row.color ?? '').trim() || null, plate }
 }
 
 function hourlyDuration(reservation: DriverReservationView, hours: number | null): string | null {
@@ -266,7 +289,7 @@ export default async function TripScreenForToken({
         passengerName: leadLabel,
         reservation,
         vehicleLabel: formatVehicleLabel(booking.vehicle_class),
-        vehicleInfo: driver?.vehicle_info ?? null,
+        vehicle: tripVehicle(assignment.fleet_vehicles),
         driverName: driver?.name?.trim() || null,
         flight: booking.flight_number ?? booking.flight_iata ?? null,
         // Phase 96 (D-13): a partner stop never shows waiting allowance or fee text; decided on the booking source, so it

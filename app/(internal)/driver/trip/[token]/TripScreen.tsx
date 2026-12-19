@@ -25,7 +25,8 @@ import NavigateChooser from './NavigateChooser'
 import TripCompleted from './TripCompleted'
 import TripMap from './TripMap'
 import NoShowBlock from './NoShowBlock'
-import TripDetails, { AirportLine } from './TripDetails'
+import TripDetails, { AirportLine, vehicleCollapsedLine } from './TripDetails'
+import type { DriverVehicle } from './TripDetails'
 import DriverBackLink from '@/components/driver/DriverBackLink'
 import type { DriverReservationView } from '@/lib/reservation-content'
 import { LOAD_FAILED_TEXT, NAME_NOT_GIVEN, NO_PHONE_TEXT, PHONE_NOT_GIVEN, passengerCountLabel, phoneHintText } from '@/lib/reservation-display'
@@ -51,7 +52,8 @@ export interface TripScreenProps {
     /** Phase 96 (D-05): the one gated driver view; the `phones` key of a passenger does not exist before pickup - 60 min. */
     reservation: DriverReservationView
     vehicleLabel: string
-    vehicleInfo: string | null
+    /** Phase 98 (D-02, D-11): the trip's fleet vehicle; null when the office has not chosen one. Display only. */
+    vehicle: DriverVehicle | null
     driverName: string | null
     flight: string | null
     distanceKm: number | null
@@ -710,6 +712,20 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
             >
               {formatPickupDate(trip.pickupDate)}
             </div>
+            {trip.vehicle ? (
+              <div
+                data-testid="driver-vehicle-line"
+                style={{
+                  fontSize: 'var(--driver-fs-label)',
+                  fontWeight: 400,
+                  lineHeight: 1.4,
+                  color: 'var(--admin-text-muted)',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                {vehicleCollapsedLine(trip.vehicle)}
+              </div>
+            ) : null}
           </div>
           <StatusBadge variant={badgeVariant} label={statusLabel(view.status)} />
         </div>
@@ -792,7 +808,7 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
             bookingReference={trip.bookingReference}
             driverName={trip.driverName}
             vehicleLabel={trip.vehicleLabel}
-            vehicleInfo={trip.vehicleInfo}
+            vehicle={trip.vehicle}
             flight={airportCarriesFlight ? null : trip.flight}
             partnerNotes={trip.reservation.ok ? trip.reservation.notes : []}
             pickupTime={trip.pickupTime}
