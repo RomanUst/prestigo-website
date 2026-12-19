@@ -25,6 +25,8 @@ import NavigateChooser from './NavigateChooser'
 import TripCompleted from './TripCompleted'
 import TripMap from './TripMap'
 import NoShowBlock from './NoShowBlock'
+import StopMarks from './StopMarks'
+import type { DriverStopMarkView } from '@/lib/stop-marks'
 import TripDetails, { AirportLine, vehicleCollapsedLine } from './TripDetails'
 import type { DriverVehicle } from './TripDetails'
 import DriverBackLink from '@/components/driver/DriverBackLink'
@@ -79,6 +81,8 @@ export interface TripScreenProps {
     tour?: { title: string; hoursText: string | null; description?: string } | null
   }
   initialNote: string | null
+  /** Phase 98 (D-15, D-16): the marks already saved for this booking (times and has-position flags only); [] when none. */
+  initialStopMarks?: DriverStopMarkView[]
   /** D-15: server-computed unlock instant and the open request (both null outside on_location). */
   noShow: { availableAt: string | null; requestedAt: string | null }
   /** Phase 89 (D-11): present only for a cash_guarantee booking; a formatted label, never a number. */
@@ -153,7 +157,17 @@ function airportLineHasFlight(line: string | null): boolean {
   return /^\d{1,5}$/.test(last)
 }
 
-export default function TripScreen({ token, view, trip, initialNote, noShow, cash, backHref, driverFee }: TripScreenProps) {
+export default function TripScreen({
+  token,
+  view,
+  trip,
+  initialNote,
+  initialStopMarks = [],
+  noShow,
+  cash,
+  backHref,
+  driverFee,
+}: TripScreenProps) {
   const router = useRouter()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -797,6 +811,14 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
             dot="ring"
           />
         </ol>
+
+        {view.status === 'on_board' && trip.stops.length > 0 ? (
+          <StopMarks
+            token={token}
+            stops={trip.stops.map((stop) => ({ position: stop.position, address: stop.address }))}
+            initialMarks={initialStopMarks}
+          />
+        ) : null}
 
         {expanded ? (
           <PassengerList reservation={trip.reservation} leadName={trip.passengerName} />

@@ -6,6 +6,7 @@ import { buildDriverCash, buildTripView } from '@/lib/driver-trip-step'
 import { getNoShowView } from '@/lib/no-show'
 import { getNoShowThresholds, isAirportPickup } from '@/lib/no-show-wait'
 import { loadStopsSafe } from '@/lib/booking-stops'
+import { loadStopMarksForDriver } from '@/lib/stop-marks'
 import { loadDriverReservationContent, type DriverReservationView } from '@/lib/reservation-content'
 import { airportLine, clientNameDisplay, formatBookedDuration, leadPassengerLabel } from '@/lib/reservation-display'
 import { tourDisplay } from '@/components/admin/bookingTypes'
@@ -254,6 +255,10 @@ export default async function TripScreenForToken({
   // Phase 96 (RECV-04, D-05, T-96-32/33): the passengers, the name sign and the phone numbers reach this screen only
   // through the one gated loader, after the view-state checks above (an ended or completed link never gets here). The
   // client phone is no longer part of TRIP_SELECT, so the page cannot hand a number to the browser by any other route.
+  // Phase 98 (D-15, D-16): the marks already saved, read only while the passenger is on board and the trip has stops.
+  // Times and has-position flags only; a coordinate never leaves the server.
+  const initialStopMarks =
+    booking.status === 'on_board' && stops.length > 0 ? await loadStopMarksForDriver(supabase, booking.id) : []
   const reservation = await loadDriverReservationContent({ bookingId: booking.id, nowMs })
   // The card above the map: lead passenger and ' +N'; on a loader failure the booking's own name, placeholders read as
   // 'Name not given'. Never a phone number.
@@ -310,6 +315,7 @@ export default async function TripScreenForToken({
         }),
       }}
       initialNote={assignment.trip_note ?? null}
+      {...(initialStopMarks.length > 0 ? { initialStopMarks } : {})}
       noShow={{ availableAt: noShowView.noShowAvailableAt, requestedAt: noShowView.noShowRequestedAt }}
       {...(cash ? { cash } : {})}
       {...(backHref ? { backHref } : {})}
