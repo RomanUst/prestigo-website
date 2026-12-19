@@ -7,6 +7,14 @@ const { mockGetAdminUser, mockFrom, mockRpc } = vi.hoisted(() => ({
   mockRpc: vi.fn(),
 }))
 
+vi.mock('next/server', async () => {
+  const actual = await vi.importActual<typeof import('next/server')>('next/server')
+  return { ...actual, after: () => {} }
+})
+vi.mock('@/lib/fleet-release-notify', async () => ({
+  ...(await vi.importActual<typeof import('@/lib/fleet-release-notify')>('@/lib/fleet-release-notify')),
+  notifyReleasedDrivers: vi.fn(),
+}))
 vi.mock('@/lib/supabase/server', () => ({ getAdminUser: mockGetAdminUser }))
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom, rpc: mockRpc }) }))
 

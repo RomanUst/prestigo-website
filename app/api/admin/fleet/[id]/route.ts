@@ -3,13 +3,14 @@
 // CSRF (Origin) is enforced for /api/admin by middleware; the destructive switch-off also needs `confirm: true`.
 // Nothing here touches the GNet push engine (D-05). Logs carry ids and fixed codes only.
 
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { z } from 'zod'
 import { getAdminUser } from '@/lib/supabase/server'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { enforceMaxBody } from '@/lib/request-guards'
 import { FLEET_VEHICLE_COLUMNS, type FleetVehicleRow } from '@/lib/fleet'
 import { fleetVehiclePatchSchema } from '@/lib/fleet-admin-schemas'
+import { notifyReleasedDrivers, parseReleasedTrips } from '@/lib/fleet-release-notify'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -63,7 +64,56 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // -- switch off: a request of its own, confirmed by the office after the preview (D-05) ------------------------------
   if (active === false) {
     if (confirm !== true) return NextResponse.json({ error: 'confirm_required' }, { status: 422 })
-    return NextResponse.json({ error: 'switch_off_failed' }, { status: 409 })
+
+    // One transaction in the database: every not-yet-started trip loses driver and vehicle, defaults are cleared, the
+    // vehicle goes inactive. An error rolls the whole step back, so nothing changed.
+    const { data: outcome, error: rpcError } = await supabase.rpc('fleet_deactivate_vehicle', {
+      p_vehicle_id: id.data,
+      p_actor_id: auth.userId ?? 'admin',
+    })
+    if (rpcError) {
+      console.error(`[admin/fleet.PATCH] switch-off failed vehicle=${id.data}`)
+      return NextResponse.json({ error: 'switch_off_failed' }, { status: 409 })
+    }
+    const result = (outcome ?? {}) as {
+      status?: unknown
+      released?: unknown
+      started?: unknown
+      cleared_defaults?: unknown
+    }
+    if (result.status === 'already_off') {
+      return NextResponse.json({ ok: true, released: 0, started: [], clearedDefaults: 0 })
+    }
+    if (result.status === 'refused') return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 })
+    if (result.status !== 'switched_off') {
+      console.error(`[admin/fleet.PATCH] switch-off unexpected answer vehicle=${id.data}`)
+      return NextResponse.json({ error: 'switch_off_failed' }, { status: 409 })
+    }
+
+    const released = parseReleasedTrips(result.released)
+    const started = Array.isArray(result.started)
+      ? (result.started as Array<{ booking_reference?: unknown }>)
+          .map((s) => (typeof s?.booking_reference === 'string' ? s.booking_reference : ''))
+          .filter(Boolean)
+      : []
+    const cleared = Number(result.cleared_defaults)
+
+    // The notices go out after the answer; a failing notifier never changes it (D-05).
+    const operatorId = auth.userId
+    after(async () => {
+      try {
+        await notifyReleasedDrivers(released, operatorId)
+      } catch {
+        console.error(`[admin/fleet.PATCH] release notices failed vehicle=${id.data}`)
+      }
+    })
+
+    return NextResponse.json({
+      ok: true,
+      released: released.length,
+      started,
+      clearedDefaults: Number.isFinite(cleared) ? cleared : 0,
+    })
   }
 
   // -- class lock: a vehicle on a future or running trip keeps its class (D-07 was checked when it was assigned) ---------

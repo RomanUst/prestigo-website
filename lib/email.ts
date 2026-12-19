@@ -3016,6 +3016,72 @@ export async function sendDriverCancelledEmail(data: DriverCancelledEmailData): 
   }
 }
 
+/**
+ * What the driver of a trip taken off the list by a vehicle switch-off is told (Phase 98, D-05, UI-SPEC S14). Reference,
+ * pickup date and time only: no vehicle, no route, no passenger data, no amount (96 D-06).
+ */
+export interface DriverTripRemovedEmailData {
+  driverEmail: string
+  bookingReference: string
+  pickupDate: string
+  pickupTime: string
+}
+
+export function buildDriverTripRemovedEmailHtml(data: DriverTripRemovedEmailData): string {
+  const formattedDate = formatPickupDate(data.pickupDate)
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Trip removed — ${escapeHtml(data.bookingReference)}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #0F1D2C; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
+    <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
+    <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 16px;">Trip removed from your list</h1>
+    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #F3EEE3; word-wrap: break-word; overflow-wrap: anywhere;">Booking ${escapeHtml(data.bookingReference)} on ${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} has been given to another driver. You do not need to do anything.</p>
+    <table style="width: 100%; border-collapse: collapse;">
+      <tr>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
+        <td style="font-size: 14px; color: #BFA06A; padding: 8px 0; font-weight: 600;">${escapeHtml(data.bookingReference)}</td>
+      </tr>
+      <tr>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Pickup</td>
+        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} (Prague)</td>
+      </tr>
+    </table>
+    <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
+    <div style="text-align: center;">
+      ${emailLogoImg(16)}
+    </div>
+  </div>
+</body>
+</html>`
+}
+
+/**
+ * Tell the driver of a trip that a vehicle switch-off took it off the list (Phase 98, D-05). Non-fatal: catches and
+ * logs errors, does not throw. No replyTo (driver/operator send). Returns true when Resend accepted the message.
+ */
+export async function sendDriverTripRemovedEmail(data: DriverTripRemovedEmailData): Promise<boolean> {
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO Bookings <bookings@rideprestigo.com>',
+      to: [data.driverEmail],
+      subject: `Trip ${data.bookingReference} removed from your list`,
+      html: buildDriverTripRemovedEmailHtml(data),
+    })
+    if (error) {
+      console.error('[fleet-release] trip removed email error:', error)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.error('[fleet-release] trip removed email exception:', err)
+    return false
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // REMINDER EMAILS (Phase 41)
 // ═══════════════════════════════════════════════════════════════════════════
