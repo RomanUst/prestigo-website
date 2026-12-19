@@ -35,6 +35,7 @@ function bodyIn(sql: string, name: string): string {
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim()
 
+const m109 = tryLoad('109_gnet_reservation_content_writers.sql')
 const m115 = tryLoad('115_stop_marks.sql')
 const flat = norm(m115)
 const mark = bodyIn(m115, 'driver_mark_stop')
@@ -51,9 +52,9 @@ describe('115: scope of the file', () => {
     expect(m115).not.toMatch(/CREATE\s+TYPE/i)
   })
 
-  it('creates exactly driver_mark_stop', () => {
+  it('creates exactly driver_mark_stop and re-creates erasure_anonymise_person', () => {
     const names = [...m115.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
-    expect(names.sort()).toEqual(['driver_mark_stop'])
+    expect(names.sort()).toEqual(['driver_mark_stop', 'erasure_anonymise_person'])
   })
 
   it('grants nothing to the public roles', () => {
@@ -223,5 +224,57 @@ describe('115 driver_mark_stop', () => {
     expect(m115).toContain(`REVOKE EXECUTE ON FUNCTION ${SIG} FROM PUBLIC, anon, authenticated;`)
     expect(m115).toContain(`GRANT EXECUTE ON FUNCTION ${SIG} TO service_role;`)
     expect(m115.indexOf(`REVOKE EXECUTE ON FUNCTION ${SIG}`)).toBeGreaterThan(m115.indexOf('CREATE OR REPLACE FUNCTION public.driver_mark_stop('))
+  })
+})
+
+describe('115 erasure_anonymise_person', () => {
+  const body115 = bodyIn(m115, 'erasure_anonymise_person')
+  const body109 = bodyIn(m109, 'erasure_anonymise_person')
+
+  // Comment lines are stripped by loadMigration, so the added statement is followed by one blank line.
+  const ADDED =
+    '  UPDATE public.booking_stop_marks m\n' +
+    '     SET arrived_lat = NULL, arrived_lng = NULL, arrived_accuracy_m = NULL,\n' +
+    '         left_lat = NULL, left_lng = NULL, left_accuracy_m = NULL\n' +
+    '   WHERE m.booking_id = ANY (v_ids)\n' +
+    '     AND (m.arrived_lat IS NOT NULL OR m.left_lat IS NOT NULL);\n\n'
+
+  it('the live definition is the 115 one, not the 109 one', () => {
+    expect(body115).not.toBe('')
+    expect(tryBody('erasure_anonymise_person')).toBe(body115)
+    expect(body115).not.toBe(body109)
+  })
+
+  it('is the 109 definition verbatim plus exactly one statement', () => {
+    expect(body115).toContain(ADDED)
+    expect(body115.replace(ADDED, '')).toBe(body109)
+  })
+
+  it('nulls the six coordinate columns for v_ids and leaves the times alone', () => {
+    const f = norm(body115)
+    expect(f).toContain(
+      'UPDATE public.booking_stop_marks m SET arrived_lat = NULL, arrived_lng = NULL, arrived_accuracy_m = NULL, left_lat = NULL, left_lng = NULL, left_accuracy_m = NULL WHERE m.booking_id = ANY (v_ids) AND (m.arrived_lat IS NOT NULL OR m.left_lat IS NOT NULL);',
+    )
+    expect(f).not.toMatch(/arrived_at\s*=\s*NULL|left_at\s*=\s*NULL/)
+    expect(f).not.toContain('DELETE FROM public.booking_stop_marks')
+  })
+
+  it('goes right after the booking_stops address statement, before the passengers delete', () => {
+    const at = body115.indexOf('UPDATE public.booking_stop_marks')
+    expect(body115.indexOf('GET DIAGNOSTICS n_stops = ROW_COUNT;')).toBeLessThan(at)
+    expect(at).toBeLessThan(body115.indexOf('DELETE FROM public.booking_passengers'))
+  })
+
+  it('keeps the returned keys unchanged (no new counter)', () => {
+    expect(body115).not.toMatch(/n_marks|'marks_scrubbed'|'stop_marks/)
+    const keys = (b: string) => [...b.matchAll(/'([a-z_]+)',\s*n_[a-z_]+/g)].map((m) => m[1])
+    expect(keys(body115)).toEqual(keys(body109))
+  })
+
+  it('stays SECURITY DEFINER and service_role only after re-creation', () => {
+    expect(body115).toContain('SECURITY DEFINER')
+    expect(body115).toContain("SET search_path = ''")
+    expect(m115).toContain('REVOKE EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) FROM PUBLIC, anon, authenticated;')
+    expect(m115).toContain('GRANT EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) TO service_role;')
   })
 })
