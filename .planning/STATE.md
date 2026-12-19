@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 98
 current_phase_name: Chauffeur, Vehicle & Closing Charges
 status: executing
-stopped_at: Completed 98-04-PLAN.md
-last_updated: "2026-12-19T06:52:03.051Z"
+stopped_at: Completed 98-05-PLAN.md
+last_updated: "2026-12-19T07:06:26.115Z"
 last_activity: 2026-12-19
 last_activity_desc: Phase 98 execution started
-state_head: 90225d9f285bb2d5fd8f0e812feb8e5aade6a2d3
+state_head: b10f593d37fe69a973fb1b2abe2f107a29de7e26
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 73
-  completed_plans: 59
+  completed_plans: 60
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 98 (Chauffeur, Vehicle & Closing Charges) — EXECUTING
-Plan: 5 of 18
+Plan: 6 of 18
 Status: Ready to execute
 Last activity: 2026-12-19 — Phase 98 execution started
 
@@ -245,6 +245,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-02: CLOSE lines are recomputed in SQL (gnet_close_lines_total); a corrected CLOSE is an update/CLOSE ledger row inserted by gnet_close_correct inside 30 days, passed through a closed exchange only by the claim and manual re-send carve-out
 - [Phase 98]: 98-03: driver_mark_stop has no time parameter; mark times are now() in SQL; bad position stored as NULL, never refused; marks have no FK to booking_stops
 - [Phase 98]: 98-04: wire waiting descriptions name the charged minutes; normalizePlate collapses ASCII whitespace only; buildCloseLines adds error bad_line for SQL-limit violations
+- [Phase 98]: 98-05: CLOSE builder fails closed (named version missing or lines not adding up throws, attempt retried); observe gap 5000 ms after a delivered status ASSIGNED only
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -435,8 +436,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-19T06:52:02.921Z
-Stopped at: Completed 98-04-PLAN.md
+Last session: 2026-12-19T07:06:25.986Z
+Stopped at: Completed 98-05-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -571,6 +572,7 @@ Resume file: None
 | Phase 98 P02 | 12min | 3 tasks | 5 files |
 | Phase 98 P03 | 7 min | 2 tasks | 4 files |
 | Phase 98 P04 | 14min | 3 tasks | 9 files |
+| Phase 98 P05 | 9 min | 3 tasks | 4 files |
 
 ## Operator Next Steps
 
