@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 98
 current_phase_name: Chauffeur, Vehicle & Closing Charges
 status: executing
-stopped_at: Completed 98-05-PLAN.md
-last_updated: "2026-12-19T07:06:26.115Z"
+stopped_at: Completed 98-06-PLAN.md
+last_updated: "2026-12-19T07:12:40.080Z"
 last_activity: 2026-12-19
 last_activity_desc: Phase 98 execution started
-state_head: b10f593d37fe69a973fb1b2abe2f107a29de7e26
+state_head: a0e38ce46461e47ea1167fa26f05b2ce10c7ed46
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 73
-  completed_plans: 60
+  completed_plans: 61
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 98 (Chauffeur, Vehicle & Closing Charges) — EXECUTING
-Plan: 6 of 18
+Plan: 7 of 18
 Status: Ready to execute
 Last activity: 2026-12-19 — Phase 98 execution started
 
@@ -246,6 +246,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-03: driver_mark_stop has no time parameter; mark times are now() in SQL; bad position stored as NULL, never refused; marks have no FK to booking_stops
 - [Phase 98]: 98-04: wire waiting descriptions name the charged minutes; normalizePlate collapses ASCII whitespace only; buildCloseLines adds error bad_line for SQL-limit violations
 - [Phase 98]: 98-05: CLOSE builder fails closed (named version missing or lines not adding up throws, attempt retried); observe gap 5000 ms after a delivered status ASSIGNED only
+- [Phase 98]: 98-06: a vehicle switch-off is a request of its own (active:false cannot be combined with other edits); default drivers cannot be set on a switched-off vehicle
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -436,8 +437,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-19T07:06:25.986Z
-Stopped at: Completed 98-05-PLAN.md
+Last session: 2026-12-19T07:12:35.961Z
+Stopped at: Completed 98-06-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -573,6 +574,7 @@ Resume file: None
 | Phase 98 P03 | 7 min | 2 tasks | 4 files |
 | Phase 98 P04 | 14min | 3 tasks | 9 files |
 | Phase 98 P05 | 9 min | 3 tasks | 4 files |
+| Phase 98 P06 | 12min | 3 tasks | 8 files |
 
 ## Operator Next Steps
 
