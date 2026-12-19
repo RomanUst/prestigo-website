@@ -1,7 +1,8 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
-import type { Driver } from './DriverForm'
+import { legacyVehicleText, type Driver } from './DriverForm'
+import { vehicleShortLabel } from '@/lib/fleet'
 import { DriverCabinetCell } from './DriverCabinetCell'
 
 type DriversTableProps = {
@@ -33,8 +34,30 @@ const cellStyle: React.CSSProperties = {
 }
 
 export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: DriversTableProps) {
+  // Phase 98 (D-01, D-04): vehicle id -> short label, from the fleet. A failed read leaves the map empty, so the column
+  // falls back to the muted dash or the old note instead of breaking the table.
+  const [vehicleLabels, setVehicleLabels] = useState<Record<string, string>>({})
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadFleet() {
+      try {
+        const res = await fetch('/api/admin/fleet')
+        if (!res.ok) return
+        const json = (await res.json()) as { vehicles?: Array<{ id: string; model: string; plate: string }> }
+        if (cancelled || !Array.isArray(json.vehicles)) return
+        setVehicleLabels(Object.fromEntries(json.vehicles.map(v => [v.id, vehicleShortLabel(v)])))
+      } catch {
+        // Keep the empty map.
+      }
+    }
+    void loadFleet()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   function handleDeleteClick(id: string) {
     setConfirmDeleteId(id)
@@ -142,8 +165,7 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
               <th style={thStyle}>Name</th>
               <th style={thStyle}>Email</th>
               <th style={thStyle}>Phone</th>
-              <th style={thStyle}>Vehicle Info</th>
-              <th style={thStyle}>Plate</th>
+              <th style={thStyle}>Default vehicle</th>
               <th style={thStyle}>Cabinet</th>
               <th style={thStyle}>Actions</th>
             </tr>
@@ -158,15 +180,8 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
                     <span style={{ color: 'var(--admin-text-muted)' }}>—</span>
                   )}
                 </td>
-                <td style={cellStyle}>
-                  {driver.vehicle_info || (
-                    <span style={{ color: 'var(--admin-text-muted)' }}>—</span>
-                  )}
-                </td>
-                <td style={cellStyle}>
-                  {driver.vehicle_plate || (
-                    <span style={{ color: 'var(--admin-text-muted)' }}>—</span>
-                  )}
+                <td style={{ ...cellStyle, overflowWrap: 'anywhere' }}>
+                  <DefaultVehicleCell driver={driver} labels={vehicleLabels} />
                 </td>
                 <td style={{ ...cellStyle, minWidth: '160px' }}>
                   <DriverCabinetCell
@@ -291,4 +306,12 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
       </div>
     </div>
   )
+}
+
+/** D-04: the default vehicle's short label; with no default a muted dash, or the old note when one is still on the card. */
+function DefaultVehicleCell({ driver, labels }: { driver: Driver; labels: Record<string, string> }) {
+  const label = driver.default_vehicle_id ? labels[driver.default_vehicle_id] : undefined
+  if (label) return <>{label}</>
+  const old = legacyVehicleText(driver)
+  return <span style={{ color: 'var(--admin-text-muted)' }}>{old ? `Old: ${old}` : '-'}</span>
 }
