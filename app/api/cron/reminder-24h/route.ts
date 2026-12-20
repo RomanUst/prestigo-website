@@ -5,6 +5,7 @@ import { logEmail } from '@/lib/email-log'
 import { sendClientReminderEmail, sendDriverReminderEmail } from '@/lib/email'
 import type { ReminderEmailBooking } from '@/lib/email'
 import { pickCurrentAssignment, vehicleLabel } from '@/lib/fleet'
+import { isPartnerBooking } from '@/lib/booking-status'
 import { purgeQuoteLeads } from '@/lib/purge-quote-leads'
 import { buildPolicyBlockHtml } from '@/lib/payments/emails/policy-block'
 
@@ -118,10 +119,16 @@ export async function GET(request: Request) {
       const { vehicle_label: _vehicleLabel, ...driverReminderBooking } = reminderBooking
       void _vehicleLabel
 
+      // CR-01 (D-12, D-23): partner passengers are the partner's clients and get no Prestigo mail; their client_email is
+      // the partner's lead address or the noreply@gnet.local placeholder. The driver branch below is unchanged.
+      const skipClientMail = isPartnerBooking(booking)
+
       // Client + driver dedup-check and send in parallel
       await Promise.all([
-        logEmail({ bookingId: booking.id, emailType: 'reminder_24h', recipient: booking.client_email })
-          .then(ok => ok ? clientReminder() : undefined),
+        skipClientMail
+          ? undefined
+          : logEmail({ bookingId: booking.id, emailType: 'reminder_24h', recipient: booking.client_email })
+              .then(ok => ok ? clientReminder() : undefined),
         driver?.email
           ? logEmail({ bookingId: booking.id, emailType: 'reminder_24h', recipient: driver.email })
               .then(ok => ok ? sendDriverReminderEmail(driverReminderBooking, '24h') : undefined)

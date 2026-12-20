@@ -453,4 +453,62 @@ describe('NOTIF-04/DRIVER-06: 24h reminder cron', () => {
     expect(noCar).not.toContain(FLEET_LABEL)
     expect(vehicleRows(withCar)).toBe(vehicleRows(noCar) + 1)
   })
+
+  // ── Phase 98 plan 98-19: CR-01, partner passengers get no client reminder (D-12, D-23) ──
+
+  const PARTNER_BOOKING = {
+    ...BOOKING_WITH_DRIVER,
+    id: 'booking-uuid-gnet',
+    booking_reference: 'GNET-001',
+    booking_source: 'gnet',
+    client_email: 'noreply@gnet.local',
+  }
+
+  it('CR-01: a gnet partner booking gets no client reminder and no client log row, the driver reminder is sent', async () => {
+    mockLimit.mockResolvedValue({ data: [PARTNER_BOOKING], error: null })
+
+    const res = await GET(makeRequest('Bearer test-cron-secret'))
+    expect(res.status).toBe(200)
+    expect(mockSendClientReminderEmail).not.toHaveBeenCalled()
+    expect(mockBuildPolicyBlock).not.toHaveBeenCalled()
+    expect(mockLogEmail).not.toHaveBeenCalledWith(expect.objectContaining({ recipient: 'noreply@gnet.local' }))
+    expect(mockLogEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ bookingId: 'booking-uuid-gnet', emailType: 'reminder_24h', recipient: 'driver@example.com' })
+    )
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+    expect(mockSendDriverReminderEmail.mock.calls[0][0]).toMatchObject({ driver_email: 'driver@example.com' })
+    expect(mockSendDriverReminderEmail.mock.calls[0][1]).toBe('24h')
+  })
+
+  it('CR-01: with a site booking and a partner booking in one run, only the site booking gets the client reminder', async () => {
+    mockLimit.mockResolvedValue({
+      data: [{ ...BOOKING_WITH_DRIVER, booking_source: 'site' }, PARTNER_BOOKING],
+      error: null,
+    })
+
+    await GET(makeRequest('Bearer test-cron-secret'))
+    expect(mockSendClientReminderEmail).toHaveBeenCalledTimes(1)
+    expect(mockSendClientReminderEmail.mock.calls[0][0]).toMatchObject({
+      booking_reference: BOOKING_WITH_DRIVER.booking_reference,
+      client_email: BOOKING_WITH_DRIVER.client_email,
+      driver_name: 'Karel Novák',
+      vehicle_label: FLEET_LABEL,
+    })
+    expect(mockLogEmail).not.toHaveBeenCalledWith(expect.objectContaining({ recipient: 'noreply@gnet.local' }))
+  })
+
+  it('CR-01: a partner booking with no accepted driver sends nothing at all and is still counted as processed', async () => {
+    mockLimit.mockResolvedValue({
+      data: [{ ...PARTNER_BOOKING, status: 'confirmed', driver_id: null, driver_assignments: [] }],
+      error: null,
+    })
+
+    const res = await GET(makeRequest('Bearer test-cron-secret'))
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body).toMatchObject({ ok: true, processed: 1, failed: 0 })
+    expect(mockLogEmail).not.toHaveBeenCalled()
+    expect(mockSendClientReminderEmail).not.toHaveBeenCalled()
+    expect(mockSendDriverReminderEmail).not.toHaveBeenCalled()
+  })
 })
