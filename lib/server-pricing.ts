@@ -35,13 +35,12 @@ export function isHolidayDate(date: string | null, holidayDates: string[]): bool
 }
 
 // -----------------------------------------------------------------------
-// Extracted verbatim from prestigo/app/api/calculate-price/route.ts lines 53-71
-// Night takes precedence over holiday — explicit business rule. DO NOT reorder.
-// Math.round on coefficient FIRST, airport fee added AFTER, minFare clamp LAST.
-// On a holiday the minimum fare is multiplied by the holiday coefficient too
-// (owner rule 2026-12-20): otherwise a short trip whose doubled per-km price
-// stays under the plain minimum costs the same as on a normal day. The night
-// coefficient does NOT scale the minimum fare.
+// Coefficients (owner rule 2026-12-20):
+//   price = max(per-km price, minimum fare) x holiday coefficient x night coefficient
+// The holiday and night coefficients STACK (a holiday night gets both), and both
+// multiply the minimum fare, so a short trip never costs the plain minimum on a
+// holiday or at night. Math.round on the coefficient FIRST, airport fee added
+// AFTER, minimum-fare clamp LAST.
 // -----------------------------------------------------------------------
 export function applyGlobals(
   prices: PriceBreakdownMap,
@@ -51,17 +50,13 @@ export function applyGlobals(
   isHoliday: boolean,
   minFare: Record<string, number>,
 ): PriceBreakdownMap {
-  const coefficient = isNight
-    ? globals.nightCoefficient
-    : isHoliday
-      ? globals.holidayCoefficient
-      : 1.0
-  const minFareCoefficient = !isNight && isHoliday ? globals.holidayCoefficient : 1.0
+  const coefficient =
+    (isHoliday ? globals.holidayCoefficient : 1.0) * (isNight ? globals.nightCoefficient : 1.0)
   return Object.fromEntries(
     Object.entries(prices).map(([vc, breakdown]) => {
       let adjustedBase = Math.round(breakdown.base * coefficient)
       if (isAirport) adjustedBase += globals.airportFee
-      adjustedBase = Math.max(adjustedBase, Math.round((minFare[vc] ?? 0) * minFareCoefficient))
+      adjustedBase = Math.max(adjustedBase, Math.round((minFare[vc] ?? 0) * coefficient))
       return [vc, { ...breakdown, base: adjustedBase, total: adjustedBase }]
     }),
   )
@@ -77,8 +72,8 @@ export function applyGlobals(
  * - For `hourly`:   pass `hours`      (distance/days ignored).
  * - For `daily`:    pass `days`       (distance/hours ignored).
  *
- * Coefficient is computed from `pickupDate` + `pickupTime`. Night takes
- * precedence over holiday, matching the Phase 25 business rule.
+ * Coefficient is computed from `pickupDate` + `pickupTime`. The night and
+ * holiday coefficients stack (see applyGlobals).
  */
 export function computeOutboundLegTotal(
   vehicleClass: VehicleClass,
