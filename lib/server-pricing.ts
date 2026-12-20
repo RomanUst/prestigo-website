@@ -38,6 +38,10 @@ export function isHolidayDate(date: string | null, holidayDates: string[]): bool
 // Extracted verbatim from prestigo/app/api/calculate-price/route.ts lines 53-71
 // Night takes precedence over holiday — explicit business rule. DO NOT reorder.
 // Math.round on coefficient FIRST, airport fee added AFTER, minFare clamp LAST.
+// On a holiday the minimum fare is multiplied by the holiday coefficient too
+// (owner rule 2026-12-20): otherwise a short trip whose doubled per-km price
+// stays under the plain minimum costs the same as on a normal day. The night
+// coefficient does NOT scale the minimum fare.
 // -----------------------------------------------------------------------
 export function applyGlobals(
   prices: PriceBreakdownMap,
@@ -52,11 +56,12 @@ export function applyGlobals(
     : isHoliday
       ? globals.holidayCoefficient
       : 1.0
+  const minFareCoefficient = !isNight && isHoliday ? globals.holidayCoefficient : 1.0
   return Object.fromEntries(
     Object.entries(prices).map(([vc, breakdown]) => {
       let adjustedBase = Math.round(breakdown.base * coefficient)
       if (isAirport) adjustedBase += globals.airportFee
-      adjustedBase = Math.max(adjustedBase, minFare[vc] ?? 0)
+      adjustedBase = Math.max(adjustedBase, Math.round((minFare[vc] ?? 0) * minFareCoefficient))
       return [vc, { ...breakdown, base: adjustedBase, total: adjustedBase }]
     }),
   )
