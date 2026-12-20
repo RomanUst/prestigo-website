@@ -129,6 +129,29 @@ describe('lib/server-pricing', () => {
       expect(result.business.total).toBe(30)
     })
 
+    it('holiday: the minimum fare is multiplied by the holiday coefficient', () => {
+      // Real case PRG-20261220-E3A725: 35 EUR per-km price, minimum 76, coefficient 2 → 152 (not 76).
+      const globals = { ...FIXTURE_RATES.globals, holidayCoefficient: 2 }
+      const result = applyGlobals(makeBreakdownMap({ business_van: 35 }), globals, false, false, true, { business_van: 76 })
+      expect(result.business_van.base).toBe(152)
+      expect(result.business_van.total).toBe(152)
+    })
+
+    it('holiday: a price above the multiplied minimum is only multiplied once', () => {
+      const globals = { ...FIXTURE_RATES.globals, holidayCoefficient: 2 }
+      const result = applyGlobals(makeBreakdownMap({ business_van: 300 }), globals, false, false, true, { business_van: 76 })
+      expect(result.business_van.base).toBe(600)
+    })
+
+    it('night does not multiply the minimum fare, even on a holiday', () => {
+      const globals = { ...FIXTURE_RATES.globals, holidayCoefficient: 2 }
+      const night = applyGlobals(makeBreakdownMap({ business_van: 35 }), globals, false, true, false, { business_van: 76 })
+      const nightHoliday = applyGlobals(makeBreakdownMap({ business_van: 35 }), globals, false, true, true, { business_van: 76 })
+      // 35 * 1.3 = 46 → clamped to the plain minimum 76
+      expect(night.business_van.base).toBe(76)
+      expect(nightHoliday.business_van.base).toBe(76)
+    })
+
     it('no coefficient, no airport, above minFare → unchanged', () => {
       const base = makeBreakdownMap({ business: 100 })
       const result = applyGlobals(
@@ -262,8 +285,8 @@ describe('lib/server-pricing', () => {
         false,
         FIXTURE_RATES,
       )
-      // 25 * 1.2 = 30 (tied to minFare); discounted Math.round(30*0.9)=27
-      expect(holidayTotal).toBe(27)
+      // 25 * 1.2 = 30; holiday minimum = minFare 30 * 1.2 = 36 → 36; discounted Math.round(36*0.9)=32
+      expect(holidayTotal).toBe(32)
     })
   })
 
