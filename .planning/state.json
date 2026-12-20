@@ -221,12 +221,12 @@
     {
       "number": "97",
       "name": "Reliable Status Delivery",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "98",
       "name": "Chauffeur, Vehicle & Closing Charges",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "99",
@@ -252,7 +252,7 @@
   "next": {
     "command": "/gsd:progress --next",
     "label": "Advance to the next step",
-    "reason": "Phase 97 of 8 · 0% · executing"
+    "reason": "Phase 99 of 8 · 13% · executing"
   },
-  "updated_at": "2026-12-18T11:27:04.332Z"
+  "updated_at": "2026-12-20T22:12:23.498Z"
 }

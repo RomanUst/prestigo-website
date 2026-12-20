@@ -415,24 +415,33 @@ z.object({ action: z.literal('ack_partner_change') }).strict(),
 | A7 | GNet's Basic Auth key is the only partner authorisation (a transaction id cannot be forged across partners) | Security | Existing trust boundary, unchanged by this phase |
 | A8 | PostgreSQL's `pg_timezone_names` contains the zone names produced by the `@photostructure/tz-lookup` / `Intl` resolver for robot trips | Pitfall 2 | Covered by the fallback to Prague; the fallback makes the threshold slightly off, never a 503 |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+All seven questions below are resolved; each carries a `RESOLVED:` line naming the resolution and the plan that carries it. The original question text is kept for the record.
 
 1. **Robot lead time (BLOCKS planning the rule as decided).**
+   - RESOLVED: verified on production by the orchestrator on 2026-12-20 (read-only query, no passenger columns): all 27 existing GNet bookings had pickup lead times of about 14 h to 24 h, about 3.5 days, or 413 days, none under 1 h 15 min, so the 1-hour / driver-left rule (D-01, D-02, D-06) stands as decided (implemented by 99-01 `gnet_partner_refusal` / `gnet_apply_cancel` and 99-04 `gnet_apply_update` v2); the robot pass is an owner-run post-deploy step and the support@grdd.net question (FI-20 / FI-23 meaning, robot lead time) is an owner follow-up, not a blocker, both carried by 99-12 (`99-OWNER-ACTIONS.md`).
    - What we know: robot cases are `Full lifecycle`, `Cancel after confirm`, `Pickup update after confirm`, `Past pickup`, `Unsupported vehicle type`; the owner confirms each status by hand and the robot gives about 5 minutes per step; the lifecycle booking `PRG-20261216-702269` had `pickup_tz America/Los_Angeles`. [VERIFIED: 95-UAT.md line 23; 97-RESEARCH.md Pitfall 9] GNet's page: both a success and a `success:false` + message pass a cancel, "a cancel that is acknowledged but not acted on, or acted on but not acknowledged, does not". [CITED: docs.grdd.dev/gnet-platform/certification]
    - What's unclear: how far ahead the robot sets `locations.pickup.time`, and what the robot's UPDATE changes and when. The docs do not say what FI-20 "applied" or FI-23 "Needs review" mean.
    - Recommendation: before `plan-phase` writes plans, the orchestrator reads production (read-only, Supabase MCP): `select b.booking_reference, b.created_at, b.pickup_date, b.pickup_time, g.pickup_tz, ((b.pickup_date::text||' '||b.pickup_time::text)::timestamp at time zone g.pickup_tz) - b.created_at as lead from public.gnet_bookings g join public.bookings b on b.id = g.booking_id where b.booking_source = 'gnet' order by b.created_at desc limit 30;` (no passenger columns). If every lead is over about 1 h 15 min the rule stands and the robot pass is an owner-run post-deploy step (like 97/98). If any lead is shorter, the rule cannot pass the "Pickup update after confirm" case as decided: return to the owner, do not soften silently (CONTEXT research flag). Also send one question to support@grdd.net: what FI-20 "applied" and FI-23 "answer matches dispatch" check, the robot's pickup lead time, and the expected reply to a refused UPDATE.
 
 2. **Refused-UPDATE semantics at GNet (A2).** What GNet does with the trip when a provider answers an UPDATE with `success:false` is undocumented ("Not covered in the page": modification rules). Recommendation: keep `success:false` + message (same shape as every other business refusal) and ask GNet support in the same email as Question 1.
+   - RESOLVED: reply shape kept as `success:false` + a plain English reason (same as every other business refusal): 99-09 answers a refused UPDATE `200 {success:false, message: UPDATE_REFUSED_TEXT[reason]}` (texts from 99-02); the question to GNet goes in the same support email as Question 1, carried by 99-12.
 
 3. **Reference figure for D-18.** A hand-agreed price blocks the existing price job (`skip 'agreed_price'`). Recommendation: a job variant (outbox key tag, e.g. `c`) that computes the figure and writes `gnet_bookings.reference_amount_eur` only; marker "Check the price" shows it, cleared by "Reviewed". If the planner wants less scope: store `price_check = true` without a figure in this phase and say so; D-18 asks for the figure, so default to building it.
+   - RESOLVED: recommendation adopted, the figure is built (no reduced scope): 99-01 adds `gnet_bookings.reference_amount_eur`, 99-04 answers `price_job 'reference'` + `price_check` for a locked price, 99-03 adds the `c`-tagged `gnet.price` reference run writing only `reference_amount_eur`, 99-09 queues it, 99-06 / 99-10 show it on the "Check the price" marker, cleared by "Reviewed".
 
 4. **What "Reviewed" clears.** Recommendation: one "Reviewed" press clears every unreviewed event of the booking (changed, refused cancel, refused update, price check); the "driver has not seen" marker clears only by the driver's Seen (or when the assignment ends).
+   - RESOLVED: recommendation adopted: 99-01 `gnet_partner_mark_reviewed` clears every unreviewed partner event of the booking and does not touch the driver's Seen state; 99-10 adds the admin "Reviewed" press; 99-08 clears the driver-not-seen marker through the driver's own "Seen" (`ack_partner_change`).
 
 5. **Pickup moved inside the last hour by an accepted UPDATE.** Accept (stored trip was still open) and flag in the operator email, per CONTEXT. Design note: because the rule is judged on the stored pickup, a partner can move a trip away and then cancel; that is the consequence of the owner's rule, not a bug.
+   - RESOLVED: recommendation adopted: 99-04 judges the rule on the stored pickup, applies the UPDATE and returns `pickup_moved_inside_hour` (smoke case `moved_inside_hour`); 99-09 flags it in the "Changed by partner" office email.
 
 6. **Stale 2-hour reminder after a time change (Pitfall 10).** Optional re-schedule; ask the owner or leave documented.
+   - RESOLVED: asked of the owner, not built in this phase: 99-12 records the owner's answer as `reminder_decision=keep` or `reminder_decision=follow_up` in `99-OWNER-ACTIONS.md`; a follow-up answer becomes a later item, no reminder code changes in Phase 99.
 
 7. **Pending (not accepted) driver offers on a changed trip.** Not in D-08..D-14; leave untouched unless the owner wants the offered driver told.
+   - RESOLVED: left untouched by design (D-08..D-14 name the assigned driver only; assumption A6): 99-05 (cancel) and 99-09 (update) notify only an accepted assignment, a pending offer gets no notice and its offer page reads the live trip; recorded as a flagged discretion note in 99-09 for the verifier and the owner.
 
 ## Environment Availability
 

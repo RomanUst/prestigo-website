@@ -373,7 +373,30 @@ Plans:
   3. A CANCEL is answered explicitly — cancelled, or refused with a reason — and the answer always matches the booking's state in dispatch; a trip already in progress is never cancelled silently (FI-22 and FI-23 Pass).
   4. On an accepted cancel the assigned driver is notified and the ops calendar event is removed (FI-23).
 
-**Plans**: TBD
+**Plans**: 12 plans
+
+Plans:
+**Wave 1**
+- [ ] 99-01-PLAN.md — Migration 116: partner event table, audit source, reference-figure column, 1-hour / driver-left threshold helper, gnet_apply_cancel, class-rule mirror, Reviewed RPC, smoke
+- [ ] 99-02-PLAN.md — Pure rules: refusal texts, RPC answer parsers, changed-field vocabulary, driver allowlist, labels, office markers
+- [ ] 99-03-PLAN.md — D-18 reference figure: c-tagged gnet.price run writing reference_amount_eur only
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 99-04-PLAN.md — Migration 117: gnet_apply_update v2 (threshold refusal with nothing kept, per-field history, event row, D-09 release, D-18 price lock), smoke
+- [ ] 99-05-PLAN.md — Partner CANCEL end to end: route through gnet_apply_cancel, driver push + Trip cancelled email, office emails
+- [ ] 99-06-PLAN.md — Office markers in the bookings list and on the dispatch board
+- [ ] 99-07-PLAN.md — Change history: Partner (GNet) author and partner field labels
+- [ ] 99-08-PLAN.md — Driver "Changed by partner" block and Seen (trip sheet and cabinet)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 99-09-PLAN.md — Partner UPDATE end to end: route on the v2 answer, price job, driver change notice, office emails, D-09 removed-driver notice
+- [ ] 99-10-PLAN.md — Booking view "Partner changes" block and the audited Reviewed action
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 99-11-PLAN.md — [BLOCKING, not autonomous] Live apply of 116 and 117: decision checkpoint, grants, RLS, smokes 116/117 + 110 re-run, deploy order
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 99-12-PLAN.md — Owner actions: GNet support question (FI-20/FI-23, refused UPDATE reply), robot pass FI-19..FI-24, reminder decision, deploy-day checks
 **Security-relevant**: yes — commit with `security:` prefix. A partner can now change or cancel trips that are already dispatched; the answer must never claim a state dispatch does not have.
 **Owner decisions before planning**: From which status a partner CANCEL is refused as "trip in progress" (for example from EN_ROUTE onward) and what dispatch sees when it is refused.
 **Planning notes**: The CANCEL branch of the Farm In route writes `bookings.status` directly and the UPDATE branch overwrites flat columns and the single `client_*` passenger; check whether both can go through `advance_booking_status` and the Phase 96 stores. History may reuse the per-field booking edit log (v2.1).
