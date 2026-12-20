@@ -34,7 +34,7 @@
 - [x] **STAT-02**: Nothing is sent to GNet after CANCEL, REJECT or CLOSE. *(FI-11, FI-24)*
 - [x] **STAT-03**: CONFIRMED carries the agreed price, and the price's currency is unambiguous to the partner. *(FI-12)*
 - [ ] **STAT-04**: ASSIGNED carries the chauffeur's name and phone, and GNet can observe ASSIGNED before EN_ROUTE as two separate states. *(FI-13)*
-- [ ] **STAT-05**: Vehicle make, model, colour, plate and year come from a vehicle record linked to the assignment, not from a constant or a free-text field. *(FI-14)*
+- [x] **STAT-05**: Vehicle make, model, colour, plate and year come from a vehicle record linked to the assignment, not from a constant or a free-text field. *(FI-14)*
 - [ ] **STAT-06**: CLOSE carries charge lines (base fare and any extras such as waiting or parking) that add up to the total, and a corrected CLOSE can be sent again. *(FI-15)*
 - [ ] **STAT-07**: Changing the driver or the vehicle at any step sends the new chauffeur and vehicle to GNet. *(FI-16 — warning)*
 - [ ] **STAT-08**: The driver's position is sent to GNet from EN_ROUTE until PASSENGER_ON_BOARD, at most once per second and with gaps under two minutes. *(FI-17 — warning)*
@@ -129,7 +129,7 @@ Which phases cover which requirements. Filled in 2026-12-14 during roadmap creat
 | STAT-02 | Phase 97 | Complete |
 | STAT-03 | Phase 97 | Complete |
 | STAT-04 | Phase 98 | Pending |
-| STAT-05 | Phase 98 | Pending |
+| STAT-05 | Phase 98 | Complete |
 | STAT-06 | Phase 98 | Pending |
 | STAT-07 | Phase 97 (driver change, D-08) + Phase 98 (vehicle change) | Pending |
 | STAT-08 | Phase 101 | Pending |

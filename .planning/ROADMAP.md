@@ -324,7 +324,7 @@ Plans:
   3. Closing a trip sends CLOSE with charge lines (base fare and any extras such as waiting or parking) that add up to the total; the operator can correct the lines and send CLOSE again (FI-15 Pass).
   4. Changing the driver or the vehicle at any step after assignment sends the new chauffeur and vehicle to GNet (the FI-16 warning, seen three times in the baseline, is cleared). The driver-change part ships in Phase 97 (97 D-08); this phase adds the vehicle record to the same update.
 
-**Plans**: 22 plans (18/18 executed; 4 gap-closure plans 98-19..98-22 from 98-VERIFICATION.md, not yet executed)
+**Plans**: 19/22 plans executed (18/18 executed; 4 gap-closure plans 98-19..98-22 from 98-VERIFICATION.md, not yet executed)
 
 Plans:
 **Wave 1**
@@ -354,7 +354,7 @@ Plans:
 - [x] 98-18-PLAN.md — Owner actions: GNet support question, robot pass FI-13..FI-16, deploy-day checks
 
 **Gap closure** *(all four in one wave, disjoint files)*
-- [ ] 98-19-PLAN.md — CR-01: reminder crons send no client mail to GNet partner passengers (driver reminder kept)
+- [x] 98-19-PLAN.md — CR-01: reminder crons send no client mail to GNet partner passengers (driver reminder kept)
 - [ ] 98-20-PLAN.md — WR-03 + WR-01: released driver's offer link refused (security), switched-off trip reads Not assigned, Keep only for an active vehicle
 - [ ] 98-21-PLAN.md — WR-02 + WR-04: one current-assignment rule (Change vehicle on pending/unpaid bookings), calendar driver and car from the same row
 - [ ] 98-22-PLAN.md — IN-04: corrected CLOSE refused when the waiting rate is unset and charged waiting lines would be dropped
@@ -539,7 +539,7 @@ Plans:
 | 95. Reliable Intake & Partner Mapping | v6.0 | 14/14 | In Progress|  |
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
-| 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 18/18 | In Progress|  |
+| 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 19/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
