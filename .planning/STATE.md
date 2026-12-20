@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 98
 current_phase_name: Chauffeur, Vehicle & Closing Charges
 status: executing
-stopped_at: Completed 98-20-PLAN.md
-last_updated: "2026-12-20T20:15:35.812Z"
+stopped_at: Completed 98-21-PLAN.md
+last_updated: "2026-12-20T20:19:03.386Z"
 last_activity: 2026-12-19
 last_activity_desc: Phase 98 execution started
-state_head: 99dacc86f41cc17a86f6531285b3785e968c2d4b
+state_head: 4610f09eef7b7e5ac9650eef0f9e2f08abdd3cd4
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 77
-  completed_plans: 75
+  completed_plans: 76
   percent: 13
 ---
 
@@ -260,6 +260,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-14: calendar Car line follows the current assignment in any status (office-only); client reminders show driver and car only from an ACCEPTED current assignment
 - [Phase 98]: 98-19: client reminders (24h cron, 2h QStash) skip GNet partner bookings via isPartnerBooking guard; driver reminder unchanged (CR-01)
 - [Phase 98]: 98-20: released assignment rows (declined + released_at) are refused by the token path and read as null by the assignment read; Keep vehicle only when active
+- [Phase 98]: [98-21] pickTripAssignment: driverless trip uses the newest row only when live; board/list stay keyed on bookings.driver_id; calendar Driver+Car from one row
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -450,8 +451,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-20T20:15:35.608Z
-Stopped at: Completed 98-20-PLAN.md
+Last session: 2026-12-20T20:19:03.173Z
+Stopped at: Completed 98-21-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -600,6 +601,7 @@ Resume file: None
 | Phase 98 P14 | 12min | 3 tasks | 10 files |
 | Phase 98 P19 | 10min | 2 tasks | 4 files |
 | Phase 98 P20 | ~15min | 2 tasks | 10 files |
+| Phase 98 P21 | 10min | 2 tasks | 6 files |
 
 ## Operator Next Steps
 
