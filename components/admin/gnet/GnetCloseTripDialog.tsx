@@ -7,7 +7,14 @@ import { errorStyle, inputBaseStyle, labelStyle } from '../adminFieldStyles'
 import type { AdminBooking } from '../bookingTypes'
 import type { GnetPushSummary } from '@/lib/gnet-push-state'
 import type { CloseContext, CloseMark, CloseStopView } from '@/lib/gnet-close-data'
-import { buildCloseLines, formatCloseAmount, type CloseLine, type CloseLineInput } from '@/lib/gnet-close-lines'
+import {
+  buildCloseLines,
+  correctionDropsWaiting,
+  formatCloseAmount,
+  versionBeingCorrected,
+  type CloseLine,
+  type CloseLineInput,
+} from '@/lib/gnet-close-lines'
 import { MAX_EXTRA_WAIT_MIN } from '@/lib/stops'
 import { formatClock, formatPushTime } from './pushTime'
 
@@ -71,9 +78,7 @@ function startValues(ctx: CloseContext, mode: 'close' | 'correct'): { base: stri
   const minutes: Record<string, string> = {}
   const stops = ctx.stops ?? []
   if (mode === 'correct') {
-    const versions = ctx.versions ?? []
-    const version =
-      versions.find((v) => v.version === ctx.inForceVersion) ?? (versions.length > 0 ? versions[versions.length - 1] : null)
+    const version = versionBeingCorrected(ctx.versions ?? [], ctx.inForceVersion)
     for (const line of version?.lines ?? []) {
       if (line.kind === 'pickup') minutes[PICKUP_KEY] = String(line.minutes)
       else if (line.position !== null) minutes[stopKey(line.position)] = String(line.minutes)
@@ -212,10 +217,13 @@ export function GnetCloseTripDialog({ booking, mode, open, onClose, onDone }: Gn
   const lineFor = (key: string): CloseLine | undefined =>
     lines.find((line) => (line.kind === 'pickup' ? key === PICKUP_KEY : key === stopKey(line.position ?? -1)))
   const totalTooHigh = !built.ok && built.error === 'total_too_high'
-  const canSend = !!ctx && baseValue !== null && !anyBad && built.ok && !pending && !windowOver
+  // IN-04: a correction sent with the rate unset would drop the charged waiting lines of the version it replaces.
+  const correctedVersion = mode === 'correct' && ctx ? versionBeingCorrected(ctx.versions ?? [], ctx.inForceVersion) : null
+  const dropsWaiting = mode === 'correct' && !!ctx && correctionDropsWaiting(rateEur, correctedVersion)
+  const canSend = !!ctx && baseValue !== null && !anyBad && built.ok && !pending && !windowOver && !dropsWaiting
 
   async function confirm() {
-    if (!ctx || baseValue === null || anyBad || !built.ok || windowOver || inFlight.current) return
+    if (!ctx || baseValue === null || anyBad || !built.ok || windowOver || dropsWaiting || inFlight.current) return
     inFlight.current = true
     setPending(true)
     setError(null)
@@ -391,6 +399,11 @@ export function GnetCloseTripDialog({ booking, mode, open, onClose, onDone }: Gn
                   <Link href="/admin/pricing" style={linkStyle}>
                     Open Pricing
                   </Link>
+                </div>
+              )}
+              {dropsWaiting && correctedVersion && (
+                <div data-testid="gnet-close-correction-rate-blocked" role="alert" style={errorStyle}>
+                  {`This correction would remove the waiting lines of version ${correctedVersion.version}. Set the waiting rate for ${classLabel} in Pricing first.`}
                 </div>
               )}
 

@@ -686,6 +686,57 @@ describe('GnetCloseTripDialog', () => {
       expect(send('Send corrected CLOSE').disabled).toBe(true)
     })
 
+    describe('IN-04: no waiting rate', () => {
+      const blocked = () => screen.queryByTestId('gnet-close-correction-rate-blocked')
+
+      it('blocks Send and names the version when the rate is unset and the version in force has a charged line', async () => {
+        await renderClose({ mode: 'correct' }, { ...closedCtx(), rateEur: null })
+        expect(screen.getByTestId('gnet-close-rate-missing')).toBeTruthy()
+        expect(screen.getByRole('link', { name: 'Open Pricing' }).getAttribute('href')).toBe('/admin/pricing')
+        const line = blocked()
+        expect(line?.getAttribute('role')).toBe('alert')
+        expect(line?.textContent).toBe(
+          'This correction would remove the waiting lines of version 2. Set the waiting rate for Business in Pricing first.',
+        )
+        const button = send('Send corrected CLOSE')
+        expect(button.disabled).toBe(true)
+        fireEvent.click(button)
+        await act(async () => {})
+        expect(mockFetch).toHaveBeenCalledTimes(1) // only the context GET
+      })
+
+      it('does not block when the version in force has no charged line: base only is sent', async () => {
+        const zero = version(1, {
+          baseEur: 120,
+          lines: [{ kind: 'pickup', position: null, minutes: 10, chargedMinutes: 0, amountEur: 0 }],
+          totalEur: 120,
+        })
+        await renderClose(
+          { mode: 'correct' },
+          ctxFixture({
+            baseEur: 120,
+            rateEur: null,
+            versions: [zero],
+            inForceVersion: 1,
+            correctableUntil: '2027-01-20T10:00:00.000Z',
+            exchangeClosedCode: 'CLOSE',
+          }),
+        )
+        expect(blocked()).toBeNull()
+        const button = send('Send corrected CLOSE')
+        expect(button.disabled).toBe(false)
+        fireEvent.click(button)
+        await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2))
+        expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toEqual({ base_eur: 120, minutes: [] })
+      })
+
+      it('does not block when the rate is set, and a first close with no rate is unchanged', async () => {
+        await renderClose({ mode: 'correct' }, closedCtx())
+        expect(blocked()).toBeNull()
+        expect(send('Send corrected CLOSE').disabled).toBe(false)
+      })
+    })
+
     it('a legacy version with no stored lines starts the minutes empty', async () => {
       await renderClose(
         { mode: 'correct' },
