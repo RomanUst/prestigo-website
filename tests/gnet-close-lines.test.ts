@@ -8,9 +8,11 @@ import {
   centsToWire,
   closeLinesToDbJson,
   closeVersionToFees,
+  correctionDropsWaiting,
   formatCloseAmount,
   minutesBetween,
   pickupWaitedMinutes,
+  versionBeingCorrected,
   type CloseLineInput,
 } from '@/lib/gnet-close-lines'
 
@@ -238,5 +240,45 @@ describe('minutesBetween and pickupWaitedMinutes', () => {
     expect(pickupWaitedMinutes(t, t - 5 * 60000)).toBe(0)
     expect(pickupWaitedMinutes(t, t)).toBe(0)
     expect(pickupWaitedMinutes(Number.NaN, t)).toBe(0)
+  })
+})
+
+describe('versionBeingCorrected', () => {
+  const v1 = { version: 1, lines: [] }
+  const v2 = { version: 2, lines: [] }
+
+  it('is the version in force when it is in the list', () => {
+    expect(versionBeingCorrected([v1, v2], 1)).toBe(v1)
+    expect(versionBeingCorrected([v1, v2], 2)).toBe(v2)
+  })
+
+  it('falls back to the newest stored version when none is in force or the number is unknown', () => {
+    expect(versionBeingCorrected([v1, v2], null)).toBe(v2)
+    expect(versionBeingCorrected([v1, v2], 7)).toBe(v2)
+  })
+
+  it('is null when no version is stored', () => {
+    expect(versionBeingCorrected([], null)).toBeNull()
+    expect(versionBeingCorrected([], 1)).toBeNull()
+  })
+})
+
+describe('correctionDropsWaiting (IN-04)', () => {
+  const charged = { lines: [{ chargedMinutes: 18 }] }
+
+  it('is true only when the rate is unset and the version has a charged waiting line', () => {
+    expect(correctionDropsWaiting(null, charged)).toBe(true)
+    expect(correctionDropsWaiting(null, { lines: [{ chargedMinutes: 0 }, { chargedMinutes: 3 }] })).toBe(true)
+  })
+
+  it('is false when the rate is set', () => {
+    expect(correctionDropsWaiting(12.5, charged)).toBe(false)
+    expect(correctionDropsWaiting(0, charged)).toBe(false)
+  })
+
+  it('is false when no line was charged, there is no line or there is no version', () => {
+    expect(correctionDropsWaiting(null, { lines: [{ chargedMinutes: 0 }] })).toBe(false)
+    expect(correctionDropsWaiting(null, { lines: [] })).toBe(false)
+    expect(correctionDropsWaiting(null, null)).toBe(false)
   })
 })

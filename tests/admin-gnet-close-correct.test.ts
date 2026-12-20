@@ -230,6 +230,75 @@ describe('POST /api/admin/bookings/[id]/gnet-close-correct', () => {
     expect(mockRpc).not.toHaveBeenCalled()
   })
 
+  describe('IN-04: a correction must not silently drop charged waiting lines', () => {
+    const chargedVersion = (over: Record<string, unknown> = {}) => ({
+      version: 2,
+      createdAt: CLOSED_AT,
+      createdBy: 'office',
+      baseEur: 100,
+      lines: [{ kind: 'pickup' as const, position: null, minutes: 33, chargedMinutes: 18, amountEur: 25 }],
+      totalEur: 125,
+      chip: 'in_force' as const,
+      ...over,
+    })
+    const rateless = (versions: CloseContext['versions'], inForceVersion: number | null) => ({
+      ...CONTEXT,
+      rateEur: null,
+      versions,
+      inForceVersion,
+    })
+
+    it('422 waiting_rate_missing when the rate is unset and the version in force has a charged line: nothing is called, audited or drained', async () => {
+      mockLoad.mockResolvedValue(rateless([chargedVersion()], 2))
+      const res = await POST(req({ base_eur: 100, minutes: [] }), params)
+      expect(res.status).toBe(422)
+      expect(await res.json()).toEqual({ error: 'waiting_rate_missing' })
+      expect(mockRpc).not.toHaveBeenCalled()
+      expect(audits).toEqual([])
+      expect(afterCallbacks).toHaveLength(0)
+      expect(mockDeliver).not.toHaveBeenCalled()
+    })
+
+    it('checks the version in force, not an older one', async () => {
+      const older = chargedVersion({ version: 1, chip: 'replaced' })
+      const inForce = chargedVersion({ version: 2, lines: [{ kind: 'pickup', position: null, minutes: 5, chargedMinutes: 0, amountEur: 0 }], totalEur: 100 })
+      mockLoad.mockResolvedValue(rateless([older, inForce], 2))
+      expect((await POST(req({ base_eur: 100, minutes: [] }), params)).status).toBe(200)
+      // the newest stored version is charged, but the one in force (v1) is not: the one in force is what a correction replaces
+      const newestCharged = chargedVersion({ version: 2, chip: 'not_delivered' })
+      const inForceZero = { ...inForce, version: 1 }
+      mockLoad.mockResolvedValue(rateless([inForceZero, newestCharged], 1))
+      expect((await POST(req({ base_eur: 100, minutes: [] }), params)).status).toBe(200)
+    })
+
+    it('falls back to the newest stored version when none is in force', async () => {
+      mockLoad.mockResolvedValue(rateless([chargedVersion({ version: 1, chip: 'not_delivered' }), chargedVersion({ version: 2, chip: 'not_delivered' })], null))
+      const res = await POST(req({ base_eur: 100, minutes: [] }), params)
+      expect(res.status).toBe(422)
+      expect((await res.json()).error).toBe('waiting_rate_missing')
+      expect(mockRpc).not.toHaveBeenCalled()
+    })
+
+    it('proceeds (base only, 200) when the version in force has only zero-charged lines or none', async () => {
+      const zero = chargedVersion({
+        lines: [{ kind: 'pickup', position: null, minutes: 10, chargedMinutes: 0, amountEur: 0 }],
+        totalEur: 100,
+      })
+      mockLoad.mockResolvedValue(rateless([zero], 2))
+      expect((await POST(req({ base_eur: 100, minutes: [] }), params)).status).toBe(200)
+      mockLoad.mockResolvedValue(rateless([chargedVersion({ lines: [], totalEur: 100 })], 2))
+      expect((await POST(req({ base_eur: 100, minutes: [] }), params)).status).toBe(200)
+      expect(mockRpc).toHaveBeenCalledTimes(2)
+      expect(mockRpc.mock.calls[0][1].p_lines).toEqual([])
+    })
+
+    it('does not refuse when the rate is set, even if the version carries charged lines', async () => {
+      mockLoad.mockResolvedValue({ ...CONTEXT, versions: [chargedVersion()], inForceVersion: 2 })
+      expect((await POST(req(BODY), params)).status).toBe(200)
+      expect(mockRpc).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('500 when the RPC fails or the context cannot be read', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     mockRpc.mockResolvedValue({ data: null, error: { code: 'XX000', message: 'x' } })

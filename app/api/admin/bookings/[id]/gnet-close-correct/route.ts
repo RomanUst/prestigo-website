@@ -12,7 +12,7 @@ import { enforceMaxBody } from '@/lib/request-guards'
 import { deliverPlannedGnetPushes } from '@/lib/gnet-push'
 import { loadGnetPushSummary } from '@/lib/gnet-booking-info'
 import { closeBodyErrorCode, closeBodySchema, closeLinesFromBody, loadCloseContext } from '@/lib/gnet-close-data'
-import { closeLinesToDbJson } from '@/lib/gnet-close-lines'
+import { closeLinesToDbJson, correctionDropsWaiting, versionBeingCorrected } from '@/lib/gnet-close-lines'
 
 const idSchema = z.string().uuid()
 
@@ -73,6 +73,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (context.exchangeClosedCode !== 'CLOSE') return NextResponse.json({ error: 'not_closed' }, { status: 422 })
   if (context.correctableUntil === null || Date.now() > Date.parse(context.correctableUntil)) {
     return NextResponse.json({ error: 'window_over' }, { status: 422 })
+  }
+
+  // IN-04: with the waiting rate of the booked class unset, a correction would be sent base-only and silently drop the
+  // charged waiting lines of the version it replaces. Refuse it (D-17, D-25: no stale rate); the office sets the rate and
+  // corrects again inside the window. Nothing is written.
+  if (correctionDropsWaiting(context.rateEur, versionBeingCorrected(context.versions, context.inForceVersion))) {
+    return NextResponse.json({ error: 'waiting_rate_missing' }, { status: 422 })
   }
 
   const built = closeLinesFromBody(context, parsed.data)

@@ -199,6 +199,32 @@ export function closeVersionToFees(args: { baseCents: number; lines: ReadonlyArr
   return fees
 }
 
+/**
+ * The stored version a correction replaces (D-21): the one in force, else the newest stored. Structural types on purpose:
+ * lib/gnet-close-data.ts imports server code, and this module must stay client-safe. Null when nothing is stored.
+ */
+export function versionBeingCorrected<T extends { version: number }>(
+  versions: ReadonlyArray<T>,
+  inForceVersion: number | null,
+): T | null {
+  if (versions.length === 0) return null
+  return versions.find((v) => v.version === inForceVersion) ?? versions[versions.length - 1]
+}
+
+/**
+ * IN-04: true when a corrected CLOSE would silently drop waiting that the version being corrected already charged. That
+ * happens only when the waiting rate of the booked class is not set (D-25: every line uses the current rate, never a
+ * stale one) and the version carries a line with charged minutes. The server refuses it as waiting_rate_missing; the
+ * dialog blocks Send. A first close, a version with no charged line, or a rate that is set never trips this.
+ */
+export function correctionDropsWaiting(
+  rateEur: number | null,
+  version: { lines: ReadonlyArray<{ chargedMinutes: number }> } | null,
+): boolean {
+  if (rateEur !== null || !version) return false
+  return version.lines.some((line) => line.chargedMinutes > 0)
+}
+
 const EUR_FORMAT = new Intl.NumberFormat('en-IE', {
   style: 'currency',
   currency: 'EUR',
