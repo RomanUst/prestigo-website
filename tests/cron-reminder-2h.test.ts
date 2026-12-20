@@ -468,4 +468,49 @@ describe('NOTIF-05/DRIVER-07: 2h QStash reminder', () => {
     expect(html).toContain('Mercedes-Benz &lt;i&gt;E&lt;/i&gt;, Black, 1AB 2345')
     expect(html).not.toContain('<i>E</i>')
   })
+
+  // ── Phase 98 plan 98-19: CR-01, partner passengers get no client reminder (D-12, D-23) ──
+
+  const PARTNER_BOOKING = {
+    ...BOOKING_WITH_DRIVER,
+    booking_source: 'gnet',
+    client_email: 'noreply@gnet.local',
+  }
+
+  it('CR-01: a gnet partner booking in status assigned gets no client reminder, no client log row, no policy block; the driver reminder is sent', async () => {
+    mountBooking({ ...PARTNER_BOOKING, status: 'assigned' })
+    const res = await POST(makeRequest())
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+    expect(mockSendClientReminderEmail).not.toHaveBeenCalled()
+    expect(mockBuildPolicyBlock).not.toHaveBeenCalled()
+    expect(mockLogEmail).not.toHaveBeenCalledWith(expect.objectContaining({ recipient: 'noreply@gnet.local' }))
+    expect(mockLogEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ emailType: 'reminder_2h', recipient: 'driver2@example.com' })
+    )
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+    expect(mockSendDriverReminderEmail.mock.calls[0][0]).toMatchObject({ driver_email: 'driver2@example.com' })
+    expect(mockSendDriverReminderEmail.mock.calls[0][1]).toBe('2h')
+  })
+
+  it('CR-01: a gnet partner booking in status confirmed with no driver answers 200 and sends nothing', async () => {
+    mountBooking({ ...BASE_BOOKING, booking_source: 'gnet', client_email: 'noreply@gnet.local', status: 'confirmed' })
+    const res = await POST(makeRequest())
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+    expect(mockLogEmail).not.toHaveBeenCalled()
+    expect(mockSendClientReminderEmail).not.toHaveBeenCalled()
+    expect(mockSendDriverReminderEmail).not.toHaveBeenCalled()
+  })
+
+  it('CR-01: a site booking in status assigned still gets the client reminder with the vehicle line', async () => {
+    mountBooking({ ...BOOKING_WITH_DRIVER, booking_source: 'site', status: 'assigned' })
+    await POST(makeRequest())
+    expect(mockSendClientReminderEmail).toHaveBeenCalledTimes(1)
+    expect(mockSendClientReminderEmail.mock.calls[0][0]).toMatchObject({
+      client_email: 'client@example.com',
+      driver_name: 'Pavel Novotný',
+      vehicle_label: FLEET_LABEL,
+    })
+  })
 })
