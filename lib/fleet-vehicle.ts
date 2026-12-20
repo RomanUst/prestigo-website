@@ -1,5 +1,5 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { FLEET_VEHICLE_COLUMNS, pickCurrentAssignment, type FleetVehicleRow } from '@/lib/fleet'
+import { FLEET_VEHICLE_COLUMNS, pickCurrentAssignment, pickTripAssignment, type FleetVehicleRow } from '@/lib/fleet'
 
 /**
  * Phase 98: server loaders of "the" assignment of a trip and the fleet vehicle on it (RESEARCH R11). Server only: the
@@ -38,20 +38,21 @@ function embeddedVehicle(value: AssignmentRow['fleet_vehicles']): FleetVehicleRo
 }
 
 /**
- * The trip's current assignment with its fleet vehicle, or null when the booking has no driver or no live
- * assignment. A read error throws a message with no personal data, so the push engine can retry.
+ * The trip's current assignment with its fleet vehicle, or null when there is no live assignment. A booking with a
+ * driver uses that driver's newest live row; a booking without one (a pending or unpaid booking assigned through the
+ * assign route) uses the newest row of the booking when it is live (pickTripAssignment, 98-21 WR-02). A read error
+ * throws a message with no personal data, so the push engine can retry.
  */
 export async function loadCurrentAssignment(svc: ServiceClient, bookingId: string): Promise<CurrentAssignment | null> {
   const booking = await svc.from('bookings').select('driver_id').eq('id', bookingId).maybeSingle()
   if (booking?.error) throw new Error('assignment read failed')
   const driverId: string | null = booking?.data?.driver_id ?? null
-  if (!driverId) return null
 
   const res = await svc.from('driver_assignments').select(ASSIGNMENT_SELECT).eq('booking_id', bookingId)
   if (res?.error) throw new Error('assignment read failed')
   const rows = (Array.isArray(res?.data) ? res.data : []) as AssignmentRow[]
 
-  const current = pickCurrentAssignment(rows, driverId)
+  const current = pickTripAssignment(rows, driverId)
   if (!current) return null
   return {
     assignmentId: current.id,
@@ -63,7 +64,8 @@ export async function loadCurrentAssignment(svc: ServiceClient, bookingId: strin
 
 /**
  * The current assignment id and vehicle of many trips with one query. Only rows with a driver are asked about; empty
- * input makes no query. A failed read returns an empty map (display enrichment must not break a list).
+ * input makes no query. Keyed on bookings.driver_id on purpose: the board and the list say 'Not assigned' for a booking
+ * without a driver, so they never show its car or a No vehicle chip (its vehicle state lives in the booking panel). A failed read returns an empty map (display enrichment must not break a list).
  */
 export async function loadCurrentVehicles(
   svc: ServiceClient,

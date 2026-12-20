@@ -158,6 +158,18 @@ type AssignmentLike = {
   released_at?: string | null
 }
 
+/** The tie rule of newestAssignmentByBooking: created_at instant, then the raw string, then id. */
+function isNewerAssignment(a: AssignmentLike, b: AssignmentLike): boolean {
+  const stamp = (r: AssignmentLike) => {
+    const raw = String(r.created_at ?? '')
+    const parsed = Date.parse(raw)
+    return { ms: Number.isFinite(parsed) ? parsed : 0, raw }
+  }
+  const sa = stamp(a)
+  const sb = stamp(b)
+  return sa.ms !== sb.ms ? sa.ms > sb.ms : sa.raw !== sb.raw ? sa.raw > sb.raw : a.id > b.id
+}
+
 /**
  * RESEARCH R11: the booking's current assignment. The newest row (created_at instant, then the raw string, then id,
  * the tie rule of newestAssignmentByBooking) whose driver is the booking's driver and that is neither declined nor
@@ -168,23 +180,35 @@ export function pickCurrentAssignment<T extends AssignmentLike>(
   bookingDriverId: string | null | undefined,
 ): T | null {
   if (!bookingDriverId || !Array.isArray(rows)) return null
-  const stamp = (r: T) => {
-    const raw = String(r.created_at ?? '')
-    const parsed = Date.parse(raw)
-    return { ms: Number.isFinite(parsed) ? parsed : 0, raw }
-  }
   let best: T | null = null
   for (const row of rows) {
     if (row.driver_id !== bookingDriverId) continue
     if (row.status === 'declined' || row.released_at) continue
-    if (best === null) {
-      best = row
-      continue
-    }
-    const a = stamp(row)
-    const b = stamp(best)
-    const newer = a.ms !== b.ms ? a.ms > b.ms : a.raw !== b.raw ? a.raw > b.raw : row.id > best.id
-    if (newer) best = row
+    if (best === null || isNewerAssignment(row, best)) best = row
   }
   return best
+}
+
+/**
+ * The trip's current assignment for a reader that cannot rely on bookings.driver_id (98-21, WR-02 / WR-04).
+ * With a booking driver this is pickCurrentAssignment, unchanged. Without one (a pending or unpaid booking assigned
+ * through the assign route keeps driver_id empty) it is the newest row of the whole booking, and only when that row is
+ * itself live (not declined, not released).
+ *
+ * The newest row must itself be live, not "the newest live row": fleet_deactivate_vehicle (migration 113) releases only
+ * the newest live row, so after a switch-off an older live row of an earlier driver still exists and would come back
+ * as current (D-05).
+ */
+export function pickTripAssignment<T extends AssignmentLike>(
+  rows: T[] | null | undefined,
+  bookingDriverId: string | null | undefined,
+): T | null {
+  if (bookingDriverId) return pickCurrentAssignment(rows, bookingDriverId)
+  if (!Array.isArray(rows)) return null
+  let newest: T | null = null
+  for (const row of rows) {
+    if (newest === null || isNewerAssignment(row, newest)) newest = row
+  }
+  if (!newest || newest.status === 'declined' || newest.released_at) return null
+  return newest
 }

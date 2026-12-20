@@ -10,6 +10,7 @@ import {
   normalizePlate,
   orderVehiclesForBooking,
   pickCurrentAssignment,
+  pickTripAssignment,
   vehicleLabel,
   vehicleShortLabel,
   type VehicleClass,
@@ -201,5 +202,72 @@ describe('pickCurrentAssignment (R11)', () => {
 
   it('treats a null status as live', () => {
     expect(pickCurrentAssignment([row('a', 'd1', null, '2026-12-01T10:00:00Z')], 'd1')?.id).toBe('a')
+  })
+})
+
+describe('pickTripAssignment (98-21, WR-02 / WR-04)', () => {
+  const row = (id: string, driver: string, status: string | null, created: string, released: string | null = null) => ({
+    id, driver_id: driver, status, created_at: created, released_at: released,
+  })
+
+  it('with a booking driver it is exactly pickCurrentAssignment', () => {
+    const rows = [
+      row('a1', 'd1', 'accepted', '2026-12-01T10:00:00Z'),
+      row('a2', 'd1', 'pending', '2026-12-02T10:00:00Z'),
+      row('a3', 'd2', 'accepted', '2026-12-03T10:00:00Z'),
+    ]
+    expect(pickTripAssignment(rows, 'd1')).toBe(pickCurrentAssignment(rows, 'd1'))
+    expect(pickTripAssignment(rows, 'd1')?.id).toBe('a2')
+    expect(pickTripAssignment(rows, 'd9')).toBeNull()
+  })
+
+  it('without a booking driver it returns the live pending row of a booking assigned through the assign route', () => {
+    expect(pickTripAssignment([row('a1', 'd1', 'pending', '2026-12-01T10:00:00Z')], null)?.id).toBe('a1')
+    expect(pickTripAssignment([row('a1', 'd1', 'accepted', '2026-12-01T10:00:00Z')], undefined)?.id).toBe('a1')
+  })
+
+  it('without a booking driver the newest row decides: a released newest row does not bring back an older live row', () => {
+    const rows = [
+      row('A', 'd1', 'accepted', '2026-12-01T10:00:00Z'),
+      row('B', 'd2', 'declined', '2026-12-02T10:00:00Z', '2026-12-03T10:00:00Z'),
+    ]
+    expect(pickTripAssignment(rows, null)).toBeNull()
+  })
+
+  it('without a booking driver a declined newest row gives null', () => {
+    expect(pickTripAssignment([row('a1', 'd1', 'declined', '2026-12-01T10:00:00Z')], undefined)).toBeNull()
+    expect(
+      pickTripAssignment(
+        [row('a1', 'd1', 'accepted', '2026-12-01T10:00:00Z'), row('a2', 'd2', 'declined', '2026-12-02T10:00:00Z')],
+        null,
+      ),
+    ).toBeNull()
+  })
+
+  it('without a booking driver the newest live row of any driver wins over an older one', () => {
+    const rows = [
+      row('a1', 'd1', 'accepted', '2026-12-01T10:00:00Z', '2026-12-02T09:00:00Z'),
+      row('a2', 'd2', 'pending', '2026-12-02T10:00:00Z'),
+    ]
+    expect(pickTripAssignment(rows, null)?.id).toBe('a2')
+  })
+
+  it('returns null for no rows or null rows', () => {
+    expect(pickTripAssignment([], null)).toBeNull()
+    expect(pickTripAssignment(null, null)).toBeNull()
+    expect(pickTripAssignment(undefined, 'd1')).toBeNull()
+  })
+
+  it('uses the same tie rule: instant across offsets, then the raw string, then the larger id', () => {
+    const offset = [
+      row('x', 'd1', 'accepted', '2026-12-01T12:00:00+02:00'), // 10:00Z
+      row('y', 'd2', 'accepted', '2026-12-01T10:30:00Z'),
+    ]
+    expect(pickTripAssignment(offset, null)?.id).toBe('y')
+    const tie = [
+      row('a', 'd1', 'accepted', '2026-12-01T10:00:00Z'),
+      row('b', 'd2', 'accepted', '2026-12-01T10:00:00Z'),
+    ]
+    expect(pickTripAssignment(tie, null)?.id).toBe('b')
   })
 })

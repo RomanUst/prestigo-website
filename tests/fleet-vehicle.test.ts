@@ -77,10 +77,33 @@ describe('loadCurrentAssignment', () => {
     expect((await loadCurrentAssignment({ from: fromMock }, 'b1'))?.vehicle).toBeNull()
   })
 
-  it('returns null when the booking has no driver, without reading assignments', async () => {
-    const w = wire({ data: { driver_id: null }, error: null }, { data: [], error: null })
+  it('finds the live pending assignment of a booking without bookings.driver_id (assign route on a pending or unpaid booking)', async () => {
+    const w = wire(
+      { data: { driver_id: null }, error: null },
+      { data: [assignment('a1', 'b1', 'd1', 'pending', '2026-12-01T10:00:00Z')], error: null },
+    )
+    const out = await loadCurrentAssignment({ from: fromMock }, 'b1')
+    expect(w.asgEq).toHaveBeenCalledWith('booking_id', 'b1')
+    expect(out).toEqual({ assignmentId: 'a1', driverId: 'd1', assignmentStatus: 'pending', vehicle: vehicle('v1') })
+  })
+
+  it('returns null for a booking without a driver when its newest row is released (switch-off), even with an older live row', async () => {
+    wire(
+      { data: { driver_id: null }, error: null },
+      {
+        data: [
+          assignment('a1', 'b1', 'd1', 'accepted', '2026-12-01T10:00:00Z'),
+          assignment('a2', 'b1', 'd2', 'declined', '2026-12-02T10:00:00Z', { released_at: '2026-12-03T00:00:00Z' }),
+        ],
+        error: null,
+      },
+    )
     expect(await loadCurrentAssignment({ from: fromMock }, 'b1')).toBeNull()
-    expect(w.asgSelect).not.toHaveBeenCalled()
+  })
+
+  it('returns null for a booking without a driver and without any assignment', async () => {
+    wire({ data: { driver_id: null }, error: null }, { data: [], error: null })
+    expect(await loadCurrentAssignment({ from: fromMock }, 'b1')).toBeNull()
   })
 
   it('returns null when every assignment is declined, released or of another driver', async () => {
