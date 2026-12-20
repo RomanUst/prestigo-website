@@ -14,8 +14,8 @@
 
 import { createSign } from 'crypto'
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { formatVehicleLabel, getAcceptedDriver } from '@/lib/email'
-import { pickCurrentAssignment, vehicleLabel } from '@/lib/fleet'
+import { formatVehicleLabel } from '@/lib/email'
+import { pickTripAssignment, vehicleLabel } from '@/lib/fleet'
 import { loadStopsSafe } from '@/lib/booking-stops'
 import { loadReservationContentSafe, type OfficeReservationContent } from '@/lib/reservation-content'
 import {
@@ -353,17 +353,21 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
     drivers?: unknown
     fleet_vehicles?: unknown
   }>
-  const accepted = getAcceptedDriver(assignments)
-  const pending = assignments.find((a) => a.status === 'pending')?.drivers as { name?: string } | undefined
-  const driverName = accepted?.name
-    ? `${accepted.name} (accepted)`
-    : pending?.name
-      ? `${pending.name} (awaiting acceptance)`
-      : undefined
+  // Phase 98 (D-02, D-05; 98-21 WR-04): one current assignment feeds the driver line AND the car line, so the event
+  // never names driver A with the car of driver B, and after a switch-off it names neither the released driver nor an
+  // older driver's row. A vehicle change re-syncs through the booking trigger.
+  const currentAssignment = pickTripAssignment(assignments, (row as unknown as { driver_id?: string | null }).driver_id)
+  const currentDriver = currentAssignment?.drivers as { name?: string } | null | undefined
+  const driverName = currentDriver?.name
+    ? currentAssignment?.status === 'accepted'
+      ? `${currentDriver.name} (accepted)`
+      : currentAssignment?.status === 'pending'
+        ? `${currentDriver.name} (awaiting acceptance)`
+        : undefined
+    : undefined
 
-  // Phase 98 (D-02, D-07): the office event names the fleet vehicle of the current assignment (any status: the office
-  // sees the car the moment it is chosen). A vehicle change re-syncs through the booking trigger.
-  const currentAssignment = pickCurrentAssignment(assignments, (row as unknown as { driver_id?: string | null }).driver_id)
+  // The office event names the fleet vehicle of the current assignment (any status: the office sees the car the moment
+  // it is chosen).
   const embeddedCar = currentAssignment?.fleet_vehicles
   const car = (Array.isArray(embeddedCar) ? embeddedCar[0] : embeddedCar) as
     | { make: string; model: string; color: string | null; plate: string }

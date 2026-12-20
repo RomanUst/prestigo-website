@@ -271,6 +271,67 @@ describe('syncBookingToCalendar', () => {
     }
   })
 
+  // ── Phase 98 plan 98-21 (WR-04): the driver line and the Car line come from the one current assignment ──────────
+  const CAR_S = { make: 'Mercedes-Benz', model: 'S-Class', color: 'Black', plate: '3EF 4567' }
+  const rowA = (over: Record<string, unknown> = {}) =>
+    asg({ id: 'asg-a', driver_id: 'drv-1', status: 'accepted', created_at: '2026-10-04T08:00:00Z', drivers: { name: 'Petr', email: 'p@example.com' }, fleet_vehicles: FLEET_CAR, ...over })
+  const rowB = (over: Record<string, unknown> = {}) =>
+    asg({ id: 'asg-b', driver_id: 'drv-2', status: 'pending', created_at: '2026-10-04T09:00:00Z', drivers: { name: 'Boris', email: 'b@example.com' }, fleet_vehicles: CAR_S, ...over })
+
+  it('after a driver change names the new driver with the new driver car, never the old driver', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([rowA(), rowB()], 'drv-2'), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: Boris (awaiting acceptance)')
+    expect(description).toContain('Car: Mercedes-Benz S-Class, Black, 3EF 4567')
+    expect(description).not.toContain('Petr')
+    expect(description).not.toContain('E-Class')
+  })
+
+  it('after a driver change with the new driver accepted reads "Boris (accepted)" with his car', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([rowA(), rowB({ status: 'accepted' })], 'drv-2'), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: Boris (accepted)')
+    expect(description).toContain('Car: Mercedes-Benz S-Class, Black, 3EF 4567')
+    expect(description).not.toContain('Petr')
+  })
+
+  it('after a switch-off (newest row declined and released, no booking driver) reads "Driver: not assigned" and has no Car line', async () => {
+    mockMaybeSingle.mockResolvedValue({
+      data: {
+        ...withAssignments(
+          [rowA(), rowB({ status: 'declined', released_at: '2026-10-04T10:00:00Z' })],
+          null,
+        ),
+        status: 'confirmed',
+      },
+      error: null,
+    })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: not assigned')
+    expect(description).not.toContain('Car:')
+    expect(description).not.toContain('Petr')
+  })
+
+  it('a declined current driver reads "Driver: not assigned" and has no Car line', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([rowB({ status: 'declined' })], 'drv-2'), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: not assigned')
+    expect(description).not.toContain('Boris')
+    expect(description).not.toContain('Car:')
+  })
+
+  it('a booking without bookings.driver_id whose only row is live still shows that driver and car (assigned while pending)', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([rowB()], null), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: Boris (awaiting acceptance)')
+    expect(description).toContain('Car: Mercedes-Benz S-Class, Black, 3EF 4567')
+  })
+
   it('buildCalendarEvent escapes markup in the car label and omits the line without one', () => {
     const withCar = buildCalendarEvent({ ...BOOKING, car_label: 'Audi <b>A8</b>, Grey, 2AB 3456' })
     expect(withCar.description).toContain('Car: Audi &lt;b&gt;A8&lt;/b&gt;, Grey, 2AB 3456')
