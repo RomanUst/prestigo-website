@@ -3094,12 +3094,13 @@ export interface DriverInfo {
 
 /**
  * Extracts the accepted driver from a booking's driver_assignments array.
- * Returns undefined if no assignment with status='accepted' is found.
+ * Returns undefined if no assignment with status='accepted' is found. A released row (released_at set: a vehicle switch-off
+ * took the trip away from that driver, D-05) is skipped, so no reader can name a removed driver.
  */
 export function getAcceptedDriver(
-  driverAssignments: Array<{ status: string; drivers?: unknown }> | null | undefined
+  driverAssignments: Array<{ status: string; released_at?: string | null; drivers?: unknown }> | null | undefined
 ): DriverInfo | undefined {
-  const assignment = (driverAssignments ?? []).find(da => da.status === 'accepted')
+  const assignment = (driverAssignments ?? []).find(da => da.status === 'accepted' && !da.released_at)
   return assignment?.drivers as DriverInfo | undefined
 }
 

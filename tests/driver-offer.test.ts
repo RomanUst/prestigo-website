@@ -58,6 +58,7 @@ function seedDb(
         token: TOKEN,
         token_expires_at: FUTURE(),
         token_used_at: null,
+        released_at: null,
         created_at: '2026-04-01T10:00:00.000Z',
         ...(opts.assignment ?? {}),
       },
@@ -128,7 +129,55 @@ describe('respondToOffer, token caller (the email link, D-15)', () => {
     expect(row.status).toBe('accepted')
     expect(typeof row.token_used_at).toBe('string')
     const update = db.calls.find((c) => c.table === 'driver_assignments' && c.op === 'update')!
-    expect(update.filters).toEqual(['eq id', 'gt token_expires_at', 'is token_used_at'])
+    expect(update.filters).toEqual(['eq id', 'gt token_expires_at', 'is token_used_at', 'is released_at'])
+  })
+
+  // Phase 98 WR-03 / D-05: a vehicle switch-off releases the row (status declined + released_at) without touching the token.
+  describe.each(['accepted', 'declined'] as const)('released row, action %s (98-20, WR-03)', (action) => {
+    it('a released row answers invalid_token, stays declined + released and sends nothing', async () => {
+      const releasedAt = '2026-12-20T10:00:00.000Z'
+      const db = seedDb({ assignment: { status: 'declined', released_at: releasedAt } })
+      const r = await respondToOffer(db.client, { action, caller: token })
+      expect(r).toEqual({ ok: false, error: 'invalid_token' })
+      const row = assignmentRow(db)
+      expect(row.status).toBe('declined')
+      expect(row.released_at).toBe(releasedAt)
+      expect(row.token_used_at).toBeNull()
+      expect(db.calls.some((c) => c.table === 'driver_assignments' && c.op === 'update')).toBe(false)
+      expect(acceptedMock).not.toHaveBeenCalled()
+      expect(declineMock).not.toHaveBeenCalled()
+    })
+
+    it('a declined row with released_at empty but an unused token answers invalid_token (defensive)', async () => {
+      const db = seedDb({ assignment: { status: 'declined' } })
+      const r = await respondToOffer(db.client, { action, caller: token })
+      expect(r).toEqual({ ok: false, error: 'invalid_token' })
+      expect(assignmentRow(db).status).toBe('declined')
+      expect(db.calls.some((c) => c.table === 'driver_assignments' && c.op === 'update')).toBe(false)
+    })
+
+    it('a release that lands between the read and the guarded update answers used and leaves the row released', async () => {
+      const releasedAt = '2026-12-20T10:00:00.000Z'
+      const db = seedDb()
+      const realFrom = db.client.from
+      db.client.from = (table: string) => {
+        const q = realFrom(table) as { update: (p: Record<string, unknown>) => unknown }
+        const origUpdate = q.update.bind(q)
+        q.update = (p: Record<string, unknown>) => {
+          const row = assignmentRow(db)
+          row.status = 'declined'
+          row.released_at = releasedAt
+          return origUpdate(p)
+        }
+        return q
+      }
+      const r = await respondToOffer(db.client, { action, caller: token })
+      expect(r).toEqual({ ok: false, error: 'used' })
+      const row = assignmentRow(db)
+      expect(row.status).toBe('declined')
+      expect(row.released_at).toBe(releasedAt)
+      expect(row.token_used_at).toBeNull()
+    })
   })
 
   it('does not require the booking to be live or the assignment to be the newest (today, byte for byte)', async () => {

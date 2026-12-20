@@ -16,6 +16,7 @@ import {
   sendRoundTripClientConfirmation,
   sendRoundTripManagerAlert,
   sendClientConfirmation,
+  getAcceptedDriver,
   type RoundTripEmailData,
   type BookingEmailData,
 } from '@/lib/email'
@@ -254,5 +255,37 @@ describe('lib/email — one-way regression guard (D-09)', () => {
     expect(callArg.html).not.toContain('YOUR OUTBOUND JOURNEY')
     expect(callArg.html).not.toContain('ADD OUTBOUND')
     expect(callArg.attachments).toBeUndefined()
+  })
+})
+
+describe('getAcceptedDriver (98-20, WR-03: a released row never names a removed driver)', () => {
+  const A = { name: 'Released Driver', email: 'a@example.com' }
+  const B = { name: 'Current Driver', email: 'b@example.com' }
+
+  it('skips an accepted row whose released_at is set and returns the next accepted driver', () => {
+    expect(
+      getAcceptedDriver([
+        { status: 'accepted', released_at: '2026-12-20T10:00:00Z', drivers: A },
+        { status: 'accepted', released_at: null, drivers: B },
+      ]),
+    ).toEqual(B)
+  })
+
+  it('returns undefined when the only accepted row is released', () => {
+    expect(getAcceptedDriver([{ status: 'accepted', released_at: '2026-12-20T10:00:00Z', drivers: A }])).toBeUndefined()
+  })
+
+  it('rows without a released_at key behave as before', () => {
+    expect(
+      getAcceptedDriver([
+        { status: 'pending', drivers: A },
+        { status: 'accepted', drivers: B },
+      ]),
+    ).toEqual(B)
+  })
+
+  it('null or undefined input returns undefined', () => {
+    expect(getAcceptedDriver(null)).toBeUndefined()
+    expect(getAcceptedDriver(undefined)).toBeUndefined()
   })
 })

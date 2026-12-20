@@ -19,6 +19,7 @@ const { sendStub, logEmailStub, state } = vi.hoisted(() => {
     // pricing_globals
     flags: null as unknown,
     joinSelects: [] as string[],
+    updateCalls: 0,
   }
   return { sendStub: vi.fn(), logEmailStub: vi.fn(), state }
 })
@@ -64,15 +65,21 @@ vi.mock('@/lib/supabase', () => ({
             }),
           }
         },
-        update: () => ({
-          eq: () => ({
-            gt: () => ({
-              is: () => ({
-                select: () => ({ single: () => Promise.resolve({ data: state.updated, error: null }) }),
+        update: () => {
+          state.updateCalls++
+          return {
+            eq: () => ({
+              gt: () => ({
+                // token_used_at guard, then the released_at guard (98-20, WR-03)
+                is: () => ({
+                  is: () => ({
+                    select: () => ({ single: () => Promise.resolve({ data: state.updated, error: null }) }),
+                  }),
+                }),
               }),
             }),
-          }),
-        }),
+          }
+        },
       }
     },
   }),
@@ -178,6 +185,7 @@ beforeEach(() => {
     driver_id: driverId,
     status: 'pending',
     token_used_at: null,
+    released_at: null,
     token_expires_at: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
   }
   state.updated = { id: assignmentId, status: 'accepted', token_used_at: new Date().toISOString() }
@@ -185,6 +193,7 @@ beforeEach(() => {
   state.joinError = null
   state.flags = null
   state.joinSelects = []
+  state.updateCalls = 0
   logEmailStub.mockResolvedValue(true)
   sendStub.mockResolvedValue({ data: { id: 'em_1' }, error: null })
   loadStopsSafeMock.mockResolvedValue([])
@@ -391,6 +400,23 @@ describe('87-15 guards', () => {
     await flush()
     expect(sendStub).toHaveBeenCalledTimes(1)
     errSpy.mockRestore()
+  })
+
+  it('a released row (vehicle switch-off, D-05) answers 400 invalid_token, no update and no accepted-trip email (98-20, WR-03)', async () => {
+    state.lookup = {
+      ...(state.lookup as Record<string, unknown>),
+      status: 'declined',
+      released_at: '2026-12-20T10:00:00.000Z',
+    }
+    for (const action of ['accepted', 'declined'] as const) {
+      const res = await respondPost(makeRequest(action))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_token' })
+    }
+    await flush()
+    expect(sendStub).not.toHaveBeenCalled()
+    expect(logEmailStub).not.toHaveBeenCalled()
+    expect(state.updateCalls).toBe(0)
   })
 
   it('declined sends no accept email', async () => {

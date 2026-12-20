@@ -440,7 +440,7 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
       } else {
         // update assignment
         const singleFn = vi.fn().mockResolvedValue({ data: { ...mockAssignment, status: 'accepted', token_used_at: new Date().toISOString() }, error: null })
-        const gtFn = vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) })
+        const gtFn = vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }) })
         const eqFn = vi.fn().mockReturnValue({ gt: gtFn })
         const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
         return { update: updateFn }
@@ -456,6 +456,34 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(stubSendDriverAcceptedTripEmail).toHaveBeenCalledTimes(1)
     expect(stubSendDriverAcceptedTripEmail).toHaveBeenCalledWith('a1a2a3a4-0000-0000-0000-000000000001')
+  })
+
+  it('Test 9b (98-20, WR-03): a released row (vehicle switch-off) answers 400 invalid_token for accept and decline, with no update and no email', async () => {
+    const mockAssignment = {
+      id: 'a1a2a3a4-0000-0000-0000-000000000001',
+      booking_id: bookingId,
+      driver_id: driverId,
+      status: 'declined',
+      released_at: '2026-12-20T10:00:00Z',
+      token_used_at: null,
+      token_expires_at: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+    }
+    const updateFn = vi.fn()
+    stubSupabaseFrom.mockImplementation(() => {
+      const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
+      const eqFn = vi.fn().mockReturnValue({ single: singleFn })
+      return { select: vi.fn().mockReturnValue({ eq: eqFn }), update: updateFn }
+    })
+
+    for (const action of ['accepted', 'declined'] as const) {
+      const res = await respondPost(makeRespondRequest({ token: assignmentToken, action }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_token' })
+    }
+    await new Promise((r) => setTimeout(r, 10))
+    expect(updateFn).not.toHaveBeenCalled()
+    expect(stubSendDriverAcceptedTripEmail).not.toHaveBeenCalled()
+    expect(stubSendDriverDeclineNotification).not.toHaveBeenCalled()
   })
 
   it('Test 10: returns 200 with ok:true for valid token + action=declined', async () => {
@@ -481,7 +509,7 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
       } else if (callCount === 2) {
         // update assignment
         const singleFn = vi.fn().mockResolvedValue({ data: { ...mockAssignment, status: 'declined', token_used_at: new Date().toISOString() }, error: null })
-        const isFn = vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) })
+        const isFn = vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) })
         const gtFn = vi.fn().mockReturnValue({ is: isFn })
         const eqFn = vi.fn().mockReturnValue({ gt: gtFn })
         const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
@@ -591,7 +619,7 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
         return { select: selectFn }
       } else if (callCount === 2) {
         const singleFn = vi.fn().mockResolvedValue({ data: { ...mockAssignment, status: 'declined', token_used_at: new Date().toISOString() }, error: null })
-        const isFn = vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) })
+        const isFn = vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) })
         const gtFn = vi.fn().mockReturnValue({ is: isFn })
         const eqFn = vi.fn().mockReturnValue({ gt: gtFn })
         const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
