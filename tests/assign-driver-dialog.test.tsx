@@ -355,6 +355,48 @@ describe('AssignDriverDialog - change driver', () => {
     expect((screen.getByRole('radio', { name: /Keep the current vehicle/ }) as HTMLInputElement).checked).toBe(true)
   })
 
+  it('a switched-off current vehicle is not offered as Keep and never sent (site booking, new driver without a usable default)', async () => {
+    const user = userEvent.setup()
+    const { onSaved } = setup({
+      mode: 'change_driver',
+      current: { driverId: 'd-anna', driverName: 'Anna', vehicleId: 'v-off', vehicle: OFF },
+    })
+    expect(screen.queryByRole('radio', { name: /Keep the current vehicle/ })).toBeNull()
+    await user.selectOptions(driverSelect(), 'd-carl')
+    expect(screen.getByText('Carl has no default vehicle.')).toBeTruthy()
+    expect((screen.getByRole('radio', { name: /No vehicle yet/ }) as HTMLInputElement).checked).toBe(true)
+    await user.click(primary('Change driver'))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(lastBody().vehicle_id ?? null).toBeNull()
+    expect(JSON.stringify(lastBody())).not.toContain('v-off')
+  })
+
+  it('a switched-off current vehicle with a usable new default falls to that default, never to the dead car', async () => {
+    const user = userEvent.setup()
+    const { onSaved } = setup({
+      mode: 'change_driver',
+      current: { driverId: 'd-carl', driverName: 'Carl', vehicleId: 'v-off', vehicle: OFF },
+    })
+    await user.selectOptions(driverSelect(), 'd-boris')
+    expect(screen.queryByRole('radio', { name: /Keep the current vehicle/ })).toBeNull()
+    await user.click(primary('Change driver'))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(lastBody()).toEqual({ driver_id: 'd-boris', vehicle_id: 'v-s1' })
+  })
+
+  it('a partner booking with a switched-off current vehicle starts on Choose another vehicle with the primary disabled', async () => {
+    const user = userEvent.setup()
+    setup({
+      mode: 'change_driver',
+      booking: { vehicleClass: 'business', bookingSource: 'gnet' },
+      current: { driverId: 'd-anna', driverName: 'Anna', vehicleId: 'v-off', vehicle: OFF },
+    })
+    await user.selectOptions(driverSelect(), 'd-carl')
+    expect(screen.queryByRole('radio', { name: /Keep the current vehicle/ })).toBeNull()
+    expect((screen.getByRole('radio', { name: /Choose another vehicle/ }) as HTMLInputElement).checked).toBe(true)
+    expect(primary('Change driver').disabled).toBe(true)
+  })
+
   it('a booking without a vehicle offers no Keep radio', () => {
     setup({ mode: 'change_driver', current: { driverId: 'd-anna', vehicleId: null, vehicle: null } })
     expect(screen.queryByRole('radio', { name: /Keep the current vehicle/ })).toBeNull()

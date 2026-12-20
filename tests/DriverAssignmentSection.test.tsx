@@ -16,7 +16,7 @@ const S_CLASS = {
 
 type Stub = {
   assignment: unknown
-  booking?: { vehicle_class: string | null; booking_source: string | null }
+  booking?: { vehicle_class: string | null; booking_source: string | null; status?: string; driver_id?: string | null }
   drivers?: unknown[]
   vehicles?: unknown[]
   post?: { ok: boolean; status: number; json: () => Promise<unknown> }
@@ -124,6 +124,24 @@ describe('DriverAssignmentSection — Phase 53 prop evolution', () => {
     expect(await screen.findByText('Not assigned')).toBeDefined()
     await userEvent.click(screen.getByRole('button', { name: 'Assign driver' }))
     expect(screen.getByRole('heading', { name: 'Assign driver' })).toBeDefined()
+  })
+
+  it('after a vehicle switch-off (assignment read answers null) the panel reads Not assigned and the dialog offers the released driver (98-20, WR-01)', async () => {
+    stubRoutes({
+      assignment: null,
+      booking: { vehicle_class: 'business', booking_source: 'gnet', status: 'confirmed', driver_id: null },
+      drivers: [{ id: DRIVER, name: 'Released Driver', active: true, phone: '+420111', default_vehicle_id: null }],
+      vehicles: [E_CLASS],
+    })
+    render(<DriverAssignmentSection bookingId="b1" bookingStatus="confirmed" />)
+    expect(await screen.findByText('Not assigned')).toBeDefined()
+    expect(screen.queryByRole('button', { name: /Copy Trip Link/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Change vehicle/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Change driver/i })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Assign driver' }))
+    const dialog = screen.getByRole('dialog')
+    await waitFor(() => expect(within(dialog).queryByText('Loading...')).toBeNull())
+    expect(within(dialog).getByRole('option', { name: /Released Driver/ })).toBeDefined()
   })
 
   it('invokes onAssigned("assigned") after a successful POST through the dialog (D-06)', async () => {

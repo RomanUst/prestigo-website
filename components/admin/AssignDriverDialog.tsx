@@ -203,7 +203,8 @@ function DialogBody({
   const allowed = [...ordered.sameClass, ...ordered.upgrades.flatMap((g) => g.vehicles)]
   const noFit = allowed.length === 0
 
-  const canKeep = isChangeDriver && current?.vehicleId != null && current.vehicle != null
+  // D-09 / D-05: a switched-off current vehicle is never kept (it is not pre-selected and never sent).
+  const canKeep = isChangeDriver && current?.vehicleId != null && current.vehicle != null && current.vehicle.active === true
   const def = defaultState(isVehicleOnly ? null : driver, vehicles, booking.vehicleClass)
 
   // The vehicle choice. Untouched, it follows the defaults of D-09; a default that stops being usable (the driver

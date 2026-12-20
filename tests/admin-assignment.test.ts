@@ -403,6 +403,51 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
     expect(selects['bookings']).toBe('vehicle_class, booking_source, status, driver_id')
   })
 
+  it('Test 7c (98-20, WR-01): a released newest row (vehicle switch-off) answers assignment null with the booking facts unchanged', async () => {
+    const selects = installAssignmentRead(
+      {
+        id: 'a1a2a3a4-0000-0000-0000-000000000001',
+        driver_id: driverId,
+        status: 'declined',
+        created_at: '2026-05-01T10:00:00Z',
+        released_at: '2026-12-20T10:00:00Z',
+        vehicle_id: 'b0000001-0000-4000-8000-000000000001',
+        drivers: { name: 'John Driver', email: 'driver@example.com' },
+        fleet_vehicles: { id: 'b0000001-0000-4000-8000-000000000001', active: false },
+      },
+      { vehicle_class: 'business', booking_source: 'gnet', status: 'confirmed', driver_id: null },
+    )
+
+    const res = await assignmentGet(makeAssignmentGetRequest(), { params: Promise.resolve({ id: bookingId }) })
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.assignment).toBeNull()
+    expect(json.booking).toEqual({ vehicle_class: 'business', booking_source: 'gnet', status: 'confirmed', driver_id: null })
+    expect(selects['driver_assignments']).toContain('released_at')
+  })
+
+  it('Test 7d (98-20): a driver-declined newest row (released_at empty) is still returned', async () => {
+    installAssignmentRead(
+      {
+        id: 'a1a2a3a4-0000-0000-0000-000000000001',
+        driver_id: driverId,
+        status: 'declined',
+        created_at: '2026-05-01T10:00:00Z',
+        released_at: null,
+        vehicle_id: null,
+        drivers: { name: 'John Driver', email: 'driver@example.com' },
+        fleet_vehicles: null,
+      },
+      { vehicle_class: 'business', booking_source: 'website', status: 'confirmed', driver_id: null },
+    )
+
+    const res = await assignmentGet(makeAssignmentGetRequest(), { params: Promise.resolve({ id: bookingId }) })
+    const json = await res.json()
+    expect(json.assignment).not.toBeNull()
+    expect(json.assignment.status).toBe('declined')
+    expect(json.assignment.drivers.name).toBe('John Driver')
+  })
+
   it('Test 8: returns 200 with null when no assignment exists', async () => {
     installAssignmentRead(null, { vehicle_class: 'business', booking_source: 'website', status: 'confirmed', driver_id: null })
 

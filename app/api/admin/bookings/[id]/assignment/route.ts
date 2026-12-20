@@ -21,7 +21,7 @@ export async function GET(
   // fleet vehicle) so the assign dialog can show the current choice.
   const { data } = await supabase
     .from('driver_assignments')
-    .select(`id, driver_id, status, created_at, trip_token, trip_progress, trip_note, trip_progress_updated_at, vehicle_id, drivers(name, email), fleet_vehicles(${FLEET_VEHICLE_COLUMNS})`)
+    .select(`id, driver_id, status, created_at, trip_token, trip_progress, trip_note, trip_progress_updated_at, vehicle_id, released_at, drivers(name, email), fleet_vehicles(${FLEET_VEHICLE_COLUMNS})`)
     .eq('booking_id', bookingId)
     .order('created_at', { ascending: false })
     .limit(1)
@@ -34,6 +34,10 @@ export async function GET(
     .eq('id', bookingId)
     .maybeSingle()
 
-  // 5. Return assignment (null if no assignment exists)
-  return NextResponse.json({ assignment: data, booking: booking ?? null })
+  // 5. Return assignment (null if no assignment exists). D-05: when the newest row is released (a vehicle switch-off took
+  // the trip away from that driver and vehicle) the trip is back in the office, unassigned. The newest row is kept as the
+  // test on purpose: fleet_deactivate_vehicle releases only the newest live row, so skipping released rows would bring an
+  // older live row of an earlier driver back as current. A driver-declined newest row (released_at empty) still shows.
+  const assignment = data && (data as { released_at?: string | null }).released_at ? null : data
+  return NextResponse.json({ assignment, booking: booking ?? null })
 }
