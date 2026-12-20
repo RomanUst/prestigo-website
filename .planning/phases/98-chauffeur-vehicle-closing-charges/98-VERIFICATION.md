@@ -1,7 +1,7 @@
 ---
 phase: 98-chauffeur-vehicle-closing-charges
 verified: 2026-12-20T21:45:00Z
-status: human_needed
+status: passed
 score: 10/11 must-haves verified
 covered_files:
   - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-01-PLAN.md"
@@ -114,7 +114,13 @@ covered_files:
   - "supabase/migrations/115_stop_marks.sql"
 covered_digest: "v2:sha256:533a18d270d174eb6b4c1e4f7a26a156338422b955aba482095d4da89f4dca1f"
 behavior_unverified: 1
-overrides_applied: 0
+overrides_applied: 1
+overrides:
+  - item: "Human verification items 1 to 9 (FI-13 observed by the robot, robot pass FI-13..FI-16, GNet answer on the waiting fee line, real close and correction, stop marks on phones, switch-off live check, cabinet You tab, real reminders, layout)"
+    decision: "Deferred to deploy day, phase closed"
+    by: owner
+    date: 2026-12-20
+    reason: "None of the nine can be run before the Phase 97 and 98 code is deployed (branch not pushed, no PR). Automated re-verification is 10/11 with no gaps; the 11th truth (FI-13) is present and wired and only the robot can grade it. Migrations 113, 114 and 115 are live and smoke-proven. The items are carried in 98-UAT.md under Deferred with the order to run them in"
 re_verification:
   previous_status: gaps_found
   previous_score: 8/11
@@ -163,7 +169,7 @@ human_verification:
 
 **Phase Goal:** GNet sees who is driving, in which car and what the trip cost, all from real records, and a change of driver or vehicle or a corrected closing reaches GNet.
 **Verified:** 2026-12-20
-**Status:** human_needed
+**Status:** passed by owner override, 2026-12-20: the nine human checks are deferred to deploy day (98-UAT.md). Verifier result was human_needed
 **Re-verification:** Yes, after gap closure (plans 98-19 to 98-22)
 
 Verdict in one line: every gap of the first verification (CR-01, the D-05 switch-off flow WR-01 + WR-03, WR-02, WR-04) and the in-scope info item IN-04 is closed in the code as it is now, with no regression found; no gap remains. The phase cannot read `passed` because nothing is deployed: robot checks FI-13..FI-16, GNet's answer on the waiting fee code, phone behaviour and live pushes are human items, and FI-13 (ASSIGNED as its own observed state) is present but behaviour-unverified.

@@ -22,7 +22,7 @@
 - [x] **Phase 95: Reliable Intake & Partner Mapping** - A reservation is accepted exactly once, answered inside 3 seconds, kept at the pickup's local time and tied to the right vehicle class and partner account, all managed from the admin; ships the milestone's database change set (completed 2026-12-16)
 - [x] **Phase 96: Reservation Content — Passengers, Addresses, Stops & Notes** - Dispatch and the driver see every passenger, structured addresses, ordered stops, the hourly duration and each partner note in its own field (completed 2026-12-18)
 - [x] **Phase 97: Reliable Status Delivery** - Every dispatch step reaches GNet once, in order, with the agreed price on confirm; dispatch can reject a reservation; failed pushes are visible, retried and re-sendable (completed 2026-12-18)
-- [ ] **Phase 98: Chauffeur, Vehicle & Closing Charges** - ASSIGNED carries the chauffeur, the vehicle comes from a fleet directory, CLOSE carries charge lines that add up, and a change of driver or vehicle reaches GNet
+- [x] **Phase 98: Chauffeur, Vehicle & Closing Charges** - ASSIGNED carries the chauffeur, the vehicle comes from a fleet directory, CLOSE carries charge lines that add up, and a change of driver or vehicle reaches GNet (completed 2026-12-20)
 - [ ] **Phase 99: Partner Updates & Cancellations** - A partner UPDATE is applied to every field and a CANCEL gets an honest answer; the driver and the calendar follow
 - [ ] **Phase 100: Certification Tooling & Evidence** - Test reservations are flagged and kept out of stats, calendar and driver alerts; every booking shows the evidence GNet asks for and a log of the exchange with GNet
 - [ ] **Phase 101: Driver GPS to GNet** - The chauffeur's position reaches GNet from EN_ROUTE until PASSENGER_ON_BOARD (warning-only check, can be cut without touching the others)
@@ -324,7 +324,7 @@ Plans:
   3. Closing a trip sends CLOSE with charge lines (base fare and any extras such as waiting or parking) that add up to the total; the operator can correct the lines and send CLOSE again (FI-15 Pass).
   4. Changing the driver or the vehicle at any step after assignment sends the new chauffeur and vehicle to GNet (the FI-16 warning, seen three times in the baseline, is cleared). The driver-change part ships in Phase 97 (97 D-08); this phase adds the vehicle record to the same update.
 
-**Plans**: 22/22 plans executed (18/18 executed; 4 gap-closure plans 98-19..98-22 from 98-VERIFICATION.md, not yet executed)
+**Plans**: 22/22 plans complete (18/18 executed; 4 gap-closure plans 98-19..98-22 from 98-VERIFICATION.md, not yet executed)
 
 Plans:
 **Wave 1**
