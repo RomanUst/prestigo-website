@@ -111,9 +111,9 @@ describe('pricing module', () => {
       expect(result.business.base).toBe(42) // 28 * 1.5 = 42
     })
 
-    it('uses nightCoefficient (not holiday) when both isNight and isHoliday are true', () => {
+    it('stacks holiday and night coefficients when both isNight and isHoliday are true', () => {
       const result = applyGlobals(testPrices, testGlobals, false, true, true, {})
-      expect(result.business.base).toBe(34) // 28 * 1.2 = 33.6 -> Math.round = 34
+      expect(result.business.base).toBe(50) // 28 * 1.5 * 1.2 = 50.4 -> Math.round = 50
     })
 
     it('applies no coefficient when isHoliday=false and isNight=false', () => {
