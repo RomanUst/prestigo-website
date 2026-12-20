@@ -324,7 +324,7 @@ Plans:
   3. Closing a trip sends CLOSE with charge lines (base fare and any extras such as waiting or parking) that add up to the total; the operator can correct the lines and send CLOSE again (FI-15 Pass).
   4. Changing the driver or the vehicle at any step after assignment sends the new chauffeur and vehicle to GNet (the FI-16 warning, seen three times in the baseline, is cleared). The driver-change part ships in Phase 97 (97 D-08); this phase adds the vehicle record to the same update.
 
-**Plans**: 18/18 plans executed
+**Plans**: 22 plans (18/18 executed; 4 gap-closure plans 98-19..98-22 from 98-VERIFICATION.md, not yet executed)
 
 Plans:
 **Wave 1**
@@ -352,6 +352,12 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [x] 98-18-PLAN.md — Owner actions: GNet support question, robot pass FI-13..FI-16, deploy-day checks
+
+**Gap closure** *(all four in one wave, disjoint files)*
+- [ ] 98-19-PLAN.md — CR-01: reminder crons send no client mail to GNet partner passengers (driver reminder kept)
+- [ ] 98-20-PLAN.md — WR-03 + WR-01: released driver's offer link refused (security), switched-off trip reads Not assigned, Keep only for an active vehicle
+- [ ] 98-21-PLAN.md — WR-02 + WR-04: one current-assignment rule (Change vehicle on pending/unpaid bookings), calendar driver and car from the same row
+- [ ] 98-22-PLAN.md — IN-04: corrected CLOSE refused when the waiting rate is unset and charged waiting lines would be dropped
 
 **UI hint**: yes
 **Planning notes**: Today the vehicle sent to GNet is built from a model-by-class constant, a fixed colour and `drivers.vehicle_info` free text matched against a plate pattern; CLOSE carries one all-inclusive line. Assignment goes through `app/api/admin/bookings/[id]/assign/route.ts`. Check GNet's documented fee types for waiting and parking before fixing the line codes. Owner input 2026-12-16 (Phase 96 discussion): the vehicle is its own record, separate from the driver — a car is either tied to one driver or used in turn by several drivers; and time actually spent at partner stops is charged as a closing line (96 D-13).
