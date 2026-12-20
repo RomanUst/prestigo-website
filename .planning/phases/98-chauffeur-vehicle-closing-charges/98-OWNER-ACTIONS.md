@@ -30,7 +30,10 @@ The email carries no price, no credential and no client data.
 `lib/gnet-close-lines.ts` (and the two assertions that pin them in `tests/gnet-close-lines.test.ts`). Nothing else
 depends on the values.
 
-support_email=pending
+support_email=sent
+
+Sent by the owner, confirmed 2026-12-20. The answer from GNet is awaited; until it arrives the waiting lines go out as
+`EXTRA_SERVICE` / `waiting`.
 
 ## 2. Robot pass FI-13..FI-16
 
@@ -87,3 +90,22 @@ From `98-17-LIVE-APPLY.md` (2026-12-19):
   start receiving client reminders once the Phase 98 code is deployed (D-23).
 - Fleet vehicles on production: 0. Drivers: 6, all with a phone number.
 - Deploy order: the migrations are done; the Phase 97 code ships before or together with the Phase 98 code.
+
+## Deferred to deploy day
+
+Nothing below is passed. Each item is a human check that cannot run before the Phase 97 and Phase 98 code is deployed.
+A failure in any of them is a defect of this phase: fix it in a follow-up plan (SQL changes go to migration 116 or later;
+113, 114 and 115 are live and are not edited).
+
+- [ ] Robot pass FI-13, FI-14, FI-15, FI-16 (section 2) — backs STAT-04, STAT-05, STAT-06, STAT-07; plans 98-05, 98-07, 98-08, 98-12
+- [ ] First fleet entry by hand and default vehicles on the driver cards — plan 98-10 (D-04)
+- [ ] Location permission states on Android and iOS, mark saved with and without a position, long vehicle label on the trip sheet — plan 98-13 (D-16, D-11)
+- [ ] Position link from the Close trip dialog opens the right place — plan 98-12 (D-16)
+- [ ] "Vehicle changed" push received by the driver — plan 98-07 (D-11)
+- [ ] "Trip removed" push and email after a vehicle switch-off, trip back in the office list — plans 98-06 and 98-10 (D-05)
+- [ ] "No vehicle" chip clipping next to "GNet" and "Substitution" at the narrowest board column — plan 98-16
+- [ ] Fleet, driver card, assignment dialog and Close trip dialog at phone width in both themes — plans 98-10, 98-11, 98-12
+- [ ] One real close and one corrected close of a test partner booking — plans 98-08 and 98-12 (D-19, D-21, D-22)
+- [ ] 24 h reminder for an Assigned booking shows the vehicle line — plan 98-14 (D-12, D-23)
+- [ ] Permissions-Policy on /driver/rides and on / after deploy — plan 98-09
+- [ ] Answer from GNet support on the waiting fee type and code (D-20) — change the two constants if it differs
