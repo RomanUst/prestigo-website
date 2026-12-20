@@ -1,8 +1,8 @@
 ---
 phase: 98-chauffeur-vehicle-closing-charges
-verified: 2026-12-20T00:00:00Z
-status: gaps_found
-score: 8/11 must-haves verified
+verified: 2026-12-20T21:45:00Z
+status: human_needed
+score: 10/11 must-haves verified
 covered_files:
   - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-01-PLAN.md"
   - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-01-SUMMARY.md"
@@ -40,6 +40,14 @@ covered_files:
   - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-17-SUMMARY.md"
   - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-18-PLAN.md"
   - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-18-SUMMARY.md"
+  - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-19-PLAN.md"
+  - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-19-SUMMARY.md"
+  - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-20-PLAN.md"
+  - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-20-SUMMARY.md"
+  - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-21-PLAN.md"
+  - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-21-SUMMARY.md"
+  - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-22-PLAN.md"
+  - ".planning/phases/98-chauffeur-vehicle-closing-charges/98-22-SUMMARY.md"
   - "app/(internal)/admin/(dashboard)/fleet/page.tsx"
   - "app/(internal)/admin/(dashboard)/settings/page.tsx"
   - "app/(internal)/driver/trip/[token]/StopMarks.tsx"
@@ -84,6 +92,7 @@ covered_files:
   - "lib/booking-stops.ts"
   - "lib/driver-cabinet/profile.ts"
   - "lib/driver-cabinet/rides.ts"
+  - "lib/driver-offer.ts"
   - "lib/driver-trip-step.ts"
   - "lib/email.ts"
   - "lib/fleet-admin-schemas.ts"
@@ -103,54 +112,21 @@ covered_files:
   - "supabase/migrations/113_fleet_vehicle_assignment.sql"
   - "supabase/migrations/114_gnet_close_lines_correction.sql"
   - "supabase/migrations/115_stop_marks.sql"
-covered_digest: "v2:sha256:bb42782a9132252a995ec4fe652ecd25b6d1fdf308b8ceb3fd8697bae486a518"
+covered_digest: "v2:sha256:533a18d270d174eb6b4c1e4f7a26a156338422b955aba482095d4da89f4dca1f"
 behavior_unverified: 1
 overrides_applied: 0
-gaps:
-  - truth: "Client reminders (24 h and 2 h) reach site bookings only; GNet partner passengers get no Prestigo mail (D-12 'site bookings', D-23, carried-forward Phase 97 WR-03 rule)"
-    status: failed
-    reason: "D-23 widened the status filter to confirmed + assigned in both crons with no partner guard. An assigned GNet booking now gets the client reminder at the partner's lead address or at the noreply@gnet.local placeholder, with the cancellation box and a Manage link (review CR-01, confirmed in code)."
-    artifacts:
-      - path: "app/api/cron/reminder-24h/route.ts"
-        issue: "line 69 .in('status', ['confirmed','assigned']); booking_source is selected (line 61) but never used; client mail sent at lines 122-124 for every row"
-      - path: "app/api/cron/reminder-2h/route.ts"
-        issue: "line 81 'confirmed or assigned' gate; no booking_source check; client mail sent at line 139 for every row (the 2h job is queued for partner bookings too)"
-    missing:
-      - "Skip the client reminder when isPartnerBooking(booking) in both routes (driver reminder stays)"
-      - "Test: a booking_source 'gnet' row in status assigned sends no client mail in either cron"
-  - truth: "A vehicle switch-off sends the trip 'back to the office for a fresh assignment' (D-05) and the released driver is out of the trip"
-    status: failed
-    reason: "Two defects on the same flow. (1) The office UI treats the released row as the current assignment (review WR-01): GET assignment returns the newest row with no filter on declined/released, so the panel shows the released driver and the switched-off car, Change driver excludes that driver from the picker and pre-selects 'Keep the current vehicle' (dead car), and Change vehicle answers 422 no_assignment. (2) The released driver's offer link still works (review WR-03): respondByToken ignores status and released_at, so an unanswered offer can be accepted after the release; the row flips to accepted, the accepted-trip email goes out and the office calendar names the removed driver."
-    artifacts:
-      - path: "app/api/admin/bookings/[id]/assignment/route.ts"
-        issue: "lines 22-28: no .neq('status','declined') / .is('released_at', null)"
-      - path: "components/admin/AssignDriverDialog.tsx"
-        issue: "line 198 selectableDrivers drops current.driverId; line 206 canKeep true for an inactive vehicle"
-      - path: "components/admin/DriverAssignmentSection.tsx"
-        issue: "line 287 mode 'assigned' for any existing row, so a released row is shown as assigned (declined badge, Copy Trip Link)"
-      - path: "lib/driver-offer.ts"
-        issue: "respondByToken (lines 80-110) selects no released_at/status and does not refuse a released or declined row"
-    missing:
-      - "Assignment GET returns the live assignment only (not declined, not released); keep offered only for an active vehicle"
-      - "respondByToken refuses released_at / declined rows; getAcceptedDriver skips released rows"
-  - truth: "The office can change the vehicle of an assigned trip at any step until the trip has ended (D-08), and the 'No vehicle' mark appears until one is chosen (D-06)"
-    status: partial
-    reason: "Assigning a driver to a pending or unpaid booking inserts the assignment row but leaves bookings.driver_id null (assign route lines 249-252). loadCurrentAssignment, which the vehicle route, the push loader and the list enrichment use, returns null without bookings.driver_id, so Change vehicle answers 422 no_assignment and trip_vehicle / the No vehicle mark are empty for that booking while the SQL (fleet_vehicle_trip_set) counts it (review WR-02). Edge state: the code comments say the admin should confirm first, and a partner trip normally passes confirmed before assignment."
-    artifacts:
-      - path: "lib/fleet-vehicle.ts"
-        issue: "lines 45-48 return null when bookings.driver_id is null"
-      - path: "app/api/admin/bookings/[id]/vehicle/route.ts"
-        issue: "lines 72-77 answer no_assignment for such a booking"
-    missing:
-      - "Read the newest live assignment directly (as the SQL does), or write bookings.driver_id for pending/unpaid in the assign route if that does not collide with D-05"
-  - truth: "The office calendar event shows the driver and the car of the same current assignment (D-02)"
-    status: partial
-    reason: "Review WR-04, confirmed. The car comes from pickCurrentAssignment, the driver name still from getAcceptedDriver (first accepted row, ignores released_at). After a driver change the event can say driver A with the car of driver B."
-    artifacts:
-      - path: "lib/google-calendar.ts"
-        issue: "lines 354-373: driverName from getAcceptedDriver(assignments), carLabel from pickCurrentAssignment"
-    missing:
-      - "Take the driver name from the same current assignment"
+re_verification:
+  previous_status: gaps_found
+  previous_score: 8/11
+  gaps_closed:
+    - "Client reminders (24 h and 2 h) reach site bookings only; GNet partner passengers get no Prestigo mail (CR-01, plan 98-19, commits 72123fb3, 87926bba)"
+    - "A vehicle switch-off sends the trip back to the office for a fresh assignment and the released driver is out of the trip (WR-01 + WR-03, plan 98-20, commits ae78c5ff, dc5eed57)"
+    - "Change vehicle works on an assigned pending or unpaid booking (WR-02, plan 98-21, commit 35caf644)"
+    - "The office calendar event shows the driver and the car of one current assignment (WR-04, plan 98-21, commit 4610f09e)"
+    - "Corrected CLOSE cannot silently drop charged waiting lines when the rate is unset (IN-04, plan 98-22, commits c19d9366, 521a6ae8)"
+  gaps_remaining: []
+  regressions: []
+gaps: []
 behavior_unverified_items:
   - truth: "GNet can observe ASSIGNED as its own state before EN_ROUTE (FI-13 baseline was 'needs review')"
     test: "On a deployed robot booking: assign driver + vehicle, wait, then move to En route (98-OWNER-ACTIONS section 2, step 1)"
@@ -163,22 +139,22 @@ human_verification:
   - test: "GNet support answer on the waiting fee type and code (email support@grdd.net sent by the owner 2026-12-20, answer awaited)"
     expected: "EXTRA_SERVICE / waiting accepted, or the two constants GNET_WAITING_FEE_TYPE / GNET_WAITING_FEE_CODE in lib/gnet-close-lines.ts changed to GNet's values"
     why_human: "GNet documents no waiting fee code (RESEARCH R2/A2); the vehicle keys year and vehicleId are also unconfirmed against the live API"
-  - test: "One real close and one corrected close of a test partner booking through the admin"
-    expected: "Lines built by the app are accepted by gnet_close_lines_total end to end; the GNet block lists two versions, the second In force"
+  - test: "One real close and one corrected close of a test partner booking through the admin; also a correction attempt with the waiting rate cleared"
+    expected: "Lines built by the app are accepted by gnet_close_lines_total end to end; the GNet block lists two versions, the second In force; with the rate cleared the Correct close dialog shows the blocking line and Send stays disabled"
     why_human: "Needs a deployed app and a real partner booking"
   - test: "Stop mark on a real Android phone (Chrome) and an iPhone home-screen app: allow location, mark at-stop and left; then deny location and mark again; open the position link in the Close trip dialog"
     expected: "A mark is saved with and without a position; the link opens the right place in Google Maps; /driver/rides answers geolocation=(self) and / still geolocation=()"
     why_human: "Browser location permission and device behaviour cannot be tested automatically"
-  - test: "First fleet entry by hand, default vehicle on each driver card; 'Vehicle changed' push and 'Trip removed' push + email after a vehicle switch-off (trip back in the office list)"
-    expected: "Pushes and email arrive; the trip is back in the office list for a fresh assignment (re-test after WR-01 / WR-03 are fixed)"
-    why_human: "Needs real push subscriptions, a real mailbox and an empty production fleet"
+  - test: "First fleet entry by hand, default vehicle on each driver card; 'Vehicle changed' push and 'Trip removed' push + email after a vehicle switch-off"
+    expected: "Pushes and email arrive; the trip is back in the office list for a fresh assignment, the booking panel reads Not assigned with Assign driver, the released driver can be picked again, and the old emailed accept link answers 'invalid link'"
+    why_human: "Needs real push subscriptions, a real mailbox and an empty production fleet. The code paths are now fixed (WR-01, WR-03) and unit-tested; this is the live confirmation"
   - test: "Cabinet 'You' tab shows the default vehicle against live PostgREST (profile.ts embeds fleet_vehicles from drivers)"
     expected: "No PGRST201 ambiguity error; the vehicle is shown. On prod drivers has one FK to fleet_vehicles and driver_assignments has a single-column primary key, so none is expected"
     why_human: "Cannot be settled from source; the review could not confirm it"
-  - test: "A 24 h reminder for an Assigned site booking shows the vehicle line; no reminder reaches an assigned GNet booking (after CR-01 is fixed)"
+  - test: "A 24 h and a 2 h reminder for an Assigned site booking show the vehicle line; no reminder reaches an assigned GNet booking, the partner's driver still gets his"
     expected: "Vehicle line present for the site booking; no client mail for the partner booking"
-    why_human: "Needs real data and a real mailbox (2 Assigned bookings are in the next 30 days on prod)"
-  - test: "Layout: long vehicle label on the trip sheet and in a client reminder; No vehicle chip at the narrowest board column; Fleet, driver card, assignment dialog and Close trip dialog at phone width in both themes"
+    why_human: "Needs real data and a real mailbox (2 Assigned bookings were in the next 30 days on prod). The guard is unit-tested in both crons"
+  - test: "Layout: long vehicle label on the trip sheet and in a client reminder; No vehicle chip at the narrowest board column; Fleet, driver card, assignment dialog and Close trip dialog (including the new blocking line) at phone width in both themes"
     expected: "Text wraps, chips do not clip"
     why_human: "Visual check; no browser check was done during the build"
 ---
@@ -187,136 +163,137 @@ human_verification:
 
 **Phase Goal:** GNet sees who is driving, in which car and what the trip cost, all from real records, and a change of driver or vehicle or a corrected closing reaches GNet.
 **Verified:** 2026-12-20
-**Status:** gaps_found
-**Re-verification:** No (initial verification)
+**Status:** human_needed
+**Re-verification:** Yes, after gap closure (plans 98-19 to 98-22)
 
-Verdict in one line: the GNet-facing core (STAT-04, STAT-05, STAT-06, STAT-07 vehicle half) is built from real records and tested, and the three migrations are live. The phase does not pass because the review's critical finding (CR-01) breaks an owner rule, and the D-05 switch-off flow is broken on the office screen and on the released driver's offer link (WR-01, WR-03). Robot checks FI-13..FI-16 cannot run before a deploy and stay human items.
+Verdict in one line: every gap of the first verification (CR-01, the D-05 switch-off flow WR-01 + WR-03, WR-02, WR-04) and the in-scope info item IN-04 is closed in the code as it is now, with no regression found; no gap remains. The phase cannot read `passed` because nothing is deployed: robot checks FI-13..FI-16, GNet's answer on the waiting fee code, phone behaviour and live pushes are human items, and FI-13 (ASSIGNED as its own observed state) is present but behaviour-unverified.
 
-## Goal Achievement
+## Gap re-check (full 3-level, against the code now)
 
-### Observable Truths
+| Gap | Fix commit(s) | Evidence in the code | Result |
+|-----|---------------|----------------------|--------|
+| CR-01 partner passengers got client reminders | 72123fb3, 87926bba | Both crons import `isPartnerBooking` (`lib/booking-status.ts:147`, `booking_source === 'gnet'`) and resolve the client branch of the `Promise.all` to `undefined` when it is true (`reminder-24h/route.ts` ~123-131, `reminder-2h/route.ts` ~138-147). `booking_source` is in both selects. The driver branch is untouched. Tests: gnet row assigned with driver, mixed site + gnet run, gnet row without driver; site row in `assigned` still reminded with the vehicle line (2h) | CLOSED |
+| WR-03 released driver's offer link accepted | ae78c5ff | `respondByToken` (`lib/driver-offer.ts` 85-122) selects `released_at` and answers the uniform `invalid_token` for released or `declined` rows; the guarded update adds `.is('released_at', null)` (race gives `used`). `getAcceptedDriver` skips released rows (`lib/email.ts`). The cabinet path `respondBySession` already refuses anything but `pending`, and a released row is `declined`. Tests: released accept and decline, defensive declined row, race, route 400 | CLOSED |
+| WR-01 office reads a released row as current | dc5eed57 | Assignment GET (`assignment/route.ts`) selects `released_at` and returns `assignment: null` when the newest row is released; query shape unchanged (newest row, nulled, never filtered, so an older live row of an earlier driver cannot come back). `AssignDriverDialog.tsx` `canKeep` now needs `current.vehicle.active === true`. With `assignment: null` `DriverAssignmentSection` takes its unassigned mode (Assign driver; no Copy Trip Link, no Change vehicle). Tests: released read, three dialog cases, section case | CLOSED |
+| WR-02 Change vehicle 422 on pending/unpaid assigned booking | 35caf644 | `pickTripAssignment` (`lib/fleet.ts`): with a booking driver it equals `pickCurrentAssignment`; without one it is the newest row of the booking, only if that row is itself live. `loadCurrentAssignment` no longer returns early without `bookings.driver_id`. `lib/gnet-push.ts` `loadPushDetails` still returns before `loadCurrentAssignment` when `bookings.driver_id` is empty (verified in source), so nothing new reaches GNet for an unconfirmed booking | CLOSED |
+| WR-04 calendar driver and car from different rows | 4610f09e | `syncBookingToCalendar` (`lib/google-calendar.ts` ~354-375) takes one `pickTripAssignment` row; the Driver line is `{name} (accepted)` or `{name} (awaiting acceptance)` from that row, the Car line from its embedded `fleet_vehicles`. The separate first-accepted / first-pending lookups are gone | CLOSED |
+| IN-04 corrected close silently dropped waiting lines | c19d9366, 521a6ae8 | `correctionDropsWaiting` / `versionBeingCorrected` in `lib/gnet-close-lines.ts` (structural types, client-safe). `gnet-close-correct/route.ts` answers 422 `waiting_rate_missing` after the window checks and before `closeLinesFromBody` and the RPC, so nothing is written. The dialog shows `gnet-close-correction-rate-blocked` and removes Send (`canSend` and `confirm()`); first-close route and dialog are untouched | CLOSED |
+
+## Regression risks the fixes could introduce
+
+| Risk | Result |
+|------|--------|
+| Driver declined the offer himself: still displayed? | Assignment GET nulls only a row with `released_at` set. A driver-declined newest row has `released_at` empty and is still returned (declined badge, re-assign possible); pinned by `admin-assignment` Test 7d. The token path refuses a `declined` row, correct: that driver already answered |
+| Ordinary single-driver calendar event | Booking driver set, one accepted row: `pickTripAssignment` equals `pickCurrentAssignment`, event reads `Driver: Name (accepted)` with the car; existing and new `google-calendar-sync` cases green. A declined or released current row now reads `Driver: not assigned` with no Car line, as intended |
+| Site bookings still get client reminders | `booking_source` is `site`/null for them, `isPartnerBooking` false; tested for both crons including status `assigned` with the vehicle line |
+| First close with no waiting rate | Not touched: `gnet-close/route.ts` is outside the diff; `admin-gnet-close` keeps "no rate with charged minutes gives 422" and base-only close. A correction with no charged waiting line and no rate still sends base-only |
+| `pickCurrentAssignment` refactor (shared tie rule) | Behaviour unchanged; `fleet-rule` and the consumers (`gnet-push`, crons, cabinet) green |
+| Driverless live row now found by Change vehicle: GNet exposure | None: `loadPushDetails` returns before the assignment read when `bookings.driver_id` is empty; vehicle PATCH update push is gated by the push engine (ASSIGNED must be delivered first) |
+
+Two small behavioural limits noted, neither a gap: (1) after IN-04 the office cannot correct a trip to base-only while the waiting rate of the class is unset and the version being corrected charged waiting; it must set the rate in Pricing first (the blocking text says so). (2) A driver who declined in the cabinet can no longer reverse through an old emailed link; intended.
+
+## Observable Truths
 
 | #  | Truth | Status | Evidence |
 |----|-------|--------|----------|
-| 1  | SC1 / STAT-05: the office keeps a fleet directory and links one vehicle to each assignment; what GNet gets about the vehicle comes only from that record (never a constant or free text) | VERIFIED | `lib/gnet-push.ts` `loadPushDetails` no longer has `MODEL_BY_CLASS`, `FLEET_COLOUR`, `PLATE_RE` or `vehicle_info` (grep empty); the vehicle is built by `fleetVehicleToGnet(current.vehicle)` (`lib/fleet.ts:138`) from `loadCurrentAssignment`; no vehicle block when the assignment has none. Fleet admin: `app/api/admin/fleet/*`, `components/admin/fleet/*`, sidebar entry `AdminSidebar.tsx:48`; assign route writes `vehicle_id` in the insert (`assign/route.ts:139-143`) with the server-side class rule (`isVehicleAllowedForBooking`). Tests green (fleet-rule, fleet-vehicle, fleet-wire, admin-fleet, admin-assign-vehicle, gnet-push, gnet-push-engine) |
-| 2  | SC2 / STAT-04: ASSIGNED carries the chauffeur's name and phone | VERIFIED | `loadPushDetails` builds `chauffeurId`, `firstName`, `lastName`, `phoneNumber` from the driver card (`lib/gnet-push.ts:76-91`); `driver_phone_missing` refusal for partner trips (`assign/route.ts:131-136`); no email, no picture (COVERAGE.md opt-outs) |
-| 3  | SC2 / FI-13: GNet can observe ASSIGNED as its own state before EN_ROUTE | ⚠️ PRESENT_BEHAVIOR_UNVERIFIED | `GNET_PUSH_ASSIGNED_GAP_MS = 5000` pause after a delivered ASSIGNED when another row follows (`lib/gnet-push.ts` `nextGapMs`), covered by `tests/gnet-push-engine.test.ts`. Whether GNet's robot accepts 5 s is external; FI-13 was "needs review" in the baseline and support question 3 is unanswered. See human items |
-| 4  | SC3 / STAT-06: CLOSE carries charge lines (base fare plus waiting) that add up to the total; the office can correct the lines and send CLOSE again | VERIFIED | Browser sends only `base_eur` + minutes (`gnet-close/route.ts`, `closeBodySchema`); server rebuilds lines from stored rate of the booked class and stored free minutes (`lib/gnet-close-data.ts:325-329,394-409`), integer-cent maths (`lib/gnet-close-lines.ts`), SQL recomputes the total (`gnet_close_lines_total`, migration 114:82) and stores `closed_total_eur`, never `agreed_amount_eur` (114:280-282 is the only write). `buildGnetPushRequest` throws if lines do not add up (`lib/gnet-push.ts` `close version does not add up`). `gnet_close_correct` (114:306-411) inserts version n+1 and a `kind update / code CLOSE` ledger row, 30-day window at 114:343-347. Live smoke SMOKE_OK_114 lists correct_v2, carve_out, window_over, window_edge, agreed_untouched. Tests green (gnet-close-lines, gnet-close-data, admin-gnet-close, admin-gnet-close-correct, migration-114) |
-| 5  | SC4 / STAT-07 (vehicle half): changing the driver or the vehicle after assignment sends the new chauffeur and vehicle to GNet | VERIFIED | Vehicle: `PATCH /api/admin/bookings/[id]/vehicle` updates the assignment in place, then `pushGnetForTransition(kind:'update')` for partner bookings (`vehicle/route.ts:144-155`). Driver: `assign/route.ts:233-247` (Phase 97 D-08) now reads the new vehicle from the current assignment. Update rows re-send with fresh details (`loadPushDetails` reads at send time). Tests green (admin-vehicle-change, admin-assign-vehicle, gnet-push-engine). FI-16 clearing is robot-graded: human item |
-| 6  | D-02: every reader of the free-text vehicle moves to the fleet record (push, reminders, driver sheet and cabinet, calendar, cancel path) | VERIFIED | `grep vehicle_info|vehicle_plate` over `app lib components` finds only a comment in `app/api/admin/fleet/route.ts` and the read-only hint in `DriverForm.tsx`. Readers use `pickCurrentAssignment` + `fleet_vehicles` embeds: crons, `google-calendar.ts`, `lib/driver-cabinet/{profile,rides}.ts`, `TripScreenForToken.tsx`, `payments/cancel.ts`. Known sub-defects tracked as WR-04 (calendar name/car mismatch) and IN-01 (trip sheet reads the token's own row) |
-| 7  | D-05: switching a vehicle off clears defaults, releases not-yet-started trips (driver AND vehicle), steps `assigned` back to `confirmed`, notifies the driver and sends nothing to GNet; the trip goes back to the office for a fresh assignment | ✗ FAILED | The database side is correct and live (`fleet_deactivate_vehicle`, SMOKE_OK_113 `release`, `no_gnet_push`; notices via `lib/fleet-release-notify.ts`). The office and driver-link side is not: WR-01 (assignment GET and dialog treat the released row as current, released driver cannot be re-picked, dead car pre-selected, Change vehicle 422) and WR-03 (released offer link can still be accepted). See Gaps |
-| 8  | D-12 / D-23 + carried-forward partner rule: client reminders show the fleet vehicle for site bookings, are sent for confirmed and assigned bookings, and never reach GNet partner passengers | ✗ FAILED | Vehicle line and D-23 filter are in place and tested, but both crons lack a partner guard (CR-01). See Gaps |
-| 9  | D-06, D-07, D-08, D-09, D-10, D-11: partner trips cannot be assigned without a vehicle; upgrade only, enforced server-side; only the office changes the vehicle; change-driver dialog asks about the vehicle; vehicle change reaches GNet at once; driver gets a push | VERIFIED (edge exception WR-02) | `assign/route.ts:112,124-129` and `vehicle/route.ts:81-86,111-116` enforce class rule and `vehicle_required`; the only writers of `driver_assignments.vehicle_id` are the assign, vehicle and fleet admin routes (grep over `app/api`: no driver route); driver push `Vehicle changed` at `vehicle/route.ts:158-172`; dialog `AssignDriverDialog.tsx`. Exception: Change vehicle fails on an assigned pending/unpaid booking (WR-02, logged as partial gap) |
-| 10 | D-15, D-16, D-17, D-18, D-24, D-25, D-26, D-27: driver stop marks with server time and position, waiting at stops and pickup charged from marks/scheduled time, booked-class rate, own free-minute pair, positions erased only by a client erasure | VERIFIED (device behaviour is human) | `stop_mark` variant in the progress route calls RPC `driver_mark_stop` (server `now()`; smoke SMOKE_OK_115 arrive/leave/replay/bad_geo/no_coordinates_in_answer/erasure_text); pickup waited minutes run from scheduled time to the on-board step (`gnet-close-data.ts:250-254`, `pickupWaitedMinutes`); stops have free minutes 0 (`gnet-close-lines.ts` D-17); rate of `bookings.vehicle_class` (`gnet-close-data.ts:325-329`); free minutes from `pickup_free_wait_*` (D-27); `erasure_anonymise_person` re-created with the one added block (md5 documented in 98-17-LIVE-APPLY). `geolocation=(self)` on `/driver/:path*` only (`next.config.ts:213`). Tests green (driver-stop-marks, migration-115, next-config-headers) |
-| 11 | D-21, D-22: CLOSE can be corrected any number of times for 30 days after the first delivered CLOSE; the GNet block lists every version with date, who, lines, total, the latest marked in force | VERIFIED | `gnet_close_correct` window and versioning (114:343-391); carve-out in re-created `gnet_push_claim` / `gnet_push_manual_resend` (114:421-589, live smoke `carve_out`, `resend_carve_out`, `stays_closed`, `window_over`); versions read in `loadCloseContext` with chip `in_force` (`gnet-close-data.ts:290-315`) and shown in `GnetPushBlock.tsx` |
+| 1  | SC1 / STAT-05: fleet directory, one vehicle per assignment, GNet vehicle only from that record | VERIFIED (regression check) | `lib/gnet-push.ts` uses `fleetVehicleToGnet(current.vehicle)`; `MODEL_BY_CLASS`, `FLEET_COLOUR`, `vehicle_info` absent; fleet admin routes and components exist; `grep vehicle_info\|vehicle_plate app lib components` finds only a comment and the read-only `DriverForm` hint |
+| 2  | SC2 / STAT-04: ASSIGNED carries chauffeur name and phone | VERIFIED (regression check) | `loadPushDetails` builds the chauffeur block from the driver card; `driver_phone_missing` refusal in assign route |
+| 3  | SC2 / FI-13: GNet can observe ASSIGNED as its own state before EN_ROUTE | PRESENT_BEHAVIOR_UNVERIFIED | 5 s `GNET_PUSH_ASSIGNED_GAP_MS` pause pinned by `gnet-push-engine`; whether GNet's robot accepts it is external; support question 3 unanswered. Human item |
+| 4  | SC3 / STAT-06: CLOSE lines add up; office can correct and resend | VERIFIED | server rebuilds lines, SQL total (live smoke SMOKE_OK_114), `gnet_close_correct` live; IN-04 guard added in front of the RPC; tests green |
+| 5  | SC4 / STAT-07 vehicle half: driver or vehicle change reaches GNet | VERIFIED | vehicle PATCH and assign route push `kind: 'update'`; WR-02 now lets Change vehicle find the assignment of a pending/unpaid booking too |
+| 6  | D-02: every reader of the free-text vehicle moves to the fleet record | VERIFIED | readers use `pickCurrentAssignment` / `pickTripAssignment` + `fleet_vehicles`; the WR-04 calendar mismatch is closed |
+| 7  | D-05: switch-off releases driver AND vehicle, notifies the driver, sends nothing to GNet; the trip goes back to the office for a fresh assignment; the released driver is out of the trip | VERIFIED | DB side live (SMOKE_OK_113); office read nulls the released row, dead car never "kept", released driver pickable again (dialog filter now follows an empty assignment), offer link and accepted-driver reads refuse a released row. Live push/email delivery is a human item |
+| 8  | D-12 / D-23: client reminders show the fleet vehicle for site bookings, go out for confirmed and assigned bookings, never reach GNet partner passengers | VERIFIED | guards in both crons; tests for gnet and site rows |
+| 9  | D-06..D-11: partner trips need a vehicle; upgrade only server-side; only the office changes the vehicle; dialog asks; change reaches GNet; driver push | VERIFIED | see judgement below |
+| 10 | D-15..D-18, D-24..D-27: stop marks with server time and position, waiting charged from marks, booked-class rate, free-minute pair, erasure | VERIFIED (device behaviour is human) | `stop_mark` progress route, `driver_mark_stop` live, `geolocation=(self)` on `/driver/:path*` only (`next.config.ts:213`), root still `geolocation=()` |
+| 11 | D-21, D-22: CLOSE correctable for 30 days, versions listed, latest in force | VERIFIED | `gnet_close_correct` window and versioning live; versions via `loadCloseContext`, shown in `GnetPushBlock` |
 
-**Score:** 8/11 truths verified (1 present, behavior-unverified; 2 failed). Counting the partial gaps: WR-02 and WR-04 do not change the score, they are logged as partial gaps against truths 9 and 6.
+**Score:** 10/11 truths verified (1 present, behavior-unverified, routed to human). 0 failed. 0 partial.
 
-### Review findings judged against must-haves and owner decisions
+### Judgement: truth 9 and the pending/unpaid board and list limit
 
-| ID | Judgement | Breaks | Severity |
-|----|-----------|--------|----------|
-| CR-01 | Confirmed in code (both crons, no `isPartnerBooking` guard). Partner passengers receive a Prestigo-branded reminder or a bounce to `noreply@gnet.local` | The carried-forward rule that partner passengers get no Prestigo mail (`lib/booking-status-service.ts:271-275`); D-12 scopes the reminder vehicle line to site bookings. D-23's "more clients get reminders" does not cover partner passengers | BLOCKER |
-| WR-01 | Confirmed (`assignment/route.ts:22-28`, `AssignDriverDialog.tsx:198,206`, `DriverAssignmentSection.tsx:287`) | D-05 "goes back to the office for a fresh assignment": the released driver cannot be re-picked, the dead car is pre-selected, Change vehicle answers no_assignment | BLOCKER (part of truth 7) |
-| WR-02 | Confirmed (`lib/fleet-vehicle.ts:45-48`, `assign/route.ts:249-252`) | D-08 / D-06 only for an assigned pending or unpaid booking; edge state, the normal flow confirms first | WARNING (partial) |
-| WR-03 | Confirmed (`lib/driver-offer.ts:80-110` has no released/declined check) | D-05: the released driver still gets the accepted-trip email, the calendar can name him | BLOCKER (part of truth 7) |
-| WR-04 | Confirmed (`lib/google-calendar.ts:354-373`) | D-02 consistency of the calendar event after a driver change; the car line itself is right | WARNING (partial) |
-| IN-01 | Not a must-have break; old trip link of a twice-assigned same driver can show the older row's vehicle | none | INFO |
-| IN-02 | Stop mark stamped up to the position wait after the tap (server time is the only time, D-15, so no must-have is broken); can move a charge across a 15-minute block edge | none | INFO |
-| IN-03 | Data minimisation only; route is admin-guarded and no-store | none | INFO |
-| IN-04 | Correct close with the waiting rate cleared drops waiting lines silently (total visibly lower). Edge case | D-19/D-21 only in that edge | INFO (consider a fix with the gap closure) |
-| IN-05 | Millisecond race between the active check and the write, two office users needed | none | INFO |
+The planner-accepted limit: for an assigned booking still pending or unpaid, `bookings.driver_id` stays empty, so the board card (`BoardCard.tsx:390`: `booking.driver_id ? name : 'Not assigned'`) and the bookings list read "Not assigned", and `lacksVehicle` (`bookingTypes.ts:216`, needs `driver_id`) shows no "No vehicle" chip there. The badge "No vehicle" and the Change/Choose vehicle button live in the booking panel (`DriverAssignmentSection.tsx` 335-360), which reads the assignment by booking id and now works for that booking.
 
-The review also found no defect in migrations 113, 114, 115 that needs migration 116. I did not find one either in the parts I read (114 lines 206-415 and the function list; 113 deactivate function for GNet/outbox use).
+Decision: truth 9 stays VERIFIED, not partial and not a gap. Reasons: (a) the state is self-consistent: the board and list treat the driver and the car as one fact, and for such a booking they say "Not assigned" about the driver too, so no screen claims a driver without a car or a car without a driver; that "not assigned in the list while an offer exists" behaviour is the existing assign-route rule (a pending or unpaid booking keeps its status and `bookings.driver_id`, see the 90 WR-06 comment in `assign/route.ts`), not something Phase 98 introduced; (b) D-06 binds partner trips, which pass `confirmed` before assignment in the normal flow, and a partner pending/unpaid trip is neither dispatched nor pushed (`loadPushDetails` returns before the assignment read), so GNet cannot see a car-less chauffeur; (c) D-08 (office can change the vehicle until the trip ends) is met where the office works on the booking, the panel; the failure that made it partial (422 `no_assignment`) is gone. Residual, informational only: the office has no board or list cue for a vehicle-less offer on an unconfirmed booking; confirming the booking brings it into the normal flow. Not carried as a gap.
 
-### Required Artifacts
+## Required Artifacts (regression check: existence + wiring)
 
-| Artifact | Expected | Status | Details |
-|----------|----------|--------|---------|
-| `supabase/migrations/113_fleet_vehicle_assignment.sql` | default vehicle, released_at, free-minute pair, fleet hardening, deactivate RPCs | VERIFIED | 340 lines; live per 98-17-LIVE-APPLY (md5 of 10 function bodies = file, grants locked, SMOKE_OK_113) |
-| `supabase/migrations/114_gnet_close_lines_correction.sql` | close versions, line recompute, correction, claim carve-out | VERIFIED | 589 lines; live, SMOKE_OK_114 and re-run of SMOKE_OK_111/112 |
-| `supabase/migrations/115_stop_marks.sql` | stop marks table, `driver_mark_stop`, erasure | VERIFIED | 587 lines; live, SMOKE_OK_115 |
-| `lib/fleet.ts`, `lib/fleet-vehicle.ts`, `lib/gnet-close-lines.ts`, `lib/gnet-close-data.ts`, `lib/stop-marks.ts`, `lib/fleet-release-notify.ts` | shared rules and loaders | VERIFIED | substantive, imported by routes, push engine and UI |
-| `app/api/admin/fleet/*`, `bookings/[id]/vehicle`, `gnet-close`, `gnet-close-correct`, `assign` | admin APIs | VERIFIED | wired; see gaps for the released-assignment read |
-| `components/admin/fleet/*`, `AssignDriverDialog`, `GnetCloseTripDialog`, `GnetPushBlock`, `StopMarks.tsx` | screens | VERIFIED (render not browser-checked) | wired into pages; layout checks are human items |
+| Artifact | Status | Details |
+|----------|--------|---------|
+| migrations 113, 114, 115 | VERIFIED | present; `git diff --stat 83738f5d..HEAD -- supabase/` is empty, no migration added or edited by the gap plans; live apply and smokes are recorded in `98-17-LIVE-APPLY.md` (not re-run: no Supabase access) |
+| `lib/fleet.ts`, `lib/fleet-vehicle.ts`, `lib/gnet-close-lines.ts`, `lib/gnet-close-data.ts`, `lib/stop-marks.ts`, `lib/fleet-release-notify.ts` | VERIFIED | substantive, imported by routes, push engine and UI |
+| `bookings/[id]/vehicle`, `gnet-close`, `gnet-close-correct`, `assign`, `assignment` routes | VERIFIED | wired; `gnet_close_trip_lines` / `gnet_close_correct` RPC calls present; vehicle route calls `pushGnetForTransition(kind:'update')` |
+| fleet admin, `StopMarks.tsx`, close dialog, GNet block | VERIFIED | present and wired; render not browser-checked (human) |
 
-### Key Link Verification
+## Key Link Verification
 
 | From | To | Via | Status |
-|------|----|----|--------|
+|------|----|-----|--------|
 | `loadPushDetails` | fleet record | `loadCurrentAssignment` + `fleetVehicleToGnet` | WIRED |
-| vehicle PATCH | GNet update row | `pushGnetForTransition(kind:'update')` in `after()` | WIRED |
-| close routes | `gnet_close_trip_lines` / `gnet_close_correct` | `supabase.rpc` with server-rebuilt lines | WIRED |
-| push engine | `gnet_close_versions` | `loadCloseVersions` → `closeVersionToFees` | WIRED |
-| driver trip sheet | `driver_mark_stop` | progress route `stop_mark` → `markStop` | WIRED |
-| `fleet_deactivate_vehicle` | `advance_booking_status` | assigned → confirmed with source `fleet_vehicle_off` | WIRED |
-| released assignment | office UI / offer link | none (should filter released rows) | NOT_WIRED (WR-01, WR-03) |
-| partner booking | reminder crons | none (should skip client mail) | NOT_WIRED (CR-01) |
+| vehicle PATCH | GNet update row | `pushGnetForTransition(kind:'update')` | WIRED |
+| close routes | close RPCs | `supabase.rpc` with server-built lines | WIRED |
+| correct route | IN-04 guard | `correctionDropsWaiting(context.rateEur, versionBeingCorrected(...))` before the RPC | WIRED |
+| driver sheet | `driver_mark_stop` | progress route `stop_mark` to `markStop` | WIRED |
+| released assignment | office UI / offer link / calendar / accepted-driver reads | `released_at` read in assignment GET, `respondByToken`, `getAcceptedDriver`, `pickTripAssignment` | WIRED (was NOT_WIRED) |
+| partner booking | reminder crons | `isPartnerBooking` guard | WIRED (was NOT_WIRED) |
 
-### Data-Flow Trace (Level 4)
+## Data-Flow Trace (Level 4)
 
 | Artifact | Data | Source | Real data | Status |
 |----------|------|--------|-----------|--------|
-| GNet vehicle block | make, model, colour, plate, year | `driver_assignments.vehicle_id` → `fleet_vehicles` row | Yes | FLOWING |
+| GNet vehicle block | make, model, colour, plate, year | `driver_assignments.vehicle_id` to `fleet_vehicles` | Yes | FLOWING |
 | GNet chauffeur block | name, phone | `drivers` row of `bookings.driver_id` | Yes | FLOWING |
-| CLOSE fees | base + waiting lines | `gnet_close_versions` rows written by the RPC from server-built lines | Yes | FLOWING |
-| Close dialog waiting minutes | marks | `booking_stop_marks` and on-board step | Yes (empty until drivers mark) | FLOWING |
-| Reminder vehicle line | plate etc. | current accepted assignment's `fleet_vehicles` | Yes | FLOWING |
+| CLOSE fees | base + waiting lines | `gnet_close_versions` written by the RPC from server-built lines | Yes | FLOWING |
+| Calendar Driver and Car lines | name, car | one `pickTripAssignment` row with embedded `drivers` / `fleet_vehicles` | Yes | FLOWING |
+| Booking panel assignment | assignment or null | newest `driver_assignments` row, released row nulled | Yes | FLOWING |
 
-### Behavioral Spot-Checks
+## Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Phase 98 engine, close, fleet, assignment, stop-mark, migration text, reminder and booking-info tests | `npx vitest run` on 20 targeted files (gnet-close-lines, gnet-close-data, gnet-push-engine, gnet-push, fleet-vehicle, fleet-rule, fleet-wire, admin-vehicle-change, admin-gnet-close, admin-gnet-close-correct, admin-assign-vehicle, admin-fleet, admin-fleet-deactivate, migration-113/114/115, driver-stop-marks, cron-reminder-24h, cron-reminder-2h, gnet-booking-info) | 20 files, 650 tests passed | PASS |
-| No remaining reader of `drivers.vehicle_info` / `vehicle_plate` | `grep -rn vehicle_info\|vehicle_plate app lib components` | only a comment and the read-only DriverForm hint | PASS |
-| Debt markers in changed files | `grep TBD\|FIXME\|XXX` over changed app/lib/components/supabase files | none | PASS |
+| Gap-closure areas and the Phase 98 core, 30 files: crons, driver-offer, admin-assignment, driver-accept-email, email, assign dialog, assignment section, fleet-rule, fleet-vehicle, google-calendar-sync, close lines / data / routes / dialogs, vehicle change, push, push engine, fleet admin and wire, stop marks, migration text 113/114/115, booking info, driver response page, cabinet offers | `npx vitest run <30 files>` | 30 files, 1033 tests passed | PASS |
+| Type check | `npx tsc --noEmit` | 25 errors, all under `tests/` (pre-existing baseline), 0 under app/lib/components | PASS |
+| Debt markers added by the gap commits | grep of added lines in `git diff 83738f5d..HEAD -- app lib components` for TBD/FIXME/XXX/TODO/HACK | none | PASS |
+| No migration in gap plans | `git diff --stat 83738f5d..HEAD -- supabase/` | empty | PASS |
+| Full suite | run once by the orchestrator, not repeated | only the known baseline failures remain (`webhooks-stripe-payments`, `booking-status-migration`, `email-policy-block`, `quote-builder`, 2 cases in `BookingsTable`), none in code this phase changed | Accepted |
 
-The reminder cron tests pass because they have no partner case; the green result does not contradict CR-01.
+## Probe Execution
 
-### Probe Execution
+Step 7c: SKIPPED. The plans declare no `scripts/*/tests/probe-*.sh`. Live smokes were run by the orchestrator on 2026-12-19 and recorded in `98-17-LIVE-APPLY.md`; not re-run here (no Supabase access).
 
-Step 7c: SKIPPED. No `scripts/*/tests/probe-*.sh` is declared by the plans. The live smokes (`98-0{1,2,3}-smoke-11{3,4,5}.sql`) were run by the orchestrator on 2026-12-19 and their output is recorded in `98-17-LIVE-APPLY.md`; I did not re-run them (no Supabase access).
+## Requirements Coverage
 
-### Requirements Coverage
+| Requirement | Source plans | Status | Evidence |
+|-------------|--------------|--------|----------|
+| STAT-04 | 98-05, 98-07, 98-18 | Chauffeur block SATISFIED in code; "ASSIGNED observable as its own state" needs the robot (FI-13) | truths 2, 3 |
+| STAT-05 | 98-01, 98-04..07, 98-10, 98-11, 98-13..18, 98-19..21 | SATISFIED in code; FI-14 robot is a human item; the D-05 and CR-01 blockers are closed | truths 1, 6, 7, 8, 9 |
+| STAT-06 | 98-01..05, 98-08, 98-09, 98-12, 98-13, 98-16..18, 98-22 | SATISFIED in code and SQL; GNet acceptance of the waiting fee code and FI-15 are human items | truths 4, 10, 11 |
+| STAT-07 (vehicle change; driver change shipped in Phase 97) | 98-05..07, 98-11, 98-17, 98-18, 98-20, 98-21 | SATISFIED in code; FI-16 robot is a human item | truth 5 |
 
-| Requirement | Source plans | Description | Status | Evidence |
-|-------------|--------------|-------------|--------|----------|
-| STAT-04 | 98-05, 98-07, 98-18 | ASSIGNED carries chauffeur name and phone; ASSIGNED observable before EN_ROUTE | PARTIAL: chauffeur block SATISFIED; "observable as its own state" NEEDS HUMAN (FI-13 robot, deploy day) | truths 2, 3 |
-| STAT-05 | 98-01, 98-04..07, 98-10, 98-11, 98-13..18 | Vehicle detail from a linked vehicle record, not a constant or free text | SATISFIED in code; FI-14 robot is a human item. Blocked from a clean pass by the D-05 gaps (truth 7) and CR-01 | truths 1, 6, 9 |
-| STAT-06 | 98-01..05, 98-08, 98-09, 98-12, 98-13, 98-16..18 | CLOSE with charge lines that add up; corrected CLOSE can be sent again | SATISFIED in code and SQL; GNet acceptance of the waiting fee code and FI-15 are human items | truths 4, 10, 11 |
-| STAT-07 (vehicle change; driver change shipped in Phase 97, D-08) | 98-05..07, 98-11, 98-17, 98-18 | Changing driver or vehicle sends the new chauffeur and vehicle to GNet | SATISFIED in code; FI-16 robot is a human item | truth 5 |
+All four IDs are declared in plan frontmatter; none orphaned. REQUIREMENTS.md is left untouched by this verification (ticking is the orchestrator's step after the human items).
 
-All four IDs appear in plan frontmatter; none is orphaned (REQUIREMENTS.md maps only STAT-04..07 to Phase 98). They are correctly still unticked in REQUIREMENTS.md until the phase closes.
+## Anti-Patterns Found
 
-### Anti-Patterns Found
+None in the gap-closure diff. The previous blockers (cron guards, assignment read, offer-link token path) and warnings (fleet-vehicle early return, calendar rows) are resolved. No TBD, FIXME, XXX, TODO or HACK markers added.
 
-| File | Line | Pattern | Severity | Impact |
-|------|------|---------|----------|--------|
-| `app/api/cron/reminder-24h/route.ts` | 69, 122 | status filter widened, no partner guard | BLOCKER | CR-01 |
-| `app/api/cron/reminder-2h/route.ts` | 81, 139 | same | BLOCKER | CR-01 |
-| `app/api/admin/bookings/[id]/assignment/route.ts` | 22-28 | released/declined row returned as current | BLOCKER | WR-01 |
-| `lib/driver-offer.ts` | 80-110 | token path ignores released_at | BLOCKER | WR-03 |
-| `lib/fleet-vehicle.ts` | 45-48 | needs `bookings.driver_id` | WARNING | WR-02 |
-| `lib/google-calendar.ts` | 354-373 | driver and car from different rows | WARNING | WR-04 |
+## Findings still open by design (not gaps)
 
-No TBD, FIXME or XXX markers and no TODO/HACK in the files changed by the phase.
+| ID | State |
+|----|-------|
+| IN-01 old trip link of a twice-assigned same driver can show the older row's vehicle | deferred by the planner, not a must-have break |
+| IN-02 stop mark stamped up to the position wait after the tap | deferred |
+| IN-03 position data minimisation | deferred |
+| IN-05 millisecond race at switch-off (needs migration 116) | deferred |
 
-### Human Verification Required
+## Human Verification Required
 
-See `human_verification` and `behavior_unverified_items` in the frontmatter. The deferred list in `98-OWNER-ACTIONS.md` is complete and nothing in it is treated as passed. `support_email=sent` (confirmed 2026-12-20); GNet's answer is still awaited, and until it arrives the waiting lines go out as `EXTRA_SERVICE` / `waiting`.
+See `human_verification` and `behavior_unverified_items` in the frontmatter (8 items plus FI-13). They are exactly the owner and deploy-day list of `98-OWNER-ACTIONS.md`, with the re-test notes for the switch-off flow and the partner reminders now that the code is fixed. Nothing in it is treated as passed. The support email to GNet is sent; the answer is awaited.
 
 ### Gaps Summary
 
-Four defects stand between this phase and a clean pass, all outside the core GNet message building (which is correct and tested):
-
-1. CR-01 (blocker): both reminder crons now email GNet partner passengers once a booking is `assigned`. A two-line guard per route plus one test fixes it. This should be fixed before the code is deployed, because the 2 Assigned bookings already on prod and every future assigned partner booking would be affected.
-2. D-05 flow (blocker, WR-01 + WR-03): after a vehicle switch-off the office screen still shows the released driver as assigned and offers a dead car as "keep", and the released driver's unanswered offer link can still be accepted. These are a read filter in the assignment route, an `active` check in the dialog, and a `released_at`/`declined` refusal in `respondByToken` plus `getAcceptedDriver`. No migration is needed.
-3. WR-02 and WR-04 (warnings, partial): Change vehicle on an assigned pending/unpaid booking, and the calendar driver/car mismatch after a driver change. Worth closing in the same pass.
-4. IN-04 (info): consider blocking Send in Correct close when the waiting rate is unset and lines were charged.
-
-Nothing found is deferred to a later milestone phase (Phase 99 is partner UPDATE/CANCEL, 100 evidence view, 101 position tracking); none of these gaps is in those scopes. The 11 remaining unit-suite failures reported by the orchestrator are in files and sources the phase did not change and match the failing set after Phase 97 (not counted against this phase). The suggested next step is `/gsd-plan-phase 98 --gaps` for CR-01, WR-01, WR-03 (+ WR-02, WR-04), then deploy Phase 97 + 98 together and run the robot pass.
+No gaps remain. The suggested next step is: deploy Phases 97 + 98 together, run the robot pass (FI-13..FI-16) and the deploy-day checks, then tick STAT-04..07 and close the phase.
 
 ---
 
-_Verified: 2026-12-20_
+_Verified: 2026-12-20 (re-verification after gap closure 98-19..98-22)_
 _Verifier: Claude (gsd-verifier)_
