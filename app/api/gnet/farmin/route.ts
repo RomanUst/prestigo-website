@@ -19,6 +19,7 @@ import { googleRoutesDistanceKm, resolveWaypoint, type Waypoint } from '@/lib/gn
 import { isAirportLocation } from '@/lib/gnet-location'
 import { GnetPayloadSchema, stripUnsafeText, type GnetPayload } from '@/lib/gnet-farmin-schema'
 import { buildReservationContent, leadPassengerColumns } from '@/lib/gnet-reservation-content'
+import { parseCancelAnswer, CANCEL_REFUSED_TEXT, type PartnerCancelOutcome } from '@/lib/gnet-partner-change'
 import type { VehicleClass } from '@/types/booking'
 
 export const runtime = 'nodejs'
@@ -136,6 +137,26 @@ async function quoteTrip(args: {
   return { ok: true, price }
 }
 
+/**
+ * Phase 99 (D-05, D-11, D-17): tells the driver and the office about a partner CANCEL, after the answer. The notice
+ * module (push and email) is imported only then, so it stays off the answer's path (RECV-02). A failed notice or a
+ * missing request scope never changes the answer; the log carries fixed codes only.
+ */
+function schedulePartnerCancelNotice(bookingId: string, outcome: PartnerCancelOutcome): void {
+  try {
+    after(async () => {
+      try {
+        const { notifyPartnerCancel } = await import('@/lib/gnet-partner-notify')
+        await notifyPartnerCancel({ bookingId, outcome })
+      } catch {
+        console.error('[gnet-farmin] partner cancel notice failed code=exception')
+      }
+    })
+  } catch {
+    console.warn('[gnet-farmin] after() unavailable, partner cancel notice skipped')
+  }
+}
+
 // ── Handlers ───────────────────────────────────────────────────────────────
 export function GET(req: Request): Response {
   // SEC-19: require Basic Auth even for health-check to avoid confirming endpoint existence.
@@ -183,8 +204,12 @@ export async function POST(req: Request): Promise<Response> {
     return businessFailure('Unknown griddID')
   }
 
-  // 5b. Cancellation branch — affiliateReservation.action === 'CANCEL'.
-  // Find existing booking by transaction_id and flip status to 'cancelled'.
+  // 5b. Cancellation branch — affiliateReservation.action === 'CANCEL' (CHG-02, D-01..D-05, D-17).
+  // The database decides, writes and answers in one locked call (gnet_apply_cancel): refused from 1 hour before pickup
+  // or once the driver has left, so a trip in progress is never cancelled by the partner. The answer is built from what
+  // the database did; an error or an unknown answer is 503, so GNet retries. The same call writes the status through the
+  // one status writer and closes the exchange, so nothing more is sent to GNet. The office calendar event is removed by
+  // the DB trigger that follows the status change (D-14).
   const action = parsed.data.affiliateReservation?.action?.toUpperCase()
   if (action === 'CANCEL') {
     const supabase = createSupabaseServiceClient()
@@ -196,65 +221,37 @@ export async function POST(req: Request): Promise<Response> {
       // Nothing to cancel on our side — say so explicitly (GNet: success:false + reason).
       return businessFailure('No matching reservation')
     }
-    const existingGnet = { booking_id: found.bookingId }
+    const bookingId = found.bookingId
 
-    // A partner CANCEL never rewrites a finished trip: completed and no_show are terminal (D-09).
-    const { data: cancelled, error: cancelErr } = await supabase
-      .from('bookings')
-      .update({ status: 'cancelled' })
-      .eq('id', existingGnet.booking_id)
-      .not('status', 'in', '(completed,no_show)')
-      .select('booking_reference')
-      .maybeSingle()
-
-    if (!cancelErr && !cancelled) {
-      const { data: finished } = await supabase
-        .from('bookings')
-        .select('booking_reference, status')
-        .eq('id', existingGnet.booking_id)
-        .maybeSingle()
-      if (finished && (finished.status === 'completed' || finished.status === 'no_show')) {
-        console.warn('[gnet-farmin] cancel ignored, booking already final', {
-          bookingId: existingGnet.booking_id,
-          status: finished.status,
-        })
-        // The trip is over, so the cancellation is refused: success:false with the reason.
-        return businessFailure('Reservation already finished')
-      }
-    }
-
-    if (cancelErr) {
-      console.error(`[gnet-farmin] cancel failed code=${cancelErr.code ?? 'unknown'}`)
+    // The log carries a code only, never database or partner text.
+    const failed = (code: string): Response => {
+      console.error(`[gnet-farmin] cancel failed code=${code}`)
       return infraFailure('Internal error (cancel)')
     }
-    if (!cancelled) {
-      console.error('[gnet-farmin] cancel matched no row')
-      return businessFailure('Internal error (cancel)')
-    }
-
-    // The partner cancelled on their side: close the exchange so nothing more is sent to GNet for this booking (D-17,
-    // STAT-02). Inside after() so the answer keeps its 3-second budget (RECV-02); the engine's own rule (a cancelled
-    // booking accepts only CANCEL or REJECT, migration 111) covers the gap until the stamp lands. A failed stamp or a
-    // missing request scope never changes the answer; the log carries the error code only.
+    let outcome: PartnerCancelOutcome
     try {
-      after(async () => {
-        try {
-          const { error } = await createSupabaseServiceClient().rpc('gnet_mark_partner_cancel', {
-            p_booking_id: existingGnet.booking_id,
-          })
-          if (error) console.error(`[gnet-farmin] partner cancel stamp failed code=${error.code ?? 'unknown'}`)
-        } catch {
-          console.error('[gnet-farmin] partner cancel stamp failed code=exception')
-        }
-      })
+      const { data, error } = await supabase.rpc('gnet_apply_cancel', { p_booking_id: bookingId })
+      if (error) return failed(error.code ?? 'unknown')
+      const answer = parseCancelAnswer(data)
+      if (!answer) return failed('bad_answer')
+      outcome = answer
     } catch {
-      console.warn('[gnet-farmin] after() unavailable, exchange not stamped')
+      return failed('thrown')
     }
 
+    if (outcome.status === 'not_gnet') return businessFailure('No matching reservation')
+    // Completed and no_show are terminal: the trip is over, so the cancellation is refused (D-04).
+    if (outcome.status === 'finished') return businessFailure('Reservation already finished')
+    if (outcome.status === 'refused') {
+      schedulePartnerCancelNotice(bookingId, outcome)
+      return businessFailure(CANCEL_REFUSED_TEXT[outcome.reason])
+    }
+    // 'cancelled', or 'replay' of a cancel already made: the same success, and only the first one tells anybody.
+    if (outcome.status === 'cancelled') schedulePartnerCancelNotice(bookingId, outcome)
     return Response.json(
       {
         success:       true,
-        reservationId: cancelled.booking_reference,
+        reservationId: outcome.reference,
         transactionId: parsed.data.transactionId,
       },
       { status: 200 },

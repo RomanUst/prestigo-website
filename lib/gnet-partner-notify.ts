@@ -1,0 +1,101 @@
+// Phase 99, plans 99-05 (partner CANCEL) and 99-09 (partner UPDATE): the notices that follow a partner request.
+//
+// Server-only. Runs only inside after(), never throws and never changes the answer GNet got. A driver message carries
+// the reference, the date and the time only: no passenger name, phone, e-mail or note (96 D-06). Logs carry ids and
+// codes only, never partner or database text.
+
+import { createSupabaseServiceClient } from '@/lib/supabase'
+import { sendDriverPush } from '@/lib/driver-cabinet/push'
+import { logEmail } from '@/lib/email-log'
+import { sendDriverCancelledEmail } from '@/lib/email'
+import type { PartnerCancelOutcome } from '@/lib/gnet-partner-change'
+
+type ServiceClient = ReturnType<typeof createSupabaseServiceClient>
+type CancelledOutcome = Extract<PartnerCancelOutcome, { status: 'cancelled' }>
+
+interface DriverContact {
+  email: string | null
+  name: string | null
+}
+
+/** One notice step. A failure is logged by label and id and never stops the other steps. */
+async function attempt(label: string, id: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run()
+  } catch {
+    console.error(`[gnet-partner-notify] ${label} failed ${id}`)
+  }
+}
+
+async function readDriver(supabase: ServiceClient, driverId: string): Promise<DriverContact | null> {
+  const { data, error } = await supabase.from('drivers').select('email, name').eq('id', driverId).maybeSingle()
+  if (error) {
+    console.error(`[gnet-partner-notify] driver read failed code=${error.code ?? 'unknown'}`)
+    return null
+  }
+  return (data as DriverContact | null) ?? null
+}
+
+/** The driver's permanent trip link, or null: the email is still sent, without the button. */
+async function readTripUrl(supabase: ServiceClient, assignmentId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('driver_assignments')
+    .select('trip_token')
+    .eq('id', assignmentId)
+    .maybeSingle()
+  if (error) {
+    console.error(`[gnet-partner-notify] trip link read failed code=${error.code ?? 'unknown'}`)
+    return null
+  }
+  const token = (data as { trip_token?: string | null } | null)?.trip_token
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim().replace(/\/+$/, '')
+  return token ? `${siteUrl}/driver/trip/${token}` : null
+}
+
+/**
+ * D-11, D-14: the driver who accepted the trip is told at once, by push and by the existing "Trip cancelled" email. A
+ * driver who was only offered the trip is not told: the offer page reads the live status.
+ */
+async function tellDriverOfCancel(bookingId: string, outcome: CancelledOutcome): Promise<void> {
+  const assignment = outcome.assignment
+  if (assignment?.assignmentStatus !== 'accepted' || !assignment.driverId) return
+  const driverId = assignment.driverId
+  const supabase = createSupabaseServiceClient()
+  const id = `booking=${bookingId}`
+
+  await attempt('driver push', id, () =>
+    sendDriverPush(supabase, driverId, {
+      title: 'Trip cancelled',
+      body: `${outcome.reference} on ${outcome.pickupDate} at ${outcome.pickupTime} was cancelled by the partner. You do not need to go.`,
+      url: '/driver/rides',
+      tag: `partner-cancel-${bookingId}`,
+    }),
+  )
+
+  await attempt('driver email', id, async () => {
+    const email = (await readDriver(supabase, driverId))?.email
+    if (!email) return
+    const tripUrl = await readTripUrl(supabase, assignment.assignmentId)
+    // The same key as the office cancel, so the driver never gets two cancel mails within 10 minutes.
+    const allowed = await logEmail({ bookingId, emailType: 'driver_cancelled', recipient: email })
+    if (!allowed) return
+    await sendDriverCancelledEmail({
+      driverEmail: email,
+      bookingReference: outcome.reference,
+      pickupDate: outcome.pickupDate,
+      pickupTime: outcome.pickupTime,
+      tripUrl,
+      cancelledBy: 'partner',
+    })
+  })
+}
+
+/** The notices of one partner CANCEL. A refused cancel is never told to the driver (D-05). */
+export async function notifyPartnerCancel(input: { bookingId: string; outcome: PartnerCancelOutcome }): Promise<void> {
+  const { bookingId, outcome } = input
+  try {
+    if (outcome.status === 'cancelled') await tellDriverOfCancel(bookingId, outcome)
+  } catch {
+    console.error(`[gnet-partner-notify] cancel notice failed booking=${bookingId}`)
+  }
+}

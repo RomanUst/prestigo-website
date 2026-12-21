@@ -2949,13 +2949,19 @@ export interface DriverCancelledEmailData {
   pickupTime: string
   /** The driver's permanent trip link; the button is left out when the assignment has none. */
   tripUrl?: string | null
-  /** Who cancelled: the client, or Prestigo itself. Decides the first sentence only. */
-  cancelledBy: 'client' | 'prestigo'
+  /** Who cancelled: the client, Prestigo itself, or the GNet partner (Phase 99, D-11). Decides the first sentence only. */
+  cancelledBy: 'client' | 'prestigo' | 'partner'
+}
+
+const DRIVER_CANCELLED_LEADS: Record<DriverCancelledEmailData['cancelledBy'], string> = {
+  client: 'The client cancelled this trip.',
+  prestigo: 'Prestigo cancelled this trip.',
+  partner: 'The partner cancelled this trip.',
 }
 
 export function buildDriverCancelledEmailHtml(data: DriverCancelledEmailData): string {
   const formattedDate = formatPickupDate(data.pickupDate)
-  const lead = data.cancelledBy === 'prestigo' ? 'Prestigo cancelled this trip.' : 'The client cancelled this trip.'
+  const lead = DRIVER_CANCELLED_LEADS[data.cancelledBy]
   const tripLink =
     typeof data.tripUrl === 'string' && data.tripUrl.startsWith('https://')
       ? `<div style="text-align: center; margin: 24px 0;">
