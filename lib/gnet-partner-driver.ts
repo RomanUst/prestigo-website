@@ -6,6 +6,8 @@
 
 import type { createSupabaseServiceClient } from '@/lib/supabase'
 import { driverFieldLabels } from '@/lib/gnet-partner-change'
+import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
+import type { DriverTripRecord } from '@/lib/driver-trip-step'
 
 type ServiceClient = ReturnType<typeof createSupabaseServiceClient>
 
@@ -17,7 +19,7 @@ export interface UnseenPartnerChange {
 }
 
 /** Only the database error code is logged: nothing about the trip or the database text. */
-function logFailure(step: 'load', code: string | undefined): void {
+function logFailure(step: 'load' | 'ack', code: string | undefined): void {
   console.error(`[gnet-partner-driver] ${step} failed`, code ?? 'no_answer')
 }
 
@@ -53,4 +55,41 @@ export async function loadUnseenPartnerChange(
     logFailure('load', 'exception')
     return null
   }
+}
+
+export type AckPartnerChangeResult =
+  | { httpStatus: 200; body: { ok: true; seen: number } }
+  | { httpStatus: 400; body: { error: 'invalid_token' } }
+  | { httpStatus: 500; body: { error: 'update_failed' } }
+
+/**
+ * "Seen" (D-13): stamps every unseen applied update of the trip's assignment, so one press confirms them all. The
+ * assignment id comes only from the record the route resolved live from the token (T-99-26); the caller has already
+ * checked hasTripIdentity. A closed trip takes no writes from its link, as with the driver note.
+ */
+export async function ackPartnerChange(input: {
+  supabase: ServiceClient
+  trip: DriverTripRecord
+}): Promise<AckPartnerChangeResult> {
+  const { supabase, trip } = input
+
+  if ((TERMINAL_BOOKING_STATUSES as ReadonlySet<string>).has(trip.booking.status)) {
+    return { httpStatus: 400, body: { error: 'invalid_token' } }
+  }
+
+  const { data, error } = await supabase
+    .from('gnet_partner_events')
+    .update({ driver_seen_at: new Date().toISOString() })
+    .eq('assignment_id', trip.assignmentId)
+    .eq('outcome', 'applied')
+    .eq('driver_notice', true)
+    .is('driver_seen_at', null)
+    .select('id')
+
+  if (error || !data) {
+    logFailure('ack', error?.code)
+    return { httpStatus: 500, body: { error: 'update_failed' } }
+  }
+
+  return { httpStatus: 200, body: { ok: true, seen: data.length } }
 }

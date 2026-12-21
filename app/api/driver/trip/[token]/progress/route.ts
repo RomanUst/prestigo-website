@@ -13,6 +13,7 @@ import {
 } from '@/lib/driver-trip-step'
 import { requestNoShowForDriver } from '@/lib/no-show'
 import { markStop, parseStopGeo } from '@/lib/stop-marks'
+import { ackPartnerChange } from '@/lib/gnet-partner-driver'
 
 /**
  * DTRIP-03/04/08 (Phase 67) rebuilt for Phase 87 (D-01, D-07, D-12): unauthenticated,
@@ -27,6 +28,9 @@ import { markStop, parseStopGeo } from '@/lib/stop-marks'
  * Phase 98 (D-15, D-16): the stop_mark variant goes through lib/stop-marks.ts, which calls the 115 RPC
  * public.driver_mark_stop (server time, identity and on-board checks inside). The route still never
  * writes bookings, and no position appears in an answer or a log line.
+ *
+ * Phase 99 (D-13): the ack_partner_change variant ("Seen") goes through lib/gnet-partner-driver.ts and writes
+ * gnet_partner_events only, for the assignment of the token. The body carries no id.
  */
 
 export async function POST(
@@ -77,6 +81,9 @@ export async function POST(
     switch (data.action) {
       case 'request_no_show':
         result = await requestNoShowForDriver({ supabase, trip, nowMs: Date.now() })
+        break
+      case 'ack_partner_change':
+        result = await ackPartnerChange({ supabase, trip })
         break
       case 'confirm_cash':
         // D-11: the settle goes through lib/payments/cash.ts (the one writer of payment_state); no amount is read.
