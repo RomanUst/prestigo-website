@@ -388,3 +388,163 @@ export function driverFieldLabels(fields: readonly string[]): string[] {
   }
   return labels
 }
+
+// ─── Office summary (D-05, D-07, D-13, D-16, D-17, D-18) ────────────────────────────────────────
+
+export interface PartnerEventAssignment {
+  status: string
+  released_at: string | null
+}
+
+/** One gnet_partner_events row as the office reads it. Field names and flags only, never values. */
+export interface PartnerEventRow {
+  id: string
+  kind: 'update' | 'cancel'
+  outcome: 'applied' | 'refused' | 'cancelled'
+  reason_code: string | null
+  fields: string[] | null
+  driver_notice: boolean
+  assignment_removed: boolean
+  price_check: boolean
+  pickup_moved_inside_hour: boolean
+  created_at: string
+  reviewed_at: string | null
+  driver_seen_at: string | null
+  /** The embedded driver_assignments row: PostgREST answers an object, a one-element array or null. */
+  assignment: PartnerEventAssignment | PartnerEventAssignment[] | null
+}
+
+export interface GnetPartnerChangeSummary {
+  /** Events nobody has pressed "Reviewed" on, newest first. */
+  unreviewed: Array<{
+    id: string
+    kind: PartnerEventRow['kind']
+    outcome: PartnerEventRow['outcome']
+    reason: PartnerRefusalReason | null
+    fields: string[]
+    at: string
+    assignmentRemoved: boolean
+    priceCheck: boolean
+    pickupMovedInsideHour: boolean
+  }>
+  cancelRefusedAt: string | null
+  updateRefusedAt: string | null
+  changedAt: string | null
+  driverNotSeenAt: string | null
+  cancelledByPartnerAt: string | null
+  priceCheck: { referenceAmountEur: number | null } | null
+}
+
+function time(iso: string): number {
+  const t = Date.parse(iso)
+  return Number.isNaN(t) ? 0 : t
+}
+
+/** The assignment the notice was for is still on the trip: not declined and not released. */
+function hasLiveAssignment(row: PartnerEventRow): boolean {
+  const a = Array.isArray(row.assignment) ? row.assignment[0] : row.assignment
+  return !!a && a.status !== 'declined' && !a.released_at
+}
+
+/** A figure to show only when it is a positive number (numeric columns arrive as strings). */
+function positiveAmount(v: unknown): number | null {
+  if (typeof v !== 'number' && typeof v !== 'string') return null
+  const n = Number(v)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+/**
+ * What the office sees for one booking. "Reviewed" clears the changed, refused and price marks; the driver's "Seen" is a
+ * separate state (D-13), and "Cancelled by partner" stays for good (D-17).
+ */
+export function summarizePartnerChanges(
+  rows: ReadonlyArray<PartnerEventRow>,
+  referenceAmountEur: unknown,
+): GnetPartnerChangeSummary {
+  const newestFirst = [...rows].sort((a, b) => time(b.created_at) - time(a.created_at))
+  const unreviewed = newestFirst.filter(r => !r.reviewed_at)
+  const newestAt = (list: PartnerEventRow[], match: (r: PartnerEventRow) => boolean): string | null =>
+    list.find(match)?.created_at ?? null
+  const applied = (r: PartnerEventRow): boolean => r.kind === 'update' && r.outcome === 'applied'
+
+  return {
+    unreviewed: unreviewed.map(r => ({
+      id: r.id,
+      kind: r.kind,
+      outcome: r.outcome,
+      reason: r.outcome === 'refused' && isReason(r.reason_code) ? r.reason_code : null,
+      fields: r.fields ?? [],
+      at: r.created_at,
+      assignmentRemoved: r.assignment_removed,
+      priceCheck: r.price_check,
+      pickupMovedInsideHour: r.pickup_moved_inside_hour,
+    })),
+    cancelRefusedAt: newestAt(unreviewed, r => r.kind === 'cancel' && r.outcome === 'refused'),
+    updateRefusedAt: newestAt(unreviewed, r => r.kind === 'update' && r.outcome === 'refused'),
+    changedAt: newestAt(unreviewed, applied),
+    driverNotSeenAt: newestAt(
+      newestFirst,
+      r => applied(r) && r.driver_notice && !r.driver_seen_at && !r.assignment_removed && hasLiveAssignment(r),
+    ),
+    cancelledByPartnerAt: newestAt(newestFirst, r => r.kind === 'cancel' && r.outcome === 'cancelled'),
+    priceCheck: unreviewed.some(r => applied(r) && r.price_check)
+      ? { referenceAmountEur: positiveAmount(referenceAmountEur) }
+      : null,
+  }
+}
+
+// ─── Markers ────────────────────────────────────────────────────────────────────────────────────
+
+/** Display order. 'partner_cancel_refused' is our refusal of their CANCEL; Phase 97 'cancel_refused' is the reverse. */
+export const PARTNER_CHANGE_MARKER_KINDS = [
+  'partner_cancel_refused',
+  'partner_update_refused',
+  'partner_changed',
+  'driver_not_seen',
+  'price_check',
+  'cancelled_by_partner',
+] as const
+export type PartnerChangeMarkerKind = (typeof PARTNER_CHANGE_MARKER_KINDS)[number]
+
+/** Fixed English only: no partner text ever enters a label (T-99-07). */
+export const PARTNER_CHANGE_MARKER_LABELS: Record<PartnerChangeMarkerKind, string> = {
+  partner_cancel_refused: 'Partner asked to cancel — refused',
+  partner_update_refused: 'Partner asked for a change — refused',
+  partner_changed: 'Changed by partner',
+  driver_not_seen: 'Driver has not seen the change',
+  price_check: 'Check the price',
+  cancelled_by_partner: 'Cancelled by partner',
+}
+
+export const PARTNER_REFUSAL_REASON_LABELS: Record<PartnerRefusalReason, string> = {
+  too_close: 'pickup less than 1 hour away',
+  in_progress: 'driver on the way or trip in progress',
+}
+
+/** The list and board markers of one booking, in display order. No summary means no markers. */
+export function partnerChangeMarkers(summary: GnetPartnerChangeSummary | null | undefined): PartnerChangeMarkerKind[] {
+  if (!summary) return []
+  const set: Record<PartnerChangeMarkerKind, boolean> = {
+    partner_cancel_refused: summary.cancelRefusedAt !== null,
+    partner_update_refused: summary.updateRefusedAt !== null,
+    partner_changed: summary.changedAt !== null,
+    driver_not_seen: summary.driverNotSeenAt !== null,
+    price_check: summary.priceCheck !== null,
+    cancelled_by_partner: summary.cancelledByPartnerAt !== null,
+  }
+  return PARTNER_CHANGE_MARKER_KINDS.filter(kind => set[kind])
+}
+
+// ─── Reference figure (D-18) ────────────────────────────────────────────────────────────────────
+
+const REFERENCE_AMOUNT_FORMAT = new Intl.NumberFormat('en-GB', {
+  style: 'currency',
+  currency: 'EUR',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+})
+
+/** Whole euros. The figure always comes from the database; no price is typed into source. */
+export function formatReferenceAmount(amount: number): string {
+  return REFERENCE_AMOUNT_FORMAT.format(amount)
+}
