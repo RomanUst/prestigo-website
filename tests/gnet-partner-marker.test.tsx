@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import BookingsTable from '@/components/admin/BookingsTable'
 import { BookingPanelProvider } from '@/components/admin/BookingPanelProvider'
 import { GnetPartnerChangeMarker } from '@/components/admin/gnet/GnetPartnerChangeMarker'
+import { flagsOf } from '@/components/admin/dispatch/BoardCard'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { GnetPartnerChangeSummary } from '@/lib/gnet-partner-change'
 
@@ -196,5 +197,64 @@ describe('BookingsTable: partner change chips', () => {
       const push = within(screen.getByTestId(area)).getByTestId('gnet-push-marker-cancel_refused-b1')
       expect(chip.parentElement).toBe(push.parentElement)
     }
+  })
+})
+
+// Task 2: the dispatch board card flags the refusals, the change and the unseen change.
+describe('flagsOf - partner change flags on the board card', () => {
+  const card = (changes: GnetPartnerChangeSummary | null | undefined, source: 'gnet' | 'online' = 'gnet') =>
+    ({
+      id: 'g1',
+      booking_source: source,
+      status: 'assigned',
+      vehicle_class: 'business_van',
+      passengers: 2,
+      payment_mode: null,
+      payment_state: null,
+      no_show_requested_at: null,
+      fee_case_status: null,
+      reservation: null,
+      gnet: {
+        requested_vehicle_type: 'SUV',
+        mapped_vehicle_class: 'business_van',
+        mapping_exact: false,
+        price_calc_state: 'done',
+        partner: null,
+        push: null,
+        ...(changes === undefined ? {} : { partner_changes: changes }),
+      },
+    }) as unknown as AdminBooking
+
+  const boardKinds = [
+    ['gnet-partner-cancel-refused', 'partner_cancel_refused', 'Partner asked to cancel — refused'],
+    ['gnet-partner-update-refused', 'partner_update_refused', 'Partner asked for a change — refused'],
+    ['gnet-partner-changed', 'partner_changed', 'Changed by partner'],
+    ['gnet-driver-not-seen', 'driver_not_seen', 'Driver has not seen the change'],
+  ] as const
+
+  it('adds the four flags after gnet, before Substitution, each with its own chip only', () => {
+    const flags = flagsOf(card(everything))
+    expect(flags.map(f => f.key)).toEqual(['gnet', ...boardKinds.map(([key]) => key), 'gnet-substitution'])
+
+    for (const [key, kind, label] of boardKinds) {
+      const flag = flags.find(f => f.key === key)!
+      expect(flag.label).toBe(label)
+      const { unmount } = render(<>{flag.node}</>)
+      expect(chips()).toEqual([`gnet-partner-marker-${kind}-g1`])
+      unmount()
+    }
+  })
+
+  it('has no flag for Check the price or Cancelled by partner', () => {
+    const flags = flagsOf(
+      card(summary({ priceCheck: { referenceAmountEur: null }, cancelledByPartnerAt: AT })),
+    )
+    expect(flags.map(f => f.key)).toEqual(['gnet', 'gnet-substitution'])
+  })
+
+  it('adds nothing without a summary or for a site booking, and keeps the existing flags', () => {
+    expect(flagsOf(card(null)).map(f => f.key)).toEqual(['gnet', 'gnet-substitution'])
+    expect(flagsOf(card(undefined)).map(f => f.key)).toEqual(['gnet', 'gnet-substitution'])
+    expect(flagsOf(card(everything, 'online')).map(f => f.key)).toEqual([])
   })
 })

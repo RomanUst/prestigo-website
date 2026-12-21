@@ -26,7 +26,12 @@ vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: vi.fn(() => ({ from: fromMock })),
 }))
 
-import { attachGnetInfo, summarizeGnetPush, type GnetLedgerSummaryRow } from '@/lib/gnet-booking-info'
+import {
+  attachGnetInfo,
+  loadPartnerChangeSummary,
+  summarizeGnetPush,
+  type GnetLedgerSummaryRow,
+} from '@/lib/gnet-booking-info'
 import { gnetDisplay, type AdminBooking } from '@/components/admin/bookingTypes'
 import { summarizePartnerChanges, type PartnerEventRow } from '@/lib/gnet-partner-change'
 
@@ -681,5 +686,67 @@ describe('attachGnetInfo: the partner change summary (Phase 99)', () => {
     expect(out[0].gnet?.push?.waiting).toBe(0)
     expect('gnet' in out[1]).toBe(false)
     expect(spy.mock.calls).toEqual([['[gnet-booking-info] partner events read failed: events down']])
+  })
+})
+
+describe('loadPartnerChangeSummary (Phase 99)', () => {
+  const eqMock = vi.fn()
+  const maybeSingleMock = vi.fn()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.restoreAllMocks()
+  })
+
+  function wireOne(
+    gnet: { data: unknown; error: { message: string } | null },
+    events: { data: unknown; error: { message: string } | null } = { data: [], error: null },
+  ) {
+    wireQuery({ data: [], error: null }, undefined, events)
+    maybeSingleMock.mockResolvedValue(gnet)
+    eqMock.mockReturnValue({ maybeSingle: maybeSingleMock })
+    selectMock.mockReturnValue({ eq: eqMock })
+  }
+
+  const FAILED = ['[gnet-booking-info] partner summary read failed booking=g1']
+
+  it('reads that booking events and reference figure and returns the summary', async () => {
+    const own = [eventRow({ id: 'e1', price_check: true })]
+    wireOne({ data: { reference_amount_eur: 96 }, error: null }, { data: own, error: null })
+
+    await expect(loadPartnerChangeSummary('g1')).resolves.toEqual(summarizePartnerChanges(own, 96))
+
+    expect(eventsInMock).toHaveBeenCalledWith('booking_id', ['g1'])
+    expect(eventsOrMock).toHaveBeenCalledWith(EVENT_FILTER)
+    expect(String(eventsSelectMock.mock.calls[0][0])).toContain('assignment:driver_assignments(status, released_at)')
+    expect(selectMock).toHaveBeenCalledWith('reference_amount_eur')
+    expect(eqMock).toHaveBeenCalledWith('booking_id', 'g1')
+  })
+
+  it('returns the empty summary for a GNet booking without events', async () => {
+    wireOne({ data: { reference_amount_eur: null }, error: null })
+    await expect(loadPartnerChangeSummary('g1')).resolves.toEqual(summarizePartnerChanges([], null))
+  })
+
+  it.each([
+    ['the events read fails', { data: { reference_amount_eur: 96 }, error: null }, { data: null, error: { message: 'x' } }],
+    ['the gnet read fails', { data: null, error: { message: 'x' } }, { data: [], error: null }],
+    ['the booking has no gnet row', { data: null, error: null }, { data: [], error: null }],
+  ])('returns null when %s and logs the booking id', async (_name, gnet, events) => {
+    wireOne(gnet, events)
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await expect(loadPartnerChangeSummary('g1')).resolves.toBeNull()
+
+    expect(spy.mock.calls).toContainEqual(FAILED)
+  })
+
+  it('returns null when the client throws and logs the booking id only', async () => {
+    fromMock.mockImplementation(() => { throw new Error('client down') })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await expect(loadPartnerChangeSummary('g1')).resolves.toBeNull()
+
+    expect(spy.mock.calls).toContainEqual(FAILED)
   })
 })
