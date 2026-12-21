@@ -196,7 +196,15 @@ export async function deliverGnetPrice(
 
 const CLOSED_STATUSES = new Set(['cancelled', 'completed', 'no_show'])
 
-/** Retrying cannot help: end the row visibly and mark the booking's price as failed. No email (D-15). */
+/** A c-tagged row computes the reference figure (D-18) instead of the booking price. */
+function isReferenceRun(row: OutboxRow): boolean {
+  return parseOutboxKey(row.idempotency_key)?.tag?.startsWith('c') ?? false
+}
+
+/**
+ * Retrying cannot help: end the row visibly and mark the booking's price as failed. No email (D-15).
+ * A reference run ends the row only: the booking's own price did not fail (D-18).
+ */
 async function giveUp(
   row: OutboxRow,
   d: DispatchDeps,
@@ -205,7 +213,7 @@ async function giveUp(
 ): Promise<DispatchResult> {
   // The booking is marked first: once the outbox row is terminal nothing runs again, so a failed mark after it
   // would leave the state "pending" for good. If the mark throws, the row is still open and the job is retried.
-  await store.markFailed(row.aggregate_id)
+  if (!isReferenceRun(row)) await store.markFailed(row.aggregate_id)
   await d.store.complete(row.idempotency_key, 'failed', code)
   return { outcome: 'failed', code }
 }
@@ -223,8 +231,8 @@ async function retryOrGiveUp(
 
 /**
  * Every failure of this job respects the five-attempt cap, not only the ones the body handles itself: anything
- * thrown (a database call, the pricing engine) on the last attempt gives up and marks the booking, instead of
- * falling to the generic retry with its 30 attempts.
+ * thrown (a database call, the pricing engine) on the last attempt gives up (see giveUp), instead of falling to
+ * the generic retry with its 30 attempts.
  */
 async function run(row: OutboxRow, d: DispatchDeps, deps: GnetPriceDeps): Promise<DispatchResult> {
   const store = deps.store ?? createGnetPriceStore()
@@ -249,7 +257,7 @@ async function price(
   if (!ctx) return skip(row, d, 'booking_gone')
   if (CLOSED_STATUSES.has(ctx.status)) return skip(row, d, 'booking_closed')
   const tag = parseOutboxKey(row.idempotency_key)?.tag ?? null
-  const isReference = tag?.startsWith('c') ?? false
+  const isReference = isReferenceRun(row)
   // A booking that already carries its price has nothing left to calculate: the state says so, not "pending".
   // A reference run computes next to it: its figure is for the office to compare, not a price (D-18).
   if (!isReference && ctx.agreedAmountEur !== null && ctx.agreedAmountEur > 0) {
