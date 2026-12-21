@@ -634,6 +634,162 @@ describe('deliverGnetPrice - reference run (Phase 99, D-18)', () => {
   })
 })
 
+describe('deliverGnetPrice - a failed reference run leaves the price state alone (Phase 99, D-18, T-99-10)', () => {
+  /** A locked trip: the agreed price is on the booking and must stay as it is whatever happens. */
+  const locked = (over: Partial<GnetPriceContext> = {}) =>
+    storeOf(context({ status: 'confirmed', agreedAmountEur: 500, amountEur: 500, ...over }))
+
+  function expectPriceStateUntouched(store: ReturnType<typeof storeOf>) {
+    expect(store.markFailed).not.toHaveBeenCalled()
+    expect(store.markDone).not.toHaveBeenCalled()
+    expect(store.applyPrice).not.toHaveBeenCalled()
+  }
+
+  it('no waypoint: the row fails with no_waypoint and no Google call', async () => {
+    const store = locked({ pickup: {} })
+    const d = outboxDeps()
+    const distanceKm = vi.fn(async () => 20)
+    const result = await deliverGnetPrice(referenceRow(), d, { store, distanceKm, pricing: async () => RATES })
+    expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
+    expect(d.store.complete).toHaveBeenCalledWith(REFERENCE_KEY, 'failed', 'no_waypoint')
+    expect(distanceKm).not.toHaveBeenCalled()
+    expect(store.setReference).not.toHaveBeenCalled()
+    expectPriceStateUntouched(store)
+  })
+
+  it('an unroutable stop: the row fails with no_waypoint', async () => {
+    const store = locked({ stops: [{}] })
+    const result = await deliverGnetPrice(referenceRow(), outboxDeps(), {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => RATES,
+    })
+    expect(result).toEqual({ outcome: 'failed', code: 'no_waypoint' })
+    expectPriceStateUntouched(store)
+  })
+
+  it('a Google failure on the first attempt is retried', async () => {
+    const store = locked()
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(referenceRow(), d, {
+      store,
+      distanceKm: async () => null,
+      pricing: async () => RATES,
+    })
+    expect(result).toEqual({ outcome: 'rescheduled', code: 'google_failed' })
+    expect(d.store.reschedule).toHaveBeenCalledTimes(1)
+    expect(d.store.complete).not.toHaveBeenCalled()
+    expectPriceStateUntouched(store)
+  })
+
+  it('a Google failure on the fifth attempt fails the row only', async () => {
+    const store = locked()
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(referenceRow({ attempts: GNET_PRICE_MAX_ATTEMPTS }), d, {
+      store,
+      distanceKm: async () => null,
+      pricing: async () => RATES,
+    })
+    expect(result).toEqual({ outcome: 'failed', code: 'price_unavailable' })
+    expect(d.store.complete).toHaveBeenCalledWith(REFERENCE_KEY, 'failed', 'price_unavailable')
+    expect(d.store.reschedule).not.toHaveBeenCalled()
+    expectPriceStateUntouched(store)
+  })
+
+  it('a pricing-config failure on the fifth attempt fails the row only', async () => {
+    const store = locked()
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(referenceRow({ attempts: GNET_PRICE_MAX_ATTEMPTS }), d, {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => {
+        throw new Error('db down')
+      },
+    })
+    expect(result).toEqual({ outcome: 'failed', code: 'price_unavailable' })
+    expect(d.store.complete).toHaveBeenCalledWith(REFERENCE_KEY, 'failed', 'price_unavailable')
+    expectPriceStateUntouched(store)
+  })
+
+  it('a zero computed price fails the row and writes no figure', async () => {
+    const zeroRates: PricingConfig = { ...RATES, ratePerKm: { business: 0 }, minFare: { business: 0 } }
+    const store = locked()
+    const result = await deliverGnetPrice(referenceRow(), outboxDeps(), {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => zeroRates,
+    })
+    expect(result).toEqual({ outcome: 'failed', code: 'price_unavailable' })
+    expect(store.setReference).not.toHaveBeenCalled()
+    expectPriceStateUntouched(store)
+  })
+
+  it('a failed figure write before the last attempt is rethrown for the normal retry', async () => {
+    const store = locked()
+    store.setReference.mockRejectedValue(new Error('write failed'))
+    const d = outboxDeps()
+    await expect(
+      deliverGnetPrice(referenceRow({ attempts: 2 }), d, {
+        store,
+        distanceKm: async () => 20,
+        pricing: async () => RATES,
+      }),
+    ).rejects.toThrow('write failed')
+    expect(d.store.complete).not.toHaveBeenCalled()
+    expectPriceStateUntouched(store)
+  })
+
+  it('a failed figure write on the fifth attempt fails the row only', async () => {
+    const store = locked()
+    store.setReference.mockRejectedValue(new Error('write failed'))
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(referenceRow({ attempts: GNET_PRICE_MAX_ATTEMPTS }), d, {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => RATES,
+    })
+    expect(result).toEqual({ outcome: 'failed', code: 'price_unavailable' })
+    expect(d.store.complete).toHaveBeenCalledWith(REFERENCE_KEY, 'failed', 'price_unavailable')
+    expectPriceStateUntouched(store)
+  })
+
+  for (const status of ['cancelled', 'completed', 'no_show']) {
+    it(`skips booking_closed for a ${status} booking`, async () => {
+      const store = locked({ status })
+      const distanceKm = vi.fn(async () => 20)
+      const result = await deliverGnetPrice(referenceRow(), outboxDeps(), {
+        store,
+        distanceKm,
+        pricing: async () => RATES,
+      })
+      expect(result).toEqual({ outcome: 'skipped', code: 'booking_closed' })
+      expect(distanceKm).not.toHaveBeenCalled()
+      expect(store.setReference).not.toHaveBeenCalled()
+      expectPriceStateUntouched(store)
+    })
+  }
+
+  it('skips booking_gone when the booking no longer exists', async () => {
+    const store = storeOf(null)
+    const result = await deliverGnetPrice(referenceRow(), outboxDeps(), { store })
+    expect(result).toEqual({ outcome: 'skipped', code: 'booking_gone' })
+    expect(store.setReference).not.toHaveBeenCalled()
+    expectPriceStateUntouched(store)
+  })
+
+  it('logs the failure with key, outcome and code only', async () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    try {
+      await deliverGnetPrice(referenceRow(), outboxDeps(), { store: locked({ pickup: {} }) })
+      expect(spy.mock.calls.map((c) => c.join(' '))).toEqual([
+        `[gnet-price] key=${REFERENCE_KEY} outcome=failed code=no_waypoint`,
+      ])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 describe('outbox label and hints', () => {
   it('labels the event and explains the give-up codes', () => {
     expect(outboxEventLabel('gnet.price')).toBe('GNet price')
