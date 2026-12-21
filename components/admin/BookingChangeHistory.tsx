@@ -12,7 +12,14 @@ interface AuditRow {
   operator_id: string | null
   changed_at: string
   notified: boolean
+  /** Migration 116: 'gnet_partner' for a row a partner request wrote, NULL for an office row. */
+  source?: string | null
 }
+
+// Phase 99 (D-15): the partner shares the feed with the office and is named as the author. No "Notified" badge on these
+// rows: they carry notified = false although the driver is told by push and email (Pitfall 8).
+const PARTNER_SOURCE = 'gnet_partner'
+const PARTNER_AUTHOR = 'Partner (GNet)'
 
 interface BookingChangeHistoryProps {
   bookingId: string
@@ -77,6 +84,7 @@ function formatTimestamp(iso: string): string {
 interface HistoryGroup {
   changedAt: string
   operatorId: string | null
+  source: string | null
   rows: AuditRow[]
 }
 
@@ -92,6 +100,7 @@ function groupRows(rows: AuditRow[]): HistoryGroup[] {
   const groups: HistoryGroup[] = Array.from(byTimestamp.entries()).map(([changedAt, groupRows]) => ({
     changedAt,
     operatorId: groupRows[0]?.operator_id ?? null,
+    source: groupRows[0]?.source ?? null,
     rows: groupRows,
   }))
   groups.sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime())
@@ -204,7 +213,8 @@ export function BookingChangeHistory({ bookingId, refreshKey = 0 }: BookingChang
                   marginBottom: 8,
                 }}
               >
-                {formatTimestamp(group.changedAt)} · {group.operatorId ?? 'Unknown operator'}
+                {formatTimestamp(group.changedAt)} ·{' '}
+                {group.source === PARTNER_SOURCE ? PARTNER_AUTHOR : (group.operatorId ?? 'Unknown operator')}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {group.rows.map(row => (
@@ -229,10 +239,12 @@ export function BookingChangeHistory({ bookingId, refreshKey = 0 }: BookingChang
                     >
                       {humanizeField(row.field)}: {row.old_value ?? '—'} → {row.new_value ?? '—'}
                     </span>
-                    <StatusBadge
-                      variant={row.notified ? 'active' : 'inactive'}
-                      label={row.notified ? 'Notified' : 'Not notified'}
-                    />
+                    {row.source !== PARTNER_SOURCE && (
+                      <StatusBadge
+                        variant={row.notified ? 'active' : 'inactive'}
+                        label={row.notified ? 'Notified' : 'Not notified'}
+                      />
+                    )}
                   </div>
                 ))}
               </div>

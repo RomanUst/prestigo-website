@@ -24,10 +24,10 @@ export async function GET(
 
   const supabase = createSupabaseServiceClient()
 
-  // 3. Audit rows for this booking, newest-first.
+  // 3. Audit rows for this booking, newest-first. source (Phase 99, D-15) marks the rows a partner request wrote.
   const { data, error: dbError } = await supabase
     .from('booking_edit_audit_log')
-    .select('id, field, old_value, new_value, operator_id, changed_at, notified')
+    .select('id, field, old_value, new_value, operator_id, changed_at, notified, source')
     .eq('booking_id', bookingId)
     .order('changed_at', { ascending: false })
 
