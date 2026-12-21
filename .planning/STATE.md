@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Completed 99-10-PLAN.md
-last_updated: "2026-12-21T23:39:01.577Z"
+stopped_at: Completed 99-12-PLAN.md (99-11 still open)
+last_updated: "2026-12-21T23:48:39.356Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase 99 execution started
-state_head: d075ffd1e15bc5589ec72cb7bca0d58cc6d86730
+state_head: 40120d255cc566421407e98f9bebc1356a50eac2
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 89
-  completed_plans: 87
+  completed_plans: 88
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 99 (Partner Updates & Cancellations) — EXECUTING
-Plan: 11 of 12
+Plan: 12 of 12
 Status: Ready to execute
 Last activity: 2026-12-21 — Phase 99 execution started
 
@@ -280,6 +280,7 @@ Recent decisions affecting current work:
 - [Phase 99]: [99-09]: phone numbers and e-mails in partner notes, name sign and passenger names are replaced in the office change mail (D-14)
 - [Phase 99]: 99-10: a Reviewed answer without a summary clears only the office marks; driver-not-seen and Cancelled by partner stay
 - [Phase 99]: 99-10: Reviewed clears every unreviewed partner event, also one that arrived after the booking was opened (RPC of 116 takes no event ids); owner may decide before 116 is applied
+- [Phase 99]: 99-12: support_email=later and reminder_decision=follow_up are provisional, set by the orchestrator and awaiting owner confirmation; the email has not been sent
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -413,6 +414,7 @@ None yet.
 - [v6.0] GNet externals: FI-8 (second test sender) and LV-1 (pilot trip) wait on GNet; requested by email to support@grdd.net on 2026-12-14, no answer yet. Only Phase 102 depends on them.
 - [v6.0] The `gnettest` robot bookings stay in production data until certification passes (owner decision 2026-12-14); until the Phase 100 test flag lands nothing separates them from real bookings.
 - [v6.0] The GNet status push signs in with the Core login `legacy` token because getToken2 answers "Unauthorized" for the production GNET_UID/GNET_PW; an email 2FA on that login would break it, which is why STAT-10 (Phase 97) raises an operator alert on a sign-in failure.
+- Phase 99: plan 99-11 is open (decision=hold); migrations 116 and 117 are not applied, so the code is not deployed and every robot step and device check in 99-OWNER-ACTIONS.md waits
 
 ## Deferred Items
 
@@ -470,8 +472,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-21T23:39:01.422Z
-Stopped at: Completed 99-10-PLAN.md
+Last session: 2026-12-21T23:48:39.205Z
+Stopped at: Completed 99-12-PLAN.md (99-11 still open)
 Resume file: None
 
 ## Performance Metrics
@@ -631,6 +633,7 @@ Resume file: None
 | Phase 99 P08 | 6 min | 2 tasks | 7 files |
 | Phase 99 P09 | 6min | 2 tasks | 6 files |
 | Phase 99 P10 | 5min | 2 tasks | 5 files |
+| Phase 99 P12 | 2min | 3 tasks | 1 files |
 
 ## Operator Next Steps
 
