@@ -13,6 +13,13 @@ import {
   isDriverVisibleField,
   officeFieldLabel,
   driverFieldLabels,
+  summarizePartnerChanges,
+  partnerChangeMarkers,
+  PARTNER_CHANGE_MARKER_KINDS,
+  PARTNER_CHANGE_MARKER_LABELS,
+  PARTNER_REFUSAL_REASON_LABELS,
+  formatReferenceAmount,
+  type PartnerEventRow,
 } from '@/lib/gnet-partner-change'
 import { noteCaption } from '@/lib/reservation-display'
 
@@ -394,5 +401,206 @@ describe('officeFieldLabel (D-15)', () => {
 
   it('has a label for every snapshot field', () => {
     for (const field of CHANGE_FIELDS) expect(officeFieldLabel(field)).not.toBe(field)
+  })
+})
+
+let seq = 0
+const eventRow = (over: Partial<PartnerEventRow> = {}): PartnerEventRow => ({
+  id: `ev-${++seq}`,
+  kind: 'update',
+  outcome: 'applied',
+  reason_code: null,
+  fields: ['pickup_time'],
+  driver_notice: false,
+  assignment_removed: false,
+  price_check: false,
+  pickup_moved_inside_hour: false,
+  created_at: '2026-12-21T10:00:00+00:00',
+  reviewed_at: null,
+  driver_seen_at: null,
+  assignment: null,
+  ...over,
+})
+
+const REVIEWED = '2026-12-21T18:00:00+00:00'
+const liveAssignment = { status: 'accepted', released_at: null }
+
+const EMPTY_SUMMARY = {
+  unreviewed: [],
+  cancelRefusedAt: null,
+  updateRefusedAt: null,
+  changedAt: null,
+  driverNotSeenAt: null,
+  cancelledByPartnerAt: null,
+  priceCheck: null,
+}
+
+describe('summarizePartnerChanges (D-05, D-07, D-13, D-16, D-17, D-18)', () => {
+  it('is empty without events', () => {
+    expect(summarizePartnerChanges([], null)).toEqual(EMPTY_SUMMARY)
+    expect(summarizePartnerChanges([], 640)).toEqual(EMPTY_SUMMARY)
+  })
+
+  it('marks a refused cancel until the office has reviewed it (D-05)', () => {
+    const row = eventRow({ kind: 'cancel', outcome: 'refused', reason_code: 'too_close', fields: [] })
+    expect(summarizePartnerChanges([row], null).cancelRefusedAt).toBe(row.created_at)
+    expect(summarizePartnerChanges([{ ...row, reviewed_at: REVIEWED }], null)).toEqual(EMPTY_SUMMARY)
+  })
+
+  it('tells a refused update from an applied one (D-07, D-16)', () => {
+    const refused = eventRow({ outcome: 'refused', reason_code: 'in_progress', created_at: '2026-12-21T11:00:00+00:00' })
+    const applied = eventRow({ created_at: '2026-12-21T12:00:00+00:00' })
+    expect(summarizePartnerChanges([refused], null)).toMatchObject({ updateRefusedAt: refused.created_at, changedAt: null })
+    expect(summarizePartnerChanges([applied], null)).toMatchObject({ changedAt: applied.created_at, updateRefusedAt: null })
+    expect(
+      summarizePartnerChanges([{ ...refused, reviewed_at: REVIEWED }, { ...applied, reviewed_at: REVIEWED }], null),
+    ).toEqual(EMPTY_SUMMARY)
+  })
+
+  it('lists unreviewed events newest first, with a reason only on a refusal', () => {
+    const older = eventRow({ id: 'old', created_at: '2026-12-21T09:00:00+00:00', fields: ['luggage'] })
+    const newer = eventRow({
+      id: 'new',
+      kind: 'cancel',
+      outcome: 'refused',
+      reason_code: 'too_close',
+      fields: [],
+      pickup_moved_inside_hour: true,
+      price_check: true,
+      assignment_removed: true,
+      created_at: '2026-12-21T11:00:00+00:00',
+    })
+    const seen = eventRow({ id: 'reviewed', created_at: '2026-12-21T12:00:00+00:00', reviewed_at: REVIEWED })
+    expect(summarizePartnerChanges([older, seen, newer], null).unreviewed).toEqual([
+      {
+        id: 'new', kind: 'cancel', outcome: 'refused', reason: 'too_close', fields: [], at: newer.created_at,
+        assignmentRemoved: true, priceCheck: true, pickupMovedInsideHour: true,
+      },
+      {
+        id: 'old', kind: 'update', outcome: 'applied', reason: null, fields: ['luggage'], at: older.created_at,
+        assignmentRemoved: false, priceCheck: false, pickupMovedInsideHour: false,
+      },
+    ])
+  })
+
+  it('takes the newest time whatever order the rows arrive in', () => {
+    const older = eventRow({ created_at: '2026-12-21T09:00:00+00:00' })
+    const newer = eventRow({ created_at: '2026-12-21T09:00:00.500000+00:00' })
+    expect(summarizePartnerChanges([older, newer], null).changedAt).toBe(newer.created_at)
+    expect(summarizePartnerChanges([newer, older], null).changedAt).toBe(newer.created_at)
+  })
+
+  describe('driver has not seen the change (D-13)', () => {
+    const unseen = () => eventRow({ driver_notice: true, assignment: liveAssignment })
+
+    it('is set for a noticed change on a live assignment, object or one-element array', () => {
+      const row = unseen()
+      expect(summarizePartnerChanges([row], null).driverNotSeenAt).toBe(row.created_at)
+      expect(summarizePartnerChanges([{ ...row, assignment: [liveAssignment] }], null).driverNotSeenAt).toBe(row.created_at)
+    })
+
+    it.each<[string, Partial<PartnerEventRow>]>([
+      ['declined assignment', { assignment: { status: 'declined', released_at: null } }],
+      ['released assignment', { assignment: { status: 'accepted', released_at: REVIEWED } }],
+      ['missing assignment', { assignment: null }],
+      ['empty assignment array', { assignment: [] }],
+      ['seen by the driver', { driver_seen_at: REVIEWED }],
+      ['no driver notice', { driver_notice: false }],
+      ['assignment removed by the change', { assignment_removed: true }],
+      ['refused update', { outcome: 'refused', reason_code: 'too_close' }],
+    ])('is null when there is a %s', (_label, over) => {
+      expect(summarizePartnerChanges([{ ...unseen(), ...over }], null).driverNotSeenAt).toBeNull()
+    })
+
+    it('stays after the office reviewed the event', () => {
+      const row = { ...unseen(), reviewed_at: REVIEWED }
+      expect(summarizePartnerChanges([row], null)).toMatchObject({ driverNotSeenAt: row.created_at, changedAt: null })
+    })
+  })
+
+  describe('check the price (D-18)', () => {
+    const flagged = eventRow({ price_check: true })
+
+    it.each<[unknown, number | null]>([
+      [640, 640],
+      ['640', 640],
+      [null, null],
+      [undefined, null],
+      [0, null],
+      [-5, null],
+      ['abc', null],
+      ['', null],
+      [Number.NaN, null],
+      [Number.POSITIVE_INFINITY, null],
+      [true, null],
+    ])('reads the reference figure %j as %j', (input, expected) => {
+      expect(summarizePartnerChanges([flagged], input).priceCheck).toEqual({ referenceAmountEur: expected })
+    })
+
+    it('is null without an unreviewed flagged change', () => {
+      expect(summarizePartnerChanges([eventRow()], 640).priceCheck).toBeNull()
+      expect(summarizePartnerChanges([{ ...flagged, reviewed_at: REVIEWED }], 640).priceCheck).toBeNull()
+    })
+  })
+
+  it('keeps the newest partner cancel, reviewed or not (D-17)', () => {
+    const first = eventRow({ kind: 'cancel', outcome: 'cancelled', fields: [], created_at: '2026-12-20T10:00:00+00:00' })
+    const second = eventRow({
+      kind: 'cancel', outcome: 'cancelled', fields: [], created_at: '2026-12-21T10:00:00+00:00', reviewed_at: REVIEWED,
+    })
+    expect(summarizePartnerChanges([first, second], null).cancelledByPartnerAt).toBe(second.created_at)
+    expect(summarizePartnerChanges([second], null).unreviewed).toEqual([])
+  })
+})
+
+describe('partnerChangeMarkers', () => {
+  const full = () =>
+    summarizePartnerChanges(
+      [
+        eventRow({ kind: 'cancel', outcome: 'cancelled', fields: [] }),
+        eventRow({ price_check: true, driver_notice: true, assignment: liveAssignment }),
+        eventRow({ outcome: 'refused', reason_code: 'too_close' }),
+        eventRow({ kind: 'cancel', outcome: 'refused', reason_code: 'in_progress', fields: [] }),
+      ],
+      640,
+    )
+
+  it('returns every kind in the fixed order', () => {
+    const order = [
+      'partner_cancel_refused', 'partner_update_refused', 'partner_changed', 'driver_not_seen', 'price_check',
+      'cancelled_by_partner',
+    ]
+    expect(PARTNER_CHANGE_MARKER_KINDS).toEqual(order)
+    expect(partnerChangeMarkers(full())).toEqual(order)
+  })
+
+  it('returns only what is set, and nothing without a summary', () => {
+    expect(partnerChangeMarkers(summarizePartnerChanges([eventRow()], null))).toEqual(['partner_changed'])
+    expect(partnerChangeMarkers(summarizePartnerChanges([], null))).toEqual([])
+    expect(partnerChangeMarkers(null)).toEqual([])
+    expect(partnerChangeMarkers(undefined)).toEqual([])
+  })
+
+  it('has the fixed labels, apart from the Phase 97 marker for a CANCEL GNet refused', () => {
+    expect(PARTNER_CHANGE_MARKER_LABELS).toEqual({
+      partner_cancel_refused: 'Partner asked to cancel — refused',
+      partner_update_refused: 'Partner asked for a change — refused',
+      partner_changed: 'Changed by partner',
+      driver_not_seen: 'Driver has not seen the change',
+      price_check: 'Check the price',
+      cancelled_by_partner: 'Cancelled by partner',
+    })
+    expect(PARTNER_CHANGE_MARKER_KINDS).not.toContain('cancel_refused')
+    expect(PARTNER_REFUSAL_REASON_LABELS).toEqual({
+      too_close: 'pickup less than 1 hour away',
+      in_progress: 'driver on the way or trip in progress',
+    })
+  })
+})
+
+describe('formatReferenceAmount', () => {
+  it('renders whole euros through Intl', () => {
+    const format = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
+    for (const amount of [640, 1234.6]) expect(formatReferenceAmount(amount)).toBe(format.format(amount))
   })
 })
