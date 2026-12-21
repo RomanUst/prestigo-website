@@ -181,7 +181,7 @@ describe('116 gnet_partner_refusal: the one threshold rule (D-01..D-04)', () => 
 describe('116 gnet_current_assignment: the pickTripAssignment rule of lib/fleet.ts', () => {
   it('returns the four columns', () => {
     expect(assignment).toContain(
-      'RETURNS TABLE (assignment_id uuid, driver_id uuid, assignment_status text, vehicle_id uuid)',
+      'RETURNS TABLE ( assignment_id uuid, driver_id uuid, assignment_status text, vehicle_id uuid )',
     )
   })
 
@@ -194,7 +194,7 @@ describe('116 gnet_current_assignment: the pickTripAssignment rule of lib/fleet.
 
   it('without a driver takes the newest row of the booking only when that row is live', () => {
     const driverless = assignment.slice(assignment.indexOf(' ELSE '))
-    expect(driverless).toContain('WHERE a.booking_id = p_booking_id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) n')
+    expect(driverless).toContain('WHERE a.booking_id = p_booking_id ORDER BY a.created_at DESC, a.id DESC LIMIT 1 ) n')
     expect(driverless).toContain("WHERE n.status <> 'declined' AND n.released_at IS NULL;")
   })
 })
