@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Completed 99-09-PLAN.md
-last_updated: "2026-12-21T23:33:04.755Z"
+stopped_at: Completed 99-10-PLAN.md
+last_updated: "2026-12-21T23:39:01.577Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase 99 execution started
-state_head: c1958b41f48be46ba821383294173658f2149073
+state_head: d075ffd1e15bc5589ec72cb7bca0d58cc6d86730
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 89
-  completed_plans: 86
+  completed_plans: 87
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 99 (Partner Updates & Cancellations) — EXECUTING
-Plan: 10 of 12
+Plan: 11 of 12
 Status: Ready to execute
 Last activity: 2026-12-21 — Phase 99 execution started
 
@@ -278,6 +278,8 @@ Recent decisions affecting current work:
 - [Phase 99]: [99-09]: a driver whose offer is still pending gets no partner-change notice (RESEARCH A6) - owner to confirm
 - [Phase 99]: [99-09]: apply migrations 116 and 117 before the deploy - with the old function the new route answers 503 to every partner UPDATE although the change is written
 - [Phase 99]: [99-09]: phone numbers and e-mails in partner notes, name sign and passenger names are replaced in the office change mail (D-14)
+- [Phase 99]: 99-10: a Reviewed answer without a summary clears only the office marks; driver-not-seen and Cancelled by partner stay
+- [Phase 99]: 99-10: Reviewed clears every unreviewed partner event, also one that arrived after the booking was opened (RPC of 116 takes no event ids); owner may decide before 116 is applied
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -468,8 +470,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-21T23:33:04.588Z
-Stopped at: Completed 99-09-PLAN.md
+Last session: 2026-12-21T23:39:01.422Z
+Stopped at: Completed 99-10-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -628,6 +630,7 @@ Resume file: None
 | Phase 99 P07 | 4 min | 2 tasks | 3 files |
 | Phase 99 P08 | 6 min | 2 tasks | 7 files |
 | Phase 99 P09 | 6min | 2 tasks | 6 files |
+| Phase 99 P10 | 5min | 2 tasks | 5 files |
 
 ## Operator Next Steps
 
