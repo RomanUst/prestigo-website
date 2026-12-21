@@ -21,6 +21,10 @@ import type { VehicleClass } from '@/types/booking'
  * booking that is cancelled, completed or no-show are never overwritten (D-15, D-16). No operator email is sent
  * for a failed calculation; the booking shows the unpriced marker instead (D-15).
  *
+ * Reference mode (Phase 99, plan 99-03, D-18): a c-tagged row computes the price of the trip as it now stands, for
+ * the office to compare with an agreed or already delivered price. It writes only
+ * gnet_bookings.reference_amount_eur: never the booking price, its distance or price_calc_state.
+ *
  * Logs carry the key (ids only), outcome and code; never an address, name or coordinate.
  */
 
@@ -61,6 +65,8 @@ export interface GnetPriceStore {
   markFailed(bookingId: string): Promise<void>
   /** Marks gnet_bookings.price_calc_state 'done' (a price is on the booking; nothing left to calculate). */
   markDone(bookingId: string): Promise<void>
+  /** Writes gnet_bookings.reference_amount_eur, the figure next to a locked price (D-18). Nothing else. */
+  setReference(bookingId: string, amountEur: number): Promise<void>
 }
 
 export interface GnetPriceDeps {
@@ -162,6 +168,19 @@ export function createGnetPriceStore(): GnetPriceStore {
         throw new OutboxStoreError('db_error')
       }
     },
+
+    async setReference(bookingId, amountEur) {
+      try {
+        const db = createSupabaseServiceClient()
+        const { error } = await db
+          .from('gnet_bookings')
+          .update({ reference_amount_eur: amountEur })
+          .eq('booking_id', bookingId)
+        if (error) throw new Error('write')
+      } catch {
+        throw new OutboxStoreError('db_error')
+      }
+    },
   }
 }
 
@@ -229,14 +248,16 @@ async function price(
   const ctx = await store.load(row.aggregate_id)
   if (!ctx) return skip(row, d, 'booking_gone')
   if (CLOSED_STATUSES.has(ctx.status)) return skip(row, d, 'booking_closed')
+  const tag = parseOutboxKey(row.idempotency_key)?.tag ?? null
+  const isReference = tag?.startsWith('c') ?? false
   // A booking that already carries its price has nothing left to calculate: the state says so, not "pending".
-  if (ctx.agreedAmountEur !== null && ctx.agreedAmountEur > 0) {
+  // A reference run computes next to it: its figure is for the office to compare, not a price (D-18).
+  if (!isReference && ctx.agreedAmountEur !== null && ctx.agreedAmountEur > 0) {
     await store.markDone(row.aggregate_id)
     return skip(row, d, 'agreed_price')
   }
-  // The first job prices once; a u-tag re-price row is an explicit request to price again.
-  const isReprice = (parseOutboxKey(row.idempotency_key)?.tag ?? null) !== null
-  if (!isReprice && ctx.amountEur !== null) {
+  // The first job (no tag) prices once; a tagged row is an explicit request to compute again.
+  if (tag === null && ctx.amountEur !== null) {
     await store.markDone(row.aggregate_id)
     return skip(row, d, 'already_priced')
   }
@@ -290,12 +311,16 @@ async function price(
   // gnet_apply_price refuses a zero or negative amount; never call it with one.
   if (!Number.isFinite(amountEur) || amountEur <= 0 || amountCzk <= 0) return giveUp(row, d, store, 'price_unavailable')
 
-  const applied = await store.applyPrice(row.aggregate_id, {
-    distanceKm: distanceKm === null ? null : Math.round(distanceKm * 10) / 10,
-    amountEur,
-    amountCzk,
-  })
-  if (applied === 'skipped') return skip(row, d, 'agreed_price')
+  if (isReference) {
+    await store.setReference(row.aggregate_id, amountEur)
+  } else {
+    const applied = await store.applyPrice(row.aggregate_id, {
+      distanceKm: distanceKm === null ? null : Math.round(distanceKm * 10) / 10,
+      amountEur,
+      amountCzk,
+    })
+    if (applied === 'skipped') return skip(row, d, 'agreed_price')
+  }
 
   await d.store.complete(row.idempotency_key, 'sent', null)
   return { outcome: 'sent' }

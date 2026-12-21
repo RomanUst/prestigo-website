@@ -50,7 +50,8 @@ const ALERT_CONTACT_INQUIRY_KEY = new RegExp(`^alert\\.contact_inquiry:(${UUID})
 
 // Phase 95 (plan 95-08, D-15): 'gnet.price:<bookingId>' is the first price job (enqueued by the gnet_intake_new
 // RPC); 'gnet.price:<bookingId>:u<epoch seconds>' is a re-price row of its own.
-const GNET_PRICE_KEY = new RegExp(`^gnet\\.price:(${UUID})(?::(u\\d{9,12}))?$`)
+// Phase 99 (plan 99-03, D-18): 'gnet.price:<bookingId>:c<epoch seconds>' is a reference figure run.
+const GNET_PRICE_KEY = new RegExp(`^gnet\\.price:(${UUID})(?::([uc]\\d{9,12}))?$`)
 
 // Phase 97 (plan 97-06): 'gnet.push:<bookingId>:s<epoch seconds>' is the status-push watchdog. The SQL functions
 // gnet_push_plan / gnet_push_manual_resend (migration 111, plan 97-01) build the key; the tag keeps a later plan
@@ -107,6 +108,14 @@ export function gnetPriceKey(bookingId: string, repriceAtMs?: number): string {
   return repriceAtMs === undefined
     ? `gnet.price:${bookingId}`
     : `gnet.price:${bookingId}:u${Math.floor(repriceAtMs / 1000)}`
+}
+
+/**
+ * The single builder of the D-18 reference figure run, queued by the Farm In UPDATE when a locked price meets a
+ * route, class or duration change. The parser above is its only reader.
+ */
+export function gnetPriceCheckKey(bookingId: string, atMs: number): string {
+  return `gnet.price:${bookingId}:c${Math.floor(atMs / 1000)}`
 }
 
 /** The TypeScript builder of the GNet push watchdog key (the SQL plan functions build the same shape). */
