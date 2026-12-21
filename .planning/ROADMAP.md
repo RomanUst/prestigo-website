@@ -373,7 +373,7 @@ Plans:
   3. A CANCEL is answered explicitly — cancelled, or refused with a reason — and the answer always matches the booking's state in dispatch; a trip already in progress is never cancelled silently (FI-22 and FI-23 Pass).
   4. On an accepted cancel the assigned driver is notified and the ops calendar event is removed (FI-23).
 
-**Plans**: 7/12 plans executed
+**Plans**: 8/12 plans executed
 
 Plans:
 **Wave 1**
@@ -386,7 +386,7 @@ Plans:
 - [x] 99-05-PLAN.md — Partner CANCEL end to end: route through gnet_apply_cancel, driver push + Trip cancelled email, office emails
 - [x] 99-06-PLAN.md — Office markers in the bookings list and on the dispatch board
 - [x] 99-07-PLAN.md — Change history: Partner (GNet) author and partner field labels
-- [ ] 99-08-PLAN.md — Driver "Changed by partner" block and Seen (trip sheet and cabinet)
+- [x] 99-08-PLAN.md — Driver "Changed by partner" block and Seen (trip sheet and cabinet)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 99-09-PLAN.md — Partner UPDATE end to end: route on the v2 answer, price job, driver change notice, office emails, D-09 removed-driver notice
@@ -564,7 +564,7 @@ Plans:
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
-| 99. Partner Updates & Cancellations | v6.0 | 7/12 | In Progress|  |
+| 99. Partner Updates & Cancellations | v6.0 | 8/12 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
