@@ -8,9 +8,11 @@ let afterShouldThrow = false
 const {
   mockGetPricingConfig, mockSupabaseFrom, mockPublicFrom, mockFetch, mockRpc, mockSendPartnerAlert, mockDispatchAfterResponse,
   mockPushGnetStatus, mockAdvanceBookingStatus, mockPushGnetForTransition, mockEnqueueOutbox, mockNotifyPartnerCancel,
+  mockNotifyPartnerUpdate,
 } = vi.hoisted(() => ({
   mockEnqueueOutbox: vi.fn(),
   mockNotifyPartnerCancel: vi.fn(),
+  mockNotifyPartnerUpdate: vi.fn(),
   mockRpc: vi.fn(),
   mockSendPartnerAlert: vi.fn(),
   mockDispatchAfterResponse: vi.fn(),
@@ -56,8 +58,11 @@ vi.mock('next/server', async (importActual) => {
 // The operator email is imported lazily by the route; the double records what it is asked to send.
 vi.mock('@/lib/email', () => ({ sendGnetNewPartnerAlert: mockSendPartnerAlert }))
 
-// Phase 99: the driver and office notices of a partner CANCEL, imported lazily by the route inside after().
-vi.mock('@/lib/gnet-partner-notify', () => ({ notifyPartnerCancel: mockNotifyPartnerCancel }))
+// Phase 99: the driver and office notices of a partner CANCEL or UPDATE, imported lazily by the route inside after().
+vi.mock('@/lib/gnet-partner-notify', () => ({
+  notifyPartnerCancel: mockNotifyPartnerCancel,
+  notifyPartnerUpdate: mockNotifyPartnerUpdate,
+}))
 
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient:    () => ({ from: mockSupabaseFrom, rpc: mockRpc }),
@@ -186,6 +191,7 @@ beforeEach(() => {
   afterShouldThrow = false
   mockSendPartnerAlert.mockReset()
   mockNotifyPartnerCancel.mockReset()
+  mockNotifyPartnerUpdate.mockReset()
   mockRpc.mockReset()
   mockDispatchAfterResponse.mockReset()
   mockEnqueueOutbox.mockReset()
@@ -1780,6 +1786,8 @@ type UpdateWorld = {
   lookups?: Array<{ booking_id: string; agreed_amount_eur: number | null } | null | 'error'>
   /** The gnet_apply_update call: the normal answer, 'closed', a database 'error', a rejected call or an unknown answer. */
   apply?: 'updated' | 'closed' | 'error' | 'throw' | 'bad_answer'
+  /** A whole answer of gnet_apply_update, instead of the normal one (unchanged, refused, a price job of its own). */
+  answer?: Record<string, unknown>
   /** Status the function reports for the updated booking (default 'pending'). */
   bookingStatus?: string
   /** The gnet_bookings update that marks the price state 'failed' answers an error. */
@@ -1787,6 +1795,35 @@ type UpdateWorld = {
   /** Answer of gnet_intake_new when an UPDATE falls through to the intake. */
   intake?: { data: unknown; error: unknown }
 }
+
+const PICKUP_CHANGE = { field: 'pickup_time', old: '14:00', new: '14:30', driver_visible: true }
+
+/** The 'updated' answer of gnet_apply_update (migration 117), every key present. */
+function updatedAnswer(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    status: 'updated',
+    booking_reference: 'PRG-UPD-1',
+    booking_status: 'pending',
+    event_id: 'ev-u-1',
+    changes: [PICKUP_CHANGE],
+    assignment: null,
+    driver_notice: false,
+    release: null,
+    price_job: 'reprice',
+    price_check: false,
+    pickup_moved_inside_hour: false,
+    ...over,
+  }
+}
+
+const refusedUpdate = (reason: 'too_close' | 'in_progress') => ({
+  status: 'refused',
+  reason,
+  booking_reference: 'PRG-UPD-1',
+  booking_status: 'assigned',
+  event_id: 'ev-u-2',
+  changes: [PICKUP_CHANGE],
+})
 
 /** Doubles for an UPDATE: stored gnet row lookup, the gnet_apply_update call, the vehicle map. `bookings` is not served. */
 function serveUpdate(world: UpdateWorld = {}) {
@@ -1808,7 +1845,12 @@ function serveUpdate(world: UpdateWorld = {}) {
     if (world.apply === 'error') return { data: null, error: { code: 'XX000', message: 'boom with a passenger name' } }
     if (world.apply === 'closed') return { data: { status: 'closed' }, error: null }
     if (world.apply === 'bad_answer') return { data: { status: 'something-else' }, error: null }
-    return { data: { status: 'updated', booking_reference: 'PRG-UPD-1', booking_status: world.bookingStatus ?? 'pending' }, error: null }
+    if (world.answer) return { data: world.answer, error: null }
+    // Like the function: an unlocked booking is re-priced exactly when the route says a price is needed.
+    return {
+      data: updatedAnswer({ booking_status: world.bookingStatus ?? 'pending', price_job: args.p_needs_price ? 'reprice' : null }),
+      error: null,
+    }
   })
   let lookupNo = 0
   mockSupabaseFrom.mockImplementation((table: string) => {
@@ -2052,6 +2094,8 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     expect(world.apply().p_booking).toMatchObject({ pickup_date: '2099-05-10', pickup_time: '14:30', luggage: 3 })
     expect(world.apply().p_snapshot).toHaveProperty('raw_payload')
     expect(mockEnqueueOutbox).toHaveBeenCalledTimes(1)
+    await runAfter()
+    expect(mockNotifyPartnerUpdate).toHaveBeenCalledTimes(1)
   })
 
   it('update (CR-01): a duplicate whose stored row cannot be read is refused, never answered success', async () => {
@@ -2083,6 +2127,8 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     expect(mockRpc.mock.calls[0][0]).toBe('gnet_intake_new')
     expect(world.applyCalls).toHaveLength(0)
     expect(mockFetch).not.toHaveBeenCalled()
+    await runAfter()
+    expect(mockNotifyPartnerUpdate).not.toHaveBeenCalled()
   })
 
   it('update content: p_content is the mapped content (passengers, stops, booked minutes) and equals what a NEW stores', async () => {
@@ -2152,6 +2198,146 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     expect(source).not.toMatch(/routes\.googleapis\.com|function googleRoutesDistanceKm|PRG_LAT/)
     expect(source).not.toContain('priceTrip')
     expect(source).toContain('gnetPriceKey(')
+  })
+})
+
+describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (99-09: CHG-01, D-06, D-18)', () => {
+  const answerUpdate = async () => {
+    const res = await POST(makeReq(updatePayload, authed))
+    return { status: res.status, body: await res.json() }
+  }
+  const success = { success: true, reservationId: 'PRG-UPD-1', totalAmount: '', transactionId: 'tx-upd-1' }
+
+  it("price_job 'reference' queues the c-tagged reference job, dispatches it and writes no price state", async () => {
+    const world = serveUpdate({ answer: updatedAnswer({ price_job: 'reference', price_check: true }) })
+    expect(await answerUpdate()).toEqual({ status: 200, body: success })
+    expect(mockEnqueueOutbox).toHaveBeenCalledTimes(1)
+    const job = mockEnqueueOutbox.mock.calls[0][0] as { eventType: string; aggregateId: string; idempotencyKey: string }
+    expect(job.eventType).toBe('gnet.price')
+    expect(job.aggregateId).toBe('b-upd-1')
+    expect(job.idempotencyKey).toMatch(/^gnet\.price:b-upd-1:c\d+$/)
+    expect(mockDispatchAfterResponse).toHaveBeenCalledWith(job.idempotencyKey)
+    expect(world.gnetUpdates).toEqual([])
+  })
+
+  it('price_job null queues nothing, even when the route asked for a price: the database holds the lock (D-18)', async () => {
+    const world = serveUpdate({ answer: updatedAnswer({ price_job: null }) })
+    expect(await answerUpdate()).toEqual({ status: 200, body: success })
+    expect(world.apply().p_needs_price).toBe(true)
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+    expect(world.gnetUpdates).toEqual([])
+  })
+
+  it('a reference job that cannot be queued is logged only: success, no write, price state untouched', async () => {
+    const world = serveUpdate({ answer: updatedAnswer({ price_job: 'reference' }) })
+    mockEnqueueOutbox.mockResolvedValue(false)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await answerUpdate()).toEqual({ status: 200, body: success })
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+    expect(world.gnetUpdates).toEqual([])
+    expect(warn.mock.calls).toEqual([['[gnet-farmin] reference price job not queued']])
+    warn.mockRestore()
+  })
+
+  it('unchanged: the same success, no job and no notice', async () => {
+    serveUpdate({ answer: { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'confirmed' } })
+    expect(await answerUpdate()).toEqual({ status: 200, body: success })
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(0)
+  })
+
+  for (const [reason, message] of [
+    ['too_close', 'Change refused: pickup is less than 1 hour away. Please contact Prestigo dispatch.'],
+    ['in_progress', 'Change refused: the driver is on the way or the trip is in progress. Please contact Prestigo dispatch.'],
+  ] as const) {
+    it(`refused (${reason}): success:false with the fixed sentence, no job, one office notice after the answer`, async () => {
+      serveUpdate({ answer: refusedUpdate(reason) })
+      expect(await answerUpdate()).toEqual({ status: 200, body: { success: false, message } })
+      expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+      expect(mockNotifyPartnerUpdate).not.toHaveBeenCalled()
+      expect(afterCallbacks).toHaveLength(1)
+      await runAfter()
+      expect(mockNotifyPartnerUpdate).toHaveBeenCalledTimes(1)
+      expect(mockNotifyPartnerUpdate).toHaveBeenCalledWith({
+        bookingId: 'b-upd-1',
+        outcome: expect.objectContaining({ status: 'refused', reason, reference: 'PRG-UPD-1', eventId: 'ev-u-2' }),
+      })
+    })
+  }
+
+  it('closed schedules no notice', async () => {
+    serveUpdate({ apply: 'closed' })
+    expect((await answerUpdate()).body.success).toBe(false)
+    expect(afterCallbacks).toHaveLength(0)
+  })
+
+  it("an 'updated' answer without the version 2 keys is a retryable 503, never a success", async () => {
+    serveUpdate({ answer: { status: 'updated', booking_reference: 'PRG-UPD-1', booking_status: 'pending' } })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await answerUpdate()).toEqual({ status: 503, body: { success: false, message: 'Internal error (update)' } })
+    expect(errors.mock.calls).toEqual([['[gnet-farmin] update failed code=bad_answer']])
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(0)
+    errors.mockRestore()
+  })
+
+  it('updated: one after() notice with the booking id and the parsed outcome, nothing before the answer', async () => {
+    serveUpdate({
+      answer: updatedAnswer({
+        booking_status: 'assigned',
+        assignment: { assignment_id: 'as-1', driver_id: 'd-1', assignment_status: 'accepted' },
+        driver_notice: true,
+      }),
+    })
+    expect(await answerUpdate()).toEqual({ status: 200, body: success })
+    expect(mockNotifyPartnerUpdate).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(1)
+    await runAfter()
+    expect(mockNotifyPartnerUpdate).toHaveBeenCalledTimes(1)
+    expect(mockNotifyPartnerUpdate).toHaveBeenCalledWith({
+      bookingId: 'b-upd-1',
+      outcome: {
+        status: 'updated',
+        reference: 'PRG-UPD-1',
+        bookingStatus: 'assigned',
+        eventId: 'ev-u-1',
+        changes: [{ field: 'pickup_time', old: '14:00', new: '14:30', driverVisible: true }],
+        assignment: { assignmentId: 'as-1', driverId: 'd-1', assignmentStatus: 'accepted' },
+        driverNotice: true,
+        release: null,
+        priceJob: 'reprice',
+        priceCheck: false,
+        pickupMovedInsideHour: false,
+      },
+    })
+    expect(mockPushGnetStatus).not.toHaveBeenCalled()
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
+    expect(mockAdvanceBookingStatus).not.toHaveBeenCalled()
+  })
+
+  it('the answer is unchanged when after() throws, and a failing notice is logged by code only', async () => {
+    serveUpdate()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    afterShouldThrow = true
+    expect(await answerUpdate()).toEqual({ status: 200, body: success })
+    afterShouldThrow = false
+    mockNotifyPartnerUpdate.mockRejectedValue(new Error('secret detail'))
+    expect(await answerUpdate()).toEqual({ status: 200, body: success })
+    await expect(runAfter()).resolves.toBeUndefined()
+    expect(errors.mock.calls).toEqual([['[gnet-farmin] partner update notice failed code=exception']])
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('PRG-UPD-1')
+    warn.mockRestore()
+    errors.mockRestore()
+  })
+
+  it('source: the UPDATE answer is read only through parseUpdateAnswer and the notice stays off the import path', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    expect(source).toContain('parseUpdateAnswer(')
+    expect(source).toContain('UPDATE_REFUSED_TEXT[')
+    expect(source).toContain('gnetPriceCheckKey(')
+    expect(source).not.toMatch(/^import[^\n]*gnet-partner-notify/m)
   })
 })
 

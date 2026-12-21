@@ -1,12 +1,15 @@
 // @vitest-environment node
 /**
- * Phase 99, plan 99-05: the notices of a partner CANCEL (lib/gnet-partner-notify.ts) and the email text they use.
+ * Phase 99, plans 99-05 and 99-09: the notices of a partner CANCEL and UPDATE (lib/gnet-partner-notify.ts) and the email
+ * text they use.
  * Supabase, push, the email log and the senders are doubles; there is no network, no database and no real mail.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { PartnerCancelOutcome } from '@/lib/gnet-partner-change'
+import type { PartnerCancelOutcome, PartnerUpdateOutcome } from '@/lib/gnet-partner-change'
 
-const { mockFrom, mockPush, mockLogEmail, mockDriverEmail, mockOfficeAlert, sendStub } = vi.hoisted(() => ({
+const { mockFrom, mockPush, mockLogEmail, mockDriverEmail, mockOfficeAlert, sendStub, mockChangeEmail, mockLoadStops } = vi.hoisted(() => ({
+  mockChangeEmail: vi.fn(),
+  mockLoadStops: vi.fn(),
   mockFrom: vi.fn(),
   mockPush: vi.fn(),
   mockLogEmail: vi.fn(),
@@ -18,7 +21,12 @@ const { mockFrom, mockPush, mockLogEmail, mockDriverEmail, mockOfficeAlert, send
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom }) }))
 vi.mock('@/lib/driver-cabinet/push', () => ({ sendDriverPush: mockPush }))
 vi.mock('@/lib/email-log', () => ({ logEmail: mockLogEmail }))
-vi.mock('@/lib/email', () => ({ sendDriverCancelledEmail: mockDriverEmail, sendGnetPartnerChangeAlert: mockOfficeAlert }))
+vi.mock('@/lib/email', () => ({
+  sendDriverCancelledEmail: mockDriverEmail,
+  sendGnetPartnerChangeAlert: mockOfficeAlert,
+  sendDriverPartnerChangeEmail: mockChangeEmail,
+}))
+vi.mock('@/lib/booking-stops', () => ({ loadStopsByBookingIds: mockLoadStops, loadStopsSafe: vi.fn(async () => []) }))
 vi.mock('resend', () => ({
   Resend: function MockResend() {
     return { emails: { send: sendStub } }
@@ -27,7 +35,7 @@ vi.mock('resend', () => ({
 
 process.env.RESEND_API_KEY = 're_test_key'
 
-import { notifyPartnerCancel } from '@/lib/gnet-partner-notify'
+import { notifyPartnerCancel, notifyPartnerUpdate } from '@/lib/gnet-partner-notify'
 
 type Cancelled = Extract<PartnerCancelOutcome, { status: 'cancelled' }>
 
@@ -57,6 +65,15 @@ interface World {
   assignments?: { trip_token: string | null } | null
   driversError?: boolean
   assignmentsError?: boolean
+  booking?: Record<string, unknown> | null
+  bookingError?: boolean
+}
+
+const BOOKING = {
+  pickup_date: '2099-05-10',
+  pickup_time: '15:00',
+  origin_address: 'Prague Airport (PRG)',
+  destination_address: 'Dresden, Germany',
 }
 
 /** drivers and driver_assignments, each read as select(...).eq('id', x).maybeSingle(). */
@@ -67,6 +84,10 @@ function serve(world: World = {}) {
       eq: (column: string, value: string) => ({
         maybeSingle: async () => {
           reads.push({ table, column, value })
+          if (table === 'bookings') {
+            if (world.bookingError) return { data: null, error: { code: 'XX003', message: 'secret row text' } }
+            return { data: world.booking === undefined ? BOOKING : world.booking, error: null }
+          }
           if (table === 'drivers') {
             if (world.driversError) return { data: null, error: { code: 'XX001', message: 'secret row text' } }
             return { data: world.drivers === undefined ? { email: 'driver@example.com', name: 'Jan' } : world.drivers, error: null }
@@ -98,6 +119,10 @@ beforeEach(() => {
   mockOfficeAlert.mockResolvedValue(true)
   sendStub.mockReset()
   sendStub.mockResolvedValue({ data: { id: 'e1' }, error: null })
+  mockChangeEmail.mockReset()
+  mockChangeEmail.mockResolvedValue(true)
+  mockLoadStops.mockReset()
+  mockLoadStops.mockResolvedValue(new Map())
   delete process.env.NEXT_PUBLIC_SITE_URL
   process.env.MANAGER_EMAIL = 'office@example.com'
   errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -469,5 +494,225 @@ describe('sendGnetPartnerChangeAlert (D-05, D-07, D-09, D-16, D-17, D-18)', () =
     const logged = JSON.stringify(errSpy.mock.calls)
     expect(logged).toContain('rate_limit_exceeded')
     expect(logged).not.toContain('Jan')
+  })
+})
+
+// ── Plan 99-09, task 1: the driver is told what changed ───────────────────────────────────────────────────────────
+
+type Updated = Extract<PartnerUpdateOutcome, { status: 'updated' }>
+
+const change = (field: string, before: string | null, after: string | null, driverVisible: boolean) => ({
+  field,
+  old: before,
+  new: after,
+  driverVisible,
+})
+
+const updatedOutcome = (over: Partial<Updated> = {}): Updated => ({
+  status: 'updated',
+  reference: 'PRG-U-1',
+  bookingStatus: 'assigned',
+  eventId: 'ev-u-1',
+  changes: [change('pickup_time', '14:30', '15:00', true), change('luggage', '1', '3', false)],
+  assignment: { assignmentId: 'as-1', driverId: 'd-1', assignmentStatus: 'accepted' },
+  driverNotice: true,
+  release: null,
+  priceJob: null,
+  priceCheck: false,
+  pickupMovedInsideHour: false,
+  ...over,
+})
+
+const changeLogs = () => mockLogEmail.mock.calls.filter((c) => String(c[0].emailType).startsWith('driver_partner_change'))
+
+const stop = (position: number, address: string | null, parts: Record<string, string | null> | null = null) => ({
+  position,
+  address,
+  parts,
+})
+
+describe('notifyPartnerUpdate: the assigned driver (D-08, D-11, D-12)', () => {
+  it('one push that names the driver-visible changes only', async () => {
+    const { reads } = serve()
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockPush).toHaveBeenCalledWith(expect.anything(), 'd-1', {
+      title: 'Trip changed',
+      body: 'PRG-U-1: Pickup time changed. Open the trip.',
+      url: '/driver/rides/as-1',
+      tag: 'partner-change-ev-u-1',
+    })
+    expect(reads).toContainEqual({ table: 'drivers', column: 'id', value: 'd-1' })
+    expect(reads).toContainEqual({ table: 'driver_assignments', column: 'id', value: 'as-1' })
+    expect(reads).toContainEqual({ table: 'bookings', column: 'id', value: 'b-1' })
+  })
+
+  it('the "Trip changed" email carries date, time, pickup, drop-off, stops, the labels and the trip link', async () => {
+    mockLoadStops.mockResolvedValue(
+      new Map([['b-1', [stop(1, 'Teplice'), stop(2, null, { line: null, landmark: 'Castle', city: 'Pirna' })]]]),
+    )
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })
+    expect(changeLogs()).toEqual([
+      [{ bookingId: 'b-1', emailType: 'driver_partner_change:ev-u-1', recipient: 'driver@example.com' }],
+    ])
+    expect(mockLoadStops).toHaveBeenCalledWith(['b-1'])
+    expect(mockChangeEmail).toHaveBeenCalledTimes(1)
+    expect(mockChangeEmail).toHaveBeenCalledWith({
+      driverEmail: 'driver@example.com',
+      bookingReference: 'PRG-U-1',
+      pickupDate: '2099-05-10',
+      pickupTime: '15:00',
+      originAddress: 'Prague Airport (PRG)',
+      destinationAddress: 'Dresden, Germany',
+      stops: ['Teplice', 'Castle, Pirna'],
+      changed: ['Pickup time'],
+      tripUrl: 'https://rideprestigo.com/driver/trip/tok-1',
+    })
+    expect(mockDriverEmail).not.toHaveBeenCalled()
+    const logged = mockLogEmail.mock.calls.findIndex((c) => String(c[0].emailType).startsWith('driver_partner_change'))
+    expect(mockLogEmail.mock.invocationCallOrder[logged]).toBeLessThan(mockChangeEmail.mock.invocationCallOrder[0])
+  })
+
+  it('a changed phone number or e-mail is in neither the push nor the driver email (D-14)', async () => {
+    await notifyPartnerUpdate({
+      bookingId: 'b-1',
+      outcome: updatedOutcome({
+        changes: [
+          change('pickup_time', '14:30', '15:00', true),
+          change('passenger_contacts', '1. old@example.com +420111222333', '1. new@example.com +420999888777', false),
+          change('note:trip', null, 'call +420 999 888 777', false),
+          change('passenger_names', '1. Anna Novak', '1. Anna Smith', true),
+        ],
+      }),
+    })
+    const sent = JSON.stringify([mockPush.mock.calls.map((c) => c[2]), mockChangeEmail.mock.calls])
+    expect(sent).toContain('Pickup time, Passengers')
+    for (const secret of ['new@example.com', 'old@example.com', '999888777', '999 888 777', 'Anna', 'Smith', 'call']) {
+      expect(sent).not.toContain(secret)
+    }
+  })
+
+  const silent: Array<[string, Partial<Updated>]> = [
+    ['nothing he can see changed (driverNotice false)', { driverNotice: false }],
+    ['a pending (offered, not accepted) assignment', { assignment: { assignmentId: 'as-1', driverId: 'd-1', assignmentStatus: 'pending' } }],
+    ['no assignment', { assignment: null }],
+    ['an accepted assignment without a driver', { assignment: { assignmentId: 'as-1', driverId: null, assignmentStatus: 'accepted' } }],
+    ['only office-only changes, whatever the flag says', { changes: [change('luggage', '1', '3', false)] }],
+  ]
+  for (const [name, over] of silent) {
+    it(`${name}: no push and no driver email`, async () => {
+      await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome(over) })
+      expect(mockPush).not.toHaveBeenCalled()
+      expect(mockChangeEmail).not.toHaveBeenCalled()
+      expect(changeLogs()).toEqual([])
+    })
+  }
+
+  it('a refused update and the answers that changed nothing tell the driver nothing', async () => {
+    const outcomes: PartnerUpdateOutcome[] = [
+      { status: 'refused', reason: 'too_close', reference: 'PRG-U-1', bookingStatus: 'assigned', eventId: 'ev-u-2', changes: [change('pickup_time', '14:30', '15:00', true)] },
+      { status: 'unchanged', reference: 'PRG-U-1', bookingStatus: 'assigned' },
+      { status: 'closed' },
+    ]
+    for (const outcome of outcomes) await notifyPartnerUpdate({ bookingId: 'b-1', outcome })
+    expect(mockPush).not.toHaveBeenCalled()
+    expect(mockChangeEmail).not.toHaveBeenCalled()
+  })
+
+  it('a suppressed duplicate (logEmail false) sends no driver email', async () => {
+    mockLogEmail.mockResolvedValue(false)
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })
+    expect(mockChangeEmail).not.toHaveBeenCalled()
+  })
+
+  it('unreadable stops are said so, never silently left out', async () => {
+    mockLoadStops.mockRejectedValue(new Error('booking stops read failed'))
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })
+    expect(mockChangeEmail).toHaveBeenCalledWith(expect.objectContaining({ stops: ['Open the trip to see the stops'] }))
+  })
+
+  it('an unreadable booking: the push still goes, no email with empty details, only the code is logged', async () => {
+    serve({ bookingError: true })
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockChangeEmail).not.toHaveBeenCalled()
+    const logged = JSON.stringify(errSpy.mock.calls)
+    expect(logged).toContain('XX003')
+    expect(logged).not.toContain('secret row text')
+  })
+
+  it('a rejected push does not stop the email; failing reads and senders never escape and log no partner text', async () => {
+    mockPush.mockRejectedValue(new Error('secret endpoint'))
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toBeUndefined()
+    expect(mockChangeEmail).toHaveBeenCalledTimes(1)
+    mockChangeEmail.mockRejectedValue(new Error('secret driver@example.com'))
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toBeUndefined()
+    mockFrom.mockImplementation(() => {
+      throw new Error('secret driver@example.com')
+    })
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toBeUndefined()
+    const logged = JSON.stringify(errSpy.mock.calls)
+    expect(errSpy.mock.calls.length).toBeGreaterThan(0)
+    for (const secret of ['secret', 'driver@example.com', 'Jan', 'Dresden']) expect(logged).not.toContain(secret)
+  })
+})
+
+describe('the "Trip changed" driver email (D-11)', () => {
+  type Email = typeof import('@/lib/email')
+  const actual = () => vi.importActual<Email>('@/lib/email')
+  const data = {
+    driverEmail: 'driver@example.com',
+    bookingReference: 'PRG-U-1',
+    pickupDate: '2099-05-10',
+    pickupTime: '15:00',
+    originAddress: 'Airport <script>"x"</script>',
+    destinationAddress: 'Dresden & Pirna',
+    stops: ['Teplice <b>'],
+    changed: ['Pickup time', 'Stops'],
+    tripUrl: 'https://rideprestigo.com/driver/trip/tok-1',
+  }
+
+  it('says what changed, shows the new details, escapes every value and links the trip', async () => {
+    const html = (await actual()).buildDriverPartnerChangeEmailHtml(data)
+    expect(html).toContain('Trip changed')
+    expect(html).toContain('The partner changed this trip: Pickup time, Stops.')
+    expect(html).toContain('You still have this trip; the details below are the new ones.')
+    for (const label of ['Booking Reference', 'Pickup', 'From', 'To', 'Stops', 'OPEN TRIP']) expect(html).toContain(label)
+    expect(html).toContain('10 May 2099 at 15:00')
+    expect(html).not.toContain('(Prague)')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('Airport &lt;script&gt;&quot;x&quot;&lt;/script&gt;')
+    expect(html).toContain('Dresden &amp; Pirna')
+    expect(html).toContain('Teplice &lt;b&gt;')
+    expect(html).not.toMatch(/passenger|phone|note|name sign|driver@example\.com/i)
+  })
+
+  it('leaves out the empty rows and a link that is not https', async () => {
+    const html = (await actual()).buildDriverPartnerChangeEmailHtml({
+      ...data,
+      destinationAddress: null,
+      stops: [],
+      changed: ['Duration'],
+      tripUrl: 'javascript:alert(1)',
+    })
+    expect(html).not.toContain('>To<')
+    expect(html).not.toContain('>Stops<')
+    expect(html).not.toContain('OPEN TRIP')
+    expect(html).not.toContain('javascript:')
+  })
+
+  it('is sent to the driver with the reference in the subject and never throws', async () => {
+    const { sendDriverPartnerChangeEmail } = await actual()
+    await expect(sendDriverPartnerChangeEmail(data)).resolves.toBe(true)
+    expect(sendStub.mock.calls[0][0]).toMatchObject({
+      from: 'PRESTIGO Bookings <bookings@rideprestigo.com>',
+      to: ['driver@example.com'],
+      subject: 'Trip changed — PRG-U-1',
+    })
+    sendStub.mockResolvedValue({ data: null, error: { name: 'rate_limit_exceeded', message: 'secret driver@example.com' } })
+    await expect(sendDriverPartnerChangeEmail(data)).resolves.toBe(false)
+    sendStub.mockRejectedValue(new Error('secret driver@example.com'))
+    await expect(sendDriverPartnerChangeEmail(data)).resolves.toBe(false)
+    expect(JSON.stringify(errSpy.mock.calls)).not.toContain('secret')
   })
 })
