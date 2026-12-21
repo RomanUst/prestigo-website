@@ -1,0 +1,582 @@
+-- Rolled-back smoke of migration 117 (Phase 99, plan 99-04).
+-- Run by the orchestrator through the Supabase MCP AFTER 116 and 117 are applied (plan 99-11).
+-- Leaves nothing behind: the block ends in RAISE EXCEPTION, which rolls back every row it wrote (bookings,
+-- gnet_bookings, content rows, driver_assignments, drivers, fleet_vehicles, ledger rows, partner events, history rows,
+-- queued pg_net calls) and the temporary helper function.
+-- Any failed check raises SMOKE_FAIL_117 <token> instead of SMOKE_OK_117.
+-- Success looks like an error whose message starts with: SMOKE_OK_117
+-- No real personal data: Smoke / Test / +999000000000 / example.invalid only; plates start with SMK. Throwaway GNet
+-- bookings are made through gnet_intake_new (transaction ids SMOKE-99-04-A..I, account SMOKE-99-04). Every update call
+-- passes p_booking, p_content and p_snapshot in the shape the Farm In route sends (the 110 key list).
+-- What it proves (one token per rule):
+--   unchanged              the request a NEW stored answers unchanged, and so does the same UPDATE sent twice: no history
+--                          row and no event (idempotency)
+--   applied_diff           A (confirmed, far pickup): a time change answers updated with one change, one history row and
+--                          one applied event
+--   order                  changes come in the fixed field order, note slots last
+--   stops_removed          removing every stop writes one 'stops' row whose new value is NULL
+--   driver_notice          A with an accepted assignment: a time change tells the driver, a luggage change does not (D-12)
+--   note_hidden            new note text arrives hidden, the name sign stays visible (D-10)
+--   refused_near_no_trace  B (confirmed, pickup in 30 minutes): an unchanged request answers unchanged; a change is refused
+--                          too_close, the booking, its content rows and gnet_bookings stay equal as jsonb, one refused event
+--                          and one partner_request:<field> row per asked field (D-06, D-07)
+--   refused_started        C (en_route, then on_board): refused in_progress, nothing changed, the stop list stays (D-06)
+--   pending_near_applied   D (pending, pickup in 10 minutes): applied (D-06)
+--   release_unconfirmed    D with a business_van vehicle asked for first_class: driver and vehicle removed, status kept
+--   price_unlocked         D (no agreed price, nothing delivered): re-price, amount cleared, price state pending (D-18)
+--   closed                 E (cancelled): answered closed, nothing written
+--   release_class          F (assigned, business_van vehicle) asked for first_class: back to confirmed through the status
+--                          writer, assignment declined and released, history and event rows (D-09)
+--   keep_class             G (assigned, first_class vehicle) business to first_class: assignment untouched (D-09)
+--   price_agreed           H (agreed price): a time change asks for nothing; a new origin asks for a reference figure and
+--                          leaves the amounts (D-18)
+--   price_delivered_lock   I (no agreed price, CONFIRMED delivered): a class change asks for a reference figure (D-18)
+--   moved_inside_hour      I moved to 30 minutes from now is applied and flagged; the next change is refused
+--   no_gnet_push           no update call planned anything for GNet (D-08, D-09)
+--   calendar_trigger       the office calendar trigger watches pickup_date and pickup_time (D-14)
+--   grants                 only service_role may call gnet_apply_update; nobody but the owner may call the three helpers
+DO $$
+DECLARE
+  r        text := '';
+  far_d    text := to_char((now() AT TIME ZONE 'Europe/Prague') + interval '3 days', 'YYYY-MM-DD');
+  far_d2   text := to_char((now() AT TIME ZONE 'Europe/Prague') + interval '4 days', 'YYYY-MM-DD');
+  near_t   timestamp := (now() AT TIME ZONE 'Europe/Prague') + interval '30 minutes';
+  near_t2  timestamp := (now() AT TIME ZONE 'Europe/Prague') + interval '45 minutes';
+  soon_t   timestamp := (now() AT TIME ZONE 'Europe/Prague') + interval '10 minutes';
+  soon_t2  timestamp := (now() AT TIME ZONE 'Europe/Prague') + interval '15 minutes';
+  actor    text := '00000000-0000-0000-0000-000000000099';
+  content  jsonb;
+  pay      jsonb;
+  flat     jsonb;
+  snap     jsonb;
+  far_b    jsonb;
+  near_b   jsonb;
+  soon_b   jsonb;
+  -- the current request of A, D, H and I, and the request under test
+  a_flat   jsonb;
+  a_cont   jsonb;
+  a_snap   jsonb;
+  d_flat   jsonb;
+  d_snap   jsonb;
+  h_flat   jsonb;
+  i_flat   jsonb;
+  i_snap   jsonb;
+  req      jsonb;
+  req_cont jsonb;
+  req_snap jsonb;
+  two_stops jsonb;
+  bkA      uuid;
+  bkB      uuid;
+  bkC      uuid;
+  bkD      uuid;
+  bkE      uuid;
+  bkF      uuid;
+  bkG      uuid;
+  bkH      uuid;
+  bkI      uuid;
+  drv1     uuid;
+  drv2     uuid;
+  drv3     uuid;
+  van      uuid;
+  vfirst   uuid;
+  asgA     uuid;
+  asgD     uuid;
+  asgF     uuid;
+  asgG     uuid;
+  j        jsonb;
+  st_before jsonb;
+  st_after  jsonb;
+  names    text[];
+  n        integer;
+  n2       integer;
+  n3       integer;
+  pushes   integer;
+  s        text;
+  s2       text;
+  u        uuid;
+  amount   numeric;
+  tg       text;
+  b        boolean;
+BEGIN
+  -- Everything the stored trip holds, as jsonb, for the "nothing changed" comparisons.
+  CREATE FUNCTION pg_temp.smoke_state(p uuid) RETURNS jsonb LANGUAGE sql AS $f$
+    SELECT jsonb_build_object(
+      'booking',    (SELECT to_jsonb(x) FROM public.bookings x WHERE x.id = p),
+      'passengers', (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.position) FROM public.booking_passengers x WHERE x.booking_id = p),
+      'parts',      (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.role) FROM public.booking_location_parts x WHERE x.booking_id = p),
+      'stops',      (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.position) FROM public.booking_stops x WHERE x.booking_id = p),
+      'notes',      (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.scope, x.stop_position) FROM public.booking_notes x WHERE x.booking_id = p),
+      'gnet',       (SELECT to_jsonb(x) FROM public.gnet_bookings x WHERE x.booking_id = p)
+    )
+  $f$;
+
+  -- Step 1: the request shapes and nine throwaway bookings.
+  content := jsonb_build_object(
+    'passengers', jsonb_build_array(jsonb_build_object(
+      'first_name', 'Smoke', 'last_name', 'Test', 'email', 'smoke@example.invalid', 'phone', '+999000000000',
+      'phones', jsonb_build_array('+999000000000'))),
+    'parts', jsonb_build_array(
+      jsonb_build_object('role', 'pickup', 'line', 'Smoke A', 'city', 'Smoke City'),
+      jsonb_build_object('role', 'dropoff', 'line', 'Smoke B', 'city', 'Smoke City')),
+    'stops', jsonb_build_array(jsonb_build_object('address', 'Smoke Stop 1', 'lat', 50.1, 'lng', 14.4)),
+    'notes', jsonb_build_array(
+      jsonb_build_object('scope', 'trip', 'body', 'Smoke trip note', 'visible_to_driver', true),
+      jsonb_build_object('scope', 'name_sign', 'body', 'SMOKE', 'visible_to_driver', true)),
+    'booked_minutes', NULL
+  );
+  pay := jsonb_build_object('locations', jsonb_build_object(
+    'pickup',  jsonb_build_object('lat', '50.0755', 'lon', '14.4378'),
+    'dropOff', jsonb_build_object('lat', '50.1008', 'lon', '14.2600'),
+    'stops',   jsonb_build_array(jsonb_build_object('lat', '50.1', 'lon', '14.4'))
+  ));
+  flat := jsonb_build_object(
+    'pickup_date', far_d, 'pickup_time', '10:00', 'vehicle_class', 'business', 'trip_type', 'transfer', 'hours', NULL,
+    'luggage', 1, 'flight_number', NULL, 'origin_address', 'Smoke A', 'destination_address', 'Smoke B', 'passengers', 2,
+    'client_first_name', 'Smoke', 'client_last_name', 'Test',
+    'client_email', 'smoke@example.invalid', 'client_phone', '+999000000000'
+  );
+  snap := jsonb_build_object(
+    'raw_payload', pay, 'requested_vehicle_type', 'SEDAN', 'mapped_vehicle_class', 'business', 'mapping_exact', true,
+    'pickup_tz', 'Europe/Prague', 'pickup_tz_source', 'default'
+  );
+  far_b  := flat;
+  near_b := flat || jsonb_build_object('pickup_date', to_char(near_t, 'YYYY-MM-DD'), 'pickup_time', to_char(near_t, 'HH24:MI'));
+  soon_b := flat || jsonb_build_object('pickup_date', to_char(soon_t, 'YYYY-MM-DD'), 'pickup_time', to_char(soon_t, 'HH24:MI'),
+                                       'vehicle_class', 'business_van');
+
+  j := public.gnet_intake_new('SMOKE-99-04-A', 'SMOKE-RES-99-04-A', 'PRG-SMK04A', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkA := (j ->> 'booking_id')::uuid;
+  j := public.gnet_intake_new('SMOKE-99-04-B', 'SMOKE-RES-99-04-B', 'PRG-SMK04B', near_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkB := (j ->> 'booking_id')::uuid;
+  j := public.gnet_intake_new('SMOKE-99-04-C', 'SMOKE-RES-99-04-C', 'PRG-SMK04C', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkC := (j ->> 'booking_id')::uuid;
+  j := public.gnet_intake_new('SMOKE-99-04-D', 'SMOKE-RES-99-04-D', 'PRG-SMK04D', soon_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business_van', true, 'Europe/Prague', 'default');
+  bkD := (j ->> 'booking_id')::uuid;
+  j := public.gnet_intake_new('SMOKE-99-04-E', 'SMOKE-RES-99-04-E', 'PRG-SMK04E', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkE := (j ->> 'booking_id')::uuid;
+  j := public.gnet_intake_new('SMOKE-99-04-F', 'SMOKE-RES-99-04-F', 'PRG-SMK04F',
+         far_b || jsonb_build_object('vehicle_class', 'business_van', 'content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business_van', true, 'Europe/Prague', 'default');
+  bkF := (j ->> 'booking_id')::uuid;
+  j := public.gnet_intake_new('SMOKE-99-04-G', 'SMOKE-RES-99-04-G', 'PRG-SMK04G', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkG := (j ->> 'booking_id')::uuid;
+  j := public.gnet_intake_new('SMOKE-99-04-H', 'SMOKE-RES-99-04-H', 'PRG-SMK04H', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkH := (j ->> 'booking_id')::uuid;
+  j := public.gnet_intake_new('SMOKE-99-04-I', 'SMOKE-RES-99-04-I', 'PRG-SMK04I', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkI := (j ->> 'booking_id')::uuid;
+  IF bkA IS NULL OR bkB IS NULL OR bkC IS NULL OR bkD IS NULL OR bkE IS NULL OR bkF IS NULL OR bkG IS NULL
+     OR bkH IS NULL OR bkI IS NULL THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 setup bookings %', j;
+  END IF;
+
+  INSERT INTO public.drivers (name, email, phone)
+    VALUES ('Smoke Driver One', 'smoke-117-one@example.invalid', '+999000000001') RETURNING id INTO drv1;
+  INSERT INTO public.drivers (name, email, phone)
+    VALUES ('Smoke Driver Two', 'smoke-117-two@example.invalid', '+999000000002') RETURNING id INTO drv2;
+  INSERT INTO public.drivers (name, email, phone)
+    VALUES ('Smoke Driver Three', 'smoke-117-three@example.invalid', '+999000000003') RETURNING id INTO drv3;
+  INSERT INTO public.fleet_vehicles (make, model, plate, vehicle_class)
+    VALUES ('Smoke', 'Van', 'SMK 117V', 'business_van') RETURNING id INTO van;
+  INSERT INTO public.fleet_vehicles (make, model, plate, vehicle_class)
+    VALUES ('Smoke', 'First', 'SMK 117F', 'first_class') RETURNING id INTO vfirst;
+
+  -- A, B, H, I: confirmed. C: on the way. D: pending. E: cancelled. F, G: assigned with an accepted assignment.
+  FOREACH u IN ARRAY ARRAY[bkA, bkB, bkC, bkF, bkG, bkH, bkI] LOOP
+    PERFORM public.advance_booking_status(u, 'pending', 'confirmed', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  END LOOP;
+  PERFORM public.advance_booking_status(bkC, 'confirmed', 'assigned', 'admin', actor, 'smoke_test',
+            jsonb_build_object('driver_id', drv2));
+  PERFORM public.advance_booking_status(bkC, 'assigned', 'en_route', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  PERFORM public.advance_booking_status(bkE, 'pending', 'cancelled', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  PERFORM public.advance_booking_status(bkF, 'confirmed', 'assigned', 'admin', actor, 'smoke_test',
+            jsonb_build_object('driver_id', drv2));
+  INSERT INTO public.driver_assignments (booking_id, driver_id, status, vehicle_id)
+    VALUES (bkF, drv2, 'accepted', van) RETURNING id INTO asgF;
+  PERFORM public.advance_booking_status(bkG, 'confirmed', 'assigned', 'admin', actor, 'smoke_test',
+            jsonb_build_object('driver_id', drv3));
+  INSERT INTO public.driver_assignments (booking_id, driver_id, status, vehicle_id)
+    VALUES (bkG, drv3, 'accepted', vfirst) RETURNING id INTO asgG;
+  SELECT count(*) INTO pushes FROM public.gnet_status_pushes WHERE booking_id IN (bkA, bkF, bkG);
+
+  -- Step 2: unchanged (what the NEW stored is what the UPDATE stores).
+  a_flat := far_b;
+  a_cont := content;
+  a_snap := snap;
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  SELECT count(*) INTO n FROM public.booking_edit_audit_log WHERE booking_id = bkA;
+  SELECT count(*) INTO n2 FROM public.gnet_partner_events WHERE booking_id = bkA;
+  IF j ->> 'status' IS DISTINCT FROM 'unchanged' OR j ->> 'booking_reference' IS DISTINCT FROM 'PRG-SMK04A'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'confirmed' OR n <> 0 OR n2 <> 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 unchanged first % history=% events=%', j, n, n2;
+  END IF;
+
+  -- Step 3: applied_diff.
+  a_flat := a_flat || jsonb_build_object('pickup_time', '11:00');
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR jsonb_array_length(j -> 'changes') IS DISTINCT FROM 1
+     OR (j -> 'changes' -> 0 ->> 'field') IS DISTINCT FROM 'pickup_time'
+     OR (j -> 'changes' -> 0 ->> 'old') IS DISTINCT FROM '10:00'
+     OR (j -> 'changes' -> 0 ->> 'new') IS DISTINCT FROM '11:00'
+     OR (j -> 'changes' -> 0 ->> 'driver_visible') IS DISTINCT FROM 'true'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'confirmed'
+     OR jsonb_typeof(j -> 'assignment') IS DISTINCT FROM 'null'
+     OR jsonb_typeof(j -> 'release') IS DISTINCT FROM 'null'
+     OR (j ->> 'driver_notice') IS DISTINCT FROM 'false'
+     OR j ->> 'price_job' IS DISTINCT FROM 'reprice'
+     OR (j ->> 'price_check') IS DISTINCT FROM 'false'
+     OR (j ->> 'pickup_moved_inside_hour') IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 applied_diff answer %', j;
+  END IF;
+  SELECT count(*) INTO n FROM public.booking_edit_audit_log WHERE booking_id = bkA;
+  SELECT count(*) INTO n2 FROM public.booking_edit_audit_log
+   WHERE booking_id = bkA AND field = 'pickup_time' AND old_value = '10:00' AND new_value = '11:00'
+     AND source = 'gnet_partner' AND operator_id IS NULL;
+  SELECT count(*) INTO n3 FROM public.gnet_partner_events
+   WHERE booking_id = bkA AND id = (j ->> 'event_id')::uuid AND kind = 'update' AND outcome = 'applied'
+     AND fields = ARRAY['pickup_time'] AND previous_status = 'confirmed' AND driver_notice IS FALSE;
+  SELECT pickup_time::text INTO s FROM public.bookings WHERE id = bkA;
+  IF n <> 1 OR n2 <> 1 OR n3 <> 1 OR s IS DISTINCT FROM '11:00' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 applied_diff history=% matching=% events=% time=%', n, n2, n3, s;
+  END IF;
+  r := r || 'applied_diff ';
+
+  -- Step 4: unchanged (the same UPDATE again).
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  SELECT count(*) INTO n FROM public.booking_edit_audit_log WHERE booking_id = bkA;
+  SELECT count(*) INTO n2 FROM public.gnet_partner_events WHERE booking_id = bkA;
+  IF j ->> 'status' IS DISTINCT FROM 'unchanged' OR j ? 'price_job' OR n <> 1 OR n2 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 unchanged repeat % history=% events=%', j, n, n2;
+  END IF;
+  r := r || 'unchanged ';
+
+  -- Step 5: order (a new date, a second stop, a new driver note).
+  two_stops := jsonb_build_array(
+    jsonb_build_object('address', 'Smoke Stop 1', 'lat', 50.1, 'lng', 14.4),
+    jsonb_build_object('address', 'Smoke Stop 2', 'lat', 50.2, 'lng', 14.5));
+  a_flat := a_flat || jsonb_build_object('pickup_date', far_d2);
+  a_cont := jsonb_set(a_cont, '{stops}', two_stops);
+  a_cont := jsonb_set(a_cont, '{notes}', (a_cont -> 'notes') || jsonb_build_array(
+              jsonb_build_object('scope', 'driver', 'body', 'Smoke driver note', 'visible_to_driver', true)));
+  a_snap := jsonb_set(a_snap, '{raw_payload,locations,stops}', jsonb_build_array(
+              jsonb_build_object('lat', '50.1', 'lon', '14.4'), jsonb_build_object('lat', '50.2', 'lon', '14.5')));
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  names := ARRAY(SELECT x.e ->> 'field' FROM jsonb_array_elements(j -> 'changes') WITH ORDINALITY AS x(e, o) ORDER BY x.o);
+  IF names IS DISTINCT FROM ARRAY['pickup_date', 'stops', 'route_points', 'note:driver'] THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 order %', j;
+  END IF;
+  SELECT x.e ->> 'new' INTO s FROM jsonb_array_elements(j -> 'changes') AS x(e) WHERE x.e ->> 'field' = 'stops';
+  IF s NOT LIKE '1. Smoke Stop 1%; 2. Smoke Stop 2%' THEN RAISE EXCEPTION 'SMOKE_FAIL_117 order stops text %', s; END IF;
+  r := r || 'order ';
+
+  -- Step 6: stops_removed.
+  a_cont := jsonb_set(a_cont, '{stops}', '[]'::jsonb);
+  a_snap := jsonb_set(a_snap, '{raw_payload,locations,stops}', '[]'::jsonb);
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  SELECT count(*) INTO n FROM public.booking_edit_audit_log
+   WHERE booking_id = bkA AND field = 'stops' AND new_value IS NULL AND old_value IS NOT NULL AND source = 'gnet_partner';
+  SELECT count(*) INTO n2 FROM public.booking_stops WHERE booking_id = bkA;
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR n <> 1 OR n2 <> 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 stops_removed % rows=% stops=%', j, n, n2;
+  END IF;
+  r := r || 'stops_removed ';
+
+  -- Step 7: driver_notice.
+  PERFORM public.advance_booking_status(bkA, 'confirmed', 'assigned', 'admin', actor, 'smoke_test',
+            jsonb_build_object('driver_id', drv1));
+  INSERT INTO public.driver_assignments (booking_id, driver_id, status)
+    VALUES (bkA, drv1, 'accepted') RETURNING id INTO asgA;
+  a_flat := a_flat || jsonb_build_object('pickup_time', '12:00');
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  SELECT driver_notice INTO b FROM public.gnet_partner_events WHERE id = (j ->> 'event_id')::uuid;
+  IF (j ->> 'driver_notice') IS DISTINCT FROM 'true' OR b IS NOT TRUE
+     OR (j -> 'assignment' ->> 'assignment_id') IS DISTINCT FROM asgA::text
+     OR (j -> 'assignment' ->> 'driver_id') IS DISTINCT FROM drv1::text
+     OR (j -> 'assignment' ->> 'assignment_status') IS DISTINCT FROM 'accepted'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'assigned' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 driver_notice visible % event=%', j, b;
+  END IF;
+  a_flat := a_flat || jsonb_build_object('luggage', 3);
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR (j ->> 'driver_notice') IS DISTINCT FROM 'false'
+     OR jsonb_array_length(j -> 'changes') IS DISTINCT FROM 1
+     OR (j -> 'changes' -> 0 ->> 'field') IS DISTINCT FROM 'luggage'
+     OR jsonb_typeof(j -> 'price_job') IS DISTINCT FROM 'null' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 driver_notice hidden %', j;
+  END IF;
+  r := r || 'driver_notice ';
+
+  -- Step 8: note_hidden.
+  a_cont := jsonb_set(a_cont, '{notes}', jsonb_build_array(
+              jsonb_build_object('scope', 'trip', 'body', 'Smoke trip note changed', 'visible_to_driver', true),
+              jsonb_build_object('scope', 'driver', 'body', 'Smoke driver note', 'visible_to_driver', true),
+              jsonb_build_object('scope', 'name_sign', 'body', 'SMOKE TWO', 'visible_to_driver', true)));
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  SELECT visible_to_driver INTO b FROM public.booking_notes WHERE booking_id = bkA AND scope = 'trip';
+  IF b IS NOT FALSE THEN RAISE EXCEPTION 'SMOKE_FAIL_117 note_hidden trip note visible=% %', b, j; END IF;
+  SELECT visible_to_driver INTO b FROM public.booking_notes WHERE booking_id = bkA AND scope = 'name_sign';
+  IF b IS NOT TRUE THEN RAISE EXCEPTION 'SMOKE_FAIL_117 note_hidden name sign visible=% %', b, j; END IF;
+  r := r || 'note_hidden ';
+
+  -- Step 9: refused_near_no_trace.
+  j := public.gnet_apply_update(bkB, near_b, content, snap, true);
+  SELECT count(*) INTO n FROM public.gnet_partner_events WHERE booking_id = bkB;
+  IF j ->> 'status' IS DISTINCT FROM 'unchanged' OR n <> 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 refused_near_no_trace unchanged inside the hour % events=%', j, n;
+  END IF;
+  req := near_b || jsonb_build_object(
+    'pickup_date', to_char(near_t2, 'YYYY-MM-DD'), 'pickup_time', to_char(near_t2, 'HH24:MI'),
+    'origin_address', 'Smoke C', 'passengers', 3, 'luggage', 4, 'flight_number', 'SMK117');
+  req_cont := jsonb_set(content, '{passengers}', (content -> 'passengers') || jsonb_build_array(
+                jsonb_build_object('first_name', 'Smoke', 'last_name', 'Second', 'phones', '[]'::jsonb)));
+  req_cont := jsonb_set(req_cont, '{stops}', two_stops);
+  req_cont := jsonb_set(req_cont, '{parts}', jsonb_build_array(
+                jsonb_build_object('role', 'pickup', 'line', 'Smoke C', 'city', 'Smoke City')));
+  req_cont := jsonb_set(req_cont, '{notes}', jsonb_build_array(
+                jsonb_build_object('scope', 'trip', 'body', 'Smoke refused note', 'visible_to_driver', true)));
+  req_snap := jsonb_set(snap, '{raw_payload,locations,pickup,lat}', '"50.0800"'::jsonb);
+  st_before := pg_temp.smoke_state(bkB);
+  j := public.gnet_apply_update(bkB, req, req_cont, req_snap, true);
+  st_after := pg_temp.smoke_state(bkB);
+  IF j ->> 'status' IS DISTINCT FROM 'refused' OR j ->> 'reason' IS DISTINCT FROM 'too_close'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'confirmed' OR j ->> 'booking_reference' IS DISTINCT FROM 'PRG-SMK04B'
+     OR j ->> 'event_id' IS NULL THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 refused_near_no_trace answer %', j;
+  END IF;
+  IF st_after IS DISTINCT FROM st_before THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 refused_near_no_trace something was kept before=% after=%', st_before, st_after;
+  END IF;
+  SELECT count(*) INTO n FROM public.gnet_partner_events
+   WHERE booking_id = bkB AND id = (j ->> 'event_id')::uuid AND kind = 'update' AND outcome = 'refused'
+     AND reason_code = 'too_close' AND previous_status = 'confirmed' AND driver_notice IS FALSE
+     AND fields @> ARRAY['pickup_time', 'stops', 'passenger_names'];
+  SELECT count(*) INTO n2 FROM public.booking_edit_audit_log
+   WHERE booking_id = bkB AND field = 'partner_request:pickup_time' AND source = 'gnet_partner' AND operator_id IS NULL
+     AND old_value = (near_b ->> 'pickup_time') AND new_value = (req ->> 'pickup_time');
+  SELECT count(*) INTO n3 FROM public.booking_edit_audit_log
+   WHERE booking_id = bkB AND field LIKE 'partner_request:%';
+  IF n <> 1 OR n2 <> 1 OR n3 <> jsonb_array_length(j -> 'changes') THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 refused_near_no_trace events=% time_rows=% request_rows=% %', n, n2, n3, j;
+  END IF;
+  SELECT count(*) INTO n FROM public.booking_edit_audit_log WHERE booking_id = bkB AND field NOT LIKE 'partner_request:%';
+  IF n <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_117 refused_near_no_trace applied history rows=%', n; END IF;
+  r := r || 'refused_near_no_trace ';
+
+  -- Step 10: refused_started.
+  req := far_b || jsonb_build_object('pickup_time', '14:00');
+  req_cont := jsonb_set(content, '{stops}', two_stops);
+  st_before := pg_temp.smoke_state(bkC);
+  j := public.gnet_apply_update(bkC, req, req_cont, snap, true);
+  IF j ->> 'status' IS DISTINCT FROM 'refused' OR j ->> 'reason' IS DISTINCT FROM 'in_progress'
+     OR pg_temp.smoke_state(bkC) IS DISTINCT FROM st_before THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 refused_started en_route %', j;
+  END IF;
+  PERFORM public.advance_booking_status(bkC, 'en_route', 'on_location', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  PERFORM public.advance_booking_status(bkC, 'on_location', 'on_board', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  st_before := pg_temp.smoke_state(bkC);
+  j := public.gnet_apply_update(bkC, req, req_cont, snap, true);
+  SELECT count(*) INTO n FROM public.booking_stops WHERE booking_id = bkC;
+  IF j ->> 'status' IS DISTINCT FROM 'refused' OR j ->> 'reason' IS DISTINCT FROM 'in_progress'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'on_board'
+     OR pg_temp.smoke_state(bkC) IS DISTINCT FROM st_before OR n <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 refused_started on_board % stops=%', j, n;
+  END IF;
+  r := r || 'refused_started ';
+
+  -- Step 11: pending_near_applied.
+  d_flat := soon_b || jsonb_build_object('pickup_date', to_char(soon_t2, 'YYYY-MM-DD'), 'pickup_time', to_char(soon_t2, 'HH24:MI'));
+  d_snap := jsonb_set(snap, '{mapped_vehicle_class}', '"business_van"'::jsonb);
+  j := public.gnet_apply_update(bkD, d_flat, content, d_snap, true);
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR j ->> 'booking_status' IS DISTINCT FROM 'pending'
+     OR (j ->> 'pickup_moved_inside_hour') IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 pending_near_applied %', j;
+  END IF;
+  r := r || 'pending_near_applied ';
+
+  -- Step 12: release_unconfirmed (a pending booking keeps its status, loses driver and vehicle).
+  UPDATE public.bookings SET driver_id = drv1 WHERE id = bkD;
+  INSERT INTO public.driver_assignments (booking_id, driver_id, status, vehicle_id)
+    VALUES (bkD, drv1, 'accepted', van) RETURNING id INTO asgD;
+  d_flat := d_flat || jsonb_build_object('vehicle_class', 'first_class');
+  d_snap := d_snap || jsonb_build_object('mapped_vehicle_class', 'first_class', 'requested_vehicle_type', 'FIRST');
+  j := public.gnet_apply_update(bkD, d_flat, content, d_snap, true);
+  SELECT driver_id INTO u FROM public.bookings WHERE id = bkD;
+  SELECT status, (released_at IS NOT NULL) INTO s, b FROM public.driver_assignments WHERE id = asgD;
+  SELECT count(*) INTO n FROM public.booking_status_log WHERE booking_id = bkD AND source = 'gnet_partner_update';
+  IF (j -> 'release' ->> 'assignment_id') IS DISTINCT FROM asgD::text
+     OR (j -> 'release' ->> 'previous_status') IS DISTINCT FROM 'pending'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'pending'
+     OR u IS NOT NULL OR s IS DISTINCT FROM 'declined' OR b IS NOT TRUE OR n <> 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 release_unconfirmed % driver=% assignment=% released=% log=%', j, u, s, b, n;
+  END IF;
+  r := r || 'release_unconfirmed ';
+
+  -- Step 13: price_unlocked.
+  UPDATE public.bookings SET amount_eur = 400 WHERE id = bkD;
+  UPDATE public.gnet_bookings SET price_calc_state = 'done' WHERE booking_id = bkD;
+  d_flat := d_flat || jsonb_build_object('origin_address', 'Smoke C');
+  j := public.gnet_apply_update(bkD, d_flat, content, d_snap, true);
+  SELECT amount_eur INTO amount FROM public.bookings WHERE id = bkD;
+  SELECT price_calc_state INTO s FROM public.gnet_bookings WHERE booking_id = bkD;
+  IF j ->> 'price_job' IS DISTINCT FROM 'reprice' OR (j ->> 'price_check') IS DISTINCT FROM 'false'
+     OR amount IS NOT NULL OR s IS DISTINCT FROM 'pending' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_unlocked % amount=% state=%', j, amount, s;
+  END IF;
+  r := r || 'price_unlocked ';
+
+  -- Step 14: closed.
+  j := public.gnet_apply_update(bkE, far_b || jsonb_build_object('pickup_time', '14:00'), content, snap, true);
+  SELECT count(*) INTO n FROM public.gnet_partner_events WHERE booking_id = bkE;
+  SELECT count(*) INTO n2 FROM public.booking_edit_audit_log WHERE booking_id = bkE;
+  SELECT pickup_time::text INTO s FROM public.bookings WHERE id = bkE;
+  IF j ->> 'status' IS DISTINCT FROM 'closed' OR n <> 0 OR n2 <> 0 OR s IS DISTINCT FROM '10:00' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 closed % events=% history=% time=%', j, n, n2, s;
+  END IF;
+  r := r || 'closed ';
+
+  -- Step 15: release_class.
+  j := public.gnet_apply_update(bkF, far_b || jsonb_build_object('vehicle_class', 'first_class'), content,
+         snap || jsonb_build_object('mapped_vehicle_class', 'first_class', 'requested_vehicle_type', 'FIRST'), true);
+  IF j ->> 'status' IS DISTINCT FROM 'updated'
+     OR (j -> 'release' ->> 'booking_id') IS DISTINCT FROM bkF::text
+     OR (j -> 'release' ->> 'booking_reference') IS DISTINCT FROM 'PRG-SMK04F'
+     OR (j -> 'release' ->> 'assignment_id') IS DISTINCT FROM asgF::text
+     OR (j -> 'release' ->> 'driver_id') IS DISTINCT FROM drv2::text
+     OR (j -> 'release' ->> 'previous_status') IS DISTINCT FROM 'assigned'
+     OR (j -> 'release' ->> 'pickup_date') IS DISTINCT FROM far_d
+     OR (j -> 'release' ->> 'pickup_time') IS DISTINCT FROM '10:00'
+     OR jsonb_typeof(j -> 'assignment') IS DISTINCT FROM 'null'
+     OR (j ->> 'driver_notice') IS DISTINCT FROM 'false'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'confirmed' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 release_class answer %', j;
+  END IF;
+  SELECT status, driver_id INTO s, u FROM public.bookings WHERE id = bkF;
+  IF s IS DISTINCT FROM 'confirmed' OR u IS NOT NULL THEN RAISE EXCEPTION 'SMOKE_FAIL_117 release_class booking % %', s, u; END IF;
+  SELECT status, (released_at IS NOT NULL) INTO s, b FROM public.driver_assignments WHERE id = asgF;
+  IF s IS DISTINCT FROM 'declined' OR b IS NOT TRUE THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 release_class assignment % released=%', s, b;
+  END IF;
+  SELECT count(*) INTO n FROM public.booking_status_log
+   WHERE booking_id = bkF AND from_status = 'assigned' AND to_status = 'confirmed' AND actor_type = 'system'
+     AND source = 'gnet_partner_update';
+  SELECT count(*) INTO n2 FROM public.booking_edit_audit_log
+   WHERE booking_id = bkF AND field = 'fleet_release' AND old_value = 'assigned' AND source = 'gnet_partner'
+     AND new_value = 'Driver and vehicle removed: vehicle class changed by the partner';
+  SELECT count(*) INTO n3 FROM public.gnet_partner_events
+   WHERE id = (j ->> 'event_id')::uuid AND assignment_removed IS TRUE AND assignment_id = asgF AND driver_notice IS FALSE;
+  IF n <> 1 OR n2 <> 1 OR n3 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 release_class log=% history=% event=%', n, n2, n3;
+  END IF;
+  r := r || 'release_class ';
+
+  -- Step 16: keep_class.
+  j := public.gnet_apply_update(bkG, far_b || jsonb_build_object('vehicle_class', 'first_class'), content,
+         snap || jsonb_build_object('mapped_vehicle_class', 'first_class', 'requested_vehicle_type', 'FIRST'), true);
+  SELECT status, driver_id INTO s, u FROM public.bookings WHERE id = bkG;
+  SELECT status, (released_at IS NOT NULL) INTO s2, b FROM public.driver_assignments WHERE id = asgG;
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR jsonb_typeof(j -> 'release') IS DISTINCT FROM 'null'
+     OR (j -> 'assignment' ->> 'assignment_id') IS DISTINCT FROM asgG::text
+     OR (j ->> 'driver_notice') IS DISTINCT FROM 'false'
+     OR s IS DISTINCT FROM 'assigned' OR u IS DISTINCT FROM drv3 OR s2 IS DISTINCT FROM 'accepted' OR b IS TRUE THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 keep_class % booking=% assignment=% released=%', j, s, s2, b;
+  END IF;
+  r := r || 'keep_class ';
+
+  -- Step 17: price_agreed.
+  UPDATE public.bookings SET amount_eur = 500 WHERE id = bkH;
+  UPDATE public.gnet_bookings SET agreed_amount_eur = 500, reference_amount_eur = 450, price_calc_state = 'done'
+   WHERE booking_id = bkH;
+  h_flat := far_b || jsonb_build_object('pickup_time', '11:00');
+  j := public.gnet_apply_update(bkH, h_flat, content, snap, false);
+  SELECT reference_amount_eur INTO n FROM public.gnet_bookings WHERE booking_id = bkH;
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR jsonb_typeof(j -> 'price_job') IS DISTINCT FROM 'null'
+     OR (j ->> 'price_check') IS DISTINCT FROM 'false' OR n IS DISTINCT FROM 450 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_agreed time change % reference=%', j, n;
+  END IF;
+  h_flat := h_flat || jsonb_build_object('origin_address', 'Smoke C');
+  j := public.gnet_apply_update(bkH, h_flat, content, snap, false);
+  SELECT amount_eur INTO amount FROM public.bookings WHERE id = bkH;
+  SELECT count(*) INTO n FROM public.gnet_bookings
+   WHERE booking_id = bkH AND agreed_amount_eur = 500 AND reference_amount_eur IS NULL AND price_calc_state = 'done';
+  SELECT count(*) INTO n2 FROM public.gnet_partner_events WHERE id = (j ->> 'event_id')::uuid AND price_check IS TRUE;
+  IF j ->> 'price_job' IS DISTINCT FROM 'reference' OR (j ->> 'price_check') IS DISTINCT FROM 'true'
+     OR amount IS DISTINCT FROM 500 OR n <> 1 OR n2 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_agreed % amount=% gnet=% event=%', j, amount, n, n2;
+  END IF;
+  r := r || 'price_agreed ';
+
+  -- Step 18: price_delivered_lock.
+  UPDATE public.bookings SET amount_eur = 500 WHERE id = bkI;
+  INSERT INTO public.gnet_status_pushes (booking_id, code, state, delivered_at) VALUES (bkI, 'CONFIRMED', 'delivered', now());
+  i_flat := far_b || jsonb_build_object('vehicle_class', 'first_class');
+  i_snap := snap || jsonb_build_object('mapped_vehicle_class', 'first_class', 'requested_vehicle_type', 'FIRST');
+  j := public.gnet_apply_update(bkI, i_flat, content, i_snap, true);
+  SELECT amount_eur INTO amount FROM public.bookings WHERE id = bkI;
+  IF j ->> 'price_job' IS DISTINCT FROM 'reference' OR (j ->> 'price_check') IS DISTINCT FROM 'true'
+     OR amount IS DISTINCT FROM 500 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_delivered_lock % amount=%', j, amount;
+  END IF;
+  r := r || 'price_delivered_lock ';
+
+  -- Step 19: moved_inside_hour.
+  i_flat := i_flat || jsonb_build_object('pickup_date', to_char(near_t, 'YYYY-MM-DD'), 'pickup_time', to_char(near_t, 'HH24:MI'));
+  j := public.gnet_apply_update(bkI, i_flat, content, i_snap, true);
+  SELECT count(*) INTO n FROM public.gnet_partner_events
+   WHERE id = (j ->> 'event_id')::uuid AND pickup_moved_inside_hour IS TRUE;
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR (j ->> 'pickup_moved_inside_hour') IS DISTINCT FROM 'true' OR n <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 moved_inside_hour % event=%', j, n;
+  END IF;
+  j := public.gnet_apply_update(bkI, i_flat || jsonb_build_object('luggage', 3), content, i_snap, true);
+  IF j ->> 'status' IS DISTINCT FROM 'refused' OR j ->> 'reason' IS DISTINCT FROM 'too_close' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 moved_inside_hour next change %', j;
+  END IF;
+  r := r || 'moved_inside_hour ';
+
+  -- Step 20: no_gnet_push (the one ledger row of I was inserted by this smoke).
+  SELECT count(*) INTO n FROM public.gnet_status_pushes WHERE booking_id IN (bkA, bkF, bkG);
+  SELECT count(*) INTO n2 FROM public.gnet_status_pushes WHERE booking_id IN (bkB, bkC, bkD, bkE, bkH);
+  SELECT count(*) INTO n3 FROM public.gnet_status_pushes WHERE booking_id = bkI;
+  IF n <> pushes OR n2 <> 0 OR n3 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 no_gnet_push before=% after=% others=% delivered=%', pushes, n, n2, n3;
+  END IF;
+  r := r || 'no_gnet_push ';
+
+  -- Step 21: calendar_trigger (D-14: the office calendar follows the write, no calendar code in 117).
+  SELECT pg_get_triggerdef(t.oid) INTO tg
+    FROM pg_trigger t
+   WHERE t.tgrelid = 'public.bookings'::regclass AND t.tgname = 'bookings_gcal_sync';
+  IF tg IS NULL OR tg NOT LIKE '%pickup_date%' OR tg NOT LIKE '%pickup_time%' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 calendar_trigger %', tg;
+  END IF;
+  r := r || 'calendar_trigger ';
+
+  -- Step 22: grants.
+  s := 'public.gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean)';
+  IF has_function_privilege('anon', s, 'EXECUTE')
+     OR has_function_privilege('authenticated', s, 'EXECUTE')
+     OR NOT has_function_privilege('service_role', s, 'EXECUTE') THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 grants %', s;
+  END IF;
+  FOREACH s IN ARRAY ARRAY[
+    'public.gnet_change_snapshot(uuid)',
+    'public.gnet_change_diff(jsonb, jsonb)',
+    'public.gnet_update_write(uuid, jsonb, jsonb, jsonb)'
+  ] LOOP
+    IF has_function_privilege('anon', s, 'EXECUTE')
+       OR has_function_privilege('authenticated', s, 'EXECUTE')
+       OR has_function_privilege('service_role', s, 'EXECUTE') THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_117 grants helper is callable %', s;
+    END IF;
+  END LOOP;
+  r := r || 'grants ';
+
+  -- Step 23: roll everything back.
+  RAISE EXCEPTION 'SMOKE_OK_117 %', r;
+END $$;
