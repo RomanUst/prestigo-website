@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Phase 99 context gathered
-last_updated: "2026-12-20T22:12:23.442Z"
-last_activity: 2026-12-20
-last_activity_desc: Phase 98 complete, transitioned to Phase 99
-state_head: 58c2b9e764e8b37cad2ea66ecbc2584485955126
+stopped_at: Completed 99-01-PLAN.md
+last_updated: "2026-12-21T22:19:52.184Z"
+last_activity: 2026-12-21
+last_activity_desc: Phase 99 execution started
+state_head: 871eda6bdc5d1466100350165c2d26f74b653b15
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 89
-  completed_plans: 77
+  completed_plans: 78
   percent: 13
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 98 — Chauffeur, Vehicle & Closing Charges
+**Current focus:** Phase 99 — Partner Updates & Cancellations
 
 ## Current Position
 
-Phase: 99 (Partner Updates & Cancellations) — READY TO EXECUTE
-Plan: Not started
+Phase: 99 (Partner Updates & Cancellations) — EXECUTING
+Plan: 2 of 12
 Status: Ready to execute
-Last activity: 2026-12-20 — Phase 98 complete, transitioned to Phase 99
+Last activity: 2026-12-21 — Phase 99 execution started
 
 Progress: [█░░░░░░░░░] 13%
 
@@ -261,6 +261,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-19: client reminders (24h cron, 2h QStash) skip GNet partner bookings via isPartnerBooking guard; driver reminder unchanged (CR-01)
 - [Phase 98]: 98-20: released assignment rows (declined + released_at) are refused by the token path and read as null by the assignment read; Keep vehicle only when active
 - [Phase 98]: [98-21] pickTripAssignment: driverless trip uses the newest row only when live; board/list stay keyed on bookings.driver_id; calendar Driver+Car from one row
+- [Phase 99]: 99-01: migration 116 (file only, live apply in 99-11): a missing or empty pickup date/time is judged too_close; lock order is content advisory lock, gnet_bookings, then bookings - migration 117 must keep it
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -451,9 +452,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-20T21:21:46.545Z
-Stopped at: Phase 99 context gathered
-Resume file: .planning/phases/99-partner-updates-cancellations/99-CONTEXT.md
+Last session: 2026-12-21T22:19:52.004Z
+Stopped at: Completed 99-01-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -602,6 +603,7 @@ Resume file: .planning/phases/99-partner-updates-cancellations/99-CONTEXT.md
 | Phase 98 P19 | 10min | 2 tasks | 4 files |
 | Phase 98 P20 | ~15min | 2 tasks | 10 files |
 | Phase 98 P21 | 10min | 2 tasks | 6 files |
+| Phase 99 P01 | 8 min | 3 tasks | 3 files |
 
 ## Operator Next Steps
 

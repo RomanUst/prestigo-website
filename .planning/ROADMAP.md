@@ -373,11 +373,11 @@ Plans:
   3. A CANCEL is answered explicitly — cancelled, or refused with a reason — and the answer always matches the booking's state in dispatch; a trip already in progress is never cancelled silently (FI-22 and FI-23 Pass).
   4. On an accepted cancel the assigned driver is notified and the ops calendar event is removed (FI-23).
 
-**Plans**: 12 plans
+**Plans**: 1/12 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 99-01-PLAN.md — Migration 116: partner event table, audit source, reference-figure column, 1-hour / driver-left threshold helper, gnet_apply_cancel, class-rule mirror, Reviewed RPC, smoke
+- [x] 99-01-PLAN.md — Migration 116: partner event table, audit source, reference-figure column, 1-hour / driver-left threshold helper, gnet_apply_cancel, class-rule mirror, Reviewed RPC, smoke
 - [ ] 99-02-PLAN.md — Pure rules: refusal texts, RPC answer parsers, changed-field vocabulary, driver allowlist, labels, office markers
 - [ ] 99-03-PLAN.md — D-18 reference figure: c-tagged gnet.price run writing reference_amount_eur only
 
@@ -397,6 +397,7 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 99-12-PLAN.md — Owner actions: GNet support question (FI-20/FI-23, refused UPDATE reply), robot pass FI-19..FI-24, reminder decision, deploy-day checks
+
 **Security-relevant**: yes — commit with `security:` prefix. A partner can now change or cancel trips that are already dispatched; the answer must never claim a state dispatch does not have.
 **Owner decisions before planning**: From which status a partner CANCEL is refused as "trip in progress" (for example from EN_ROUTE onward) and what dispatch sees when it is refused.
 **Planning notes**: The CANCEL branch of the Farm In route writes `bookings.status` directly and the UPDATE branch overwrites flat columns and the single `client_*` passenger; check whether both can go through `advance_booking_status` and the Phase 96 stores. History may reuse the per-field booking edit log (v2.1).
@@ -563,7 +564,7 @@ Plans:
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
-| 99. Partner Updates & Cancellations | v6.0 | 0/0 | Not started | - |
+| 99. Partner Updates & Cancellations | v6.0 | 1/12 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
