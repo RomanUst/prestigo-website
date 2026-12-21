@@ -29,6 +29,7 @@ import {
   noShowAlertKey,
   customTourAlertKey,
   gnetPriceKey,
+  gnetPriceCheckKey,
   gnetPushKey,
   gnetPushReplanKey,
 } from '@/lib/outbox'
@@ -475,6 +476,21 @@ describe('parseOutboxKey - gnet.price (Phase 95)', () => {
     expect(parseOutboxKey(gnetPriceKey(ID))?.tag).toBeNull()
     expect(gnetPriceKey(ID, 1765700000999)).toBe(`gnet.price:${ID}:u1765700000`)
     expect(parseOutboxKey(gnetPriceKey(ID, 1765700000999))?.tag).toBe('u1765700000')
+  })
+
+  it('parses the reference figure key with its epoch tag (Phase 99, D-18)', () => {
+    expect(gnetPriceCheckKey(ID, 1765700000999)).toBe(`gnet.price:${ID}:c1765700000`)
+    expect(parseOutboxKey(gnetPriceCheckKey(ID, 1765700000999))).toEqual({
+      eventType: 'gnet.price',
+      aggregateId: ID,
+      leadStatus: null,
+      tag: 'c1765700000',
+    })
+  })
+
+  it('rejects a short reference tag and a doubled tag letter', () => {
+    expect(parseOutboxKey(`gnet.price:${ID}:c12`)).toBeNull()
+    expect(parseOutboxKey(`gnet.price:${ID}:uc1765700000`)).toBeNull()
   })
 })
 

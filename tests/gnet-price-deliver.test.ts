@@ -3,12 +3,14 @@
 /**
  * Phase 95, plan 95-08 (RECV-02, D-15, D-16): the gnet.price outbox job turns a pending GNet booking into a
  * stored distance and starting price after the Farm In answer. Everything is injected (store, Google distance,
- * pricing config); no network call, no database.
+ * pricing config); no network call, no database. The Supabase service client is mocked only for the one case that
+ * checks what the real store writes.
  */
 import { describe, it, expect, vi } from 'vitest'
 import { dispatchOutboxKey } from '@/lib/lead-sync'
-import { parseOutboxKey, gnetPriceKey } from '@/lib/outbox'
+import { parseOutboxKey, gnetPriceKey, gnetPriceCheckKey } from '@/lib/outbox'
 import {
+  createGnetPriceStore,
   deliverGnetPrice,
   GNET_PRICE_MAX_ATTEMPTS,
   type GnetPriceContext,
@@ -19,6 +21,9 @@ import { eurToCzk } from '@/lib/currency'
 import type { PricingConfig } from '@/lib/server-pricing'
 import type { OutboxRow } from '@/lib/outbox-store'
 import { outboxEventLabel, outboxErrorHint } from '@/lib/outbox-labels'
+
+const { serviceClientMock } = vi.hoisted(() => ({ serviceClientMock: vi.fn() }))
+vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: serviceClientMock }))
 
 const BOOKING_ID = '3b0f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
 const KEY = `gnet.price:${BOOKING_ID}`
@@ -86,6 +91,7 @@ function storeOf(ctx: GnetPriceContext | null, applied: 'applied' | 'skipped' = 
     applyPrice: vi.fn(async () => applied),
     markFailed: vi.fn(async () => undefined),
     markDone: vi.fn(async () => undefined),
+    setReference: vi.fn(async () => undefined),
   } satisfies GnetPriceStore
 }
 
@@ -123,6 +129,7 @@ describe('parseOutboxKey / gnetPriceKey', () => {
   it('builds both keys', () => {
     expect(gnetPriceKey(BOOKING_ID)).toBe(`gnet.price:${BOOKING_ID}`)
     expect(gnetPriceKey(BOOKING_ID, 1765700000123)).toBe(`gnet.price:${BOOKING_ID}:u1765700000`)
+    expect(gnetPriceCheckKey(BOOKING_ID, 1765700000123)).toBe(REFERENCE_KEY)
   })
 })
 
@@ -545,6 +552,85 @@ describe('deliverGnetPrice - stops (Phase 96, RECV-06, D-12, D-13)', () => {
       spy.mockRestore()
       errSpy.mockRestore()
     }
+  })
+})
+
+const REFERENCE_KEY = `gnet.price:${BOOKING_ID}:c1765700000`
+
+function referenceRow(over: Partial<OutboxRow> = {}): OutboxRow {
+  return row({ idempotency_key: REFERENCE_KEY, ...over })
+}
+
+describe('deliverGnetPrice - reference run (Phase 99, D-18)', () => {
+  it('computes next to an agreed price and writes only the reference figure', async () => {
+    const store = storeOf(context({ status: 'confirmed', agreedAmountEur: 500, amountEur: 500 }))
+    const d = outboxDeps()
+    const result = await deliverGnetPrice(referenceRow(), d, {
+      store,
+      distanceKm: async () => 32.44,
+      pricing: async () => RATES,
+    })
+    const expected = computeOutboundLegTotal('business', 32.44, 0, 0, 'transfer', '2026-12-20', '10:00', true, RATES)
+    expect(store.setReference).toHaveBeenCalledTimes(1)
+    expect(store.setReference).toHaveBeenCalledWith(BOOKING_ID, Math.round(expected))
+    expect(store.applyPrice).not.toHaveBeenCalled()
+    expect(store.markDone).not.toHaveBeenCalled()
+    expect(store.markFailed).not.toHaveBeenCalled()
+    expect(d.store.complete).toHaveBeenCalledWith(REFERENCE_KEY, 'sent', null)
+    expect(result).toEqual({ outcome: 'sent' })
+  })
+
+  it('computes for a booking that already has an amount and no agreed price', async () => {
+    const store = storeOf(context({ amountEur: 80 }))
+    const result = await deliverGnetPrice(referenceRow(), outboxDeps(), {
+      store,
+      distanceKm: async () => 20,
+      pricing: async () => RATES,
+    })
+    expect(result).toEqual({ outcome: 'sent' })
+    expect(store.setReference).toHaveBeenCalledTimes(1)
+    expect(store.applyPrice).not.toHaveBeenCalled()
+    expect(store.markDone).not.toHaveBeenCalled()
+  })
+
+  it('gives the same figure and the same Google request as a re-price of the same trip', async () => {
+    const trip = { amountEur: 80, stops: [{ lat: '50.2', lon: '14.3' }] }
+    const reference = storeOf(context(trip))
+    const reprice = storeOf(context(trip))
+    const referenceDistance = vi.fn(async () => 61.26)
+    const repriceDistance = vi.fn(async () => 61.26)
+    await deliverGnetPrice(referenceRow(), outboxDeps(), {
+      store: reference,
+      distanceKm: referenceDistance,
+      pricing: async () => RATES,
+    })
+    await deliverGnetPrice(row({ idempotency_key: gnetPriceKey(BOOKING_ID, 1765700000123) }), outboxDeps(), {
+      store: reprice,
+      distanceKm: repriceDistance,
+      pricing: async () => RATES,
+    })
+    const applied = (reprice.applyPrice.mock.calls as any[][])[0][1]
+    expect(reference.setReference).toHaveBeenCalledWith(BOOKING_ID, applied.amountEur)
+    expect((referenceDistance.mock.calls as any[][])[0][2].intermediates).toEqual(
+      (repriceDistance.mock.calls as any[][])[0][2].intermediates,
+    )
+  })
+
+  it('the real store writes reference_amount_eur and no other column (T-99-09)', async () => {
+    const eq = vi.fn(async () => ({ error: null }))
+    const update = vi.fn(() => ({ eq }))
+    const from = vi.fn(() => ({ update }))
+    serviceClientMock.mockReturnValueOnce({ from })
+    await createGnetPriceStore().setReference(BOOKING_ID, 240)
+    expect(from).toHaveBeenCalledWith('gnet_bookings')
+    expect(update).toHaveBeenCalledWith({ reference_amount_eur: 240 })
+    expect(eq).toHaveBeenCalledWith('booking_id', BOOKING_ID)
+  })
+
+  it('the real store reports a database error as db_error', async () => {
+    const eq = vi.fn(async () => ({ error: { code: '23514' } }))
+    serviceClientMock.mockReturnValueOnce({ from: () => ({ update: () => ({ eq }) }) })
+    await expect(createGnetPriceStore().setReference(BOOKING_ID, 240)).rejects.toMatchObject({ code: 'db_error' })
   })
 })
 
