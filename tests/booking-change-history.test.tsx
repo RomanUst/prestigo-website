@@ -1,6 +1,20 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { BookingChangeHistory } from '@/components/admin/BookingChangeHistory'
+import { GET } from '@/app/api/admin/bookings/[id]/audit-log/route'
+
+// ── Route doubles (the history read) ─────────────────────────────────────────
+
+const db = vi.hoisted(() => ({
+  getAdminUser: vi.fn(),
+  from: vi.fn(),
+  select: vi.fn(),
+  eq: vi.fn(),
+  order: vi.fn(),
+}))
+
+vi.mock('@/lib/supabase/server', () => ({ getAdminUser: db.getAdminUser }))
+vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: db.from }) }))
 
 // ── Global fetch mock ────────────────────────────────────────────────────────
 
@@ -235,5 +249,105 @@ describe('NOTE-02: BookingChangeHistory — driver visibility rows (Phase 96)', 
     render(<BookingChangeHistory bookingId={BOOKING_ID} />)
     await waitFor(() => expect(screen.getByText('note_visibility:weird: on → off')).toBeTruthy())
     expect(screen.getByText('Pickup time: 10:00 → 12:00')).toBeTruthy()
+  })
+})
+
+describe('D-15: the history read carries the author mark', () => {
+  const callGet = () =>
+    GET(new Request('http://localhost/api/admin/bookings/x/audit-log'), { params: Promise.resolve({ id: BOOKING_ID }) })
+
+  beforeEach(() => {
+    db.getAdminUser.mockResolvedValue({ error: null })
+    db.from.mockReturnValue({ select: db.select })
+    db.select.mockReturnValue({ eq: db.eq })
+    db.eq.mockReturnValue({ order: db.order })
+    db.order.mockResolvedValue({ data: [], error: null })
+  })
+
+  it('selects source next to the existing columns, for this booking, newest first', async () => {
+    const res = await callGet()
+
+    expect(res.status).toBe(200)
+    expect(db.from).toHaveBeenCalledWith('booking_edit_audit_log')
+    expect(db.select).toHaveBeenCalledWith('id, field, old_value, new_value, operator_id, changed_at, notified, source')
+    expect(db.eq).toHaveBeenCalledWith('booking_id', BOOKING_ID)
+    expect(db.order).toHaveBeenCalledWith('changed_at', { ascending: false })
+  })
+
+  it('reads nothing without an admin (401 and 403)', async () => {
+    db.getAdminUser.mockResolvedValueOnce({ error: '401' })
+    expect((await callGet()).status).toBe(401)
+    db.getAdminUser.mockResolvedValueOnce({ error: '403' })
+    expect((await callGet()).status).toBe(403)
+    expect(db.from).not.toHaveBeenCalled()
+  })
+})
+
+describe('D-15: BookingChangeHistory — partner rows', () => {
+  const row = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    field: 'pickup_time',
+    old_value: '10:00',
+    new_value: '12:00',
+    operator_id: null,
+    changed_at: '2026-01-10T10:00:00.000Z',
+    notified: false,
+    source: 'gnet_partner',
+    ...over,
+  })
+
+  it("a partner group reads 'Partner (GNet)' and carries no notification badge", async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse({ rows: [row('r1'), row('r2', { field: 'pickup_date', old_value: '2027-01-01', new_value: '2027-01-02' })] }),
+    )
+
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText(/ · Partner \(GNet\)$/)).toBeTruthy())
+    expect(screen.getByText('Pickup time: 10:00 → 12:00')).toBeTruthy()
+    expect(screen.queryByText('Notified')).toBeNull()
+    expect(screen.queryByText('Not notified')).toBeNull()
+    expect(screen.queryByText(/Unknown operator/)).toBeNull()
+  })
+
+  it('office rows (source null or missing) keep the operator and the badge', async () => {
+    const office = row('r2', { source: null, operator_id: 'operator-a', changed_at: '2026-01-11T10:00:00.000Z', notified: true })
+    const old = row('r3', { changed_at: '2026-01-12T10:00:00.000Z' }) as Record<string, unknown>
+    delete old.source
+    mockFetch.mockResolvedValue(jsonResponse({ rows: [row('r1'), office, old] }))
+
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText(/ · operator-a$/)).toBeTruthy())
+    expect(screen.getByText(/ · Unknown operator$/)).toBeTruthy()
+    expect(screen.getByText(/ · Partner \(GNet\)$/)).toBeTruthy()
+    expect(screen.getAllByText('Notified').length).toBe(1)
+    expect(screen.getAllByText('Not notified').length).toBe(1)
+  })
+
+  it("an empty side shows '—'", async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        rows: [
+          row('r1', { field: 'flight_number', old_value: null, new_value: 'OK123' }),
+          row('r2', { field: 'luggage', old_value: '2', new_value: null }),
+        ],
+      }),
+    )
+
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText(/: — → OK123$/)).toBeTruthy())
+    expect(screen.getByText(/: 2 → —$/)).toBeTruthy()
+  })
+
+  it('T-99-25: a partner value is shown as text, never as markup', async () => {
+    const hostile = '<img src=x onerror="alert(1)">'
+    mockFetch.mockResolvedValue(jsonResponse({ rows: [row('r1', { new_value: hostile })] }))
+
+    const { container } = render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText(`Pickup time: 10:00 → ${hostile}`)).toBeTruthy())
+    expect(container.querySelector('img')).toBeNull()
   })
 })
