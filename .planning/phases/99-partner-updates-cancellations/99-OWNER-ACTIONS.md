@@ -1,0 +1,118 @@
+# Phase 99 — owner actions
+
+Everything the phase still needs from the owner, from GNet or from real devices. Nothing here can be done by tests.
+
+**State on 2026-12-22:** migrations 116 and 117 are **not** applied (decision=hold, see `99-11-LIVE-APPLY.md`) and the
+Phase 99 code is not deployed. Every robot step and every device check below is **after 116, 117 and the code are
+live**. Only the email in section 1 can be sent today.
+
+## 1. Email to GNet support
+
+Send from the business mailbox to **support@grdd.net**.
+
+**Subject:** FI-20 / FI-23 and the reply to a refused UPDATE
+
+> Hello,
+>
+> We are preparing the Farm In certification for Prestigo (baseline robot report
+> 0494892c-43b5-469e-a06a-87c3073e9e72) and have three questions.
+>
+> 1. In that report FI-20 "UPDATE applied" and FI-23 "Cancel answer matches dispatch" show "Needs review". What exactly
+>    do these two checks look at, and what turns "Needs review" into Pass?
+> 2. For a confirmed trip we will refuse an UPDATE from 1 hour before the pickup, or once the driver has left. We answer
+>    `success: false` with a reason, the same way as for a refused CANCEL. What does GNet then do with the trip, and is
+>    this the reply you expect?
+> 3. At which trip stage, and how far ahead of the pickup, does the Integration Robot send UPDATE and CANCEL?
+>
+> Thank you,
+> Prestigo
+
+The email carries no price, no credential and no passenger data.
+
+support_email=
+
+## 2. Robot lead time (verified 2026-12-20)
+
+Read on production by the orchestrator while the phase was planned (read-only query, no passenger columns): all 27
+existing GNet bookings had a pickup lead time of about 14 h to 24 h, about 3.5 days, or 413 days. **None was under
+1 h 15 min.**
+
+So the 1-hour / driver-left rule (D-01, D-02, D-06) stands as decided and does not block the robot's "Cancel after
+confirm" and "Pickup update after confirm" cases. This describes past robot bookings; GNet has not stated it as a
+promise (question 3 of the email).
+
+## 3. Robot pass FI-19, FI-20, FI-22, FI-23, FI-24
+
+Run only after the **Deploy order** in `99-11-LIVE-APPLY.md` is complete (116, then 117, then the code the same day).
+Work on `gnettest` robot bookings only. Robot bookings stay in production until certification passes (milestone rule):
+never delete them.
+
+Before the pass: at least one active vehicle in **Fleet** for the class the robot books, and a test driver with a phone
+number whose default vehicle is that car. Use a test driver whose phone and mailbox you can see. The robot is in the
+GNet dashboard under **Integration robot > Certification**; it allows about 5 minutes per step, so have the admin open.
+
+### Pickup update after confirm (FI-19, FI-20)
+
+1. Start the case. Open the new `gnettest` booking in the admin and confirm it with a price.
+2. Press **Assign driver**, pick the test driver, and accept the trip as that driver. A driver who has not accepted gets
+   no change notice.
+3. Leave the trip as it is and let the robot send the UPDATE.
+4. In the bookings list the booking shows **Changed by partner**. In the booking view, **Change history** has rows by
+   **Partner (GNet)** with the old and new values. The new pickup matches what the robot sent.
+5. In the robot report, note the result of FI-19 and FI-20.
+
+FI-19=
+FI-20=
+
+### Cancel after confirm (FI-22, FI-23, FI-24)
+
+1. Start the case. Confirm the new booking with a price.
+2. Assign the test driver and accept the trip as that driver.
+3. Do not move the trip to En route. Let the robot send the CANCEL.
+4. Check, in this order:
+   - the answer in the robot report (FI-22);
+   - the booking status is Cancelled and the list shows **Cancelled by partner** with the time (FI-23);
+   - the driver received the "Trip cancelled" push and email, and the office received "Cancelled by partner";
+   - the event is gone from the ops calendar;
+   - after the cancel nothing more is sent to GNet for this booking: the GNet block of the booking shows no new status
+     (FI-24).
+5. Note the results. If FI-20 or FI-23 still shows "Needs review", send the new report id to GNet support with question 1.
+
+FI-22=
+FI-23=
+FI-24=
+
+## 4. Reminder after a partner time change
+
+The driver's 2-hour reminder is scheduled once, when the booking is confirmed, for the pickup time at that moment. If the
+partner later moves the pickup, the reminder still fires 2 hours before the **old** time (with the new time in its text),
+and no reminder is scheduled for the new time (RESEARCH Pitfall 10).
+
+- **keep** — leave it as it is; the driver still gets the "Trip changed" push and email when the partner moves the time.
+- **follow_up** — re-schedule the reminder when a partner time change is accepted, as a small separate change after this
+  phase. Not built in Phase 99.
+
+reminder_decision=
+
+## 5. Deploy-day checks
+
+All of these are after 116, 117 and the code are live. The apply-day steps themselves are in `99-11-LIVE-APPLY.md`.
+
+To produce a refused request on purpose: run the robot case once more on a new booking (after the graded pass) and move
+the trip to En route before the robot sends its UPDATE or CANCEL.
+
+| # | Check | Why | Owner | Result |
+|---|-------|-----|-------|--------|
+| 1 | Right after the deploy, open the bookings list and the dispatch board on real data | The new partner events query has only run against a test double | Owner | |
+| 2 | "Trip changed" push and email arrive on a real phone and mailbox; the new details are right and there is no passenger data | Needs a real push subscription and a real mailbox (CHG-01) | Owner with a driver phone | |
+| 3 | "Changed by partner" email arrives at the office | Sent once, with no retry | Owner | |
+| 4 | "Trip cancelled" push and email arrive; the wording says the partner cancelled | Needs a real phone and mailbox (CHG-03) | Owner with a driver phone | |
+| 5 | "Seen" pressed on the trip link sheet and, after a second update, in the driver cabinet; each press clears the office "Driver has not seen the change" mark | Never seen on a real phone (D-13) | Owner with a driver phone | |
+| 6 | The ops calendar event shows the new details after a partner change | The calendar follows through a database trigger that no test runs (CHG-03) | Owner | |
+| 7 | The ops calendar event is removed after a partner cancel | Same trigger; no application code removes the event (CHG-03) | Owner | |
+| 8 | A refused CANCEL sends the urgent email to the office, and the booking is unchanged | Sent once, with no retry (D-05) | Owner | |
+| 9 | A refused UPDATE sends "Partner asked for a change, refused" to the office, and nothing on the booking changed | The refusal has never run against a database (D-06, D-07) | Owner | |
+| 10 | A partner UPDATE that changes the vehicle class releases the driver: "Trip removed" push and email, trip back to confirmed (D-09) | Needs a real driver. No robot case is known to change the class; leave blank if it cannot be produced | Owner | |
+| 11 | Partner chips in the bookings list and on the dispatch board at the narrowest column | Long labels in the 120px status column may widen it or be cut | Owner | |
+| 12 | **Reviewed** on a partner booking clears the marks, and Change history gets a "Partner changes reviewed" row | First real run of the route | Owner | |
+| 13 | Change history of a partner booking opens, names "Partner (GNet)" and shows field names as words | It reads a column that migration 116 adds | Owner | |
