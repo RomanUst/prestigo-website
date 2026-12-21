@@ -7,9 +7,10 @@ let afterShouldThrow = false
 
 const {
   mockGetPricingConfig, mockSupabaseFrom, mockPublicFrom, mockFetch, mockRpc, mockSendPartnerAlert, mockDispatchAfterResponse,
-  mockPushGnetStatus, mockAdvanceBookingStatus, mockPushGnetForTransition, mockEnqueueOutbox,
+  mockPushGnetStatus, mockAdvanceBookingStatus, mockPushGnetForTransition, mockEnqueueOutbox, mockNotifyPartnerCancel,
 } = vi.hoisted(() => ({
   mockEnqueueOutbox: vi.fn(),
+  mockNotifyPartnerCancel: vi.fn(),
   mockRpc: vi.fn(),
   mockSendPartnerAlert: vi.fn(),
   mockDispatchAfterResponse: vi.fn(),
@@ -54,6 +55,9 @@ vi.mock('next/server', async (importActual) => {
 
 // The operator email is imported lazily by the route; the double records what it is asked to send.
 vi.mock('@/lib/email', () => ({ sendGnetNewPartnerAlert: mockSendPartnerAlert }))
+
+// Phase 99: the driver and office notices of a partner CANCEL, imported lazily by the route inside after().
+vi.mock('@/lib/gnet-partner-notify', () => ({ notifyPartnerCancel: mockNotifyPartnerCancel }))
 
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient:    () => ({ from: mockSupabaseFrom, rpc: mockRpc }),
@@ -181,6 +185,7 @@ beforeEach(() => {
   afterCallbacks.length = 0
   afterShouldThrow = false
   mockSendPartnerAlert.mockReset()
+  mockNotifyPartnerCancel.mockReset()
   mockRpc.mockReset()
   mockDispatchAfterResponse.mockReset()
   mockEnqueueOutbox.mockReset()
@@ -1318,143 +1323,198 @@ describe('POST /api/gnet/farmin NEW content (RECV-04..07, NOTE-01, D-03)', () =>
   })
 })
 
-describe('POST /api/gnet/farmin cancellation (Pitfall 7, D-22 no echo)', () => {
-  it('CANCEL flips the booking to cancelled and never pushes CANCEL back or calls the status service', async () => {
-    const updates: unknown[] = []
-    mockRpc.mockResolvedValue({ data: { booking_id: 'booking-uuid-1', booking_reference: 'PRG-CANCEL-1' }, error: null })
-    mockSupabaseFrom.mockImplementation((table: string) => {
-      if (table === 'bookings') {
-        return {
-          update: (payload: unknown) => {
-            updates.push(payload)
-            return { eq: () => ({ not: () => ({ select: () => ({ maybeSingle: async () => ({ data: { booking_reference: 'PRG-CANCEL-1' }, error: null }) }) }) }) }
-          },
-        }
-      }
-      return {}
+// ── Phase 99, plan 99-05: the partner CANCEL is one decision of the database (gnet_apply_cancel) ─────────────────
+const cancelRequest = { ...validBookingPayload, affiliateReservation: { action: 'CANCEL' } }
+
+const CANCEL_ANSWER = {
+  status: 'cancelled',
+  booking_reference: 'PRG-C-1',
+  previous_status: 'confirmed',
+  event_id: 'ev-1',
+  pickup_date: '2099-05-10',
+  pickup_time: '14:30',
+  assignment: { assignment_id: 'as-1', driver_id: 'd-1', assignment_status: 'accepted' },
+}
+
+const refusedAnswer = (reason: 'too_close' | 'in_progress') => ({
+  status: 'refused',
+  reason,
+  booking_reference: 'PRG-C-1',
+  booking_status: reason === 'too_close' ? 'confirmed' : 'en_route',
+  event_id: 'ev-2',
+  pickup_date: '2099-05-10',
+  pickup_time: '14:30',
+})
+
+/** The lookup finds booking b-c-1; gnet_apply_cancel answers `apply`. Every table the route touches is recorded. */
+function wireCancel(apply: () => unknown = () => ({ data: CANCEL_ANSWER, error: null })) {
+  const touched: string[] = []
+  mockRpc.mockImplementation(async (name: string) => {
+    if (name === 'gnet_find_booking') return { data: { booking_id: 'b-c-1', booking_reference: 'PRG-C-1' }, error: null }
+    if (name === 'gnet_apply_cancel') return apply()
+    return { data: null, error: null }
+  })
+  mockSupabaseFrom.mockImplementation((table: string) => {
+    touched.push(table)
+    return {}
+  })
+  return { touched }
+}
+
+const applyCancelCalls = () => mockRpc.mock.calls.filter((c) => c[0] === 'gnet_apply_cancel')
+const answerOf = async (body: unknown = cancelRequest) => {
+  const res = await POST(makeReq(body, authed))
+  return { status: res.status, body: await res.json() }
+}
+const runAfter = async () => {
+  for (const cb of afterCallbacks.splice(0)) await cb()
+}
+
+describe('POST /api/gnet/farmin partner CANCEL through gnet_apply_cancel (99-05: CHG-02, D-01..D-05)', () => {
+  it('an accepted cancel: one rpc with the booking id, success, and one after() notice with the parsed outcome', async () => {
+    const { touched } = wireCancel()
+    const { status, body } = await answerOf()
+    expect(status).toBe(200)
+    expect(body).toEqual({ success: true, reservationId: 'PRG-C-1', transactionId: 'tx-001' })
+    expect(applyCancelCalls()).toEqual([['gnet_apply_cancel', { p_booking_id: 'b-c-1' }]])
+    expect(mockRpc.mock.calls.map((c) => c[0])).toEqual(['gnet_find_booking', 'gnet_apply_cancel'])
+    expect(touched).toEqual([])
+    // Not in the answer's path: the notice waits for the reply.
+    expect(mockNotifyPartnerCancel).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(1)
+    await runAfter()
+    expect(mockNotifyPartnerCancel).toHaveBeenCalledTimes(1)
+    expect(mockNotifyPartnerCancel).toHaveBeenCalledWith({
+      bookingId: 'b-c-1',
+      outcome: {
+        status: 'cancelled',
+        reference: 'PRG-C-1',
+        previousStatus: 'confirmed',
+        eventId: 'ev-1',
+        pickupDate: '2099-05-10',
+        pickupTime: '14:30',
+        assignment: { assignmentId: 'as-1', driverId: 'd-1', assignmentStatus: 'accepted' },
+      },
     })
-
-    const cancelPayload = {
-      ...validBookingPayload,
-      affiliateReservation: { action: 'CANCEL' },
-    }
-    const res = await POST(makeReq(cancelPayload, { authorization: validAuth }))
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.success).toBe(true)
-    expect(body.reservationId).toBe('PRG-CANCEL-1')
-
-    expect(updates).toEqual([{ status: 'cancelled' }])
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
     expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     expect(mockAdvanceBookingStatus).not.toHaveBeenCalled()
   })
 
-  it('WR-05: CANCEL never rewrites a completed or no_show booking and refuses explicitly', async () => {
-    const notFilters: unknown[][] = []
-    mockRpc.mockResolvedValue({ data: { booking_id: 'booking-uuid-1', booking_reference: 'PRG-DONE-1' }, error: null })
-    mockSupabaseFrom.mockImplementation((table: string) => {
-      if (table === 'bookings') {
-        return {
-          update: () => ({
-            eq: () => ({
-              not: (...args: unknown[]) => {
-                notFilters.push(args)
-                return { select: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }
-              },
-            }),
-          }),
-          select: () => ({
-            eq: () => ({ maybeSingle: async () => ({ data: { booking_reference: 'PRG-DONE-1', status: 'completed' }, error: null }) }),
-          }),
-        }
-      }
-      return {}
+  for (const [reason, message] of [
+    ['too_close', 'Cancellation refused: pickup is less than 1 hour away. Please contact Prestigo dispatch.'],
+    ['in_progress', 'Cancellation refused: the driver is on the way or the trip is in progress. Please contact Prestigo dispatch.'],
+  ] as const) {
+    it(`a refused cancel (${reason}) answers success:false with the fixed sentence and schedules the office notice`, async () => {
+      wireCancel(() => ({ data: refusedAnswer(reason), error: null }))
+      const { status, body } = await answerOf()
+      expect(status).toBe(200)
+      expect(body).toEqual({ success: false, message })
+      expect(afterCallbacks).toHaveLength(1)
+      await runAfter()
+      expect(mockNotifyPartnerCancel).toHaveBeenCalledWith({
+        bookingId: 'b-c-1',
+        outcome: expect.objectContaining({ status: 'refused', reason, reference: 'PRG-C-1' }),
+      })
+      expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     })
+  }
 
-    const res = await POST(makeReq({ ...validBookingPayload, affiliateReservation: { action: 'CANCEL' } }, { authorization: validAuth }))
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    // GNet certification: a refused cancellation is success:false with the reason.
-    expect(body.success).toBe(false)
-    expect(body.message).toBe('Reservation already finished')
-    expect(notFilters).toEqual([['status', 'in', '(completed,no_show)']])
+  it('a replay is the same success and schedules no notice', async () => {
+    wireCancel(() => ({ data: { status: 'replay', booking_reference: 'PRG-C-1' }, error: null }))
+    expect(await answerOf()).toEqual({ status: 200, body: { success: true, reservationId: 'PRG-C-1', transactionId: 'tx-001' } })
+    expect(afterCallbacks).toHaveLength(0)
+  })
+
+  it('WR-05: a finished trip is refused "Reservation already finished" and schedules no notice (D-04)', async () => {
+    wireCancel(() => ({ data: { status: 'finished', booking_reference: 'PRG-C-1' }, error: null }))
+    expect(await answerOf()).toEqual({ status: 200, body: { success: false, message: 'Reservation already finished' } })
+    expect(afterCallbacks).toHaveLength(0)
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
   })
-})
 
-describe('POST /api/gnet/farmin partner CANCEL closes the exchange (97-05: STAT-02, D-17, T-97-17)', () => {
-  const cancelPayload = { ...validBookingPayload, affiliateReservation: { action: 'CANCEL' } }
+  it('not_gnet is "No matching reservation" and schedules no notice', async () => {
+    wireCancel(() => ({ data: { status: 'not_gnet' }, error: null }))
+    expect(await answerOf()).toEqual({ status: 200, body: { success: false, message: 'No matching reservation' } })
+    expect(afterCallbacks).toHaveLength(0)
+  })
 
-  /** The bookings table double of an accepted CANCEL; the rpc answers the lookup, and the stamp as told. */
-  function wireAcceptedCancel(stamp: unknown = { data: true, error: null }) {
-    mockRpc.mockImplementation(async (name: string) => {
-      if (name === 'gnet_find_booking') return { data: { booking_id: 'b-stamp-1', booking_reference: 'PRG-S-1' }, error: null }
-      if (name === 'gnet_mark_partner_cancel') return stamp
-      return { data: null, error: null }
+  it('no matching reservation never calls gnet_apply_cancel', async () => {
+    mockRpc.mockResolvedValue({ data: null, error: null })
+    expect(await answerOf()).toEqual({ status: 200, body: { success: false, message: 'No matching reservation' } })
+    expect(applyCancelCalls()).toHaveLength(0)
+    expect(afterCallbacks).toHaveLength(0)
+  })
+
+  const failures: Array<[string, () => unknown, string]> = [
+    ['a database error', () => ({ data: null, error: { code: 'XX000', message: 'secret detail tx-001' } }), 'XX000'],
+    ['a rejected call', () => { throw new Error('secret detail tx-001') }, 'thrown'],
+    ['an unknown status', () => ({ data: { status: 'weird', booking_reference: 'PRG-C-1' }, error: null }), 'bad_answer'],
+    ['a partial cancelled answer', () => ({ data: { status: 'cancelled', booking_reference: 'PRG-C-1' }, error: null }), 'bad_answer'],
+    ['an empty answer', () => ({ data: null, error: null }), 'bad_answer'],
+  ]
+  for (const [name, apply, code] of failures) {
+    it(`${name} is a retryable 503, never a success, and only the code is logged`, async () => {
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      wireCancel(apply)
+      expect(await answerOf()).toEqual({ status: 503, body: { success: false, message: 'Internal error (cancel)' } })
+      expect(afterCallbacks).toHaveLength(0)
+      expect(errSpy.mock.calls).toEqual([[`[gnet-farmin] cancel failed code=${code}`]])
+      errSpy.mockRestore()
     })
-    mockSupabaseFrom.mockImplementation(() => ({
-      update: () => ({ eq: () => ({ not: () => ({ select: () => ({ maybeSingle: async () => ({ data: { booking_reference: 'PRG-S-1' }, error: null }) }) }) }) }),
-    }))
   }
-  const stampCalls = () => mockRpc.mock.calls.filter((c) => c[0] === 'gnet_mark_partner_cancel')
-
-  it('an accepted CANCEL schedules one after() callback that stamps the exchange closed for that booking', async () => {
-    wireAcceptedCancel()
-    const res = await POST(makeReq(cancelPayload, authed))
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ success: true, reservationId: 'PRG-S-1', transactionId: 'tx-001' })
-    // Not in the answer's path: the stamp waits for the reply.
-    expect(stampCalls()).toHaveLength(0)
-    expect(afterCallbacks).toHaveLength(1)
-    await afterCallbacks[0]()
-    expect(stampCalls()).toEqual([['gnet_mark_partner_cancel', { p_booking_id: 'b-stamp-1' }]])
-    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
-  })
-
-  it('the answer is unchanged when the stamp rpc errors, and only the error code is logged', async () => {
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    wireAcceptedCancel({ data: null, error: { code: 'XX000', message: 'secret detail tx-001' } })
-    const res = await POST(makeReq(cancelPayload, authed))
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ success: true, reservationId: 'PRG-S-1', transactionId: 'tx-001' })
-    await expect(Promise.resolve(afterCallbacks[0]())).resolves.toBeUndefined()
-    const logged = JSON.stringify(errSpy.mock.calls)
-    expect(logged).toContain('XX000')
-    expect(logged).not.toContain('secret detail')
-    errSpy.mockRestore()
-  })
 
   it('the answer is unchanged when after() throws (no request scope)', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    wireAcceptedCancel()
+    wireCancel()
     afterShouldThrow = true
-    const res = await POST(makeReq(cancelPayload, authed))
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ success: true, reservationId: 'PRG-S-1', transactionId: 'tx-001' })
-    expect(stampCalls()).toHaveLength(0)
+    expect(await answerOf()).toEqual({ status: 200, body: { success: true, reservationId: 'PRG-C-1', transactionId: 'tx-001' } })
+    wireCancel(() => ({ data: refusedAnswer('too_close'), error: null }))
+    expect((await answerOf()).body.success).toBe(false)
+    expect(mockNotifyPartnerCancel).not.toHaveBeenCalled()
     warnSpy.mockRestore()
   })
 
-  it('a refused CANCEL (finished trip) does not stamp the exchange', async () => {
-    mockRpc.mockImplementation(async (name: string) =>
-      name === 'gnet_find_booking' ? { data: { booking_id: 'b-stamp-1', booking_reference: 'PRG-S-1' }, error: null } : { data: true, error: null })
-    mockSupabaseFrom.mockImplementation(() => ({
-      update: () => ({ eq: () => ({ not: () => ({ select: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }) }),
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { booking_reference: 'PRG-S-1', status: 'completed' }, error: null }) }) }),
-    }))
-    const body = await (await POST(makeReq(cancelPayload, authed))).json()
-    expect(body).toEqual({ success: false, message: 'Reservation already finished' })
-    expect(afterCallbacks).toHaveLength(0)
-    expect(stampCalls()).toHaveLength(0)
+  it('a failing notice is caught inside after() and logged by code only', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    wireCancel()
+    mockNotifyPartnerCancel.mockRejectedValue(new Error('secret detail'))
+    expect((await answerOf()).body.success).toBe(true)
+    await expect(runAfter()).resolves.toBeUndefined()
+    expect(errSpy.mock.calls).toEqual([['[gnet-farmin] partner cancel notice failed code=exception']])
+    errSpy.mockRestore()
   })
 
-  it('no matching reservation does not stamp anything', async () => {
-    mockRpc.mockResolvedValue({ data: null, error: null })
-    const body = await (await POST(makeReq(cancelPayload, authed))).json()
-    expect(body).toEqual({ success: false, message: 'No matching reservation' })
-    expect(afterCallbacks).toHaveLength(0)
-    expect(stampCalls()).toHaveLength(0)
+  it('no log line of a CANCEL carries passenger or partner text (Pitfall 12)', async () => {
+    const logs = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'log')]
+    logs.forEach((l) => l.mockImplementation(() => {}))
+    wireCancel(() => ({ data: null, error: { code: 'XX000', message: 'Passenger test@test.com +49123' } }))
+    await answerOf()
+    afterShouldThrow = true
+    wireCancel()
+    await answerOf()
+    const all = JSON.stringify(logs.flatMap((l) => l.mock.calls))
+    for (const secret of ['Passenger', 'test@test.com', '+49123', 'GR-001', 'Dresden']) expect(all).not.toContain(secret)
+    logs.forEach((l) => l.mockRestore())
+  })
+
+  it('source: the CANCEL branch writes nothing itself and the route imports no push or calendar module', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    const start = source.indexOf("if (action === 'CANCEL')")
+    const end = source.indexOf('// 5c.', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const branch = source.slice(start, end)
+    expect(branch).toContain("rpc('gnet_apply_cancel'")
+    expect(branch).toContain('parseCancelAnswer(')
+    expect(branch).not.toContain('.from(')
+    expect(branch).not.toContain('update(')
+    expect(source).not.toContain('@/lib/gnet-push\'')
+    expect(source).not.toContain('@/lib/google-calendar')
+    expect(source).not.toContain('gnet_mark_partner_cancel')
+    // The notice module is loaded only inside after().
+    expect(source).not.toMatch(/^import[^\n]*gnet-partner-notify/m)
+    expect(source).toContain("await import('@/lib/gnet-partner-notify')")
   })
 })
 
@@ -2099,18 +2159,11 @@ describe('POST /api/gnet/farmin cancel through the intake lock (RECV-01, Pitfall
   const cancelPayload = { ...validBookingPayload, affiliateReservation: { action: 'CANCEL' } }
 
   it('cancel: the booking is found through rpc gnet_find_booking with the exact transaction id, not a table select', async () => {
-    mockRpc.mockResolvedValue({ data: { booking_id: 'b-c-1', booking_reference: 'PRG-C-1' }, error: null })
-    const touched: string[] = []
-    mockSupabaseFrom.mockImplementation((table: string) => {
-      touched.push(table)
-      return {
-        update: () => ({ eq: () => ({ not: () => ({ select: () => ({ maybeSingle: async () => ({ data: { booking_reference: 'PRG-C-1' }, error: null }) }) }) }) }),
-      }
-    })
+    const { touched } = wireCancel()
     const body = await (await POST(makeReq({ ...cancelPayload, transactionId: 'TX-Mixed-Case' }, authed))).json()
     expect(body).toEqual({ success: true, reservationId: 'PRG-C-1', transactionId: 'TX-Mixed-Case' })
     expect(mockRpc).toHaveBeenCalledWith('gnet_find_booking', { p_transaction_id: 'TX-Mixed-Case' })
-    expect(touched).toEqual(['bookings'])
+    expect(touched).toEqual([])
   })
 
   it('cancel: a booking the lock-protected lookup does not know is "No matching reservation"', async () => {
