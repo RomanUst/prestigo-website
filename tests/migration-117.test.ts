@@ -5,7 +5,8 @@ import { CHANGE_FIELDS, DRIVER_VISIBLE_CHANGE_FIELDS } from '@/lib/gnet-partner-
 
 // Phase 99, plan 99-04: comment-stripped text contract of migration 117 (the partner UPDATE as one decision).
 // gnet_apply_update keeps its signature, takes a snapshot before and after the real writer, and records what changed in
-// the same transaction as the write (CHG-01, D-15, D-16).
+// the same transaction as the write (CHG-01, D-15, D-16). It also refuses a closed trip with nothing kept (D-06, D-07),
+// releases an assignment the new class no longer fits (D-09) and never re-prices a locked price (D-18).
 // Nothing here touches a database; the live proof is the rolled-back smoke 99-04-smoke-117.sql (run by plan 99-11).
 
 // A missing file yields '' so every assertion fails on its expectation instead of crashing the suite.
@@ -51,6 +52,18 @@ const write = fn('gnet_update_write')
 const update = fn('gnet_apply_update')
 const writeContent110 = norm(bodyIn(m110, 'gnet_write_content'))
 const update110 = norm(bodyIn(m110, 'gnet_apply_update'))
+
+// The refused branch ends where the applied path takes its own first snapshot (the last one in the body).
+const appliedAt = update.lastIndexOf('v_before := public.gnet_change_snapshot(p_booking_id);')
+const applied = update.slice(Math.max(appliedAt, 0))
+const refusedAt = update.indexOf('IF v_reason IS NOT NULL THEN')
+const refused = refusedAt < 0 ? '' : update.slice(refusedAt, appliedAt)
+
+const PRICE_FIELDS = [
+  'pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'vehicle_class', 'origin_address',
+  'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'route_points',
+]
+const CHECK_FIELDS = PRICE_FIELDS.filter((f) => f !== 'pickup_date' && f !== 'pickup_time')
 
 const HELPERS = [
   'public.gnet_change_snapshot(uuid)',
@@ -252,7 +265,6 @@ describe('117 gnet_apply_update v2: one locked decision (CHG-01)', () => {
   })
 
   it('takes a snapshot, writes, takes a snapshot again and diffs them', () => {
-    const applied = update.slice(update.lastIndexOf('v_before := public.gnet_change_snapshot(p_booking_id);'))
     expect(positions(applied, [
       'v_before := public.gnet_change_snapshot(p_booking_id);',
       'PERFORM public.gnet_update_write(p_booking_id, p_booking, p_content, p_snapshot);',
@@ -262,16 +274,16 @@ describe('117 gnet_apply_update v2: one locked decision (CHG-01)', () => {
   })
 
   it("answers 'unchanged' for an empty diff without inserting anything", () => {
-    const start = update.indexOf('IF jsonb_array_length(v_changes) = 0 THEN')
-    const branch = update.slice(start, update.indexOf('END IF;', start))
+    const start = applied.indexOf('IF jsonb_array_length(v_changes) = 0 THEN')
+    const branch = applied.slice(start, applied.indexOf('END IF;', start))
     expect(start).toBeGreaterThan(0)
     expect(branch).toContain("'status', 'unchanged', 'booking_reference', v_ref, 'booking_status', v_status")
     expect(branch).not.toContain('INSERT')
-    expect(start).toBeLessThan(update.indexOf('INSERT INTO'))
+    expect(start).toBeLessThan(applied.indexOf('INSERT INTO'))
   })
 
   it('records one history row per change and one applied event, then answers', () => {
-    expect(positions(update, [
+    expect(positions(applied, [
       'IF jsonb_array_length(v_changes) = 0 THEN',
       'INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, changed_at, source)',
       "SELECT p_booking_id, c.e ->> 'field', c.e ->> 'old', c.e ->> 'new', NULL, now(), 'gnet_partner' FROM jsonb_array_elements(v_changes)",
@@ -311,6 +323,176 @@ describe('117 gnet_apply_update v2: one locked decision (CHG-01)', () => {
 
   it('uses no exception handler that could swallow a failed write', () => {
     expect(update).not.toMatch(/WHEN others/i)
+  })
+})
+
+describe('117 threshold: judged under the locks, before any write (D-06)', () => {
+  it('asks gnet_partner_refusal about the stored status and pickup with the database clock', () => {
+    expect(update).toContain('SELECT b.status, b.booking_reference, b.pickup_date::text, b.pickup_time::text')
+    expect(positions(update, [
+      "IF NOT FOUND OR v_status IN ('cancelled', 'completed', 'no_show') THEN",
+      'v_reason := public.gnet_partner_refusal(v_status, v_date, v_time, v_tz, now());',
+      'IF v_reason IS NOT NULL THEN',
+    ])).not.toContain(-1)
+    const firstWrite = update.indexOf('public.gnet_update_write(')
+    expect(update.indexOf('public.gnet_partner_refusal(')).toBeGreaterThan(0)
+    expect(update.indexOf('public.gnet_partner_refusal(')).toBeLessThan(firstWrite)
+    expect(update.slice(0, firstWrite)).not.toMatch(/INSERT INTO|UPDATE public\./)
+    expect(update).not.toContain('pickup_utc')
+  })
+})
+
+describe('117 refused UPDATE: dry run, nothing applied, the request stored (D-06, D-07)', () => {
+  it('runs the writer and the after-snapshot in a sub-transaction rolled back by its own SQLSTATE', () => {
+    expect(refused).toContain(
+      "BEGIN PERFORM public.gnet_update_write(p_booking_id, p_booking, p_content, p_snapshot); " +
+        'v_after := public.gnet_change_snapshot(p_booking_id); ' +
+        "RAISE EXCEPTION USING ERRCODE = 'P0099', MESSAGE = 'gnet_dry_run'; " +
+        "EXCEPTION WHEN SQLSTATE 'P0099' THEN NULL; END;",
+    )
+    expect(refused.indexOf('v_before := public.gnet_change_snapshot(p_booking_id);')).toBeLessThan(
+      refused.indexOf('BEGIN PERFORM public.gnet_update_write('),
+    )
+  })
+
+  it('catches nothing else, so any other error propagates', () => {
+    expect(update.match(/EXCEPTION WHEN/g)).toHaveLength(1)
+    expect(update).toContain("EXCEPTION WHEN SQLSTATE 'P0099' THEN")
+    expect(update).not.toMatch(/WHEN others/i)
+  })
+
+  it("answers 'unchanged' for an empty diff before any insert", () => {
+    const start = refused.indexOf('IF jsonb_array_length(v_changes) = 0 THEN')
+    expect(start).toBeGreaterThan(refused.indexOf('public.gnet_change_diff(v_before, v_after)'))
+    expect(refused.slice(start, refused.indexOf('END IF;', start))).toContain("'status', 'unchanged'")
+    expect(start).toBeLessThan(refused.indexOf('INSERT INTO'))
+  })
+
+  it('stores each asked field as partner_request:<field> and one refused event, then answers refused', () => {
+    expect(positions(refused, [
+      'INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, changed_at, source)',
+      "SELECT p_booking_id, 'partner_request:' || (c.e ->> 'field'), c.e ->> 'old', c.e ->> 'new', NULL, now(), 'gnet_partner' FROM jsonb_array_elements(v_changes)",
+      'INSERT INTO public.gnet_partner_events ( booking_id, kind, outcome, reason_code, fields, previous_status, assignment_id, driver_id',
+      "'update', 'refused', v_reason, v_fields, v_status",
+      'RETURNING id INTO v_event_id',
+      "RETURN jsonb_build_object( 'status', 'refused', 'reason', v_reason, 'booking_reference', v_ref, 'booking_status', v_status, 'event_id', v_event_id, 'changes', v_changes )",
+    ])).not.toContain(-1)
+  })
+
+  it('touches no status, assignment or price', () => {
+    expect(refused).not.toBe('')
+    for (const banned of [
+      'advance_booking_status', 'UPDATE public.', 'DELETE FROM', 'gnet_status_pushes', 'amount_', 'price_', 'release',
+    ]) {
+      expect(refused, banned).not.toContain(banned)
+    }
+  })
+})
+
+describe('117 D-09: a class the assigned vehicle no longer satisfies releases driver and vehicle', () => {
+  const start = applied.indexOf("'vehicle_class' = ANY (v_fields)")
+  const release = start < 0 ? '' : applied.slice(start, applied.indexOf('v_driver_notice :='))
+
+  it('runs only for a changed class on a current assignment with a vehicle that fails the class rule', () => {
+    expect(applied).toContain(
+      "IF v_assignment_id IS NOT NULL AND v_vehicle_id IS NOT NULL AND 'vehicle_class' = ANY (v_fields) THEN",
+    )
+    expect(release).toContain('SELECT v.vehicle_class INTO v_vehicle_class FROM public.fleet_vehicles v WHERE v.id = v_vehicle_id;')
+    expect(release).toContain("IF NOT public.gnet_vehicle_class_allows(v_after ->> 'vehicle_class', v_vehicle_class) THEN")
+  })
+
+  it('steps assigned back to confirmed through the single writer and raises on a miss', () => {
+    expect(positions(release, [
+      "IF v_status = 'assigned' THEN",
+      "public.advance_booking_status( p_booking_id, 'assigned', 'confirmed', 'system', NULL, 'gnet_partner_update', jsonb_build_object('driver_id', NULL) )",
+      "IF COALESCE((v_adv ->> 'applied')::boolean, false) IS NOT TRUE THEN",
+      "RAISE EXCEPTION 'gnet_apply_update: booking % changed', p_booking_id;",
+      "v_booking_status := 'confirmed';",
+      'ELSE',
+      'UPDATE public.bookings SET driver_id = NULL WHERE id = p_booking_id AND driver_id IS NOT NULL;',
+    ])).not.toContain(-1)
+    expect(update).not.toMatch(/SET status = 'confirmed'/)
+  })
+
+  it('declines and releases the assignment and writes one fleet_release history row', () => {
+    expect(release).toContain(
+      "UPDATE public.driver_assignments SET status = 'declined', released_at = now() WHERE id = v_assignment_id;",
+    )
+    expect(release).toContain(
+      "VALUES (p_booking_id, 'fleet_release', v_status, 'Driver and vehicle removed: vehicle class changed by the partner', NULL, now(), 'gnet_partner');",
+    )
+    expect(release.match(/INSERT INTO/g)).toHaveLength(1)
+  })
+
+  it('answers the release, no assignment and no driver notice, and marks the event', () => {
+    expect(release).toContain(
+      "v_release := jsonb_build_object( 'booking_id', p_booking_id, 'booking_reference', v_ref, 'assignment_id', v_assignment_id, " +
+        "'driver_id', v_driver_id, 'previous_status', v_status, 'pickup_date', v_date, 'pickup_time', v_time );",
+    )
+    expect(applied).toContain("v_driver_notice := v_release IS NULL AND COALESCE(v_assignment_status = 'accepted', false)")
+    expect(applied).toContain(
+      "'assignment', CASE WHEN v_assignment_id IS NULL OR v_release IS NOT NULL THEN NULL ELSE",
+    )
+    expect(applied).toContain("'release', v_release")
+    expect(applied).toContain("'booking_status', v_booking_status")
+    expect(applied).toContain('assignment_removed, price_check, pickup_moved_inside_hour ) VALUES')
+    expect(applied).toContain('v_release IS NOT NULL, v_price_check, v_moved_inside_hour')
+  })
+})
+
+describe('117 D-18: an agreed or delivered price is never re-priced', () => {
+  const lists = [...applied.matchAll(/v_fields && ARRAY\[([^\]]*)\]/g)].map((m) => quoted(m[1]))
+  const referenceAt = applied.indexOf("v_price_job := 'reference';")
+  const repriceAt = applied.indexOf("ELSIF COALESCE(p_needs_price, false) THEN v_price_job := 'reprice';")
+
+  it('locks on an agreed amount or a delivered CONFIRMED row', () => {
+    expect(applied).toContain(
+      'v_locked := COALESCE(v_agreed, 0) > 0 OR EXISTS ( SELECT 1 FROM public.gnet_status_pushes p ' +
+        "WHERE p.booking_id = p_booking_id AND p.code = 'CONFIRMED' AND p.state = 'delivered' );",
+    )
+  })
+
+  it('takes the price-relevant and check-relevant field lists of the plan', () => {
+    expect(lists).toContainEqual(PRICE_FIELDS)
+    expect(lists).toContainEqual(CHECK_FIELDS)
+    for (const field of PRICE_FIELDS) expect(CHANGE_FIELDS as readonly string[]).toContain(field)
+  })
+
+  it('gives a locked booking a reference job only: the amount stays, the old figure is cleared', () => {
+    expect(referenceAt).toBeGreaterThan(applied.indexOf('IF v_locked THEN'))
+    const branch = applied.slice(referenceAt, repriceAt)
+    expect(branch).toContain('v_price_check := true;')
+    expect(branch).toContain(
+      'UPDATE public.gnet_bookings SET reference_amount_eur = NULL WHERE booking_id = p_booking_id;',
+    )
+    expect(branch).not.toContain('public.bookings SET')
+    expect(branch).not.toContain('price_calc_state')
+  })
+
+  it('re-prices an unlocked booking, clearing the amount only while pending', () => {
+    expect(repriceAt).toBeGreaterThan(referenceAt)
+    expect(positions(applied.slice(repriceAt), [
+      "UPDATE public.bookings SET amount_eur = NULL, amount_czk = 0, distance_km = NULL WHERE id = p_booking_id AND status = 'pending';",
+      "UPDATE public.gnet_bookings SET price_calc_state = 'pending' WHERE booking_id = p_booking_id;",
+    ])).not.toContain(-1)
+    expect(update.match(/price_calc_state/g)).toHaveLength(1)
+    expect(update.match(/amount_czk/g)).toHaveLength(1)
+  })
+
+  it('never writes the agreed price', () => {
+    expect(flat).not.toBe('')
+    expect(flat).not.toMatch(/agreed_amount_eur\s*=/)
+    expect(applied).toContain("'price_job', v_price_job, 'price_check', v_price_check")
+  })
+})
+
+describe('117 a pickup moved inside the last hour is flagged (applied, the stored trip was open)', () => {
+  it('judges the new pickup as a confirmed trip in its new zone', () => {
+    expect(applied).toContain(
+      "IF v_fields && ARRAY['pickup_date', 'pickup_time'] THEN v_moved_inside_hour := COALESCE(public.gnet_partner_refusal(" +
+        "'confirmed', v_after ->> 'pickup_date', v_after ->> 'pickup_time', p_snapshot ->> 'pickup_tz', now()) = 'too_close', false);",
+    )
+    expect(applied).toContain("'pickup_moved_inside_hour', v_moved_inside_hour")
   })
 })
 
