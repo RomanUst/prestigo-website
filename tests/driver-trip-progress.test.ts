@@ -11,6 +11,7 @@ import path from 'node:path'
 const REPO_ROOT = path.resolve(__dirname, '..')
 const ROUTE_FILE = 'app/api/driver/trip/[token]/progress/route.ts'
 const STEP_FILE = 'lib/driver-trip-step.ts'
+const PARTNER_FILE = 'lib/gnet-partner-driver.ts'
 
 // vi.hoisted ensures stubs are available inside vi.mock factories (hoisted before imports).
 const { stubSupabaseFrom, mockCheckRateLimit, mockGetClientIp, mockAdvance, mockPush, mockGetStartGate } = vi.hoisted(() => ({
@@ -41,6 +42,7 @@ vi.mock('@/lib/gnet-push', () => ({ pushGnetForTransition: mockPush }))
 vi.mock('@/lib/start-gate', () => ({ getStartGate: mockGetStartGate }))
 
 import { POST } from '@/app/api/driver/trip/[token]/progress/route'
+import { driverTripRequestSchema } from '@/lib/driver-trip-step'
 
 const validToken = 'a0000004-0000-4000-8000-000000000004'
 const driverId = 'a0000002-0000-4000-8000-000000000002'
@@ -195,6 +197,8 @@ describe('strict request schema (D-06, DRV-03, T-87-24)', () => {
     { step: 'cancelled' },
     { progress: 'en_route' },
     { step: 'en_route', note: 'x' },
+    { action: 'ack_partner_change', assignmentId: 'x' },
+    { action: 'ack_partner_change', seen: true },
     { note: 'x', amount: 1 },
     {},
   ])('rejects %j with 400 Invalid payload, before any Supabase call or status write', async (body) => {
@@ -268,6 +272,10 @@ describe('ISOLATION (D-07): the route and its step module never query bookings; 
       expect(stepSrc).not.toMatch(bookingsFrom)
     })
 
+    it('the partner-change module (Phase 99) has no bookings query', () => {
+      expect(fs.readFileSync(path.join(REPO_ROOT, PARTNER_FILE), 'utf8')).not.toMatch(bookingsFrom)
+    })
+
     it('the step module imports no GNet client and no Chatwoot or EspoCRM module (infra isolation guard)', () => {
       expect(stepSrc).not.toMatch(/from\s+['"][^'"]*(gnet-client|chatwoot|espocrm)[^'"]*['"]/i)
     })
@@ -335,5 +343,116 @@ describe('driver note (DTRIP-06, D-21)', () => {
     expect(res.status).toBe(400)
     expect(await res.json()).toEqual({ error: 'Invalid payload' })
     expect(stubSupabaseFrom).not.toHaveBeenCalled()
+  })
+})
+
+describe('Seen: the driver confirms a partner change (Phase 99, D-13, T-99-26)', () => {
+  const ACK = { action: 'ack_partner_change' }
+
+  /** The lookup on driver_assignments plus the one update chain on gnet_partner_events. */
+  function mockAck(
+    lookupData: unknown,
+    answer: { data: unknown; error: { code?: string; message: string } | null } = { data: [{ id: 'e1' }], error: null },
+  ) {
+    const calls = {
+      update: [] as unknown[],
+      eq: [] as Array<[string, unknown]>,
+      is: [] as Array<[string, unknown]>,
+      select: [] as string[],
+    }
+    const chain = {
+      eq: (col: string, val: unknown) => {
+        calls.eq.push([col, val])
+        return chain
+      },
+      is: (col: string, val: unknown) => {
+        calls.is.push([col, val])
+        return chain
+      },
+      select: (cols: string) => {
+        calls.select.push(cols)
+        return Promise.resolve(answer)
+      },
+    }
+    stubSupabaseFrom.mockImplementation((table: string) => {
+      if (table === 'gnet_partner_events') {
+        return {
+          update: (payload: unknown) => {
+            calls.update.push(payload)
+            return chain
+          },
+        }
+      }
+      return {
+        select: () => ({ eq: () => ({ single: async () => ({ data: lookupData, error: null }) }) }),
+      }
+    })
+    return calls
+  }
+
+  it('the schema takes the action alone', () => {
+    expect(driverTripRequestSchema.safeParse(ACK).success).toBe(true)
+    expect(driverTripRequestSchema.safeParse({ ...ACK, assignmentId: 'x' }).success).toBe(false)
+  })
+
+  it('marks every unseen applied event of the assignment from the token and answers how many', async () => {
+    const calls = mockAck(makeAssignmentRow(), { data: [{ id: 'e1' }, { id: 'e2' }], error: null })
+
+    const res = await callRoute(validToken, ACK)
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, seen: 2 })
+    expect(calls.update).toHaveLength(1)
+    expect(Object.keys(calls.update[0] as object)).toEqual(['driver_seen_at'])
+    expect(Number.isNaN(Date.parse((calls.update[0] as { driver_seen_at: string }).driver_seen_at))).toBe(false)
+    expect(calls.eq).toEqual([
+      ['assignment_id', 'assign-1'],
+      ['outcome', 'applied'],
+      ['driver_notice', true],
+    ])
+    expect(calls.is).toEqual([['driver_seen_at', null]])
+    expect(calls.select).toEqual(['id'])
+    expect(stubSupabaseFrom).not.toHaveBeenCalledWith('bookings')
+    expect(mockAdvance).not.toHaveBeenCalled()
+  })
+
+  it('answers seen 0 when there is nothing left to confirm', async () => {
+    mockAck(makeAssignmentRow(), { data: [], error: null })
+
+    const res = await callRoute(validToken, ACK)
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, seen: 0 })
+  })
+
+  it('answers 500 update_failed on a database error and logs the code only', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockAck(makeAssignmentRow(), { data: null, error: { code: '42P01', message: 'secret database text' } })
+
+    const res = await callRoute(validToken, ACK)
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'update_failed' })
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls[0]).toContain('42P01')
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret')
+    log.mockRestore()
+  })
+
+  it.each([
+    ['a reassigned driver', { bookingDriverId: otherDriverId }],
+    ['a declined assignment', { assignmentStatus: 'declined' }],
+    ['a cancelled booking', { bookingStatus: 'cancelled' }],
+    ['a completed booking', { bookingStatus: 'completed' }],
+    ['a no-show booking', { bookingStatus: 'no_show' }],
+  ])('answers uniform 400 invalid_token for %s and updates nothing', async (_name, overrides) => {
+    const calls = mockAck(makeAssignmentRow(overrides))
+
+    const res = await callRoute(validToken, ACK)
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'invalid_token' })
+    expect(calls.update).toEqual([])
+    expect(stubSupabaseFrom).not.toHaveBeenCalledWith('gnet_partner_events')
   })
 })
