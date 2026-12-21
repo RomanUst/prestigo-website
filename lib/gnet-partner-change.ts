@@ -8,6 +8,8 @@
 // public.gnet_apply_cancel (migration 116) and public.gnet_apply_update v2 (migration 117). Any other shape is null and
 // the route answers 503, so GNet retries.
 
+import { DISPLAY_NOTE_SCOPES, noteCaption, type DisplayNoteScope } from '@/lib/reservation-display'
+
 // ─── Refusals (D-01, D-02, D-05, D-06) ──────────────────────────────────────────────────────────
 
 export const PARTNER_REFUSAL_REASONS = ['too_close', 'in_progress'] as const
@@ -243,4 +245,146 @@ export function parseUpdateAnswer(raw: unknown): PartnerUpdateOutcome | null {
     priceCheck,
     pickupMovedInsideHour: movedInsideHour,
   }
+}
+
+// ─── Changed fields (CHG-01) ────────────────────────────────────────────────────────────────────
+
+/**
+ * The snapshot fields of public.gnet_change_snapshot (migration 117), in the order an answer lists them. Note slots
+ * ('note:<scope>' and 'note:stop:<n>') come after them.
+ */
+export const CHANGE_FIELDS = [
+  'pickup_date',
+  'pickup_time',
+  'trip_type',
+  'hours',
+  'booked_minutes',
+  'vehicle_class',
+  'requested_vehicle_type',
+  'passengers',
+  'luggage',
+  'flight_number',
+  'origin_address',
+  'destination_address',
+  'pickup_parts',
+  'dropoff_parts',
+  'stops',
+  'route_points',
+  'passenger_names',
+  'passenger_contacts',
+  'name_sign',
+] as const
+export type ChangeField = (typeof CHANGE_FIELDS)[number]
+
+export const NOTE_FIELD_PREFIX = 'note:'
+
+/**
+ * D-12: the only changes a driver is told about. Luggage and vehicle class are not in D-12; notes reach the driver only
+ * when the office switches them on (D-10, D-12); phone and email never trigger or travel in a notice (D-14). Migration
+ * 117 mirrors this list and tests/migration-117.test.ts keeps them equal.
+ */
+export const DRIVER_VISIBLE_CHANGE_FIELDS: ReadonlyArray<ChangeField> = [
+  'pickup_date',
+  'pickup_time',
+  'trip_type',
+  'hours',
+  'booked_minutes',
+  'passengers',
+  'flight_number',
+  'origin_address',
+  'destination_address',
+  'pickup_parts',
+  'dropoff_parts',
+  'stops',
+  'passenger_names',
+  'name_sign',
+]
+
+export function isDriverVisibleField(field: string): boolean {
+  return (DRIVER_VISIBLE_CHANGE_FIELDS as ReadonlyArray<string>).includes(field)
+}
+
+// ─── Labels ─────────────────────────────────────────────────────────────────────────────────────
+
+const OFFICE_FIELD_LABELS: Record<ChangeField, string> = {
+  pickup_date: 'Pickup date',
+  pickup_time: 'Pickup time',
+  trip_type: 'Trip type',
+  hours: 'Hours',
+  booked_minutes: 'Booked minutes',
+  vehicle_class: 'Vehicle',
+  requested_vehicle_type: 'Requested vehicle type',
+  passengers: 'Passenger count',
+  luggage: 'Luggage',
+  flight_number: 'Flight number',
+  origin_address: 'From',
+  destination_address: 'To',
+  pickup_parts: 'Pickup address details',
+  dropoff_parts: 'Drop-off address details',
+  stops: 'Stops',
+  route_points: 'Route points',
+  passenger_names: 'Passengers',
+  passenger_contacts: 'Passenger contacts',
+  name_sign: 'Name sign',
+}
+
+/** History rows of a partner request that are not a snapshot field. */
+const PARTNER_EVENT_FIELD_LABELS: Record<string, string> = {
+  partner_cancel: 'Partner cancel',
+  partner_cancel_refused: 'Partner cancel refused',
+  partner_reviewed: 'Partner changes reviewed',
+  fleet_release: 'Driver and vehicle removed',
+}
+
+/** A refused UPDATE stores each field it asked for as 'partner_request:<field>' (D-07). */
+const PARTNER_REQUEST_PREFIX = 'partner_request:'
+
+// Own keys only: a field name is data, so 'constructor' and friends must not reach Object.prototype.
+function ownLabel(labels: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : undefined
+}
+
+/** 'note:<scope>' or 'note:stop:<n>' as the office note caption; undefined for any other name. */
+function noteSlotLabel(field: string): string | undefined {
+  if (!field.startsWith(NOTE_FIELD_PREFIX)) return undefined
+  const [scope, position, ...rest] = field.slice(NOTE_FIELD_PREFIX.length).split(':')
+  if (rest.length > 0 || !(DISPLAY_NOTE_SCOPES as ReadonlyArray<string>).includes(scope)) return undefined
+  if (position !== undefined && (scope !== 'stop' || !/^\d+$/.test(position))) return undefined
+  return noteCaption(scope as DisplayNoteScope, position === undefined ? null : Number(position), 'office', null)
+}
+
+/** The office wording of a history or event field name; an unknown name is returned as is (D-15). */
+export function officeFieldLabel(field: string): string {
+  if (field.startsWith(PARTNER_REQUEST_PREFIX)) {
+    return `Partner asked: ${officeFieldLabel(field.slice(PARTNER_REQUEST_PREFIX.length))}`
+  }
+  return ownLabel(OFFICE_FIELD_LABELS, field) ?? ownLabel(PARTNER_EVENT_FIELD_LABELS, field) ?? noteSlotLabel(field) ?? field
+}
+
+// Keyed by the driver-visible fields only; a field without an entry never produces a driver word (T-99-07).
+const DRIVER_FIELD_LABELS: Partial<Record<ChangeField, string>> = {
+  pickup_date: 'Date',
+  pickup_time: 'Pickup time',
+  trip_type: 'Trip type',
+  hours: 'Duration',
+  booked_minutes: 'Duration',
+  passengers: 'Number of passengers',
+  flight_number: 'Flight',
+  origin_address: 'Pickup address',
+  pickup_parts: 'Pickup address',
+  destination_address: 'Drop-off address',
+  dropoff_parts: 'Drop-off address',
+  stops: 'Stops',
+  passenger_names: 'Passengers',
+  name_sign: 'Name sign',
+}
+
+/** What the driver is told changed: labels only, never values, in CHANGE_FIELDS order, each once (D-12, D-13). */
+export function driverFieldLabels(fields: readonly string[]): string[] {
+  const labels: string[] = []
+  for (const field of CHANGE_FIELDS) {
+    const label = DRIVER_FIELD_LABELS[field]
+    if (label && isDriverVisibleField(field) && fields.includes(field) && !labels.includes(label)) labels.push(label)
+  }
+  return labels
 }
