@@ -20,6 +20,8 @@
 --   4. public.gnet_partner_refusal(...)       internal helper: the one threshold rule
 --   5. public.gnet_current_assignment(uuid)   internal helper: the pickTripAssignment rule of lib/fleet.ts
 --   6. public.gnet_apply_cancel(uuid)         one partner CANCEL decided, written and answered in one transaction
+--   7. public.gnet_vehicle_class_allows(...)  internal helper: the SQL mirror of the class rule of lib/fleet.ts
+--   8. public.gnet_partner_mark_reviewed(...) the office "Reviewed" press, audited in the same transaction
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
@@ -331,3 +333,59 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_apply_cancel(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_apply_cancel(uuid) TO service_role;
+
+-- == 7. gnet_vehicle_class_allows: the class rule =====================================================================
+-- SQL mirror of ALLOWED_VEHICLE_CLASSES of lib/fleet.ts (98 D-07: the booked class or an upgrade, never a downgrade).
+-- tests/migration-116.test.ts keeps the two equal. Used by the D-09 release of migration 117. A NULL or unknown class on
+-- either side is false, so a classless row never carries a booking.
+CREATE OR REPLACE FUNCTION public.gnet_vehicle_class_allows(p_booking_class text, p_vehicle_class text)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT CASE p_booking_class
+    WHEN 'business' THEN COALESCE(p_vehicle_class IN ('business', 'first_class', 'business_van'), false)
+    WHEN 'first_class' THEN COALESCE(p_vehicle_class IN ('first_class'), false)
+    WHEN 'business_van' THEN COALESCE(p_vehicle_class IN ('business_van'), false)
+    ELSE false
+  END
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_vehicle_class_allows(text, text) FROM PUBLIC, anon, authenticated, service_role;
+
+-- == 8. gnet_partner_mark_reviewed: the office "Reviewed" press =======================================================
+-- D-16: one press clears every unreviewed partner event of the booking (changed, refused cancel, refused update, price
+-- check). The driver's own "Seen" state is not touched. The audit row is written in the same transaction with no
+-- exception handler, so a failed audit insert rolls the stamp back. With nothing to review it writes nothing.
+-- Answers: {status: 'reviewed', count} | {status: 'nothing', count: 0}. Never carries partner data.
+CREATE OR REPLACE FUNCTION public.gnet_partner_mark_reviewed(p_booking_id uuid, p_operator_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  UPDATE public.gnet_partner_events e
+     SET reviewed_at = now(),
+         reviewed_by = p_operator_id
+   WHERE e.booking_id = p_booking_id
+     AND e.reviewed_at IS NULL;
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+
+  IF v_count = 0 THEN
+    RETURN jsonb_build_object('status', 'nothing', 'count', 0);
+  END IF;
+
+  INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, source)
+  VALUES (p_booking_id, 'partner_reviewed', NULL, v_count::text, p_operator_id, NULL);
+
+  RETURN jsonb_build_object('status', 'reviewed', 'count', v_count);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid) TO service_role;
