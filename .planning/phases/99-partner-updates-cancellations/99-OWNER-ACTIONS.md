@@ -124,3 +124,31 @@ the trip to En route before the robot sends its UPDATE or CANCEL.
 | 11 | Partner chips in the bookings list and on the dispatch board at the narrowest column | Long labels in the 120px status column may widen it or be cut | Owner | |
 | 12 | **Reviewed** on a partner booking clears the marks, and Change history gets a "Partner changes reviewed" row | First real run of the route | Owner | |
 | 13 | Change history of a partner booking opens, names "Partner (GNet)" and shows field names as words | It reads a column that migration 116 adds | Owner | |
+
+## Deferred to deploy day
+
+Nothing below is passed. Each item is a human check that cannot run before migrations 116 and 117 and the Phase 99 code
+are live. A failure in any of them is a defect of this phase. While 116 and 117 are not applied, a SQL defect is fixed in
+those two files; after the apply it goes into a new migration.
+
+- [ ] Robot pass FI-19, FI-20, FI-22, FI-23, FI-24 (section 3) — plans 99-04, 99-05, 99-09; truths: a partner UPDATE is
+      applied to every field and answered (CHG-01), a CANCEL answer matches what dispatch did (CHG-02, CHG-03)
+- [ ] Partner cancel: driver push and email, office mail, calendar event removed, urgent mail on a refused cancel
+      (checks 4, 7, 8) — plan 99-05; truths: the accepted driver is told of an accepted cancel, a refused cancel reaches
+      the office only, the calendar event is removed by the database trigger (CHG-02, CHG-03, D-05, D-14)
+- [ ] Partner chips on the list and at the narrowest board column, list and board open on real data (checks 1, 11) —
+      plan 99-06; truth: partner changes and refusals are marked on the list and the board with fixed labels (D-05, D-07,
+      D-13, D-16, D-17)
+- [ ] Change history of a partner booking (check 13) — plan 99-07; truth: partner rows are named "Partner (GNet)" with
+      no Notified badge (D-15)
+- [ ] "Seen" on a real phone, on the trip link sheet and in the cabinet, clears the office mark (check 5) — plan 99-08;
+      truth: one press confirms every unseen partner change of the assignment (D-13)
+- [ ] Change notices: driver push and email, office mails, refused update, class change that releases a driver, calendar
+      event updated (checks 2, 3, 6, 9, 10) — plan 99-09; truths: the accepted driver is told what changed, the office
+      gets the changes or the refused request (CHG-01, D-07, D-09)
+- [ ] **Reviewed** clears the marks and writes the history row (check 12) — plan 99-10; truth: the office confirms
+      partner changes in one press (D-15, D-16)
+- [ ] GNet support answers the email of section 1 (first send it: `support_email=later`)
+
+Backlog candidate for the roadmap (not built in Phase 99): re-schedule the driver's 2-hour reminder when a partner time
+change is accepted (`reminder_decision=follow_up`, provisional).
