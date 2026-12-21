@@ -3253,6 +3253,97 @@ export async function sendDriverTripRemovedEmail(data: DriverTripRemovedEmailDat
   }
 }
 
+/**
+ * What the assigned driver is told when the partner changed his trip (Phase 99, D-11): date, time, pickup, drop-off,
+ * stops, the names of what changed and the trip link. There is deliberately no field for a passenger name, phone,
+ * e-mail, note, vehicle class or amount (96 D-06).
+ */
+export interface DriverPartnerChangeEmailData {
+  driverEmail: string
+  bookingReference: string
+  pickupDate: string
+  pickupTime: string
+  originAddress: string
+  /** Null for a trip without a drop-off (hourly hire): the row is left out. */
+  destinationAddress: string | null
+  /** Stop addresses in trip order. */
+  stops: string[]
+  /** Driver labels of what changed (driverFieldLabels): names only, never values. */
+  changed: string[]
+  /** The driver's permanent trip link; the button is left out when the assignment has none. */
+  tripUrl?: string | null
+}
+
+function driverChangeRow(label: string, valueHtml: string, color = '#F3EEE3'): string {
+  return `
+      <tr>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%; vertical-align: top;">${label}</td>
+        <td style="font-size: 14px; color: ${color}; padding: 8px 0; word-wrap: break-word; overflow-wrap: anywhere;">${valueHtml}</td>
+      </tr>`
+}
+
+export function buildDriverPartnerChangeEmailHtml(data: DriverPartnerChangeEmailData): string {
+  const formattedDate = formatPickupDate(data.pickupDate)
+  const changed = escapeHtml(data.changed.join(', '))
+  const rows = [
+    driverChangeRow('Booking Reference', escapeHtml(data.bookingReference), '#BFA06A'),
+    driverChangeRow('Pickup', `${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}`),
+    driverChangeRow('From', escapeHtml(data.originAddress)),
+    data.destinationAddress ? driverChangeRow('To', escapeHtml(data.destinationAddress)) : '',
+    data.stops.length > 0 ? driverChangeRow('Stops', data.stops.map(escapeHtml).join('<br>')) : '',
+  ].join('')
+  const tripLink =
+    typeof data.tripUrl === 'string' && data.tripUrl.startsWith('https://')
+      ? `<div style="text-align: center; margin: 24px 0;">
+      <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">OPEN TRIP</a>
+    </div>`
+      : ''
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Trip changed — ${escapeHtml(data.bookingReference)}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #0F1D2C; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
+    <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
+    <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 16px;">Trip changed</h1>
+    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #F3EEE3;">The partner changed this trip: ${changed}. You still have this trip; the details below are the new ones.</p>
+    <table style="width: 100%; border-collapse: collapse;">${rows}
+    </table>
+    ${tripLink}
+    <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
+    <div style="text-align: center;">
+      ${emailLogoImg(16)}
+    </div>
+  </div>
+</body>
+</html>`
+}
+
+/**
+ * Tell the assigned driver that the partner changed his trip (Phase 99, D-11). Non-fatal: never throws, logs the error
+ * name only. No replyTo (driver/operator send). Returns true when Resend accepted the message.
+ */
+export async function sendDriverPartnerChangeEmail(data: DriverPartnerChangeEmailData): Promise<boolean> {
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO Bookings <bookings@rideprestigo.com>',
+      to: [data.driverEmail],
+      subject: `Trip changed — ${data.bookingReference}`,
+      html: buildDriverPartnerChangeEmailHtml(data),
+    })
+    if (error) {
+      console.error('[gnet-partner-notify] change email error:', error.name ?? 'unknown')
+      return false
+    }
+    return true
+  } catch {
+    console.error('[gnet-partner-notify] change email exception')
+    return false
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // REMINDER EMAILS (Phase 41)
 // ═══════════════════════════════════════════════════════════════════════════

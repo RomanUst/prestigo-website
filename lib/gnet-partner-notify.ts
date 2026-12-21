@@ -1,17 +1,25 @@
 // Phase 99, plans 99-05 (partner CANCEL) and 99-09 (partner UPDATE): the notices that follow a partner request.
 //
 // Server-only. Runs only inside after(), never throws and never changes the answer GNet got. A driver message carries
-// the reference, the date and the time only: no passenger name, phone, e-mail or note (96 D-06). Logs carry ids and
-// codes only, never partner or database text.
+// the reference, the date and the time, and for a change the pickup, drop-off, stops and the names of what changed: no
+// passenger name, phone, e-mail, note, vehicle class or amount (96 D-06, D-11). Logs carry ids and codes only, never
+// partner or database text.
 
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
 import { logEmail } from '@/lib/email-log'
-import { sendDriverCancelledEmail, sendGnetPartnerChangeAlert, type GnetPartnerChangeAlert } from '@/lib/email'
-import type { PartnerCancelOutcome } from '@/lib/gnet-partner-change'
+import {
+  sendDriverCancelledEmail,
+  sendDriverPartnerChangeEmail,
+  sendGnetPartnerChangeAlert,
+  type GnetPartnerChangeAlert,
+} from '@/lib/email'
+import { loadStopsByBookingIds } from '@/lib/booking-stops'
+import { driverFieldLabels, type PartnerCancelOutcome, type PartnerUpdateOutcome } from '@/lib/gnet-partner-change'
 
 type ServiceClient = ReturnType<typeof createSupabaseServiceClient>
 type CancelledOutcome = Extract<PartnerCancelOutcome, { status: 'cancelled' }>
+type UpdatedOutcome = Extract<PartnerUpdateOutcome, { status: 'updated' }>
 
 interface DriverContact {
   email: string | null
@@ -149,5 +157,102 @@ export async function notifyPartnerCancel(input: { bookingId: string; outcome: P
     }
   } catch {
     console.error(`[gnet-partner-notify] cancel notice failed ${id}`)
+  }
+}
+
+interface TripDetails {
+  pickup_date: string | null
+  pickup_time: string | null
+  origin_address: string | null
+  destination_address: string | null
+}
+
+/** The trip as it is stored now, or null when it cannot be read. */
+async function readTripDetails(supabase: ServiceClient, bookingId: string): Promise<TripDetails | null> {
+  const { data, error } = await supabase
+    .from('bookings')
+    .select('pickup_date, pickup_time, origin_address, destination_address')
+    .eq('id', bookingId)
+    .maybeSingle()
+  if (error) {
+    console.error(`[gnet-partner-notify] trip read failed code=${error.code ?? 'unknown'}`)
+    return null
+  }
+  return (data as TripDetails | null) ?? null
+}
+
+/** The stop addresses in trip order. A failed read is said so: a driver must never think the stops are gone. */
+async function readStopAddresses(bookingId: string): Promise<string[]> {
+  try {
+    const stops = (await loadStopsByBookingIds([bookingId])).get(bookingId) ?? []
+    return stops.map(
+      (stop) =>
+        stop.address ||
+        [stop.parts?.line, stop.parts?.landmark, stop.parts?.city, stop.parts?.country].filter(Boolean).join(', ') ||
+        `Stop ${stop.position}: open the trip`,
+    )
+  } catch {
+    console.error(`[gnet-partner-notify] stops read failed booking=${bookingId}`)
+    return ['Open the trip to see the stops']
+  }
+}
+
+/**
+ * D-08, D-11, D-12: the driver who accepted the trip and still holds it is told what changed, by push and by the "Trip
+ * changed" email. Only changes he can see count, and only their names travel in the push. A driver who was only offered
+ * the trip is not told: the offer page reads the live trip.
+ */
+async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): Promise<void> {
+  const assignment = outcome.assignment
+  if (!outcome.driverNotice || assignment?.assignmentStatus !== 'accepted' || !assignment.driverId) return
+  const labels = driverFieldLabels(outcome.changes.filter((c) => c.driverVisible).map((c) => c.field))
+  if (labels.length === 0) return
+  const driverId = assignment.driverId
+  const supabase = createSupabaseServiceClient()
+  const id = `booking=${bookingId}`
+
+  await attempt('driver push', id, () =>
+    sendDriverPush(supabase, driverId, {
+      title: 'Trip changed',
+      body: `${outcome.reference}: ${labels.join(', ')} changed. Open the trip.`,
+      url: `/driver/rides/${assignment.assignmentId}`,
+      tag: `partner-change-${outcome.eventId}`,
+    }),
+  )
+
+  await attempt('driver email', id, async () => {
+    const email = (await readDriver(supabase, driverId))?.email
+    if (!email) return
+    // Without the trip there are no new details to show; the push and the "Changed by partner" block still tell him.
+    const trip = await readTripDetails(supabase, bookingId)
+    if (!trip?.pickup_date || !trip.pickup_time) return
+    const tripUrl = await readTripUrl(supabase, assignment.assignmentId)
+    const stops = await readStopAddresses(bookingId)
+    const allowed = await logEmail({ bookingId, emailType: `driver_partner_change:${outcome.eventId}`, recipient: email })
+    if (!allowed) return
+    await sendDriverPartnerChangeEmail({
+      driverEmail: email,
+      bookingReference: outcome.reference,
+      pickupDate: trip.pickup_date,
+      pickupTime: trip.pickup_time,
+      originAddress: trip.origin_address ?? '',
+      destinationAddress: trip.destination_address,
+      stops,
+      changed: labels,
+      tripUrl,
+    })
+  })
+}
+
+/** The notices of one partner UPDATE. An unchanged or closed answer tells nobody. */
+export async function notifyPartnerUpdate(input: { bookingId: string; outcome: PartnerUpdateOutcome }): Promise<void> {
+  const { bookingId, outcome } = input
+  const id = `booking=${bookingId}`
+  try {
+    if (outcome.status === 'updated') {
+      await attempt('driver notice', id, () => tellDriverOfChange(bookingId, outcome))
+    }
+  } catch {
+    console.error(`[gnet-partner-notify] update notice failed ${id}`)
   }
 }

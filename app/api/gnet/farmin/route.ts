@@ -11,7 +11,7 @@ import { GNET_TYPE_RE } from '@/lib/gnet-admin-schemas'
 import { generateBookingReference } from '@/lib/booking-reference'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { lookupReplay, runIntake, intakeSuccess, findBookingForCancel, isClosedBookingStatus } from '@/lib/gnet-intake'
-import { dispatchAfterResponse, enqueueOutboxEvent, gnetPriceKey } from '@/lib/outbox'
+import { dispatchAfterResponse, enqueueOutboxEvent, gnetPriceKey, gnetPriceCheckKey } from '@/lib/outbox'
 import { isPickupInPast, resolvePickupTimezone } from '@/lib/gnet-pickup-timezone'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal } from '@/lib/server-pricing'
@@ -19,7 +19,14 @@ import { googleRoutesDistanceKm, resolveWaypoint, type Waypoint } from '@/lib/gn
 import { isAirportLocation } from '@/lib/gnet-location'
 import { GnetPayloadSchema, stripUnsafeText, type GnetPayload } from '@/lib/gnet-farmin-schema'
 import { buildReservationContent, leadPassengerColumns } from '@/lib/gnet-reservation-content'
-import { parseCancelAnswer, CANCEL_REFUSED_TEXT, type PartnerCancelOutcome } from '@/lib/gnet-partner-change'
+import {
+  parseCancelAnswer,
+  parseUpdateAnswer,
+  CANCEL_REFUSED_TEXT,
+  UPDATE_REFUSED_TEXT,
+  type PartnerCancelOutcome,
+  type PartnerUpdateOutcome,
+} from '@/lib/gnet-partner-change'
 import type { VehicleClass } from '@/types/booking'
 
 export const runtime = 'nodejs'
@@ -154,6 +161,25 @@ function schedulePartnerCancelNotice(bookingId: string, outcome: PartnerCancelOu
     })
   } catch {
     console.warn('[gnet-farmin] after() unavailable, partner cancel notice skipped')
+  }
+}
+
+/**
+ * Phase 99 (D-07, D-09, D-11, D-16): the same for a partner UPDATE that was applied or refused. The driver and the office
+ * hear about it after the answer.
+ */
+function schedulePartnerUpdateNotice(bookingId: string, outcome: PartnerUpdateOutcome): void {
+  try {
+    after(async () => {
+      try {
+        const { notifyPartnerUpdate } = await import('@/lib/gnet-partner-notify')
+        await notifyPartnerUpdate({ bookingId, outcome })
+      } catch {
+        console.error('[gnet-farmin] partner update notice failed code=exception')
+      }
+    })
+  } catch {
+    console.warn('[gnet-farmin] after() unavailable, partner update notice skipped')
   }
 }
 
@@ -374,10 +400,11 @@ export async function POST(req: Request): Promise<Response> {
   const luggageRaw = Number(parsed.data.luggageCount)
   const luggage = Number.isFinite(luggageRaw) ? Math.min(20, Math.max(0, Math.trunc(luggageRaw))) : 0
 
-  // 10a. UPDATE branch — affiliateReservation.action === 'UPDATE'. Never waits on Google (RECV-02, D-15): the flat
-  // fields change as sent and a booking without an agreed price is re-priced in the background by the gnet.price
-  // job. With no stored booking the UPDATE is taken as a NEW. The full UPDATE rework (time, vehicle and route
-  // changes with the office) belongs to Phase 99.
+  // 10a. UPDATE branch — affiliateReservation.action === 'UPDATE' (Phase 99, D-06..D-10, D-18). Never waits on Google
+  // (RECV-02, D-15). The database decides in one locked call: applied, unchanged, refused (from 1 hour before pickup or
+  // once the driver has left, D-06) or closed, and the answer is built from what the database did. The price job follows
+  // its price_job: a locked price only ever gets a reference figure (D-18). With no stored booking the UPDATE is taken
+  // as a NEW.
   type StoredGnet = { booking_id: string; agreed_amount_eur?: unknown }
 
   // A failed read is NOT "no stored booking": the caller must refuse, never fall through to the intake (CR-01).
@@ -396,19 +423,23 @@ export async function POST(req: Request): Promise<Response> {
 
   // A partner UPDATE is ONE database call (WR-06): public.gnet_apply_update changes the flat columns, replaces the content
   // (passengers, address parts, stops, notes, booked minutes, with partner-update semantics for the note decisions: D-08,
-  // D-10, CR-01), clears the stale price of a still-pending booking and refreshes the snapshot, all in one transaction.
-  // Any failure inside rolls the whole call back, so new date, time or route can never sit next to the old passengers,
-  // notes or price. The route writes nothing to bookings or gnet_bookings before it. An error, a rejected call or an
-  // answer it does not know is refused with 503 so GNet retries the whole UPDATE (T-96-20, T-96-68). The log carries the
-  // error code only, never database or partner text (T-96-21, T-96-69).
+  // D-10, CR-01), writes the history, releases a driver whose vehicle no longer fits (D-09) and decides about the price,
+  // all in one transaction. Any failure inside rolls the whole call back, so new date, time or route can never sit next
+  // to the old passengers, notes or price. The route writes nothing to bookings or gnet_bookings before it. An error, a
+  // rejected call or an answer parseUpdateAnswer does not know is refused with 503 so GNet retries the whole UPDATE
+  // (T-96-20, T-96-68). The log carries the error code only, never database or partner text (T-96-21, T-96-69).
   const applyUpdate = async (stored: StoredGnet): Promise<Response> => {
-    // A price already agreed with the partner survives the update untouched; only an un-agreed booking is
-    // re-priced, after the reply. While the booking is still waiting for the office the function also clears the old
-    // figure, so the D-16 gate refuses CONFIRMED until the new one (or an agreed price) is there (WR-01).
+    // A price already agreed with the partner survives the update untouched. The function also locks a price that was
+    // delivered with CONFIRMED (D-18). While the booking is still waiting for the office it clears the old figure, so the
+    // D-16 gate refuses CONFIRMED until the new one (or an agreed price) is there (WR-01).
     const agreed = Number(stored.agreed_amount_eur)
     const needsPrice = !(Number.isFinite(agreed) && agreed > 0)
 
-    let outcome: { status: 'updated'; reference: string } | { status: 'closed' } | { status: 'failed'; code: string }
+    const failed = (code: string): Response => {
+      console.error(`[gnet-farmin] update failed code=${code}`)
+      return infraFailure('Internal error (update)')
+    }
+    let outcome: PartnerUpdateOutcome
     try {
       const { data, error } = await supabase.rpc('gnet_apply_update', {
         p_booking_id: stored.booking_id,
@@ -437,48 +468,57 @@ export async function POST(req: Request): Promise<Response> {
         },
         p_needs_price: needsPrice,
       })
-      const answer = data as { status?: unknown; booking_reference?: unknown } | null
-      if (error) {
-        outcome = { status: 'failed', code: error.code ?? 'unknown' }
-      } else if (answer?.status === 'closed') {
-        outcome = { status: 'closed' }
-      } else if (answer?.status === 'updated' && typeof answer.booking_reference === 'string') {
-        outcome = { status: 'updated', reference: answer.booking_reference }
-      } else {
-        outcome = { status: 'failed', code: 'bad_answer' }
-      }
+      if (error) return failed(error.code ?? 'unknown')
+      const answer = parseUpdateAnswer(data)
+      if (!answer) return failed('bad_answer')
+      outcome = answer
     } catch {
-      outcome = { status: 'failed', code: 'thrown' }
+      return failed('thrown')
     }
 
-    if (outcome.status === 'failed') {
-      console.error(`[gnet-farmin] update failed code=${outcome.code}`)
-      return infraFailure('Internal error (update)')
-    }
-    if (outcome.status === 'closed') {
-      // Cancelled or finished trips are not reopened by a partner update.
-      return businessFailure('Reservation is cancelled or already finished')
+    // Cancelled or finished trips are not reopened by a partner update.
+    if (outcome.status === 'closed') return businessFailure('Reservation is cancelled or already finished')
+    if (outcome.status === 'refused') {
+      // Nothing was applied; the office gets what was asked for (D-07).
+      schedulePartnerUpdateNotice(stored.booking_id, outcome)
+      return businessFailure(UPDATE_REFUSED_TEXT[outcome.reason])
     }
 
-    if (needsPrice) {
-      const key = gnetPriceKey(stored.booking_id, Date.now())
-      const queued = await enqueueOutboxEvent({
-        eventType: 'gnet.price',
-        aggregateType: 'booking',
-        aggregateId: stored.booking_id,
-        idempotencyKey: key,
-      })
-      if (queued) {
-        dispatchAfterResponse(key)
-      } else {
-        // No job will price this booking: say so instead of leaving it "pending" for ever. The update stands.
-        console.warn('[gnet-farmin] re-price job not queued')
-        const { error: markErr } = await supabase
-          .from('gnet_bookings')
-          .update({ price_calc_state: 'failed' })
-          .eq('booking_id', stored.booking_id)
-        if (markErr) console.error(`[gnet-farmin] price state not marked code=${markErr.code ?? 'unknown'}`)
+    // 'unchanged' (a repeated UPDATE): the same success, with no job and no notice.
+    if (outcome.status === 'updated') {
+      if (outcome.priceJob === 'reprice') {
+        const key = gnetPriceKey(stored.booking_id, Date.now())
+        const queued = await enqueueOutboxEvent({
+          eventType: 'gnet.price',
+          aggregateType: 'booking',
+          aggregateId: stored.booking_id,
+          idempotencyKey: key,
+        })
+        if (queued) {
+          dispatchAfterResponse(key)
+        } else {
+          // No job will price this booking: say so instead of leaving it "pending" for ever. The update stands.
+          console.warn('[gnet-farmin] re-price job not queued')
+          const { error: markErr } = await supabase
+            .from('gnet_bookings')
+            .update({ price_calc_state: 'failed' })
+            .eq('booking_id', stored.booking_id)
+          if (markErr) console.error(`[gnet-farmin] price state not marked code=${markErr.code ?? 'unknown'}`)
+        }
+      } else if (outcome.priceJob === 'reference') {
+        // D-18: the price is locked. The job only computes a figure for the office and never touches the booking's
+        // price or its price state, so a failed enqueue is logged and nothing else.
+        const key = gnetPriceCheckKey(stored.booking_id, Date.now())
+        const queued = await enqueueOutboxEvent({
+          eventType: 'gnet.price',
+          aggregateType: 'booking',
+          aggregateId: stored.booking_id,
+          idempotencyKey: key,
+        })
+        if (queued) dispatchAfterResponse(key)
+        else console.warn('[gnet-farmin] reference price job not queued')
       }
+      schedulePartnerUpdateNotice(stored.booking_id, outcome)
     }
 
     return Response.json(
