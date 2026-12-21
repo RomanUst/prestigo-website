@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
 import { loadMigration } from './helpers/latest-migration'
+import { ALLOWED_VEHICLE_CLASSES, VEHICLE_CLASSES } from '@/lib/fleet'
 
 // Phase 99, plan 99-01: comment-stripped text contract of migration 116 (partner changes).
 // A partner CANCEL becomes one locked SQL decision (D-01..D-05, D-15, D-17), and the file adds the schema the later
@@ -44,6 +45,8 @@ const fn = (name: string) => norm(bodyIn(m116, name))
 const refusal = fn('gnet_partner_refusal')
 const assignment = fn('gnet_current_assignment')
 const cancel = fn('gnet_apply_cancel')
+const allows = fn('gnet_vehicle_class_allows')
+const reviewed = fn('gnet_partner_mark_reviewed')
 
 describe('116: scope of the file', () => {
   it('exists and is not trivially small', () => {
@@ -292,11 +295,81 @@ describe('116 gnet_apply_cancel: one locked decision (CHG-02)', () => {
   })
 })
 
+describe('116 gnet_vehicle_class_allows: the SQL mirror of lib/fleet.ts (D-09, 98 D-07)', () => {
+  /** booked class -> the quoted vehicle classes of its WHEN arm */
+  const arms = new Map(
+    [...allows.matchAll(/WHEN '([a-z_]+)' THEN COALESCE\(p_vehicle_class IN \(([^)]*)\), false\)/g)].map(
+      (m): [string, string[]] => [m[1], [...m[2].matchAll(/'([a-z_]+)'/g)].map((x) => x[1])],
+    ),
+  )
+
+  it('is one immutable CASE over the booking class that answers boolean', () => {
+    expect(allows).toContain('RETURNS boolean LANGUAGE sql IMMUTABLE')
+    expect(allows).toContain('CASE p_booking_class')
+    expect(allows).toContain('ELSE false END')
+  })
+
+  it('allows exactly the classes of ALLOWED_VEHICLE_CLASSES, and has no fourth arm', () => {
+    expect([...arms.keys()].sort()).toEqual([...VEHICLE_CLASSES].sort())
+    expect(allows.match(/\bWHEN\b/g)).toHaveLength(VEHICLE_CLASSES.length)
+    for (const cls of VEHICLE_CLASSES) {
+      expect([...(arms.get(cls) ?? [])].sort(), cls).toEqual([...ALLOWED_VEHICLE_CLASSES[cls]].sort())
+    }
+  })
+
+  it('answers false for a NULL or unknown class on either side', () => {
+    // A NULL or unknown booking class matches no arm; a NULL vehicle class is coalesced to false inside each arm.
+    expect(allows).toContain('ELSE false END')
+    expect(arms.size).toBe(VEHICLE_CLASSES.length)
+  })
+})
+
+describe('116 gnet_partner_mark_reviewed: one press, one audited transaction (D-16)', () => {
+  it('stamps every unreviewed event of the booking', () => {
+    expect(reviewed).toContain(
+      'UPDATE public.gnet_partner_events e SET reviewed_at = now(), reviewed_by = p_operator_id WHERE e.booking_id = p_booking_id AND e.reviewed_at IS NULL;',
+    )
+    expect(reviewed).toContain('GET DIAGNOSTICS v_count = ROW_COUNT;')
+  })
+
+  it('writes one audit row only when something was stamped, with no source', () => {
+    const start = reviewed.indexOf('IF v_count = 0 THEN')
+    expect(start).toBeGreaterThan(0)
+    expect(positions(reviewed, [
+      'IF v_count = 0 THEN',
+      "RETURN jsonb_build_object('status', 'nothing', 'count', 0);",
+      'INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, source)',
+      "VALUES (p_booking_id, 'partner_reviewed', NULL, v_count::text, p_operator_id, NULL);",
+      "RETURN jsonb_build_object('status', 'reviewed', 'count', v_count);",
+    ])).not.toContain(-1)
+    expect(reviewed.match(/INSERT INTO/g)).toHaveLength(1)
+  })
+
+  it("leaves the driver's own Seen state alone and never swallows a failed audit insert", () => {
+    expect(reviewed).not.toBe('')
+    expect(reviewed).not.toContain('driver_seen_at')
+    expect(reviewed).not.toContain('EXCEPTION')
+  })
+
+  it('is callable by the service role only', () => {
+    expect(flat).toContain(
+      'REVOKE EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid) FROM PUBLIC, anon, authenticated;',
+    )
+    expect(flat).toContain('GRANT EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid) TO service_role;')
+  })
+})
+
 describe('116 functions: owner rights, empty search_path and grants', () => {
   const names = [...m116.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
 
   it('every new function is SECURITY DEFINER with an empty search_path', () => {
-    expect(names.length).toBeGreaterThanOrEqual(3)
+    expect([...names].sort()).toEqual([
+      'gnet_apply_cancel',
+      'gnet_current_assignment',
+      'gnet_partner_mark_reviewed',
+      'gnet_partner_refusal',
+      'gnet_vehicle_class_allows',
+    ])
     for (const name of names) {
       expect(fn(name), name).toContain('SECURITY DEFINER')
       expect(fn(name), name).toContain("SET search_path = ''")
@@ -320,6 +393,7 @@ describe('116 functions: owner rights, empty search_path and grants', () => {
     for (const sig of [
       'public.gnet_partner_refusal(text, text, text, text, timestamptz)',
       'public.gnet_current_assignment(uuid)',
+      'public.gnet_vehicle_class_allows(text, text)',
     ]) {
       expect(flat).toContain(`REVOKE EXECUTE ON FUNCTION ${sig} FROM PUBLIC, anon, authenticated, service_role;`)
       expect(flat).not.toContain(`GRANT EXECUTE ON FUNCTION ${sig}`)
