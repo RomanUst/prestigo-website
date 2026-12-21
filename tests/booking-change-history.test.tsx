@@ -341,6 +341,17 @@ describe('D-15: BookingChangeHistory — partner rows', () => {
     expect(screen.getByText(/: 2 → —$/)).toBeTruthy()
   })
 
+  it("an empty string is an empty value too: '—'", async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse({ rows: [row('r1', { old_value: '', new_value: '0' }), row('r2', { old_value: '12:00', new_value: '' })] }),
+    )
+
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText('Pickup time: — → 0')).toBeTruthy())
+    expect(screen.getByText('Pickup time: 12:00 → —')).toBeTruthy()
+  })
+
   it('T-99-25: a partner value is shown as text, never as markup', async () => {
     const hostile = '<img src=x onerror="alert(1)">'
     mockFetch.mockResolvedValue(jsonResponse({ rows: [row('r1', { new_value: hostile })] }))
@@ -349,5 +360,68 @@ describe('D-15: BookingChangeHistory — partner rows', () => {
 
     await waitFor(() => expect(screen.getByText(`Pickup time: 10:00 → ${hostile}`)).toBeTruthy())
     expect(container.querySelector('img')).toBeNull()
+  })
+})
+
+describe('D-15: BookingChangeHistory — partner field names read as words', () => {
+  // Every row reads '<label>: a → b', so the label alone says how the field name was printed.
+  async function expectLabels(cases: Array<[field: string, label: string]>) {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        rows: cases.map(([field], i) => ({
+          id: `r${i}`,
+          field,
+          old_value: 'a',
+          new_value: 'b',
+          operator_id: null,
+          changed_at: '2026-01-10T10:00:00.000Z',
+          notified: false,
+          source: 'gnet_partner',
+        })),
+      }),
+    )
+
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText(/Partner \(GNet\)/)).toBeTruthy())
+    for (const [, label] of cases) expect(screen.getByText(`${label}: a → b`)).toBeTruthy()
+  }
+
+  it('snapshot fields the office edit form does not have', async () => {
+    await expectLabels([
+      ['passenger_names', 'Passengers'],
+      ['stops', 'Stops'],
+      ['route_points', 'Route points'],
+      ['name_sign', 'Name sign'],
+      ['requested_vehicle_type', 'Requested vehicle type'],
+    ])
+  })
+
+  it('refused requests, partner cancels and the Reviewed press', async () => {
+    await expectLabels([
+      ['partner_request:pickup_time', 'Partner asked: Pickup time'],
+      ['partner_cancel', 'Partner cancel'],
+      ['partner_cancel_refused', 'Partner cancel refused'],
+      ['partner_reviewed', 'Partner changes reviewed'],
+    ])
+  })
+
+  it('note slots take the office caption, also inside a refused request', async () => {
+    await expectLabels([
+      ['note:driver', 'Driver note'],
+      ['note:stop:2', 'Stop 2 note'],
+      ['note:other', 'Other note (no context)'],
+      ['partner_request:note:pickup', 'Partner asked: Pickup note'],
+    ])
+  })
+
+  it('existing names keep their labels and an unknown name prints as is', async () => {
+    await expectLabels([
+      ['pickup_date', 'Pickup date'],
+      ['vehicle', 'Vehicle'],
+      ['fleet_release', 'Driver and vehicle removed'],
+      ['note_visibility:driver', 'Driver visibility of driver note'],
+      ['something_new', 'something_new'],
+    ])
   })
 })
