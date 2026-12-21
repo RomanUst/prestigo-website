@@ -29,7 +29,11 @@ Send from the business mailbox to **support@grdd.net**.
 
 The email carries no price, no credential and no passenger data.
 
-support_email=
+support_email=later
+
+**Provisional.** Set by the orchestrator on 2026-12-22, on the owner's instruction to proceed with recommended options;
+the owner can change it. The email has **not** been sent: the owner sends it when he reviews this file, then changes the
+line above to `sent`.
 
 ## 2. Robot lead time (verified 2026-12-20)
 
@@ -92,7 +96,11 @@ and no reminder is scheduled for the new time (RESEARCH Pitfall 10).
 - **follow_up** — re-schedule the reminder when a partner time change is accepted, as a small separate change after this
   phase. Not built in Phase 99.
 
-reminder_decision=
+reminder_decision=follow_up
+
+**Provisional, awaiting owner confirmation.** Set by the orchestrator on 2026-12-22, on the owner's instruction to
+proceed with recommended options; the owner can change it to `keep`. Reason for the recommendation: a reminder at the
+wrong time to a driver is a real operational risk, and the fix is a small re-schedule outside this phase.
 
 ## 5. Deploy-day checks
 
