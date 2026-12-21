@@ -7,6 +7,7 @@ import { getNoShowView } from '@/lib/no-show'
 import { getNoShowThresholds, isAirportPickup } from '@/lib/no-show-wait'
 import { loadStopsSafe } from '@/lib/booking-stops'
 import { loadStopMarksForDriver } from '@/lib/stop-marks'
+import { loadUnseenPartnerChange } from '@/lib/gnet-partner-driver'
 import { loadDriverReservationContent, type DriverReservationView } from '@/lib/reservation-content'
 import { airportLine, clientNameDisplay, formatBookedDuration, leadPassengerLabel } from '@/lib/reservation-display'
 import { tourDisplay } from '@/components/admin/bookingTypes'
@@ -260,6 +261,10 @@ export default async function TripScreenForToken({
   const initialStopMarks =
     booking.status === 'on_board' && stops.length > 0 ? await loadStopMarksForDriver(supabase, booking.id) : []
   const reservation = await loadDriverReservationContent({ bookingId: booking.id, nowMs })
+  // Phase 99 (D-12, D-13): a partner change the driver has not confirmed yet, labels only. Read for partner bookings
+  // only, after the view-state checks above, and for THIS assignment, so a replacement driver never gets it.
+  const partnerChange =
+    booking.booking_source === 'gnet' ? await loadUnseenPartnerChange(supabase, assignment.id) : null
   // The card above the map: lead passenger and ' +N'; on a loader failure the booking's own name, placeholders read as
   // 'Name not given'. Never a phone number.
   const leadLabel = reservation.ok
@@ -316,6 +321,7 @@ export default async function TripScreenForToken({
       }}
       initialNote={assignment.trip_note ?? null}
       {...(initialStopMarks.length > 0 ? { initialStopMarks } : {})}
+      {...(partnerChange ? { partnerChange } : {})}
       noShow={{ availableAt: noShowView.noShowAvailableAt, requestedAt: noShowView.noShowRequestedAt }}
       {...(cash ? { cash } : {})}
       {...(backHref ? { backHref } : {})}

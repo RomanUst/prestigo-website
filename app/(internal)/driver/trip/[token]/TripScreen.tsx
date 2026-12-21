@@ -81,6 +81,8 @@ export interface TripScreenProps {
     tour?: { title: string; hoursText: string | null; description?: string } | null
   }
   initialNote: string | null
+  /** Phase 99 (D-13): a partner change not yet confirmed; driver labels only, never values. Absent when none. */
+  partnerChange?: { labels: string[]; at: string }
   /** Phase 98 (D-15, D-16): the marks already saved for this booking (times and has-position flags only); [] when none. */
   initialStopMarks?: DriverStopMarkView[]
   /** D-15: server-computed unlock instant and the open request (both null outside on_location). */
@@ -163,6 +165,7 @@ export default function TripScreen({
   trip,
   initialNote,
   initialStopMarks = [],
+  partnerChange,
   noShow,
   cash,
   backHref,
@@ -225,6 +228,10 @@ export default function TripScreen({
   const [noShowSentAt, setNoShowSentAt] = useState<string | null>(null)
   const sendingRef = useRef(false)
   const helpChatBusyRef = useRef(false)
+  // Phase 99 (D-13): the change confirmed in this session, by its time, so a later change shows the block again.
+  const [seenChangeAt, setSeenChangeAt] = useState<string | null>(null)
+  const [seenState, setSeenState] = useState<'idle' | 'saving' | 'error'>('idle')
+  const seenBusyRef = useRef(false)
 
   const noShowActive = view.status === 'on_location'
   // Phase 96 (D-15): the airport lines of the two legs come from the one gated loader; nothing when it failed.
@@ -554,6 +561,28 @@ export default function TripScreen({
     }
   }, [router, postProgress, handleSharedFailure, closeNoShowDialog])
 
+  // Phase 99 (D-13): "Seen" sends the action alone; the server takes the assignment from the token. It has its own
+  // busy flag, so confirming a change never blocks a step, a stop mark or a no-show request.
+  const confirmPartnerChange = useCallback(async () => {
+    if (!partnerChange || seenBusyRef.current) return
+    seenBusyRef.current = true
+    setSeenState('saving')
+    try {
+      const { status, body } = await postProgress({ action: 'ack_partner_change' })
+      if (status === 200 && body?.ok) {
+        setSeenChangeAt(partnerChange.at)
+        setSeenState('idle')
+        setAnnouncement('Change confirmed.')
+      } else {
+        setSeenState('error')
+      }
+    } catch {
+      setSeenState('error')
+    } finally {
+      seenBusyRef.current = false
+    }
+  }, [partnerChange, postProgress])
+
   const badgeVariant = view.status as StatusBadgeVariant
 
   if (completedAt !== null) {
@@ -637,6 +666,10 @@ export default function TripScreen({
           Help
         </button>
       </header>
+
+      {partnerChange && partnerChange.at !== seenChangeAt ? (
+        <PartnerChangeBlock labels={partnerChange.labels} state={seenState} onSeen={confirmPartnerChange} />
+      ) : null}
 
       <PassengerCard name={trip.passengerName} />
 
@@ -938,6 +971,62 @@ export default function TripScreen({
         />
       ) : null}
     </main>
+  )
+}
+
+// Phase 99 (D-13): what the partner changed, above everything else on the sheet. Fixed labels only; it covers no
+// control and disables none.
+function PartnerChangeBlock({
+  labels,
+  state,
+  onSeen,
+}: {
+  labels: string[]
+  state: 'idle' | 'saving' | 'error'
+  onSeen: () => void
+}) {
+  const line: CSSProperties = {
+    margin: 0,
+    fontSize: 'var(--driver-fs-body)',
+    fontWeight: 400,
+    lineHeight: 1.5,
+    overflowWrap: 'anywhere',
+  }
+  return (
+    <section
+      aria-label="Changed by partner"
+      style={{
+        boxSizing: 'border-box',
+        margin: '0 24px 16px',
+        padding: 16,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        borderRadius: 'var(--admin-radius-md)',
+        background: 'var(--status-amber-bg)',
+        color: 'var(--status-amber-fg)',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Info size={20} aria-hidden="true" />
+        <h2 style={{ ...line, fontFamily: 'inherit', fontWeight: 500 }}>Changed by partner</h2>
+      </div>
+      <p style={line}>{`Changed: ${labels.join(', ')}. The details on this screen are up to date.`}</p>
+      {state === 'error' ? (
+        <p role="alert" style={{ ...line, fontWeight: 500 }}>
+          Could not save. Try again.
+        </p>
+      ) : null}
+      <button
+        type="button"
+        data-driver-focus=""
+        onClick={onSeen}
+        disabled={state === 'saving'}
+        style={{ ...iconButtonStyle, width: '100%', fontFamily: 'inherit', fontSize: 'var(--driver-fs-body)', fontWeight: 500, cursor: 'pointer' }}
+      >
+        {state === 'saving' ? 'Saving…' : 'Seen'}
+      </button>
+    </section>
   )
 }
 
