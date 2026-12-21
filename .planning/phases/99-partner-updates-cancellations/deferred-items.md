@@ -13,3 +13,10 @@
   not fixed.
 - `tests/quote-builder.test.tsx` "a quote of 19 trips takes one more" (about 44 s) failed once in a 93-file run and passed
   43/43 alone: a timeout under load.
+
+## From plan 99-06
+
+- 2 tests of `tests/BookingsTable.test.tsx` fail ("cancel dialog for a card_hold booking ... (variant D)" and "... already
+  paid by card (captured) announces a full refund (88-REVIEW T4)"): `Found multiple elements with the role "status"`. Both
+  fail the same way on a clean export of the plan's base commit `8105dca8` (run 2026-12-22), so they predate this plan.
+  Not fixed.
