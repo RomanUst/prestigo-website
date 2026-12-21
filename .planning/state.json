@@ -231,7 +231,7 @@
     {
       "number": "99",
       "name": "Partner Updates & Cancellations",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "100",
@@ -254,5 +254,5 @@
     "label": "Advance to the next step",
     "reason": "Phase 99 of 8 · 13% · executing"
   },
-  "updated_at": "2026-12-21T22:19:49.917Z"
+  "updated_at": "2026-12-21T22:26:04.439Z"
 }

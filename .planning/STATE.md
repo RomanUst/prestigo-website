@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Completed 99-01-PLAN.md
-last_updated: "2026-12-21T22:19:52.184Z"
+stopped_at: Completed 99-02-PLAN.md
+last_updated: "2026-12-21T22:26:07.090Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase 99 execution started
-state_head: 871eda6bdc5d1466100350165c2d26f74b653b15
+state_head: de3da9d856879e9259935803ce4e6eb723725dfb
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 89
-  completed_plans: 78
+  completed_plans: 79
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 99 (Partner Updates & Cancellations) — EXECUTING
-Plan: 2 of 12
+Plan: 3 of 12
 Status: Ready to execute
 Last activity: 2026-12-21 — Phase 99 execution started
 
@@ -262,6 +262,7 @@ Recent decisions affecting current work:
 - [Phase 98]: 98-20: released assignment rows (declined + released_at) are refused by the token path and read as null by the assignment read; Keep vehicle only when active
 - [Phase 98]: [98-21] pickTripAssignment: driverless trip uses the newest row only when live; board/list stay keyed on bookings.driver_id; calendar Driver+Car from one row
 - [Phase 99]: 99-01: migration 116 (file only, live apply in 99-11): a missing or empty pickup date/time is judged too_close; lock order is content advisory lock, gnet_bookings, then bookings - migration 117 must keep it
+- [Phase 99]: 99-02: lib/gnet-partner-change.ts parses the two RPC answers strictly (null means 503); migration 117 must send every version 2 key, with null or false where empty; only a null pickup date or time is tolerated as empty text
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -452,8 +453,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-21T22:19:52.004Z
-Stopped at: Completed 99-01-PLAN.md
+Last session: 2026-12-21T22:26:06.859Z
+Stopped at: Completed 99-02-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -604,6 +605,7 @@ Resume file: None
 | Phase 98 P20 | ~15min | 2 tasks | 10 files |
 | Phase 98 P21 | 10min | 2 tasks | 6 files |
 | Phase 99 P01 | 8 min | 3 tasks | 3 files |
+| Phase 99 P02 | 4 min | 3 tasks | 2 files |
 
 ## Operator Next Steps
 
