@@ -1030,6 +1030,8 @@ export type GnetPartnerChangeAlert =
       bookingReference: string
       changes: GnetPartnerAlertChange[]
       driverName: string | null
+      /** The accepted driver was sent the change notice (D-12). */
+      driverNotified: boolean
       assignmentRemoved: boolean
       priceCheck: boolean
       pickupMovedInsideHour: boolean
@@ -1037,6 +1039,8 @@ export type GnetPartnerChangeAlert =
 
 const PARTNER_ALERT_VALUE_MAX = 200
 const PARTNER_ALERT_CHANGES_MAX = 40
+/** What lib/gnet-partner-notify.ts sends instead of a changed phone number or e-mail (D-14). */
+const PARTNER_ALERT_MASKED_VALUE = 'changed (open the booking)'
 
 /** One line, at most 200 characters (counted in code points, so no character is cut in half). */
 function partnerAlertValue(v: string | null | undefined): string {
@@ -1048,9 +1052,11 @@ function partnerAlertChangeLines(
   changes: GnetPartnerAlertChange[],
   line: (label: string, before: string, after: string) => string,
 ): string[] {
-  const lines = changes
-    .slice(0, PARTNER_ALERT_CHANGES_MAX)
-    .map((c) => line(partnerAlertValue(c.label), partnerAlertValue(c.old) || '—', partnerAlertValue(c.new) || '—'))
+  const lines = changes.slice(0, PARTNER_ALERT_CHANGES_MAX).map((c) => {
+    // A masked change has no values to set side by side.
+    if (c.old === null && c.new === PARTNER_ALERT_MASKED_VALUE) return `${partnerAlertValue(c.label)}: ${c.new}`
+    return line(partnerAlertValue(c.label), partnerAlertValue(c.old) || '—', partnerAlertValue(c.new) || '—')
+  })
   const rest = changes.length - PARTNER_ALERT_CHANGES_MAX
   if (rest > 0) lines.push(`… and ${rest} more`)
   return lines
@@ -1112,8 +1118,18 @@ function partnerAlertMessage(data: GnetPartnerChangeAlert, reference: string): {
       ...partnerAlertChangeLines(data.changes, (label, before, after) => `${label}: ${before} -> ${after}`),
       '',
       driverLine(data.driverName),
+      ...(data.driverName && !data.assignmentRemoved
+        ? [
+            data.driverNotified
+              ? 'Driver told about the change: yes'
+              : 'Driver told about the change: no (nothing he sees changed, or he has not accepted the trip)',
+          ]
+        : []),
       ...(data.assignmentRemoved
-        ? ['The driver and vehicle were removed: the assigned vehicle no longer fits the class. Assign the trip again.']
+        ? [
+            'The driver and vehicle were removed: the assigned vehicle no longer fits the class. Assign the trip again.',
+            ...(data.driverName ? ['The removed driver is told that the trip was taken off his list.'] : []),
+          ]
         : []),
       ...(data.priceCheck
         ? ['Check the price: the trip changed after a price was agreed. The agreed price was not changed.']

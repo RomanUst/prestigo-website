@@ -15,7 +15,15 @@ import {
   type GnetPartnerChangeAlert,
 } from '@/lib/email'
 import { loadStopsByBookingIds } from '@/lib/booking-stops'
-import { driverFieldLabels, type PartnerCancelOutcome, type PartnerUpdateOutcome } from '@/lib/gnet-partner-change'
+import { notifyReleasedDrivers } from '@/lib/fleet-release-notify'
+import {
+  driverFieldLabels,
+  officeFieldLabel,
+  NOTE_FIELD_PREFIX,
+  type PartnerCancelOutcome,
+  type PartnerChange,
+  type PartnerUpdateOutcome,
+} from '@/lib/gnet-partner-change'
 
 type ServiceClient = ReturnType<typeof createSupabaseServiceClient>
 type CancelledOutcome = Extract<PartnerCancelOutcome, { status: 'cancelled' }>
@@ -244,13 +252,70 @@ async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): P
   })
 }
 
-/** The notices of one partner UPDATE. An unchanged or closed answer tells nobody. */
+const CONTACTS_MASKED = 'changed (open the booking)'
+const CONTACT_REMOVED = '[contact, open the booking]'
+const EMAIL_IN_TEXT = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g
+// A number with a leading + and at least 7 digits, or 9 digits and more; a date such as 2099-05-10 has 8.
+const PHONE_IN_TEXT = /\+\d[\d\s().-]{5,}\d|\b\d(?:[\s().-]?\d){8,}\b/g
+
+/** Free text the partner types about people and may put a phone number or an e-mail into. */
+function isFreeTextField(field: string): boolean {
+  return field.startsWith(NOTE_FIELD_PREFIX) || field === 'name_sign' || field === 'passenger_names'
+}
+
+const withoutContacts = (value: string | null): string | null =>
+  value === null ? null : value.replace(EMAIL_IN_TEXT, CONTACT_REMOVED).replace(PHONE_IN_TEXT, CONTACT_REMOVED)
+
+/** One change as the office mail prints it. A phone number or an e-mail never travels in it (D-14). */
+function officeChange(change: PartnerChange): { label: string; old: string | null; new: string | null } {
+  const label = officeFieldLabel(change.field)
+  if (change.field === 'passenger_contacts') return { label, old: null, new: CONTACTS_MASKED }
+  if (isFreeTextField(change.field)) return { label, old: withoutContacts(change.old), new: withoutContacts(change.new) }
+  return { label, old: change.old, new: change.new }
+}
+
+/**
+ * The notices of one partner UPDATE: the accepted driver (D-11), a driver removed by a class change (D-09) and the office
+ * (D-16), or, on a refused update, the office only with what was asked for (D-07). An unchanged or closed answer tells
+ * nobody.
+ */
 export async function notifyPartnerUpdate(input: { bookingId: string; outcome: PartnerUpdateOutcome }): Promise<void> {
   const { bookingId, outcome } = input
   const id = `booking=${bookingId}`
   try {
+    if (outcome.status === 'refused') {
+      await attempt('office alert', id, () =>
+        alertOffice(bookingId, `partner_update_refused:${outcome.eventId}`, {
+          kind: 'update_refused',
+          bookingReference: outcome.reference,
+          reason: outcome.reason,
+          bookingStatus: outcome.bookingStatus,
+          changes: outcome.changes.map(officeChange),
+        }),
+      )
+    }
     if (outcome.status === 'updated') {
+      // The drivers first: one of them may be about to leave. No part can stop another.
       await attempt('driver notice', id, () => tellDriverOfChange(bookingId, outcome))
+      const release = outcome.release
+      if (release) {
+        // gnet_apply_update wrote the history row of the release.
+        await attempt('release notice', id, () =>
+          notifyReleasedDrivers([release], null, { reason: 'partner_class_change', writeAudit: false }),
+        )
+      }
+      await attempt('office alert', id, async () =>
+        alertOffice(bookingId, `partner_changed:${outcome.eventId}`, {
+          kind: 'updated',
+          bookingReference: outcome.reference,
+          changes: outcome.changes.map(officeChange),
+          driverName: await driverNameForOffice(bookingId, outcome.assignment?.driverId ?? release?.driverId),
+          driverNotified: outcome.driverNotice,
+          assignmentRemoved: release !== null,
+          priceCheck: outcome.priceCheck,
+          pickupMovedInsideHour: outcome.pickupMovedInsideHour,
+        }),
+      )
     }
   } catch {
     console.error(`[gnet-partner-notify] update notice failed ${id}`)

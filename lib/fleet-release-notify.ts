@@ -1,5 +1,6 @@
 // Phase 98, plan 98-06 (D-05, 96 D-06): after a confirmed vehicle switch-off, tell every driver who lost a trip and write
-// the audit rows. Runs inside after(), never throws and never changes the answer of the switch-off. Date and time only
+// the audit rows. Phase 99 (D-09) uses the same notice when a partner changes the vehicle class; that release is already
+// in the history. Runs inside after(), never throws and never changes the answer of the caller. Date and time only
 // in the messages: no vehicle, no route, no passenger data. Nothing here touches the GNet push engine: the step back to
 // "confirmed" sends nothing to GNet (D-05). Logs carry ids only.
 
@@ -44,6 +45,15 @@ export function parseReleasedTrips(raw: unknown): ReleasedTrip[] {
 
 const AUDIT_NEW_VALUE = 'Driver and vehicle removed: vehicle switched off'
 
+/** Why the trip was taken off the driver's list. */
+export type ReleaseReason = 'vehicle_off' | 'partner_class_change'
+
+/** Fixed words only: the push carries our reference and nothing else. */
+const PUSH_BODY: Record<ReleaseReason, (reference: string) => string> = {
+  vehicle_off: (reference) => `${reference} was taken off your list by the office.`,
+  partner_class_change: (reference) => `${reference} was taken off your list: the partner changed the vehicle class.`,
+}
+
 async function attempt(label: string, id: string, run: () => Promise<unknown>): Promise<void> {
   try {
     await run()
@@ -52,24 +62,31 @@ async function attempt(label: string, id: string, run: () => Promise<unknown>): 
   }
 }
 
-export async function notifyReleasedDrivers(released: ReleasedTrip[], operatorId?: string | null): Promise<void> {
+export async function notifyReleasedDrivers(
+  released: ReleasedTrip[],
+  operatorId?: string | null,
+  options: { reason?: ReleaseReason; writeAudit?: boolean } = {},
+): Promise<void> {
+  const { reason = 'vehicle_off', writeAudit = true } = options
   try {
     if (!Array.isArray(released) || released.length === 0) return
     const supabase = createSupabaseServiceClient()
 
-    // Audit: one row per released booking.
-    await attempt('audit', `trips=${released.length}`, async () => {
-      const { error } = await supabase.from('booking_edit_audit_log').insert(
-        released.map((r) => ({
-          booking_id: r.bookingId,
-          field: 'fleet_release',
-          old_value: r.previousStatus || null,
-          new_value: AUDIT_NEW_VALUE,
-          operator_id: operatorId ?? null,
-        })),
-      )
-      if (error) console.error('[fleet-release] audit insert failed')
-    })
+    // Audit: one row per released booking. A partner class change wrote its row inside gnet_apply_update.
+    if (writeAudit) {
+      await attempt('audit', `trips=${released.length}`, async () => {
+        const { error } = await supabase.from('booking_edit_audit_log').insert(
+          released.map((r) => ({
+            booking_id: r.bookingId,
+            field: 'fleet_release',
+            old_value: r.previousStatus || null,
+            new_value: AUDIT_NEW_VALUE,
+            operator_id: operatorId ?? null,
+          })),
+        )
+        if (error) console.error('[fleet-release] audit insert failed')
+      })
+    }
 
     // Drivers: id -> email (a name is read with it but never logged).
     const driverIds = [...new Set(released.map((r) => r.driverId).filter((d): d is string => Boolean(d)))]
@@ -93,7 +110,7 @@ export async function notifyReleasedDrivers(released: ReleasedTrip[], operatorId
       await attempt('push', `booking=${r.bookingId}`, () =>
         sendDriverPush(supabase, driverId, {
           title: 'Trip removed',
-          body: `${r.reference} was taken off your list by the office.`,
+          body: PUSH_BODY[reason](r.reference),
           url: '/driver/rides',
           tag: `trip-removed-${r.bookingId}`,
         }),
