@@ -374,3 +374,26 @@ async function readPartnerEvents(bookingIds: string[]): Promise<Map<string, Part
     return null
   }
 }
+
+/**
+ * The partner change summary of one booking, fresh from the database (the answer of "Reviewed"). Null on any read
+ * failure or when the booking is not a GNet booking: a summary is display data and never breaks an answer.
+ */
+export async function loadPartnerChangeSummary(bookingId: string): Promise<GnetPartnerChangeSummary | null> {
+  const failed = (): null => {
+    console.error(`[gnet-booking-info] partner summary read failed booking=${bookingId}`)
+    return null
+  }
+  try {
+    const supabase = createSupabaseServiceClient()
+    const [events, gnet] = await Promise.all([
+      readPartnerEvents([bookingId]),
+      supabase.from('gnet_bookings').select('reference_amount_eur').eq('booking_id', bookingId).maybeSingle(),
+    ])
+    if (events === null || gnet.error || !gnet.data) return failed()
+    const { reference_amount_eur } = gnet.data as unknown as { reference_amount_eur: number | string | null }
+    return summarizePartnerChanges(events.get(bookingId) ?? [], reference_amount_eur)
+  } catch {
+    return failed()
+  }
+}

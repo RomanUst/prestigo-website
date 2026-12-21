@@ -6,6 +6,7 @@ import { useBookingPanel } from '../BookingPanelProvider'
 import { NO_VEHICLE_HELPER, STATUS_LABELS, gnetDisplay, lacksVehicle, showsPaymentBadge, tourDisplay, vehicleClassMap, type AdminBooking } from '../bookingTypes'
 import { GnetPriceMarker, gnetHasNoPrice } from '../gnet/GnetBookingBits'
 import { GnetPushMarker } from '../gnet/GnetPushMarker'
+import { GnetPartnerChangeMarker } from '../gnet/GnetPartnerChangeMarker'
 import { STATUS_CONFLICT_STYLE } from '../statusConflict'
 import { BadgeShell } from '../StatusBadge'
 import { PaymentStateBadge } from '../PaymentStateBadge'
@@ -14,6 +15,7 @@ import { NoShowChip, hasOpenNoShowRequest } from '../NoShowBanner'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { vehicleShortLabel } from '@/lib/fleet'
 import { GNET_PUSH_MARKER_LABELS, gnetPushMarkers } from '@/lib/gnet-push-state'
+import { PARTNER_CHANGE_MARKER_LABELS, partnerChangeMarkers } from '@/lib/gnet-partner-change'
 import { collapseFlags, pickupLabel } from './boardModel'
 import {
   OVER_CAPACITY_LABEL,
@@ -249,6 +251,14 @@ function leadLabelOf(b: AdminBooking): string {
   })
 }
 
+// Phase 99: the partner-change marks that are also board flags, with their flag keys, in marker order.
+const PARTNER_BOARD_FLAGS = [
+  ['partner_cancel_refused', 'gnet-partner-cancel-refused'],
+  ['partner_update_refused', 'gnet-partner-update-refused'],
+  ['partner_changed', 'gnet-partner-changed'],
+  ['driver_not_seen', 'gnet-driver-not-seen'],
+] as const
+
 /** D-06 attention flags in their fixed order; the Fee decision badge is never shown for a GNet (partner) booking. */
 export function flagsOf(b: AdminBooking): CardFlag[] {
   const flags: CardFlag[] = []
@@ -276,6 +286,17 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
         key: marker === 'push_failed' ? 'gnet-push-failed' : 'gnet-cancel-refused',
         label: GNET_PUSH_MARKER_LABELS[marker],
         node: <GnetPushMarker booking={b} only={[marker]} />,
+      })
+    }
+    // Phase 99 (D-05, D-07, D-13, D-16): a refused partner cancel or change, a change not reviewed yet and a change the
+    // driver has not seen. Check the price and Cancelled by partner stay on the list and the booking view.
+    const partnerMarkers = partnerChangeMarkers(b.gnet?.partner_changes)
+    for (const [marker, key] of PARTNER_BOARD_FLAGS) {
+      if (!partnerMarkers.includes(marker)) continue
+      flags.push({
+        key,
+        label: PARTNER_CHANGE_MARKER_LABELS[marker],
+        node: <GnetPartnerChangeMarker booking={b} only={[marker]} />,
       })
     }
     // Phase 95 (MAP-01, D-08): a dispatched class that differs from what the partner asked for.
