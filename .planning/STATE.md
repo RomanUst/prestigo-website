@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Completed 99-02-PLAN.md
-last_updated: "2026-12-21T22:26:07.090Z"
+stopped_at: Completed 99-03-PLAN.md
+last_updated: "2026-12-21T22:31:10.507Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase 99 execution started
-state_head: de3da9d856879e9259935803ce4e6eb723725dfb
+state_head: 117df2993ab724f029370c49f8ed100c8e262121
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 89
-  completed_plans: 79
+  completed_plans: 80
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 99 (Partner Updates & Cancellations) — EXECUTING
-Plan: 3 of 12
+Plan: 4 of 12
 Status: Ready to execute
 Last activity: 2026-12-21 — Phase 99 execution started
 
@@ -263,6 +263,8 @@ Recent decisions affecting current work:
 - [Phase 98]: [98-21] pickTripAssignment: driverless trip uses the newest row only when live; board/list stay keyed on bookings.driver_id; calendar Driver+Car from one row
 - [Phase 99]: 99-01: migration 116 (file only, live apply in 99-11): a missing or empty pickup date/time is judged too_close; lock order is content advisory lock, gnet_bookings, then bookings - migration 117 must keep it
 - [Phase 99]: 99-02: lib/gnet-partner-change.ts parses the two RPC answers strictly (null means 503); migration 117 must send every version 2 key, with null or false where empty; only a null pickup date or time is tolerated as empty text
+- [Phase 99]: 99-03: a c-tagged gnet.price row is a reference run that writes only gnet_bookings.reference_amount_eur
+- [Phase 99]: 99-03: a reference run that gives up ends its outbox row only and never touches price_calc_state
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -453,8 +455,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-21T22:26:06.859Z
-Stopped at: Completed 99-02-PLAN.md
+Last session: 2026-12-21T22:31:10.335Z
+Stopped at: Completed 99-03-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -606,6 +608,7 @@ Resume file: None
 | Phase 98 P21 | 10min | 2 tasks | 6 files |
 | Phase 99 P01 | 8 min | 3 tasks | 3 files |
 | Phase 99 P02 | 4 min | 3 tasks | 2 files |
+| Phase 99 P03 | 3min | 2 tasks | 4 files |
 
 ## Operator Next Steps
 
