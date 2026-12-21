@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { GnetPartnerChangesBlock, hasPartnerChangeContent } from '@/components/admin/gnet/GnetPartnerChangesBlock'
 import { BookingDetailPanel } from '@/components/admin/BookingDetailPanel'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { BookingMovesApi } from '@/components/admin/useBookingMoves'
-import type { GnetPartnerChangeSummary } from '@/lib/gnet-partner-change'
+import { formatReferenceAmount, officeFieldLabel, type GnetPartnerChangeSummary } from '@/lib/gnet-partner-change'
 
 // AddressInput is a next-intl consumer; the trip-edit panel mounts it.
 vi.mock('@/components/booking/AddressInput', () => ({ default: () => null }))
@@ -212,6 +212,161 @@ describe('GnetPartnerChangesBlock: Reviewed', () => {
     expect(reviewCalls()).toHaveLength(1)
     expect(reviewed.disabled).toBe(true)
     expect(reviewed.textContent).toBe('Saving...')
+  })
+})
+
+describe('GnetPartnerChangesBlock: content', () => {
+  const show = (changes: GnetPartnerChangeSummary) => {
+    render(<GnetPartnerChangesBlock booking={gnetBooking(changes)} onPatched={vi.fn()} />)
+    return screen.getByTestId('gnet-partner-changes-b1')
+  }
+  const lineText = (id: string) => screen.getByTestId(`gnet-partner-event-${id}`).textContent
+  const HISTORY_LINE = 'Values: see Change history below.'
+  const PRICE_LINE = 'Check the price: the agreed price stays. Newly computed reference: '
+
+  it('names the changed fields of an applied update, with its time', () => {
+    show(summary({ unreviewed: [event({ fields: ['pickup_time', 'stops', 'luggage'] })], changedAt: AT }))
+    expect(lineText('e1')).toBe(`Changed by partner: Pickup time, Stops, Luggage ${SHOWN}`)
+  })
+
+  it('names the reason and the asked fields of a refused update', () => {
+    show(
+      summary({
+        unreviewed: [event({ outcome: 'refused', reason: 'too_close', fields: ['pickup_date', 'destination_address'] })],
+        updateRefusedAt: AT,
+      }),
+    )
+    expect(lineText('e1')).toBe(
+      `Partner asked for a change — refused (pickup less than 1 hour away): Pickup date, To ${SHOWN}`,
+    )
+  })
+
+  it('names the reason of a refused cancel', () => {
+    show(
+      summary({
+        unreviewed: [event({ kind: 'cancel', outcome: 'refused', reason: 'in_progress', fields: [] })],
+        cancelRefusedAt: AT,
+      }),
+    )
+    expect(lineText('e1')).toBe(`Partner asked to cancel — refused (driver on the way or trip in progress) ${SHOWN}`)
+  })
+
+  it('leaves out a reason and a field list it does not have', () => {
+    show(
+      summary({
+        unreviewed: [
+          event({ id: 'r', outcome: 'refused', reason: null, fields: [] }),
+          event({ id: 'a', fields: [] }),
+        ],
+      }),
+    )
+    expect(lineText('r')).toBe(`Partner asked for a change — refused ${SHOWN}`)
+    expect(lineText('a')).toBe(`Changed by partner ${SHOWN}`)
+  })
+
+  it('says when the driver has not seen the change', () => {
+    const block = show(summary({ driverNotSeenAt: AT }))
+    expect(block.textContent).toBe('Driver has not seen the change yet')
+  })
+
+  it('shows Cancelled by partner once, with the time, also while the cancel is unreviewed', () => {
+    const block = show(
+      summary({
+        unreviewed: [event({ kind: 'cancel', outcome: 'cancelled', fields: [] })],
+        cancelledByPartnerAt: AT,
+      }),
+    )
+    expect(screen.getByTestId('gnet-partner-cancelled-b1').textContent).toBe(`Cancelled by partner ${SHOWN}`)
+    expect(block.textContent!.split('Cancelled by partner')).toHaveLength(2)
+    expect(screen.queryByTestId('gnet-partner-event-e1')).toBeNull()
+    expect(block.textContent).not.toContain(HISTORY_LINE)
+    expect(button()).not.toBeNull()
+  })
+
+  it('keeps Cancelled by partner after review, without a button', () => {
+    const block = show(summary({ cancelledByPartnerAt: AT }))
+    expect(block.textContent).toBe(`Cancelled by partner ${SHOWN}`)
+    expect(button()).toBeNull()
+  })
+
+  it('says when the driver and vehicle were removed and when the pickup moved inside the hour', () => {
+    show(summary({ unreviewed: [event({ assignmentRemoved: true, pickupMovedInsideHour: true })] }))
+    expect(lineText('e1')).toContain('The assigned vehicle no longer fits the new class: driver and vehicle were removed')
+    expect(lineText('e1')).toContain('The new pickup is less than 1 hour away')
+  })
+
+  it('shows neither warning for a plain change', () => {
+    const block = show(summary({ unreviewed: [event()] }))
+    expect(block.textContent).not.toContain('driver and vehicle were removed')
+    expect(block.textContent).not.toContain('less than 1 hour away')
+    expect(block.textContent).not.toContain('Check the price')
+  })
+
+  it('shows the newly computed reference figure beside the agreed price note', () => {
+    show(summary({ unreviewed: [event({ priceCheck: true })], priceCheck: { referenceAmountEur: 640 } }))
+    expect(screen.getByTestId('gnet-partner-price-check-b1').textContent).toBe(
+      `${PRICE_LINE}${formatReferenceAmount(640)}`,
+    )
+  })
+
+  it('says the reference is being calculated while there is no figure', () => {
+    show(summary({ unreviewed: [event({ priceCheck: true })], priceCheck: { referenceAmountEur: null } }))
+    expect(screen.getByTestId('gnet-partner-price-check-b1').textContent).toBe(`${PRICE_LINE}being calculated`)
+  })
+
+  it('points to the change history when any event is listed, and not otherwise', () => {
+    const listed = show(summary({ unreviewed: [event()] }))
+    expect(listed.textContent).toContain(HISTORY_LINE)
+    cleanup()
+    const unlisted = show(summary({ driverNotSeenAt: AT }))
+    expect(unlisted.textContent).not.toContain(HISTORY_LINE)
+  })
+
+  it('orders: partner cancel, refused cancel, refused update, changes newest first, driver line, price line', () => {
+    const block = show(
+      summary({
+        unreviewed: [
+          event({ id: 'new-change', at: '2026-12-22T13:00:00Z', priceCheck: true }),
+          event({ id: 'refused-update', outcome: 'refused', reason: 'too_close', at: '2026-12-22T12:00:00Z' }),
+          event({ id: 'old-change', at: '2026-12-22T11:00:00Z' }),
+          event({ id: 'refused-cancel', kind: 'cancel', outcome: 'refused', reason: 'too_close', fields: [], at: '2026-12-22T10:00:00Z' }),
+        ],
+        cancelledByPartnerAt: AT,
+        driverNotSeenAt: AT,
+        priceCheck: { referenceAmountEur: null },
+      }),
+    )
+    const order = Array.from(block.querySelectorAll('[data-testid]')).map(n => n.getAttribute('data-testid'))
+    expect(order).toEqual([
+      'gnet-partner-cancelled-b1',
+      'gnet-partner-event-refused-cancel',
+      'gnet-partner-event-refused-update',
+      'gnet-partner-event-new-change',
+      'gnet-partner-event-old-change',
+      'gnet-partner-driver-not-seen-b1',
+      'gnet-partner-price-check-b1',
+      'gnet-partner-history-b1',
+      'gnet-partner-reviewed-b1',
+    ])
+  })
+
+  it('has no Reviewed button when nothing is unreviewed', () => {
+    show(summary({ driverNotSeenAt: AT }))
+    expect(button()).toBeNull()
+  })
+
+  it('renders fixed words only, never a value the partner sent', () => {
+    const withValues = {
+      ...event({ fields: ['origin_address', 'passenger_names', 'note:pickup'] }),
+      old: 'Old Partner Value',
+      new: 'New Partner Value',
+      reasonText: 'Partner free text',
+    } as PartnerEvent
+    const block = show(summary({ unreviewed: [withValues] }))
+    expect(block.textContent).toBe(
+      `Changed by partner: ${['origin_address', 'passenger_names', 'note:pickup'].map(officeFieldLabel).join(', ')} ${SHOWN}${HISTORY_LINE}Reviewed`,
+    )
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 
