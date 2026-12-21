@@ -1,11 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { fromMock, selectMock, inMock, ledgerSelectMock, ledgerInMock } = vi.hoisted(() => ({
+const {
+  fromMock,
+  selectMock,
+  inMock,
+  ledgerSelectMock,
+  ledgerInMock,
+  eventsSelectMock,
+  eventsInMock,
+  eventsOrMock,
+  eventsOrderMock,
+} = vi.hoisted(() => ({
   fromMock: vi.fn(),
   selectMock: vi.fn(),
   inMock: vi.fn(),
   ledgerSelectMock: vi.fn(),
   ledgerInMock: vi.fn(),
+  eventsSelectMock: vi.fn(),
+  eventsInMock: vi.fn(),
+  eventsOrMock: vi.fn(),
+  eventsOrderMock: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase', () => ({
@@ -14,18 +28,26 @@ vi.mock('@/lib/supabase', () => ({
 
 import { attachGnetInfo, summarizeGnetPush, type GnetLedgerSummaryRow } from '@/lib/gnet-booking-info'
 import { gnetDisplay, type AdminBooking } from '@/components/admin/bookingTypes'
+import { summarizePartnerChanges, type PartnerEventRow } from '@/lib/gnet-partner-change'
 
 function wireQuery(
   result: { data: unknown; error: { message: string } | null },
   ledger: { data: unknown; error: { message: string } | null } = { data: [], error: null },
+  events: { data: unknown; error: { message: string } | null } = { data: [], error: null },
 ) {
   inMock.mockResolvedValue(result)
   selectMock.mockReturnValue({ in: inMock })
   ledgerInMock.mockResolvedValue(ledger)
   ledgerSelectMock.mockReturnValue({ in: ledgerInMock })
-  fromMock.mockImplementation((table: string) =>
-    table === 'gnet_status_pushes' ? { select: ledgerSelectMock } : { select: selectMock },
-  )
+  eventsOrderMock.mockResolvedValue(events)
+  eventsOrMock.mockReturnValue({ order: eventsOrderMock })
+  eventsInMock.mockReturnValue({ or: eventsOrMock })
+  eventsSelectMock.mockReturnValue({ in: eventsInMock })
+  fromMock.mockImplementation((table: string) => {
+    if (table === 'gnet_status_pushes') return { select: ledgerSelectMock }
+    if (table === 'gnet_partner_events') return { select: eventsSelectMock }
+    return { select: selectMock }
+  })
 }
 
 describe('attachGnetInfo', () => {
@@ -34,7 +56,7 @@ describe('attachGnetInfo', () => {
     vi.restoreAllMocks()
   })
 
-  it('issues one gnet_bookings query and one ledger query for the gnet rows and leaves site rows untouched', async () => {
+  it('issues one gnet_bookings, one ledger and one events query for the gnet rows and leaves site rows untouched', async () => {
     wireQuery({
       data: [{
         booking_id: 'g1',
@@ -51,9 +73,10 @@ describe('attachGnetInfo', () => {
 
     const out = await attachGnetInfo([site, gnet])
 
-    expect(fromMock).toHaveBeenCalledTimes(2)
+    expect(fromMock).toHaveBeenCalledTimes(3)
     expect(fromMock).toHaveBeenCalledWith('gnet_bookings')
     expect(fromMock).toHaveBeenCalledWith('gnet_status_pushes')
+    expect(fromMock).toHaveBeenCalledWith('gnet_partner_events')
     expect(ledgerInMock).toHaveBeenCalledWith('booking_id', ['g1'])
     expect(inMock).toHaveBeenCalledWith('booking_id', ['g1'])
     expect(out[0]).toEqual(site)
@@ -523,5 +546,140 @@ describe('attachGnetInfo: the push summary (Phase 97)', () => {
     const rows = [{ id: 'g1', booking_source: 'gnet' }]
     expect(await attachGnetInfo(rows)).toEqual(rows)
     expect(ledgerInMock).not.toHaveBeenCalled()
+  })
+})
+
+// == Phase 99: the partner change summary ============================================================================
+
+function eventRow(over: Partial<PartnerEventRow> & { id: string }): PartnerEventRow & { booking_id: string } {
+  return {
+    booking_id: 'g1',
+    kind: 'update',
+    outcome: 'applied',
+    reason_code: null,
+    fields: ['pickup_time'],
+    driver_notice: false,
+    assignment_removed: false,
+    price_check: false,
+    pickup_moved_inside_hour: false,
+    created_at: '2026-12-22T09:00:00Z',
+    reviewed_at: null,
+    driver_seen_at: null,
+    assignment: null,
+    ...over,
+  }
+}
+
+const partnerGnetRow = (id: string, over: Record<string, unknown> = {}) => ({
+  booking_id: id,
+  requested_vehicle_type: 'SEDAN',
+  mapped_vehicle_class: 'business',
+  mapping_exact: true,
+  price_calc_state: 'done',
+  partner: { id: 'p1', name: 'Acme', account_number: 'A-1', review_state: 'reviewed' },
+  exchange_closed_at: null,
+  exchange_closed_code: null,
+  declined_at: null,
+  decline_reason_code: null,
+  decline_comment: null,
+  closed_total_eur: null,
+  agreed_amount_eur: null,
+  reference_amount_eur: null,
+  ...over,
+})
+
+const EVENT_FILTER = 'reviewed_at.is.null,outcome.eq.cancelled,and(driver_notice.is.true,driver_seen_at.is.null)'
+
+describe('attachGnetInfo: the partner change summary (Phase 99)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.restoreAllMocks()
+  })
+
+  const twoRows = [
+    { id: 'g1', booking_source: 'gnet', status: 'assigned', amount_eur: 80 },
+    { id: 'g2', booking_source: 'gnet', status: 'confirmed', amount_eur: 80 },
+    { id: 's1', booking_source: 'online', status: 'confirmed', amount_eur: 50 },
+  ]
+
+  it('issues one events query for every gnet id on the page, with the .or filter, newest first', async () => {
+    wireQuery({ data: [partnerGnetRow('g1'), partnerGnetRow('g2')], error: null })
+
+    await attachGnetInfo(twoRows)
+
+    expect(fromMock.mock.calls.filter(c => c[0] === 'gnet_partner_events')).toHaveLength(1)
+    expect(eventsInMock).toHaveBeenCalledTimes(1)
+    expect(eventsInMock).toHaveBeenCalledWith('booking_id', ['g1', 'g2'])
+    expect(eventsOrMock).toHaveBeenCalledWith(EVENT_FILTER)
+    expect(eventsOrderMock).toHaveBeenCalledWith('created_at', { ascending: false })
+  })
+
+  it('sets partner_changes per row from its own events and its own reference figure', async () => {
+    const own = [
+      eventRow({ id: 'e2', kind: 'cancel', outcome: 'refused', reason_code: 'too_close', fields: [], created_at: '2026-12-22T11:00:00Z' }),
+      eventRow({
+        id: 'e1',
+        price_check: true,
+        driver_notice: true,
+        assignment: { status: 'accepted', released_at: null },
+      }),
+    ]
+    wireQuery(
+      { data: [partnerGnetRow('g1', { reference_amount_eur: 96 }), partnerGnetRow('g2')], error: null },
+      undefined,
+      { data: own, error: null },
+    )
+
+    const out = await attachGnetInfo(twoRows)
+
+    expect(out[0].gnet?.partner_changes).toEqual(summarizePartnerChanges(own, 96))
+    expect(out[0].gnet?.partner_changes?.cancelRefusedAt).toBe('2026-12-22T11:00:00Z')
+    expect(out[0].gnet?.partner_changes?.changedAt).toBe('2026-12-22T09:00:00Z')
+    expect(out[0].gnet?.partner_changes?.driverNotSeenAt).toBe('2026-12-22T09:00:00Z')
+    expect(out[0].gnet?.partner_changes?.priceCheck).toEqual({ referenceAmountEur: 96 })
+    expect(out[1].gnet?.partner_changes).toEqual(summarizePartnerChanges([], null))
+    expect('gnet' in out[2]).toBe(false)
+  })
+
+  it('selects the reference figure and explicit event columns, never raw data, passengers or a star', async () => {
+    wireQuery({ data: [partnerGnetRow('g1')], error: null })
+
+    await attachGnetInfo(twoRows)
+
+    const gnetSelect = String(selectMock.mock.calls[0][0])
+    expect(gnetSelect).toContain('reference_amount_eur')
+    expect(gnetSelect).not.toContain('raw_payload')
+    expect(gnetSelect).not.toContain('pickup_tz')
+    expect(gnetSelect).not.toContain('passenger')
+
+    const eventsSelect = String(eventsSelectMock.mock.calls[0][0])
+    for (const column of [
+      'id', 'booking_id', 'kind', 'outcome', 'reason_code', 'fields', 'driver_notice', 'assignment_removed',
+      'price_check', 'pickup_moved_inside_hour', 'created_at', 'reviewed_at', 'driver_seen_at',
+      'assignment:driver_assignments(status, released_at)',
+    ]) {
+      expect(eventsSelect).toContain(column)
+    }
+    expect(eventsSelect).not.toContain('raw_payload')
+    expect(eventsSelect).not.toContain('passenger')
+    expect(eventsSelect).not.toContain('*')
+  })
+
+  it.each([
+    ['answers an error', () => eventsOrderMock.mockResolvedValue({ data: null, error: { message: 'events down' } })],
+    ['throws', () => eventsOrderMock.mockRejectedValue(new Error('events down'))],
+  ])('an events read that %s leaves partner_changes null and the rest of gnet intact', async (_name, fail) => {
+    wireQuery({ data: [partnerGnetRow('g1')], error: null })
+    fail()
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const out = await attachGnetInfo([twoRows[0], twoRows[2]])
+
+    expect(out[0].gnet?.partner_changes).toBeNull()
+    expect(out[0].gnet?.partner?.name).toBe('Acme')
+    expect(out[0].gnet?.mapped_vehicle_class).toBe('business')
+    expect(out[0].gnet?.push?.waiting).toBe(0)
+    expect('gnet' in out[1]).toBe(false)
+    expect(spy.mock.calls).toEqual([['[gnet-booking-info] partner events read failed: events down']])
   })
 })
