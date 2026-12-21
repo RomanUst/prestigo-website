@@ -7,7 +7,14 @@ import {
   UPDATE_REFUSED_TEXT,
   parseCancelAnswer,
   parseUpdateAnswer,
+  CHANGE_FIELDS,
+  NOTE_FIELD_PREFIX,
+  DRIVER_VISIBLE_CHANGE_FIELDS,
+  isDriverVisibleField,
+  officeFieldLabel,
+  driverFieldLabels,
 } from '@/lib/gnet-partner-change'
+import { noteCaption } from '@/lib/reservation-display'
 
 // Phase 99, plan 99-02. The answer shapes are the ones gnet_apply_cancel (migration 116) and gnet_apply_update v2
 // (migration 117) build. Anything outside them parses to null, so the Farm In route answers 503 and GNet retries.
@@ -275,5 +282,117 @@ describe('parseUpdateAnswer (gnet_apply_update v2)', () => {
     ['unchanged without booking_status', { status: 'unchanged', booking_reference: 'PRG-1' }],
   ])('returns null for %s', (_label, raw) => {
     expect(parseUpdateAnswer(raw)).toBeNull()
+  })
+})
+
+const ALL_FIELDS = [
+  'pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'vehicle_class', 'requested_vehicle_type',
+  'passengers', 'luggage', 'flight_number', 'origin_address', 'destination_address', 'pickup_parts', 'dropoff_parts',
+  'stops', 'route_points', 'passenger_names', 'passenger_contacts', 'name_sign',
+]
+
+const DRIVER_FIELDS = [
+  'pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'passengers', 'flight_number', 'origin_address',
+  'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'passenger_names', 'name_sign',
+]
+
+describe('changed-field vocabulary (CHG-01)', () => {
+  it('lists the 19 snapshot fields of migration 117 in their fixed order', () => {
+    expect(CHANGE_FIELDS).toEqual(ALL_FIELDS)
+    expect(NOTE_FIELD_PREFIX).toBe('note:')
+  })
+
+  it('lets the driver hear about exactly the 14 fields of D-12', () => {
+    expect(DRIVER_VISIBLE_CHANGE_FIELDS).toEqual(DRIVER_FIELDS)
+    expect(DRIVER_VISIBLE_CHANGE_FIELDS).toHaveLength(14)
+    for (const field of DRIVER_VISIBLE_CHANGE_FIELDS) expect(CHANGE_FIELDS).toContain(field)
+    for (const field of ['luggage', 'vehicle_class', 'passenger_contacts', 'route_points', 'requested_vehicle_type']) {
+      expect(DRIVER_VISIBLE_CHANGE_FIELDS).not.toContain(field)
+    }
+  })
+
+  it('isDriverVisibleField says yes to the allowlist only', () => {
+    for (const field of DRIVER_FIELDS) expect(isDriverVisibleField(field)).toBe(true)
+    for (const field of [
+      'luggage', 'vehicle_class', 'passenger_contacts', 'route_points', 'note:driver', 'note:stop:2',
+      'requested_vehicle_type', 'partner_cancel', 'something_else', '', 'constructor',
+    ]) {
+      expect(isDriverVisibleField(field)).toBe(false)
+    }
+  })
+})
+
+describe('driverFieldLabels (D-12, D-13)', () => {
+  it('keeps CHANGE_FIELDS order, drops office-only fields and de-duplicates', () => {
+    expect(
+      driverFieldLabels(['hours', 'booked_minutes', 'luggage', 'pickup_time', 'origin_address', 'pickup_parts']),
+    ).toEqual(['Pickup time', 'Duration', 'Pickup address'])
+  })
+
+  it('has a driver word for every driver-visible field', () => {
+    expect(driverFieldLabels(ALL_FIELDS)).toEqual([
+      'Date', 'Pickup time', 'Trip type', 'Duration', 'Number of passengers', 'Flight', 'Pickup address',
+      'Drop-off address', 'Stops', 'Passengers', 'Name sign',
+    ])
+  })
+
+  it('yields nothing for office-only, note and unknown names (T-99-07)', () => {
+    expect(
+      driverFieldLabels([
+        'vehicle_class', 'requested_vehicle_type', 'luggage', 'route_points', 'passenger_contacts', 'note:driver',
+        'note:stop:1', 'partner_cancel', 'constructor', 'Call +420 000',
+      ]),
+    ).toEqual([])
+    expect(driverFieldLabels([])).toEqual([])
+  })
+})
+
+describe('officeFieldLabel (D-15)', () => {
+  it.each([
+    ['pickup_date', 'Pickup date'],
+    ['pickup_time', 'Pickup time'],
+    ['trip_type', 'Trip type'],
+    ['hours', 'Hours'],
+    ['booked_minutes', 'Booked minutes'],
+    ['vehicle_class', 'Vehicle'],
+    ['requested_vehicle_type', 'Requested vehicle type'],
+    ['passengers', 'Passenger count'],
+    ['luggage', 'Luggage'],
+    ['flight_number', 'Flight number'],
+    ['origin_address', 'From'],
+    ['destination_address', 'To'],
+    ['pickup_parts', 'Pickup address details'],
+    ['dropoff_parts', 'Drop-off address details'],
+    ['stops', 'Stops'],
+    ['route_points', 'Route points'],
+    ['passenger_names', 'Passengers'],
+    ['passenger_contacts', 'Passenger contacts'],
+    ['name_sign', 'Name sign'],
+    ['partner_request:pickup_time', 'Partner asked: Pickup time'],
+    ['partner_request:note:stop:2', 'Partner asked: Stop 2 note'],
+    ['partner_cancel', 'Partner cancel'],
+    ['partner_cancel_refused', 'Partner cancel refused'],
+    ['partner_reviewed', 'Partner changes reviewed'],
+    ['fleet_release', 'Driver and vehicle removed'],
+  ])('labels %s as %s', (field, label) => {
+    expect(officeFieldLabel(field)).toBe(label)
+  })
+
+  it('labels note slots with the office note caption', () => {
+    expect(officeFieldLabel('note:stop:2')).toBe(noteCaption('stop', 2, 'office', null))
+    for (const scope of ['trip', 'pickup', 'dropoff', 'driver', 'other', 'affiliate'] as const) {
+      expect(officeFieldLabel(`note:${scope}`)).toBe(noteCaption(scope, null, 'office', null))
+    }
+  })
+
+  it.each(['something_else', 'note:', 'note:unknown', 'note:stop:x', 'note:trip:2', 'note:stop:2:3', 'constructor', 'toString', ''])(
+    'returns the unknown name %j as is',
+    field => {
+      expect(officeFieldLabel(field)).toBe(field)
+    },
+  )
+
+  it('has a label for every snapshot field', () => {
+    for (const field of CHANGE_FIELDS) expect(officeFieldLabel(field)).not.toBe(field)
   })
 })
