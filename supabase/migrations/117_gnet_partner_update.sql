@@ -14,11 +14,15 @@
 -- window between this apply and the code deploy the old route reads a refused or unchanged answer as an unknown answer and
 -- answers 503, so GNet retries.
 --
+-- The threshold is judged on the stored pickup in gnet_bookings.pickup_tz, never on bookings.pickup_utc. The office
+-- calendar needs nothing here: the write sets the columns bookings_gcal_sync already watches (D-14).
+--
 -- What this file adds:
 --   1. public.gnet_change_snapshot(uuid)     internal helper: the stored trip as one object of field texts
 --   2. public.gnet_change_diff(jsonb, jsonb) internal helper: what differs, in a fixed order, with the driver-visible flag
 --   3. public.gnet_update_write(...)         internal helper: the three writes of the 110 UPDATE, with no decision
---   4. public.gnet_apply_update(...)         re-created: locks, writes, diffs, records and answers in one transaction
+--   4. public.gnet_apply_update(...)         re-created: locks, decides, writes or refuses, records and answers in one
+--                                            transaction (refusal D-06/D-07, class release D-09, price lock D-18)
 --
 -- Rules kept here: every object name is schema qualified; SECURITY DEFINER functions set an empty search_path and are
 -- never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a re-created definer function
@@ -68,7 +72,7 @@ BEGIN
            ),
            'stops', (
              SELECT string_agg(
-                      s.position || '. ' || concat_ws(', ', s.address, NULLIF(s.line, s.address), s.city, s.state,
+                      s.position::text || '. ' || concat_ws(', ', s.address, NULLIF(s.line, s.address), s.city, s.state,
                         s.postcode, s.country, s.airport_iata, NULLIF(concat(s.airline_code, s.flight_number), ''),
                         NULLIF(s.landmark, s.address)),
                       '; ' ORDER BY s.position)
@@ -86,14 +90,14 @@ BEGIN
                      ) WITH ORDINALITY AS t(e, ord))
            ), ''),
            'passenger_names', (
-             SELECT string_agg(bp.position || '. ' || concat_ws(' ', bp.first_name, bp.middle_name, bp.last_name),
+             SELECT string_agg(bp.position::text || '. ' || concat_ws(' ', bp.first_name, bp.middle_name, bp.last_name),
                                '; ' ORDER BY bp.position)
                FROM public.booking_passengers bp
               WHERE bp.booking_id = b.id
            ),
            'passenger_contacts', (
              SELECT string_agg(
-                      bp.position || '. ' || concat_ws(' ', bp.email, bp.phone,
+                      bp.position::text || '. ' || concat_ws(' ', bp.email, bp.phone,
                         (SELECT string_agg(x.num, ' ' ORDER BY x.ord)
                            FROM jsonb_array_elements_text(bp.phones) WITH ORDINALITY AS x(num, ord)
                           WHERE x.num IS DISTINCT FROM bp.phone)),
@@ -221,14 +225,20 @@ REVOKE EXECUTE ON FUNCTION public.gnet_update_write(uuid, jsonb, jsonb, jsonb) F
 
 -- == 4. gnet_apply_update: one partner UPDATE, one locked decision ====================================================
 -- Locks first (the content advisory lock, then gnet_bookings, then bookings: the order of gnet_apply_cancel and
--- gnet_decline_reservation), reads under them, writes, records what changed and builds the answer from what it wrote.
--- There is no exception handler around the writes: any error rolls the whole UPDATE back, the route answers 503 and GNet
--- retries the whole request. Nothing is planned for GNet here (D-08).
+-- gnet_decline_reservation; driver_assignments is touched only after them), reads status, pickup and clock under them,
+-- decides, writes and builds the answer from what it wrote, so the Farm In reply can never claim a state dispatch does
+-- not have. The threshold is gnet_partner_refusal of migration 116, the same rule as the cancel, judged on the STORED
+-- pickup in gnet_bookings.pickup_tz. There is one exception handler, for the dry run of a refused request; every other
+-- error rolls the whole UPDATE back, the route answers 503 and GNet retries the whole request. Nothing is planned for
+-- GNet here (D-08, D-09).
 -- Answers: {status: closed} | {status: unchanged, booking_reference, booking_status} |
+--   {status: refused, reason, booking_reference, booking_status, event_id, changes} |
 --   {status: updated, booking_reference, booking_status, event_id, changes,
---    assignment: {assignment_id, driver_id, assignment_status} | null, driver_notice, release, price_job, price_check,
---    pickup_moved_inside_hour}
---   with changes = [{field, old, new, driver_visible}].
+--    assignment: {assignment_id, driver_id, assignment_status} | null, driver_notice,
+--    release: {booking_id, booking_reference, assignment_id, driver_id, previous_status, pickup_date, pickup_time} | null,
+--    price_job: 'reprice' | 'reference' | null, price_check, pickup_moved_inside_hour}
+--   with changes = [{field, old, new, driver_visible}]. booking_status is the status after the call; the release carries
+--   the status and the pickup the removed driver knew.
 CREATE OR REPLACE FUNCTION public.gnet_apply_update(
   p_booking_id  uuid,
   p_booking     jsonb,
@@ -245,7 +255,11 @@ DECLARE
   v_tz                text;
   v_agreed            numeric;
   v_status            text;
+  v_booking_status    text;
   v_ref               text;
+  v_date              text;
+  v_time              text;
+  v_reason            text;
   v_before            jsonb;
   v_after             jsonb;
   v_changes           jsonb;
@@ -254,7 +268,14 @@ DECLARE
   v_driver_id         uuid;
   v_assignment_status text;
   v_vehicle_id        uuid;
+  v_vehicle_class     text;
+  v_adv               jsonb;
+  v_release           jsonb;
   v_driver_notice     boolean;
+  v_locked            boolean;
+  v_price_job         text;
+  v_price_check       boolean := false;
+  v_moved_inside_hour boolean := false;
   v_event_id          uuid;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('gnet:content:' || p_booking_id::text, 0));
@@ -267,7 +288,8 @@ BEGIN
     RETURN jsonb_build_object('status', 'closed');
   END IF;
 
-  SELECT b.status, b.booking_reference INTO v_status, v_ref
+  SELECT b.status, b.booking_reference, b.pickup_date::text, b.pickup_time::text
+    INTO v_status, v_ref, v_date, v_time
     FROM public.bookings b
    WHERE b.id = p_booking_id
      FOR UPDATE;
@@ -275,7 +297,60 @@ BEGIN
   IF NOT FOUND OR v_status IN ('cancelled', 'completed', 'no_show') THEN
     RETURN jsonb_build_object('status', 'closed');
   END IF;
+  v_booking_status := v_status;
 
+  -- D-06: a pending or unpaid booking answers NULL at any time; confirmed and assigned from 1 hour before pickup, and a
+  -- trip the driver has left for, do not.
+  v_reason := public.gnet_partner_refusal(v_status, v_date, v_time, v_tz, now());
+
+  -- D-07: refused. The real writer runs in a sub-transaction that is always rolled back, so "asked for" is exactly what
+  -- would have been stored (clamps, note rules) and nothing of it is kept: not the columns, not the content, not the
+  -- payload, not the queued calendar call. Only the plpgsql variables survive.
+  IF v_reason IS NOT NULL THEN
+    v_before := public.gnet_change_snapshot(p_booking_id);
+    BEGIN
+      PERFORM public.gnet_update_write(p_booking_id, p_booking, p_content, p_snapshot);
+      v_after := public.gnet_change_snapshot(p_booking_id);
+      RAISE EXCEPTION USING ERRCODE = 'P0099', MESSAGE = 'gnet_dry_run';
+    EXCEPTION WHEN SQLSTATE 'P0099' THEN
+      NULL;
+    END;
+    v_changes := public.gnet_change_diff(v_before, v_after);
+
+    -- A request that asks for nothing new is not a refused change.
+    IF jsonb_array_length(v_changes) = 0 THEN
+      RETURN jsonb_build_object('status', 'unchanged', 'booking_reference', v_ref, 'booking_status', v_status);
+    END IF;
+
+    v_fields := ARRAY(
+      SELECT c.e ->> 'field' FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS c(e, ord) ORDER BY c.ord
+    );
+
+    INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, changed_at, source)
+    SELECT p_booking_id, 'partner_request:' || (c.e ->> 'field'), c.e ->> 'old', c.e ->> 'new', NULL, now(), 'gnet_partner'
+      FROM jsonb_array_elements(v_changes) AS c(e);
+
+    SELECT a.assignment_id, a.driver_id INTO v_assignment_id, v_driver_id
+      FROM public.gnet_current_assignment(p_booking_id) a;
+
+    INSERT INTO public.gnet_partner_events (
+      booking_id, kind, outcome, reason_code, fields, previous_status, assignment_id, driver_id
+    )
+    VALUES (p_booking_id, 'update', 'refused', v_reason, v_fields, v_status, v_assignment_id, v_driver_id)
+    RETURNING id INTO v_event_id;
+
+    RETURN jsonb_build_object(
+      'status', 'refused',
+      'reason', v_reason,
+      'booking_reference', v_ref,
+      'booking_status', v_status,
+      'event_id', v_event_id,
+      'changes', v_changes
+    );
+  END IF;
+
+  -- Applied. A change of time or route keeps the assignment and the status (D-08); note text new to the booking arrives
+  -- hidden and the name sign follows the partner, both through the one content writer (D-10).
   v_before := public.gnet_change_snapshot(p_booking_id);
   PERFORM public.gnet_update_write(p_booking_id, p_booking, p_content, p_snapshot);
   v_after := public.gnet_change_snapshot(p_booking_id);
@@ -299,34 +374,103 @@ BEGIN
     INTO v_assignment_id, v_driver_id, v_assignment_status, v_vehicle_id
     FROM public.gnet_current_assignment(p_booking_id) a;
 
-  -- D-12: the driver hears only about a change he can see, on a trip he has accepted.
-  v_driver_notice := COALESCE(v_assignment_status = 'accepted', false) AND EXISTS (
+  -- D-09: a new class the assigned vehicle does not satisfy removes driver and vehicle, the statements of
+  -- fleet_deactivate_vehicle (113) for one booking. The step back goes through the single status writer. A class change
+  -- cannot reach a started trip: that UPDATE was refused above. A vehicle that still fits keeps the assignment.
+  IF v_assignment_id IS NOT NULL AND v_vehicle_id IS NOT NULL AND 'vehicle_class' = ANY (v_fields) THEN
+    SELECT v.vehicle_class INTO v_vehicle_class FROM public.fleet_vehicles v WHERE v.id = v_vehicle_id;
+    IF NOT public.gnet_vehicle_class_allows(v_after ->> 'vehicle_class', v_vehicle_class) THEN
+      IF v_status = 'assigned' THEN
+        v_adv := public.advance_booking_status(
+          p_booking_id, 'assigned', 'confirmed', 'system', NULL, 'gnet_partner_update',
+          jsonb_build_object('driver_id', NULL)
+        );
+        IF COALESCE((v_adv ->> 'applied')::boolean, false) IS NOT TRUE THEN
+          RAISE EXCEPTION 'gnet_apply_update: booking % changed', p_booking_id;
+        END IF;
+        v_booking_status := 'confirmed';
+      ELSE
+        UPDATE public.bookings SET driver_id = NULL WHERE id = p_booking_id AND driver_id IS NOT NULL;
+      END IF;
+
+      UPDATE public.driver_assignments SET status = 'declined', released_at = now() WHERE id = v_assignment_id;
+
+      INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, changed_at, source)
+      VALUES (p_booking_id, 'fleet_release', v_status, 'Driver and vehicle removed: vehicle class changed by the partner',
+              NULL, now(), 'gnet_partner');
+
+      v_release := jsonb_build_object(
+        'booking_id', p_booking_id,
+        'booking_reference', v_ref,
+        'assignment_id', v_assignment_id,
+        'driver_id', v_driver_id,
+        'previous_status', v_status,
+        'pickup_date', v_date,
+        'pickup_time', v_time
+      );
+    END IF;
+  END IF;
+
+  -- D-12: the driver hears only about a change he can see, on a trip he has accepted and still holds.
+  v_driver_notice := v_release IS NULL AND COALESCE(v_assignment_status = 'accepted', false) AND EXISTS (
     SELECT 1 FROM jsonb_array_elements(v_changes) AS c(e) WHERE (c.e ->> 'driver_visible')::boolean
   );
 
+  -- D-18. A price is locked once it is agreed by hand or was delivered to the partner with CONFIRMED. A locked price is
+  -- never re-priced: a changed route, class or duration only asks for a reference figure (the old figure is cleared, a
+  -- failed reference run must not leave it standing). An unlocked booking is re-priced as before (110).
+  IF v_fields && ARRAY['pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'vehicle_class', 'origin_address', 'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'route_points'] THEN
+    v_locked := COALESCE(v_agreed, 0) > 0 OR EXISTS (
+      SELECT 1 FROM public.gnet_status_pushes p
+       WHERE p.booking_id = p_booking_id AND p.code = 'CONFIRMED' AND p.state = 'delivered'
+    );
+    IF v_locked THEN
+      IF v_fields && ARRAY['trip_type', 'hours', 'booked_minutes', 'vehicle_class', 'origin_address', 'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'route_points'] THEN
+        v_price_job := 'reference';
+        v_price_check := true;
+        UPDATE public.gnet_bookings SET reference_amount_eur = NULL WHERE booking_id = p_booking_id;
+      END IF;
+    ELSIF COALESCE(p_needs_price, false) THEN
+      v_price_job := 'reprice';
+      -- The stored figure belongs to the trip as it was: while the booking waits for the office it is cleared.
+      UPDATE public.bookings
+         SET amount_eur = NULL, amount_czk = 0, distance_km = NULL
+       WHERE id = p_booking_id
+         AND status = 'pending';
+      UPDATE public.gnet_bookings SET price_calc_state = 'pending' WHERE booking_id = p_booking_id;
+    END IF;
+  END IF;
+
+  -- The stored trip was still open, so the change stands; the office is told when the new pickup is inside the hour.
+  IF v_fields && ARRAY['pickup_date', 'pickup_time'] THEN
+    v_moved_inside_hour := COALESCE(public.gnet_partner_refusal('confirmed', v_after ->> 'pickup_date', v_after ->> 'pickup_time', p_snapshot ->> 'pickup_tz', now()) = 'too_close', false);
+  END IF;
+
   INSERT INTO public.gnet_partner_events (
-    booking_id, kind, outcome, fields, driver_notice, assignment_id, driver_id, previous_status
+    booking_id, kind, outcome, fields, driver_notice, assignment_id, driver_id, previous_status,
+    assignment_removed, price_check, pickup_moved_inside_hour
   )
-  VALUES (p_booking_id, 'update', 'applied', v_fields, v_driver_notice, v_assignment_id, v_driver_id, v_status)
+  VALUES (p_booking_id, 'update', 'applied', v_fields, v_driver_notice, v_assignment_id, v_driver_id, v_status,
+          v_release IS NOT NULL, v_price_check, v_moved_inside_hour)
   RETURNING id INTO v_event_id;
 
   RETURN jsonb_build_object(
     'status', 'updated',
     'booking_reference', v_ref,
-    'booking_status', v_status,
+    'booking_status', v_booking_status,
     'event_id', v_event_id,
     'changes', v_changes,
-    'assignment', CASE WHEN v_assignment_id IS NULL THEN NULL ELSE
+    'assignment', CASE WHEN v_assignment_id IS NULL OR v_release IS NOT NULL THEN NULL ELSE
       jsonb_build_object(
         'assignment_id', v_assignment_id,
         'driver_id', v_driver_id,
         'assignment_status', v_assignment_status
       ) END,
     'driver_notice', v_driver_notice,
-    'release', NULL,
-    'price_job', NULL,
-    'price_check', false,
-    'pickup_moved_inside_hour', false
+    'release', v_release,
+    'price_job', v_price_job,
+    'price_check', v_price_check,
+    'pickup_moved_inside_hour', v_moved_inside_hour
   );
 END;
 $$;
