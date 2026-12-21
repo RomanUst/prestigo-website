@@ -5,6 +5,7 @@ import { BUSINESS_PHONE_DISPLAY, BUSINESS_TEL_URL, TRIPADVISOR_URL, TRUSTPILOT_U
 import { loadStopsSafe } from '@/lib/booking-stops'
 import { waitingTotalEur } from '@/lib/stops'
 import { pickupFromLanding } from '@/lib/airport-pickup'
+import { PARTNER_REFUSAL_REASON_LABELS, type PartnerRefusalReason } from '@/lib/gnet-partner-change'
 
 // D-11 (Phase 77-02): every customer-facing transactional email replies to the
 // bookings@ Chatwoot inbox, so a customer reply becomes an operator-visible
@@ -989,6 +990,170 @@ export async function sendGnetPushAlert(
   } catch {
     console.error('Resend GNet push alert exception')
     // Non-fatal — do not throw
+    return false
+  }
+}
+
+/** One changed field of a partner request, already labelled by the caller (officeFieldLabel). */
+interface GnetPartnerAlertChange {
+  label: string
+  old: string | null
+  new: string | null
+}
+
+export type GnetPartnerChangeAlert =
+  | {
+      kind: 'cancel_refused'
+      bookingReference: string
+      reason: PartnerRefusalReason
+      bookingStatus: string
+      pickupDate: string
+      pickupTime: string
+    }
+  | {
+      kind: 'cancelled'
+      bookingReference: string
+      driverName: string | null
+      previousStatus: string
+      pickupDate: string
+      pickupTime: string
+    }
+  | {
+      kind: 'update_refused'
+      bookingReference: string
+      reason: PartnerRefusalReason
+      bookingStatus: string
+      changes: GnetPartnerAlertChange[]
+    }
+  | {
+      kind: 'updated'
+      bookingReference: string
+      changes: GnetPartnerAlertChange[]
+      driverName: string | null
+      assignmentRemoved: boolean
+      priceCheck: boolean
+      pickupMovedInsideHour: boolean
+    }
+
+const PARTNER_ALERT_VALUE_MAX = 200
+const PARTNER_ALERT_CHANGES_MAX = 40
+
+/** One line, at most 200 characters (counted in code points, so no character is cut in half). */
+function partnerAlertValue(v: string | null | undefined): string {
+  const flat = (v ?? '').replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim()
+  return Array.from(flat).slice(0, PARTNER_ALERT_VALUE_MAX).join('')
+}
+
+function partnerAlertChangeLines(
+  changes: GnetPartnerAlertChange[],
+  line: (label: string, before: string, after: string) => string,
+): string[] {
+  const lines = changes
+    .slice(0, PARTNER_ALERT_CHANGES_MAX)
+    .map((c) => line(partnerAlertValue(c.label), partnerAlertValue(c.old) || '—', partnerAlertValue(c.new) || '—'))
+  const rest = changes.length - PARTNER_ALERT_CHANGES_MAX
+  if (rest > 0) lines.push(`… and ${rest} more`)
+  return lines
+}
+
+function partnerAlertMessage(data: GnetPartnerChangeAlert, reference: string): { subject: string; body: string[] } {
+  const driverLine = (name: string | null) =>
+    name ? `Assigned driver: ${partnerAlertValue(name)}` : 'No driver was assigned.'
+
+  if (data.kind === 'cancel_refused') {
+    return {
+      subject: `URGENT: partner asked to cancel, refused — ${reference}`,
+      body: [
+        `The partner asked to cancel booking ${reference} and was refused: ${PARTNER_REFUSAL_REASON_LABELS[data.reason]}.`,
+        '',
+        'Nothing was changed. The trip stays live on both sides: we are still expected to run it.',
+        `Booking status: ${partnerAlertValue(data.bookingStatus)}`,
+        `Pickup: ${partnerAlertValue(data.pickupDate)} at ${partnerAlertValue(data.pickupTime)}`,
+        '',
+        'Decide by hand:',
+        '1. Run the trip.',
+        '2. Cancel it on our side. Cancel booking sends CANCEL to GNet.',
+        '3. Mark a no-show.',
+      ],
+    }
+  }
+  if (data.kind === 'cancelled') {
+    return {
+      subject: `Cancelled by partner — ${reference}`,
+      body: [
+        `The partner cancelled booking ${reference}. The cancellation was accepted.`,
+        '',
+        `Previous status: ${partnerAlertValue(data.previousStatus)}`,
+        `Pickup: ${partnerAlertValue(data.pickupDate)} at ${partnerAlertValue(data.pickupTime)}`,
+        driverLine(data.driverName),
+        '',
+        'The calendar event is removed automatically. Nothing more is sent to GNet for this booking.',
+      ],
+    }
+  }
+  if (data.kind === 'update_refused') {
+    return {
+      subject: `Partner asked for a change, refused — ${reference}`,
+      body: [
+        `The partner asked to change booking ${reference} and was refused: ${PARTNER_REFUSAL_REASON_LABELS[data.reason]}.`,
+        '',
+        'Nothing was changed. To apply any of it, agree it with the partner and enter it by hand.',
+        `Booking status: ${partnerAlertValue(data.bookingStatus)}`,
+        '',
+        ...partnerAlertChangeLines(data.changes, (label, before, after) => `${label}: was ${before} -> asked for ${after}`),
+      ],
+    }
+  }
+  return {
+    subject: `Changed by partner — ${reference}`,
+    body: [
+      `The partner changed booking ${reference}. The changes are applied.`,
+      '',
+      ...partnerAlertChangeLines(data.changes, (label, before, after) => `${label}: ${before} -> ${after}`),
+      '',
+      driverLine(data.driverName),
+      ...(data.assignmentRemoved
+        ? ['The driver and vehicle were removed: the assigned vehicle no longer fits the class. Assign the trip again.']
+        : []),
+      ...(data.priceCheck
+        ? ['Check the price: the trip changed after a price was agreed. The agreed price was not changed.']
+        : []),
+      ...(data.pickupMovedInsideHour ? ['The new pickup time is less than 1 hour from now.'] : []),
+    ],
+  }
+}
+
+/**
+ * Phase 99 (D-05, D-07, D-09, D-16, D-17, D-18): the office mail about a partner CANCEL or UPDATE. Goes to
+ * MANAGER_EMAIL only, plain text, fixed subject plus our own reference. Every interpolated value is flattened to one
+ * line and clamped, also in the subject, so partner text cannot add a line or a header. Never throws; the log carries
+ * the error name only. Resolves true only when Resend accepted the mail.
+ */
+export async function sendGnetPartnerChangeAlert(data: GnetPartnerChangeAlert): Promise<boolean> {
+  const manager = process.env.MANAGER_EMAIL
+  if (!manager) {
+    console.error(`[email] MANAGER_EMAIL not set, partner alert not sent kind=${data.kind}`)
+    return false
+  }
+
+  try {
+    const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim()
+    const reference = partnerAlertValue(data.bookingReference)
+    const { subject, body } = partnerAlertMessage(data, reference)
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO System <bookings@rideprestigo.com>',
+      to: [manager],
+      replyTo: manager,
+      subject,
+      text: [...body, '', `${base}/admin/bookings?search=${encodeURIComponent(reference)}`].join('\n'),
+    })
+    if (error) {
+      console.error('Resend GNet partner alert error:', error.name ?? 'unknown')
+      return false
+    }
+    return true
+  } catch {
+    console.error('Resend GNet partner alert exception')
     return false
   }
 }

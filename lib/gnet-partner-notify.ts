@@ -7,7 +7,7 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
 import { logEmail } from '@/lib/email-log'
-import { sendDriverCancelledEmail } from '@/lib/email'
+import { sendDriverCancelledEmail, sendGnetPartnerChangeAlert, type GnetPartnerChangeAlert } from '@/lib/email'
 import type { PartnerCancelOutcome } from '@/lib/gnet-partner-change'
 
 type ServiceClient = ReturnType<typeof createSupabaseServiceClient>
@@ -53,6 +53,29 @@ async function readTripUrl(supabase: ServiceClient, assignmentId: string): Promi
 }
 
 /**
+ * The office mail, at most once per 10 minutes per booking and email type. Without MANAGER_EMAIL there is nothing to
+ * deduplicate: the sender logs that the alert was not sent.
+ */
+async function alertOffice(bookingId: string, emailType: string, alert: GnetPartnerChangeAlert): Promise<void> {
+  const manager = process.env.MANAGER_EMAIL
+  if (manager && !(await logEmail({ bookingId, emailType, recipient: manager }))) return
+  await sendGnetPartnerChangeAlert(alert)
+}
+
+/**
+ * The driver of the current assignment, by name, for the office. Null only when the trip had no driver: a name that
+ * cannot be read is said so, never reported as "no driver".
+ */
+async function driverNameForOffice(bookingId: string, driverId: string | null | undefined): Promise<string | null> {
+  if (!driverId) return null
+  let name: string | null | undefined
+  await attempt('driver name', `booking=${bookingId}`, async () => {
+    name = (await readDriver(createSupabaseServiceClient(), driverId))?.name
+  })
+  return name || 'name not available, open the booking'
+}
+
+/**
  * D-11, D-14: the driver who accepted the trip is told at once, by push and by the existing "Trip cancelled" email. A
  * driver who was only offered the trip is not told: the offer page reads the live status.
  */
@@ -90,12 +113,41 @@ async function tellDriverOfCancel(bookingId: string, outcome: CancelledOutcome):
   })
 }
 
-/** The notices of one partner CANCEL. A refused cancel is never told to the driver (D-05). */
+/**
+ * The notices of one partner CANCEL: the accepted driver and the office (D-17), or, on a refused cancel, the office only
+ * and urgently (D-05). A replay and the other outcomes tell nobody.
+ */
 export async function notifyPartnerCancel(input: { bookingId: string; outcome: PartnerCancelOutcome }): Promise<void> {
   const { bookingId, outcome } = input
+  const id = `booking=${bookingId}`
   try {
-    if (outcome.status === 'cancelled') await tellDriverOfCancel(bookingId, outcome)
+    if (outcome.status === 'refused') {
+      await attempt('office alert', id, () =>
+        alertOffice(bookingId, 'partner_cancel_refused', {
+          kind: 'cancel_refused',
+          bookingReference: outcome.reference,
+          reason: outcome.reason,
+          bookingStatus: outcome.bookingStatus,
+          pickupDate: outcome.pickupDate,
+          pickupTime: outcome.pickupTime,
+        }),
+      )
+    }
+    if (outcome.status === 'cancelled') {
+      // The driver first: he may be about to leave. Neither part can stop the other.
+      await attempt('driver notice', id, () => tellDriverOfCancel(bookingId, outcome))
+      await attempt('office alert', id, async () =>
+        alertOffice(bookingId, 'partner_cancelled', {
+          kind: 'cancelled',
+          bookingReference: outcome.reference,
+          driverName: await driverNameForOffice(bookingId, outcome.assignment?.driverId),
+          previousStatus: outcome.previousStatus,
+          pickupDate: outcome.pickupDate,
+          pickupTime: outcome.pickupTime,
+        }),
+      )
+    }
   } catch {
-    console.error(`[gnet-partner-notify] cancel notice failed booking=${bookingId}`)
+    console.error(`[gnet-partner-notify] cancel notice failed ${id}`)
   }
 }
