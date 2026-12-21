@@ -7,7 +7,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PartnerCancelOutcome, PartnerUpdateOutcome } from '@/lib/gnet-partner-change'
 
-const { mockFrom, mockPush, mockLogEmail, mockDriverEmail, mockOfficeAlert, sendStub, mockChangeEmail, mockLoadStops } = vi.hoisted(() => ({
+const { mockFrom, mockPush, mockLogEmail, mockDriverEmail, mockOfficeAlert, sendStub, mockChangeEmail, mockLoadStops, mockRemovedEmail } = vi.hoisted(() => ({
+  mockRemovedEmail: vi.fn(),
   mockChangeEmail: vi.fn(),
   mockLoadStops: vi.fn(),
   mockFrom: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('@/lib/email', () => ({
   sendDriverCancelledEmail: mockDriverEmail,
   sendGnetPartnerChangeAlert: mockOfficeAlert,
   sendDriverPartnerChangeEmail: mockChangeEmail,
+  sendDriverTripRemovedEmail: mockRemovedEmail,
 }))
 vi.mock('@/lib/booking-stops', () => ({ loadStopsByBookingIds: mockLoadStops, loadStopsSafe: vi.fn(async () => []) }))
 vi.mock('resend', () => ({
@@ -36,6 +38,7 @@ vi.mock('resend', () => ({
 process.env.RESEND_API_KEY = 're_test_key'
 
 import { notifyPartnerCancel, notifyPartnerUpdate } from '@/lib/gnet-partner-notify'
+import { notifyReleasedDrivers } from '@/lib/fleet-release-notify'
 
 type Cancelled = Extract<PartnerCancelOutcome, { status: 'cancelled' }>
 
@@ -76,11 +79,23 @@ const BOOKING = {
   destination_address: 'Dresden, Germany',
 }
 
-/** drivers and driver_assignments, each read as select(...).eq('id', x).maybeSingle(). */
+/**
+ * drivers, driver_assignments and bookings, each read as select(...).eq('id', x).maybeSingle(); drivers also as
+ * select(...).in('id', ids); inserts are recorded.
+ */
 function serve(world: World = {}) {
   const reads: Array<{ table: string; column: string; value: string }> = []
+  const inserts: Array<{ table: string; rows: unknown }> = []
   mockFrom.mockImplementation((table: string) => ({
+    insert: async (rows: unknown) => {
+      inserts.push({ table, rows })
+      return { error: null }
+    },
     select: () => ({
+      in: async (_column: string, ids: string[]) => ({
+        data: ids.map((id) => ({ id, email: 'driver@example.com', name: 'Jan' })),
+        error: null,
+      }),
       eq: (column: string, value: string) => ({
         maybeSingle: async () => {
           reads.push({ table, column, value })
@@ -98,7 +113,7 @@ function serve(world: World = {}) {
       }),
     }),
   }))
-  return { reads }
+  return { reads, inserts }
 }
 
 const driverLogs = () => mockLogEmail.mock.calls.filter((c) => c[0].emailType === 'driver_cancelled')
@@ -121,6 +136,8 @@ beforeEach(() => {
   sendStub.mockResolvedValue({ data: { id: 'e1' }, error: null })
   mockChangeEmail.mockReset()
   mockChangeEmail.mockResolvedValue(true)
+  mockRemovedEmail.mockReset()
+  mockRemovedEmail.mockResolvedValue(true)
   mockLoadStops.mockReset()
   mockLoadStops.mockResolvedValue(new Map())
   delete process.env.NEXT_PUBLIC_SITE_URL
@@ -381,6 +398,7 @@ describe('sendGnetPartnerChangeAlert (D-05, D-07, D-09, D-16, D-17, D-18)', () =
       { label: 'Name sign', old: 'Smith', new: '' },
     ],
     driverName: 'Jan',
+    driverNotified: true,
     assignmentRemoved: false,
     priceCheck: false,
     pickupMovedInsideHour: false,
@@ -714,5 +732,227 @@ describe('the "Trip changed" driver email (D-11)', () => {
     sendStub.mockRejectedValue(new Error('secret driver@example.com'))
     await expect(sendDriverPartnerChangeEmail(data)).resolves.toBe(false)
     expect(JSON.stringify(errSpy.mock.calls)).not.toContain('secret')
+  })
+})
+
+// ── Plan 99-09, task 2: the office and the removed driver ─────────────────────────────────────────────────────────
+
+const RELEASE = {
+  bookingId: 'b-1',
+  reference: 'PRG-U-1',
+  assignmentId: 'as-9',
+  driverId: 'd-9',
+  previousStatus: 'assigned',
+  pickupDate: '2099-05-10',
+  pickupTime: '14:30',
+}
+
+const released = (over: Partial<Updated> = {}): Updated =>
+  updatedOutcome({
+    bookingStatus: 'confirmed',
+    changes: [change('vehicle_class', 'business', 'first_class', false)],
+    assignment: null,
+    driverNotice: false,
+    release: RELEASE,
+    ...over,
+  })
+
+const refusedUpdate: Extract<PartnerUpdateOutcome, { status: 'refused' }> = {
+  status: 'refused',
+  reason: 'too_close',
+  reference: 'PRG-U-1',
+  bookingStatus: 'assigned',
+  eventId: 'ev-u-2',
+  changes: [
+    change('pickup_time', '14:30', '15:00', true),
+    change('passenger_contacts', '1. old@example.com +420111222333', '1. new@example.com +420999888777', false),
+  ],
+}
+
+const officeUpdateLogs = () =>
+  mockLogEmail.mock.calls.filter((c) => /^partner_(changed|update_refused)/.test(String(c[0].emailType)))
+
+describe('notifyPartnerUpdate: the office (D-07, D-09, D-14, D-16, D-18)', () => {
+  it('an applied update sends one alert with office labels, the driver and every flag, deduplicated per event', async () => {
+    await notifyPartnerUpdate({
+      bookingId: 'b-1',
+      outcome: updatedOutcome({ priceCheck: true, pickupMovedInsideHour: true }),
+    })
+    expect(officeUpdateLogs()).toEqual([
+      [{ bookingId: 'b-1', emailType: 'partner_changed:ev-u-1', recipient: 'office@example.com' }],
+    ])
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+    expect(mockOfficeAlert).toHaveBeenCalledWith({
+      kind: 'updated',
+      bookingReference: 'PRG-U-1',
+      changes: [
+        { label: 'Pickup time', old: '14:30', new: '15:00' },
+        { label: 'Luggage', old: '1', new: '3' },
+      ],
+      driverName: 'Jan',
+      driverNotified: true,
+      assignmentRemoved: false,
+      priceCheck: true,
+      pickupMovedInsideHour: true,
+    })
+    const logged = mockLogEmail.mock.calls.findIndex((c) => String(c[0].emailType).startsWith('partner_changed'))
+    expect(mockLogEmail.mock.invocationCallOrder[logged]).toBeLessThan(mockOfficeAlert.mock.invocationCallOrder[0])
+  })
+
+  it('without an assignment the driver name is null and nobody was told', async () => {
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome({ assignment: null, driverNotice: false }) })
+    expect(mockOfficeAlert).toHaveBeenCalledWith(expect.objectContaining({ driverName: null, driverNotified: false }))
+  })
+
+  it('a changed phone number or e-mail never reaches the alert (D-14)', async () => {
+    const contacts = change('passenger_contacts', '1. old@example.com +420111222333', '1. new@example.com +420999888777', false)
+    const note = change('note:trip', 'Call +420 999 888 777 or new@example.com at gate 3', 'Ring 00420 111 222 333 on 2099-05-10', false)
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome({ changes: [contacts, note] }) })
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: { ...refusedUpdate, changes: [contacts, note] } })
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(2)
+    for (const [alert] of mockOfficeAlert.mock.calls) {
+      expect(alert.changes[0]).toEqual({ label: 'Passenger contacts', old: null, new: 'changed (open the booking)' })
+      expect(alert.changes[1].old).toBe('Call [contact, open the booking] or [contact, open the booking] at gate 3')
+      expect(alert.changes[1].new).toBe('Ring [contact, open the booking] on 2099-05-10')
+      const sent = JSON.stringify(alert)
+      for (const secret of ['example.com', '420111', '999888777', '999 888', '111 222']) expect(sent).not.toContain(secret)
+    }
+  })
+
+  it('the contacts line of the office mail reads "Passenger contacts: changed (open the booking)"', async () => {
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: refusedUpdate })
+    const { sendGnetPartnerChangeAlert } = await vi.importActual<typeof import('@/lib/email')>('@/lib/email')
+    await sendGnetPartnerChangeAlert(mockOfficeAlert.mock.calls[0][0])
+    const lines = (sendStub.mock.calls[0][0] as { text: string }).text.split('\n')
+    expect(lines).toContain('Passenger contacts: changed (open the booking)')
+    expect(lines).toContain('Pickup time: was 14:30 -> asked for 15:00')
+  })
+
+  it('a refused update sends the office what was asked for, and the driver nothing', async () => {
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: refusedUpdate })
+    expect(officeUpdateLogs()).toEqual([
+      [{ bookingId: 'b-1', emailType: 'partner_update_refused:ev-u-2', recipient: 'office@example.com' }],
+    ])
+    expect(mockOfficeAlert).toHaveBeenCalledWith({
+      kind: 'update_refused',
+      bookingReference: 'PRG-U-1',
+      reason: 'too_close',
+      bookingStatus: 'assigned',
+      changes: [
+        { label: 'Pickup time', old: '14:30', new: '15:00' },
+        { label: 'Passenger contacts', old: null, new: 'changed (open the booking)' },
+      ],
+    })
+    expect(mockPush).not.toHaveBeenCalled()
+    expect(mockChangeEmail).not.toHaveBeenCalled()
+    expect(mockRemovedEmail).not.toHaveBeenCalled()
+  })
+
+  it('a suppressed duplicate (logEmail false) sends no office mail', async () => {
+    mockLogEmail.mockResolvedValue(false)
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: refusedUpdate })
+    expect(mockOfficeAlert).not.toHaveBeenCalled()
+  })
+
+  it('unchanged and closed tell the office nothing', async () => {
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: { status: 'unchanged', reference: 'PRG-U-1', bookingStatus: 'assigned' } })
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: { status: 'closed' } })
+    expect(mockOfficeAlert).not.toHaveBeenCalled()
+    expect(mockLogEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe('notifyPartnerUpdate: the removed driver (D-09)', () => {
+  it('is told why by push and by the trip-removed email, and no second audit row is written', async () => {
+    const { inserts } = serve()
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() })
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockPush).toHaveBeenCalledWith(expect.anything(), 'd-9', {
+      title: 'Trip removed',
+      body: 'PRG-U-1 was taken off your list: the partner changed the vehicle class.',
+      url: '/driver/rides',
+      tag: 'trip-removed-b-1',
+    })
+    expect(mockLogEmail).toHaveBeenCalledWith({ bookingId: 'b-1', emailType: 'fleet_release:as-9', recipient: 'driver@example.com' })
+    expect(mockRemovedEmail).toHaveBeenCalledTimes(1)
+    expect(mockRemovedEmail).toHaveBeenCalledWith({
+      driverEmail: 'driver@example.com',
+      bookingReference: 'PRG-U-1',
+      pickupDate: '2099-05-10',
+      pickupTime: '14:30',
+    })
+    expect(mockChangeEmail).not.toHaveBeenCalled()
+    expect(inserts).toEqual([])
+  })
+
+  it('the office hears the assignment was removed and whose it was', async () => {
+    const { reads } = serve()
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() })
+    expect(reads).toContainEqual({ table: 'drivers', column: 'id', value: 'd-9' })
+    expect(mockOfficeAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'updated', driverName: 'Jan', driverNotified: false, assignmentRemoved: true }),
+    )
+  })
+
+  it('a failing release notice, log or alert never escapes and never stops the other parts', async () => {
+    mockPush.mockRejectedValue(new Error('secret endpoint'))
+    mockRemovedEmail.mockRejectedValue(new Error('secret driver@example.com'))
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() })).resolves.toBeUndefined()
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+    mockOfficeAlert.mockRejectedValue(new Error('secret office@example.com'))
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() })).resolves.toBeUndefined()
+    mockLogEmail.mockRejectedValue(new Error('secret office@example.com'))
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: refusedUpdate })).resolves.toBeUndefined()
+    expect(JSON.stringify(errSpy.mock.calls)).not.toContain('secret')
+  })
+
+  it('a release made by the office (no options) keeps the Phase 98 text and its audit row', async () => {
+    const { inserts } = serve()
+    await notifyReleasedDrivers([RELEASE])
+    expect(mockPush).toHaveBeenCalledWith(
+      expect.anything(),
+      'd-9',
+      expect.objectContaining({ body: 'PRG-U-1 was taken off your list by the office.' }),
+    )
+    expect(inserts).toEqual([
+      {
+        table: 'booking_edit_audit_log',
+        rows: [
+          { booking_id: 'b-1', field: 'fleet_release', old_value: 'assigned', new_value: 'Driver and vehicle removed: vehicle switched off', operator_id: null },
+        ],
+      },
+    ])
+  })
+})
+
+describe('sendGnetPartnerChangeAlert: whether the driver was told (D-16)', () => {
+  const alert = {
+    kind: 'updated' as const,
+    bookingReference: 'PRG-1',
+    changes: [{ label: 'Pickup time', old: '14:30', new: '15:00' }],
+    driverName: 'Jan',
+    driverNotified: true,
+    assignmentRemoved: false,
+    priceCheck: false,
+    pickupMovedInsideHour: false,
+  }
+  const textOf = async (over: Partial<typeof alert> | { driverName: null }) => {
+    const { sendGnetPartnerChangeAlert } = await vi.importActual<typeof import('@/lib/email')>('@/lib/email')
+    sendStub.mockClear()
+    await sendGnetPartnerChangeAlert({ ...alert, ...over })
+    return (sendStub.mock.calls[0][0] as { text: string }).text.split('\n')
+  }
+
+  it('says yes, no, or that the removed driver is told', async () => {
+    expect(await textOf({})).toContain('Driver told about the change: yes')
+    expect(await textOf({ driverNotified: false })).toContain(
+      'Driver told about the change: no (nothing he sees changed, or he has not accepted the trip)',
+    )
+    const removed = await textOf({ driverNotified: false, assignmentRemoved: true })
+    expect(removed).toContain('The removed driver is told that the trip was taken off his list.')
+    expect(removed.some((l) => l.startsWith('Driver told about the change'))).toBe(false)
+    const none = await textOf({ driverName: null })
+    expect(none.some((l) => l.startsWith('Driver told about the change'))).toBe(false)
   })
 })
