@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
 import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, GnetAddressParts, GnetAirportLine, hasGnetNotes, notesTextDigest } from './gnet/GnetBookingBits'
 import { GnetPushBlock } from './gnet/GnetPushBlock'
+import { GnetPartnerChangesBlock, hasPartnerChangeContent } from './gnet/GnetPartnerChangesBlock'
 import { GnetDeclineDialog } from './gnet/GnetDeclineDialog'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
@@ -378,6 +379,21 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         {booking.booking_source === 'gnet' && (
           <div style={{ gridColumn: '1 / -1' }}>
             <DetailField label="GNet exchange" value={<GnetPushBlock booking={booking} onPatched={onPatched} />} />
+          </div>
+        )}
+        {/* Phase 99 (D-16): what the partner changed, asked for or cancelled, with the "Reviewed" press. */}
+        {booking.booking_source === 'gnet' && hasPartnerChangeContent(booking.gnet?.partner_changes) && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField
+              label="Partner changes"
+              value={
+                <GnetPartnerChangesBlock
+                  booking={booking}
+                  onPatched={onPatched}
+                  onReviewed={() => setHistoryBump(n => n + 1)}
+                />
+              }
+            />
           </div>
         )}
         {booking.booking_source === 'gnet' && booking.amount_eur === null && booking.amount_czk === 0 && (
