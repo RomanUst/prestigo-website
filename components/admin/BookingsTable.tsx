@@ -11,6 +11,7 @@ import { ChevronRight, Search } from 'lucide-react'
 import { StatusBadge, BadgeShell } from './StatusBadge'
 import { GnetPriceMarker, gnetHasNoPrice } from './gnet/GnetBookingBits'
 import { GnetPushMarker } from './gnet/GnetPushMarker'
+import { GnetPartnerChangeMarker } from './gnet/GnetPartnerChangeMarker'
 import { PaymentStateBadge } from './PaymentStateBadge'
 import { FeeCaseBadge, CashChip, hasPendingFeeCase } from './FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from './NoShowBanner'
@@ -469,6 +470,7 @@ export default function BookingsTable({
             />
             {hasOpenNoShowRequest(row.original) && <NoShowChip />}
             <GnetPushMarker booking={row.original} />
+            <GnetPartnerChangeMarker booking={row.original} />
           </span>
           {hasPendingFeeCase(row.original) && <FeeCaseBadge />}
           {showsPaymentBadge(row.original) && (
@@ -890,6 +892,7 @@ export default function BookingsTable({
                         />
                         {hasOpenNoShowRequest(booking) && <NoShowChip />}
                         <GnetPushMarker booking={booking} />
+                        <GnetPartnerChangeMarker booking={booking} />
                       </span>
                       {hasPendingFeeCase(booking) && <FeeCaseBadge />}
                       {showsPaymentBadge(booking) && (

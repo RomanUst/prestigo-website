@@ -118,8 +118,10 @@ describe('GnetPartnerChangeMarker', () => {
 })
 
 describe('BookingsTable: partner change chips', () => {
+  const width = window.innerWidth
   afterEach(() => {
     vi.unstubAllGlobals()
+    Object.defineProperty(window, 'innerWidth', { value: width, writable: true })
   })
 
   const row = {
@@ -177,6 +179,8 @@ describe('BookingsTable: partner change chips', () => {
           ),
       }),
     ))
+    // The mobile cards mount only on a narrow window; the desktop table is always in the DOM.
+    Object.defineProperty(window, 'innerWidth', { value: 375, writable: true })
 
     render(
       <BookingPanelProvider>

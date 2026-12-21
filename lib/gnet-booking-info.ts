@@ -9,6 +9,7 @@ import {
   type GnetPushCode,
   type GnetPushSummary,
 } from '@/lib/gnet-push-state'
+import { summarizePartnerChanges, type GnetPartnerChangeSummary, type PartnerEventRow } from '@/lib/gnet-partner-change'
 
 /**
  * What an operator needs to see on a GNet booking: the partner's requested type, the class it maps to, whether that
@@ -33,6 +34,11 @@ export interface AdminBookingGnet {
    * fixtures without it keep compiling; missing and null both mean "no summary". Null when the ledger read failed.
    */
   push?: GnetPushSummary | null
+  /**
+   * Phase 99 (D-05, D-07, D-13, D-16, D-17, D-18): what the partner changed, cancelled or was refused, and what the
+   * office and the driver have not seen yet. Display data; optional like `push`, and null when the events read failed.
+   */
+  partner_changes?: GnetPartnerChangeSummary | null
 }
 
 interface GnetRow {
@@ -48,6 +54,7 @@ interface GnetRow {
   decline_comment?: string | null
   closed_total_eur?: number | string | null
   agreed_amount_eur?: number | string | null
+  reference_amount_eur?: number | string | null
   partner:
     | { id: string; name: string; account_number: string | null; review_state: 'to_review' | 'reviewed' }
     | Array<{ id: string; name: string; account_number: string | null; review_state: 'to_review' | 'reviewed' }>
@@ -58,7 +65,7 @@ interface GnetRow {
 const GNET_INFO_SELECT =
   'booking_id, requested_vehicle_type, mapped_vehicle_class, mapping_exact, price_calc_state, ' +
   'exchange_closed_at, exchange_closed_code, declined_at, decline_reason_code, decline_comment, ' +
-  'closed_total_eur, agreed_amount_eur, ' +
+  'closed_total_eur, agreed_amount_eur, reference_amount_eur, ' +
   'partner:gnet_partners(id, name, account_number, review_state)'
 
 /**
@@ -88,8 +95,9 @@ export async function attachGnetInfo<
     return rows
   }
 
-  // One more query for the ledger of every GNet booking on the page. A failure leaves push null and the rest intact.
-  const ledgerByBooking = await readLedgerRows(ids)
+  // One query each for the ledger and the partner events of every GNet booking on the page. A failed read leaves only
+  // its own summary null and the rest intact.
+  const [ledgerByBooking, eventsByBooking] = await Promise.all([readLedgerRows(ids), readPartnerEvents(ids)])
   const bookingById = new Map(rows.map((row) => [row.id, row] as const))
 
   const byBooking = new Map<string, AdminBookingGnet>()
@@ -127,6 +135,10 @@ export async function attachGnetInfo<
               },
               booking: { status: own?.status ?? '', amount_eur: own?.amount_eur ?? null },
             }),
+      partner_changes:
+        eventsByBooking === null
+          ? null
+          : summarizePartnerChanges(eventsByBooking.get(r.booking_id) ?? [], r.reference_amount_eur ?? null),
     })
   }
 
@@ -320,6 +332,45 @@ async function readLedgerRows(bookingIds: string[]): Promise<Map<string, GnetLed
     return grouped
   } catch (err) {
     console.error(`[gnet-booking-info] push ledger read failed: ${err instanceof Error ? err.message : 'unknown'}`)
+    return null
+  }
+}
+
+// == Phase 99: the partner change summary =============================================================================
+
+// Explicit columns: field names and flags only. The table holds no values, and nothing here reads raw_payload.
+const PARTNER_EVENT_COLUMNS =
+  'id, booking_id, kind, outcome, reason_code, fields, driver_notice, assignment_removed, price_check, ' +
+  'pickup_moved_inside_hour, created_at, reviewed_at, driver_seen_at, ' +
+  'assignment:driver_assignments(status, released_at)'
+// What can still put a mark on a booking: not reviewed, a partner cancel (kept for good, D-17), or a change the driver
+// was told about and has not seen (D-13 outlives "Reviewed").
+const PARTNER_EVENT_FILTER =
+  'reviewed_at.is.null,outcome.eq.cancelled,and(driver_notice.is.true,driver_seen_at.is.null)'
+
+/** The partner events of many bookings in one query, grouped by booking. Null on any failure (logged by message only). */
+async function readPartnerEvents(bookingIds: string[]): Promise<Map<string, PartnerEventRow[]> | null> {
+  try {
+    const supabase = createSupabaseServiceClient()
+    const res = await supabase
+      .from('gnet_partner_events')
+      .select(PARTNER_EVENT_COLUMNS)
+      .in('booking_id', bookingIds)
+      .or(PARTNER_EVENT_FILTER)
+      .order('created_at', { ascending: false })
+    if (res.error) {
+      console.error(`[gnet-booking-info] partner events read failed: ${res.error.message}`)
+      return null
+    }
+    const grouped = new Map<string, PartnerEventRow[]>()
+    for (const row of (res.data as unknown as Array<PartnerEventRow & { booking_id: string }> | null) ?? []) {
+      const list = grouped.get(row.booking_id) ?? []
+      list.push(row)
+      grouped.set(row.booking_id, list)
+    }
+    return grouped
+  } catch (err) {
+    console.error(`[gnet-booking-info] partner events read failed: ${err instanceof Error ? err.message : 'unknown'}`)
     return null
   }
 }
