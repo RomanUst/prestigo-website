@@ -152,3 +152,52 @@ those two files; after the apply it goes into a new migration.
 
 Backlog candidate for the roadmap (not built in Phase 99): re-schedule the driver's 2-hour reminder when a partner time
 change is accepted (`reminder_decision=follow_up`, provisional).
+
+## Owner choices awaiting confirmation (recommended option applied or proposed)
+
+Raised by the executors of this phase. The owner has not decided any of them. "Code today" says what the code did on
+2026-12-22: none of the proposed changes is built. Which ones get built is decided after code review. The reminder
+question is in section 4.
+
+1. **History row "Partner changes reviewed" shows a "Not notified" badge** (99-07).
+   - Recommended: hide the badge on that row only.
+   - Alternative: keep it.
+   - Code today: shows the badge, so it does not follow the recommendation yet.
+2. **History label "Other note (no context)"** (99-02, 99-07; also in the Partner changes block, 99-10).
+   - Recommended: shorten to "Other note".
+   - Alternative: keep.
+   - Code today: long label, not yet as recommended.
+3. **A second partner update that lands between the sheet's last 30-second refresh and the driver's "Seen" press is also
+   marked seen** (99-08). The driver is not shown it and the office mark clears.
+   - Recommended: send the block's `at` with the press and stamp only events created at or before it.
+   - Alternative: accept the narrow window.
+   - Code today: the window exists, not yet as recommended.
+4. **A driver with a pending, not yet accepted, offer gets no change notice** (99-09).
+   - Recommended: keep (the offer page shows the live trip).
+   - Alternative: notify him too.
+   - Code today: follows the recommendation.
+5. **The reused "Trip removed" email says the booking "has been given to another driver"** (99-09). After a class change
+   the trip is only back to confirmed, so that may not be true yet. The push already states the real reason.
+   - Recommended: give this case its own sentence.
+   - Alternative: keep.
+   - Code today: reused sentence, not yet as recommended.
+6. **Driver emails label the pickup time "(Prague)" even for a pickup in another time zone** (99-05, 99-09: the "Trip
+   cancelled" and "Trip removed" emails; the new "Trip changed" email has no label).
+   - Recommended: drop the label for partner trips.
+   - Alternative: keep.
+   - Code today: label present, not yet as recommended.
+7. **"Reviewed" clears every unreviewed event of the booking** (99-10), including one that arrived after the office opened
+   it and was never on screen. The event stays in Change history and its operator email is sent anyway.
+   - Recommended: pass the shown event ids to `gnet_partner_mark_reviewed`. This changes migration 116, so it is possible
+     only while 116 is not applied: decide before the apply.
+   - Alternative: keep.
+   - Code today: clears everything, not yet as recommended.
+8. **Two flagged plan assumptions in the cancel rule** (99-01): a partner CANCEL on a booking whose pickup cannot be read
+   is refused; a repeated CANCEL after a refusal writes a second refused event.
+   - Recommended: keep both.
+   - Alternative: change them in 116 before the apply.
+   - Code today: follows the recommendation (in the migration file, which has never run against a database).
+9. **Long chip labels sit in a 120px status column** (99-06) and may widen it or be cut.
+   - Recommended: check on deploy day (check 11).
+   - Alternative: shorten the labels before the deploy.
+   - Code today: follows the recommendation, nothing changed; the layout has not been looked at in a browser.
