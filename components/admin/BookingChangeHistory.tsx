@@ -2,6 +2,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { StatusBadge } from './StatusBadge'
 import { DISPLAY_NOTE_SCOPES, noteCaption, type DisplayNoteScope } from '@/lib/reservation-display'
+import { officeFieldLabel } from '@/lib/gnet-partner-change'
 
 // Local type — deliberately NOT imported from types/database.types.ts (stale, Pitfall 1).
 interface AuditRow {
@@ -66,7 +67,8 @@ function humanizeField(field: string): string {
       return `Driver visibility of ${caption.toLowerCase()}`
     }
   }
-  return FIELD_LABELS[field] ?? field
+  // Phase 99 (D-15): the names a partner request writes come from the shared vocabulary; an unknown one prints as is.
+  return FIELD_LABELS[field] ?? officeFieldLabel(field)
 }
 
 function formatTimestamp(iso: string): string {
@@ -237,7 +239,7 @@ export function BookingChangeHistory({ bookingId, refreshKey = 0 }: BookingChang
                         flex: '1 1 auto',
                       }}
                     >
-                      {humanizeField(row.field)}: {row.old_value ?? '—'} → {row.new_value ?? '—'}
+                      {humanizeField(row.field)}: {row.old_value || '—'} → {row.new_value || '—'}
                     </span>
                     {row.source !== PARTNER_SOURCE && (
                       <StatusBadge
