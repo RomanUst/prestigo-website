@@ -509,6 +509,23 @@ describe('GnetPushBlock - close versions (S8)', () => {
     await screen.findByTestId('gnet-close-versions-b1')
   })
 
+  // A failed vehicle read leaves trip_vehicle null too: the block must not call that "not chosen".
+  it('says the vehicle could not be read instead of "not chosen" when the read failed', () => {
+    const unread = { driver_id: 'd1', trip_vehicle: null, trip_vehicle_unread: true }
+    const { rerender } = render(<GnetPushBlock booking={booking(basePush(), 'assigned', unread)} onPatched={vi.fn()} />)
+    expect(screen.getByTestId('gnet-push-vehicle-unread-b1').textContent).toBe(
+      'Could not read the assigned vehicle. Reload the bookings list.',
+    )
+    expect(screen.queryByTestId('gnet-push-no-vehicle-b1')).toBeNull()
+    expect(screen.getByTestId('gnet-push-block-b1').textContent).not.toContain('not chosen')
+    // A vehicle chosen since then is shown to the office elsewhere: neither line stays.
+    rerender(
+      <GnetPushBlock booking={booking(basePush(), 'assigned', { ...unread, trip_vehicle: { id: 'v1' } })} onPatched={vi.fn()} />,
+    )
+    expect(screen.queryByTestId('gnet-push-vehicle-unread-b1')).toBeNull()
+    expect(screen.queryByTestId('gnet-push-no-vehicle-b1')).toBeNull()
+  })
+
   it('shows the muted no-vehicle line when a driver is assigned and no vehicle is chosen', () => {
     const { rerender } = render(
       <GnetPushBlock booking={booking(basePush(), 'assigned', { driver_id: 'd1', trip_vehicle: null })} onPatched={vi.fn()} />,

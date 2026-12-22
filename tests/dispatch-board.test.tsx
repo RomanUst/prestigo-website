@@ -1023,6 +1023,38 @@ describe('DispatchBoard - assigned vehicle (Phase 98 plan 16)', () => {
     expect(chip.getAttribute('title')).toBe(NO_VEHICLE_TITLE)
   })
 
+  it('says "Vehicle not read", not "No vehicle", when the vehicle read failed', async () => {
+    await renderBoard(
+      [
+        makeBooking({
+          id: 'v7',
+          booking_reference: 'PRE-V7',
+          status: 'assigned',
+          driver_id: 'd1',
+          trip_vehicle: null,
+          trip_vehicle_unread: true,
+        }),
+        makeBooking({
+          id: 'v8',
+          booking_reference: 'PRE-V8',
+          status: 'completed',
+          driver_id: 'd1',
+          trip_vehicle: null,
+          trip_vehicle_unread: true,
+        }),
+      ],
+      { drivers },
+    )
+    const c = card('PRE-V7')
+    const chip = within(c).getByTestId('board-vehicle-unread-v7')
+    expect(chip.textContent).toBe('Vehicle not read')
+    expect(chip.getAttribute('title')).toBe('Could not read the assigned vehicle. Reload the bookings list.')
+    expect(within(c).queryByTestId('board-no-vehicle-v7')).toBeNull()
+    expect(c.textContent).not.toContain('No vehicle')
+    // A trip that is over showed no chip before and shows none now.
+    expect(screen.queryByTestId('board-vehicle-unread-v8')).toBeNull()
+  })
+
   it('shows no chip on a terminal card, an unassigned card, or a row whose list read carried no trip_vehicle', async () => {
     await renderBoard(
       [

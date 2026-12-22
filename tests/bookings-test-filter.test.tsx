@@ -400,3 +400,29 @@ describe('BookingsTable: the test filter is unavailable (SWR-04)', () => {
     expect(sign()).not.toBeNull()
   })
 })
+
+// A failed vehicle read leaves trip_vehicle null, as "no vehicle chosen" does: the line must tell them apart.
+describe('BookingsTable: the assigned vehicle could not be read', () => {
+  const UNREAD = 'Could not read the assigned vehicle. Reload the bookings list.'
+  const rows = [
+    row('u1', { status: 'assigned', driver_id: 'd1', trip_vehicle: null, trip_vehicle_unread: true }),
+    row('n1', { status: 'assigned', driver_id: 'd1', trip_vehicle: null }),
+    row('o1', { status: 'completed', driver_id: 'd1', trip_vehicle: null, trip_vehicle_unread: true }),
+  ]
+
+  it('says so in the list row and in the mobile card, and keeps "No vehicle" for a car that was not chosen', async () => {
+    stubList(() => rows)
+    renderTable(true)
+
+    await waitFor(() => expect(within(desktop()).getByTestId('trip-vehicle-line-n1')).toBeDefined())
+    for (const area of ['desktop-table', 'mobile-cards']) {
+      const scope = within(screen.getByTestId(area))
+      const unread = scope.getByTestId('trip-vehicle-line-u1')
+      expect(unread.textContent).toBe(UNREAD)
+      expect(unread.getAttribute('title')).toBeNull()
+      expect(scope.getByTestId('trip-vehicle-line-n1').textContent).toBe('No vehicle')
+      // A trip that is over showed no line before and shows none now.
+      expect(scope.queryByTestId('trip-vehicle-line-o1')).toBeNull()
+    }
+  })
+})
