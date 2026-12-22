@@ -37,6 +37,9 @@ const PICKUP_HELPER = 'Stored exactly as the partner sent it: local time at the 
 const NO_STOPS = 'No stops in this reservation.'
 const NO_ADDRESS = 'Address not stored.'
 const NO_PASSENGER_LIST = 'No passenger list stored.'
+const NOT_READ = 'Could not read this part. Reload the bookings list.'
+const VEHICLE_NOT_READ = "Could not read the partner's vehicle request. Reload the bookings list."
+const OLD_NOTES_LABEL = 'Notes (stored before per-field notes)'
 const NO_REQUESTED_TYPE = 'The requested type was not recorded for this reservation.'
 const ASSIGNED_VEHICLE = 'Assigned vehicle:'
 const NOT_CHOSEN = 'not chosen.'
@@ -49,8 +52,8 @@ const NO_NOTES = 'The partner sent no notes.'
 const CHANGED_HELPER =
   'The partner has changed this reservation since the first request. Earlier values are under Partner changes below.'
 const RELOAD = 'Reload evidence'
-const LOAD_ERROR =
-  'Could not load the partner requests and the exchange. The fields above come from the booking and are complete.'
+const LOAD_ERROR = 'Could not load the partner requests and the exchange.'
+const FIELDS_ABOVE = 'The fields above come from the booking.'
 const TRY_AGAIN = 'Try again'
 const REASON_SENT = 'Reason sent to the partner:'
 const VALUES_UNREADABLE = 'Old and new values could not be read. See Change history above.'
@@ -176,17 +179,25 @@ function Route({ booking }: { booking: AdminBooking }) {
 }
 
 function Passengers({ booking }: { booking: AdminBooking }) {
-  if ((booking.reservation?.passengers.length ?? 0) > 0) return <GnetPassengersBlock booking={booking} />
+  const reservation = booking.reservation
+  if (reservation && reservation.passengers.length > 0) return <GnetPassengersBlock booking={booking} />
   const lead = clientNameDisplay({
     firstName: booking.client_first_name,
     lastName: booking.client_last_name,
     bookingSource: booking.booking_source,
   })
+  const count = `${passengerCountLabel(effectivePassengerCount(booking.passengers, 0))}.`
   return (
     <>
-      <p style={textStyle}>
-        {`${NO_PASSENGER_LIST} ${passengerCountLabel(effectivePassengerCount(booking.passengers, 0))}.`}
-      </p>
+      {/* The loader puts a reservation object on every partner row it could read, so none means the read failed. */}
+      {reservation ? (
+        <p style={textStyle}>{`${NO_PASSENGER_LIST} ${count}`}</p>
+      ) : (
+        <>
+          <p style={mutedText}>{NOT_READ}</p>
+          <p style={textStyle}>{count}</p>
+        </>
+      )}
       <p style={lead.missing ? mutedText : textStyle}>{lead.text}</p>
     </>
   )
@@ -196,7 +207,11 @@ function Vehicle({ booking }: { booking: AdminBooking }) {
   return (
     <>
       <GnetVehicleLine booking={booking} />
-      {gnetDisplay(booking).requestedType === null && <p style={mutedText}>{NO_REQUESTED_TYPE}</p>}
+      {!booking.gnet ? (
+        <p style={mutedText}>{VEHICLE_NOT_READ}</p>
+      ) : (
+        gnetDisplay(booking).requestedType === null && <p style={mutedText}>{NO_REQUESTED_TYPE}</p>
+      )}
       <p style={textStyle}>
         {`${ASSIGNED_VEHICLE} ${booking.trip_vehicle ? vehicleLabel(booking.trip_vehicle) : NOT_CHOSEN}`}
       </p>
@@ -226,26 +241,38 @@ function evidenceNotes(booking: AdminBooking): EvidenceNote[] {
 }
 
 function Notes({ booking }: { booking: AdminBooking }) {
+  if (!booking.reservation) return <p style={mutedText}>{NOT_READ}</p>
   const notes = evidenceNotes(booking)
-  if (notes.length === 0) return <p style={mutedText}>{NO_NOTES}</p>
+  // A reservation from before Phase 96 has its partner text in the old field only, under the same rule as the Notes
+  // cell of the booking view. The old field has no per-note switch, so no visibility line.
+  const oldText = !hasGnetNotes(booking) && booking.special_requests?.trim() ? booking.special_requests : null
+  if (notes.length === 0 && !oldText) return <p style={mutedText}>{NO_NOTES}</p>
   return (
     <>
-      <ul style={plainList}>
-        {notes.map((n, i) => (
-          <li key={`${n.scope}-${n.stopPosition ?? i}`} style={{ ...column, gap: '4px' }}>
-            <span style={strongLabel}>{noteCaption(n.scope, n.stopPosition, 'office', n.context)}</span>
-            <span style={preWrap}>{n.body}</span>
-            {n.scope === 'affiliate' ? (
-              <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-                <BadgeShell family="neutral" label={OFFICE_ONLY} />
-                <span style={mutedLabel}>{NEVER_SHOWN}</span>
-              </span>
-            ) : (
-              <span style={mutedLabel}>{n.visible ? SHOWN : HIDDEN}</span>
-            )}
-          </li>
-        ))}
-      </ul>
+      {oldText && (
+        <>
+          <span style={strongLabel}>{OLD_NOTES_LABEL}</span>
+          <span style={preWrap}>{oldText}</span>
+        </>
+      )}
+      {notes.length > 0 && (
+        <ul style={plainList}>
+          {notes.map((n, i) => (
+            <li key={`${n.scope}-${n.stopPosition ?? i}`} style={{ ...column, gap: '4px' }}>
+              <span style={strongLabel}>{noteCaption(n.scope, n.stopPosition, 'office', n.context)}</span>
+              <span style={preWrap}>{n.body}</span>
+              {n.scope === 'affiliate' ? (
+                <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                  <BadgeShell family="neutral" label={OFFICE_ONLY} />
+                  <span style={mutedLabel}>{NEVER_SHOWN}</span>
+                </span>
+              ) : (
+                <span style={mutedLabel}>{n.visible ? SHOWN : HIDDEN}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {/* The block above exists only for notes it can switch or list; a name sign alone has none. */}
       {hasGnetNotes(booking) && <p style={mutedLabel}>{NOTES_FOOTER}</p>}
     </>
@@ -487,7 +514,9 @@ export function GnetEvidenceSection({ booking }: { booking: AdminBooking }) {
               role="alert"
               style={{ ...column, alignItems: 'flex-start', borderTop: '1px solid var(--admin-border)', padding: '16px 0' }}
             >
-              <p style={{ ...textStyle, color: 'var(--status-danger-fg)' }}>{LOAD_ERROR}</p>
+              <p style={{ ...textStyle, color: 'var(--status-danger-fg)' }}>
+                {booking.reservation && booking.gnet ? `${LOAD_ERROR} ${FIELDS_ABOVE}` : LOAD_ERROR}
+              </p>
               <button
                 type="button"
                 onClick={(e) => {
