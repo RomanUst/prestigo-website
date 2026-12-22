@@ -41,7 +41,11 @@ export function StatusBadge({ variant, label }: StatusBadgeProps) {
   return <BadgeShell family={STATUS_FAMILY[variant]} label={label} />
 }
 
-export function BadgeShell({ family, label }: { family: BadgeFamily; label: string }) {
+/**
+ * `wrap` lets the label break onto more lines, for a chip that must fit a narrow column (partner change chips,
+ * plan 99-19). Without it the badge is one line, cut with an ellipsis.
+ */
+export function BadgeShell({ family, label, wrap }: { family: BadgeFamily; label: string; wrap?: boolean }) {
   const fg = `var(--status-${family}-fg)`
   return (
     <span style={{
@@ -51,10 +55,12 @@ export function BadgeShell({ family, label }: { family: BadgeFamily; label: stri
       fontFamily: 'var(--font-montserrat)', fontSize: 'var(--admin-fs-label)',
       fontWeight: 'var(--admin-fw-strong)',
       textTransform: 'uppercase', letterSpacing: '0.08em',
-      whiteSpace: 'nowrap', maxWidth: '100%',
+      whiteSpace: wrap ? 'normal' : 'nowrap', textAlign: wrap ? 'left' : undefined, maxWidth: '100%',
     }}>
       <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: fg, flexShrink: 0 }} />
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{label}</span>
+      <span style={wrap ? { overflowWrap: 'anywhere', minWidth: 0 } : { overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+        {label}
+      </span>
     </span>
   )
 }

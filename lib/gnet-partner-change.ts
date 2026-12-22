@@ -592,6 +592,21 @@ export const PARTNER_CHANGE_MARKER_LABELS: Record<PartnerChangeMarkerKind, strin
   cancelled_by_partner: 'Cancelled by partner',
 }
 
+/**
+ * The text inside a list or board chip; the long label above stays in its title and in the booking view.
+ * Two bounds, asserted by the tests: at most 20 characters, no word over 9. The list's status column is 120px wide and
+ * these chips may wrap at spaces only, so a longer word would push the column wider (99-REVIEW-UI UWR-06).
+ * "by us" keeps our two refusals apart from the Phase 97 chip "GNet refused cancel". Fixed English only (T-99-65).
+ */
+export const PARTNER_CHANGE_MARKER_SHORT_LABELS: Record<PartnerChangeMarkerKind, string> = {
+  partner_cancel_refused: 'Cancel refused by us',
+  partner_update_refused: 'Change refused by us',
+  partner_changed: 'Partner change',
+  driver_not_seen: 'Change not seen',
+  price_check: 'Check price',
+  cancelled_by_partner: 'Partner cancelled',
+}
+
 export const PARTNER_REFUSAL_REASON_LABELS: Record<PartnerRefusalReason, string> = {
   too_close: 'pickup less than 1 hour away',
   in_progress: 'driver on the way or trip in progress',
