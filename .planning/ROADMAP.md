@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 41/43 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 14 gap-closure plans 100-30..100-43 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, revised after the plan check of 2026-12-22, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 42/43 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 14 gap-closure plans 100-30..100-43 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, revised after the plan check of 2026-12-22, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -471,7 +471,7 @@ Plans:
 - [ ] 100-26-PLAN.md — [BLOCKING, not autonomous] Live apply of 121 and 122 (renumbered from 118 and 119) after 116 / 117: decision checkpoint, comparison of the live admin_search_bookings with file 120, catalogue pre-check, grants (eleven functions), RLS, smokes 121 / 122 + 116 / 117 re-run, purge listing only, schema cache reload, deploy order 116, 117, 121, 122 (depends on gap plans 100-30..100-43)
 
 **Wave 10** *(blocked on Wave 9 completion)*
-- [ ] 100-27-PLAN.md — [not autonomous] Owner actions: every provisional choice (the gap-closure round included), the added GNet support question, deploy-day order, purge dry run, browser, device and robot checks
+- [x] 100-27-PLAN.md — [not autonomous] Owner actions: every provisional choice (the gap-closure round included), the added GNet support question, deploy-day order, purge dry run, browser, device and robot checks
 
 **Gap closure** *(from code review, see 100-REVIEW-DISPOSITION.md; one executor at a time; this phase's migrations are renumbered 118 to 121 and 119 to 122 so that they sort after main's live migration 120; SQL fixes go into the unapplied 121 and 122; none depends on 100-26 or 100-27)*
 - [x] 100-30-PLAN.md — Renumbering (wave 1, first and alone, mechanical): migrations, tests and smokes moved to 121 / 122, every reference updated; no new test, section 8 still on its old base until 100-43 (CR-01)
@@ -640,7 +640,7 @@ Plans:
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
-| 100. Certification Tooling & Evidence | v6.0 | 41/43 | In Progress|  |
+| 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 

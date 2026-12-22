@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-42-PLAN.md
-last_updated: "2026-12-22T20:28:43.352Z"
+stopped_at: Completed 100-27-PLAN.md; 100-26 open (decision=hold)
+last_updated: "2026-12-22T20:38:54.609Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: a31d1699b27287147387c6d3195a1f796007627c
+state_head: 611627fb9b72c7f8b5552de38999e6ea6565b73b
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 140
-  completed_plans: 137
+  completed_plans: 138
   percent: 13
 ---
 
@@ -368,6 +368,7 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-39: a missing reservation or gnet object reads 'could not read'; items 6 to 8 are dated and reloaded by hand, no refetch on the poll
 - [Phase 100]: 100-42: the list shows 'Test filter unavailable' when the database could not apply the test filter; the admin-only scan walks the import graph from the four driver roots and pins the log table and route names (provisional owner copy)
 - [Phase 100]: 100-42 follow-up: a failed vehicle read is marked trip_vehicle_unread and the GNet evidence says could not read; list, board and push block still read it as no vehicle
+- [Phase 100]: Live apply of 121 and 122 is on hold (100-26 Task 1); the owner answers of 100-27 are provisional and the GNet support e-mail is not sent
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -559,8 +560,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T20:28:43.158Z
-Stopped at: Completed 100-42-PLAN.md
+Last session: 2026-12-22T20:38:54.401Z
+Stopped at: Completed 100-27-PLAN.md; 100-26 open (decision=hold)
 Resume file: None
 
 ## Performance Metrics
@@ -770,6 +771,7 @@ Resume file: None
 | Phase 100 P41 | 5min | 2 tasks | 6 files |
 | Phase 100 P39 | 5min | 3 tasks | 4 files |
 | Phase 100 P42 | 8 min | 2 tasks | 9 files |
+| Phase 100 P27 | 6min | 3 tasks | 2 files |
 
 ## Operator Next Steps
 
