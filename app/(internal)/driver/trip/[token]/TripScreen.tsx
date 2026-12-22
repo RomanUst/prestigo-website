@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, TouchEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { CircleHelp, Clock, Info, MessageSquare, Navigation, Phone, TriangleAlert } from 'lucide-react'
-import { StatusBadge } from '@/components/admin/StatusBadge'
+import { BadgeShell, StatusBadge } from '@/components/admin/StatusBadge'
 import type { StatusBadgeVariant } from '@/components/admin/StatusBadge'
 import { DRIVER_STEP_LABEL, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import type { NavigationTarget } from '@/lib/driver-nav-url'
 import type { DriverStep } from '@/lib/booking-status'
+import { DRIVER_SCREEN_TEXT } from '@/lib/gnet-test-flag'
 import {
   DRIVER_STATUS_LABEL,
   formatPickupDate,
@@ -43,6 +44,8 @@ export interface TripScreenProps {
   }
   trip: {
     bookingReference: string
+    /** Phase 100 (D-10): a test trip is marked TEST on the sheet. Absent = false. */
+    isTest?: boolean
     pickupDate: string
     pickupTime: string
     originAddress: string
@@ -588,6 +591,7 @@ export default function TripScreen({
   }, [partnerChange, postProgress, handleSharedFailure])
 
   const badgeVariant = view.status as StatusBadgeVariant
+  const statusBadge = <StatusBadge variant={badgeVariant} label={statusLabel(view.status)} />
 
   if (completedAt !== null) {
     return (
@@ -778,7 +782,16 @@ export default function TripScreen({
               </div>
             ) : null}
           </div>
-          <StatusBadge variant={badgeVariant} label={statusLabel(view.status)} />
+          {trip.isTest ? (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+              {statusBadge}
+              <span data-testid="driver-test-mark" style={{ display: 'flex' }}>
+                <BadgeShell family="neutral" label={DRIVER_SCREEN_TEXT.chip} />
+              </span>
+            </div>
+          ) : (
+            statusBadge
+          )}
         </div>
 
         {trip.tour ? (

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { tripLinkViewState } from '@/lib/trip-token'
+import { isTestBooking } from '@/lib/gnet-test-flag'
 import { formatVehicleLabel } from '@/lib/email'
 import { buildDriverCash, buildTripView } from '@/lib/driver-trip-step'
 import { getNoShowView } from '@/lib/no-show'
@@ -67,6 +68,8 @@ interface TripSheetBookingRow {
   payment_currency?: string | null
   // Phase 94 (D-11): selected only for the cabinet (showDriverFee); the token page never reads it.
   driver_price_czk?: number | null
+  // Phase 100 (D-10): read only to mark a test trip on the sheet.
+  is_test?: boolean | null
 }
 
 interface TripSheetDriverRow {
@@ -102,7 +105,7 @@ const TRIP_SELECT =
   'origin_address, destination_address, origin_lat, origin_lng, destination_lat, destination_lng, ' +
   'client_first_name, client_last_name, flight_number, flight_iata, ' +
   'vehicle_class, distance_km, completed_at, no_show_requested_at, status, driver_id, ' +
-  'payment_mode, payment_state, payment_amount_minor, payment_currency, ' +
+  'payment_mode, payment_state, payment_amount_minor, payment_currency, is_test, ' +
   'landing_date, landing_time, pickup_offset_min, trip_type, hours, tour_title, tour_extra_hours, tour_description), ' +
   'drivers(name), ' +
   'vehicle_id, fleet_vehicles(make, model, color, plate)'
@@ -290,6 +293,7 @@ export default async function TripScreenForToken({
       view={view}
       trip={{
         bookingReference: booking.booking_reference,
+        isTest: isTestBooking(booking),
         pickupDate: booking.pickup_date,
         pickupTime: booking.pickup_time,
         originAddress: booking.origin_address ?? '',
