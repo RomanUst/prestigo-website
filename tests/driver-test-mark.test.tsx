@@ -1,8 +1,12 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import ClosedRideView from '@/components/driver/ClosedRideView'
 import OfferCard from '@/components/driver/OfferCard'
 import { RideRow } from '@/components/driver/RideList'
 import { listLiveOffers, OFFER_SELECT, type OfferView } from '@/lib/driver-cabinet/offers'
+import { resolveCabinetRide, RIDE_DETAIL_SELECT, type RideSummary } from '@/lib/driver-cabinet/ride-detail'
 import type { RideRowView } from '@/lib/driver-cabinet/rides'
 import { createFakeDriverCabinetDb } from './helpers/fake-driver-cabinet-db'
 
@@ -131,5 +135,72 @@ describe('offer card (S9)', () => {
     const test = render(<OfferCard offer={{ ...OFFER, isTest: true }} actions={actions} />)
     expect(test.container.textContent).toBe(`TEST${plainText}`)
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Accept', 'Decline'])
+  })
+})
+
+const SUMMARY: RideSummary = {
+  bookingReference: 'PRG-7',
+  dateLabel: 'Fri 27 Nov 2026',
+  pickupTime: '10:30',
+  pickup: 'Airport',
+  dropoff: 'Hotel',
+  vehicleLabel: 'Business Van',
+  feeLabel: null,
+}
+
+/** The value of the Booking row of the closed summary. */
+const bookingValue = () => screen.getByText('Booking').nextElementSibling?.textContent
+
+describe('closed ride summary (S9)', () => {
+  it('the ride-detail loader selects bookings.is_test and maps it to isTest, false without the column', async () => {
+    expect(RIDE_DETAIL_SELECT).toMatch(/bookings!inner\([^)]*\bis_test\b[^)]*\)/)
+    const db = cabinetDb(
+      [{ status: 'completed' }, { status: 'completed', is_test: true }, { status: 'completed', is_test: null }],
+      'accepted',
+    )
+    const flags: Array<boolean | undefined> = []
+    for (const id of ['a0', 'a1', 'a2']) {
+      const r = await resolveCabinetRide(db.client as never, DRIVER, id)
+      if (r.kind !== 'closed') throw new Error('closed expected')
+      flags.push(r.summary.isTest)
+    }
+    expect(flags).toEqual([false, true, false])
+  })
+
+  it.each(['completed', 'cancelled', 'no_show'] as const)('a %s test ride reads "{reference} · TEST"', (state) => {
+    render(<ClosedRideView state={state} backHref="/driver/rides?view=past" summary={{ ...SUMMARY, isTest: true }} />)
+    expect(bookingValue()).toBe('PRG-7 · TEST')
+  })
+
+  it.each([
+    ['missing', {}],
+    ['false', { isTest: false }],
+  ])('a ride that is not test (field %s) shows the reference alone', (_label, over) => {
+    render(<ClosedRideView state="completed" backHref="/driver/rides?view=past" summary={{ ...SUMMARY, ...over }} />)
+    expect(bookingValue()).toBe('PRG-7')
+    expect(screen.queryByText(/TEST/)).toBeNull()
+  })
+})
+
+// T-100-85: the office's GNet evidence and exchange views hold partner data and must never reach a driver screen.
+describe('driver files import no admin evidence or exchange component', () => {
+  const sources = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const full = path.join(dir, e.name)
+      if (e.isDirectory()) return sources(full)
+      return /\.tsx?$/.test(e.name) ? [full] : []
+    })
+
+  it('components/driver and lib/driver-cabinet take only the badge from components/admin', () => {
+    const files = ['components/driver', 'lib/driver-cabinet'].flatMap((d) => sources(path.resolve(__dirname, '..', d)))
+    expect(files.length).toBeGreaterThan(10)
+    const specs = files.flatMap((f) =>
+      [...fs.readFileSync(f, 'utf8').matchAll(/(?:from\s*|import\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]/gm)].map((m) => m[1]),
+    )
+    const offenders = specs.filter(
+      (s) => /evidence|exchange/i.test(s) || (/components\/admin\//.test(s) && s !== '@/components/admin/StatusBadge'),
+    )
+    expect(offenders).toEqual([])
+    expect(specs).toContain('@/components/admin/StatusBadge')
   })
 })
