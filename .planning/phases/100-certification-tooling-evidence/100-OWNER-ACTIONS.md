@@ -14,15 +14,17 @@ as a listing, and the checks that need a browser, a phone, a mailbox or the GNet
   Everything else waits for the apply and the deploy.
 - **Not proven yet:** no SQL of 116, 117, 121 or 122 has run on a database, and no screen has been opened in a browser.
 
-### One thing to fix before any screenshot goes to GNet
+### Fixed: a vehicle that could not be read is no longer shown as "no vehicle"
 
-When the vehicle of a trip cannot be read, the GNet status block of the booking view prints
-`Vehicle: not chosen. GNet has no vehicle details.` The bookings list and the board then show no vehicle. That can be
-untrue, and it can end up in a picture taken for GNet. The GNet evidence section already says that it could not read
-the vehicle; the other places do not. The mark `trip_vehicle_unread` is there, so the fix is small. It is not built.
+Before, when the vehicle of a trip could not be read, the GNet status block of the booking view printed
+`Vehicle: not chosen. GNet has no vehicle details.`, and the bookings list and the board printed `No vehicle`. It is
+fixed in the code and reaches the screen with the deploy. New sentences (provisional copy):
 
-- **Recommended:** fix it before any screenshot is sent to GNet.
-- **Alternative:** leave it, and reload the bookings list before every screenshot of a booking that has a driver.
+- GNet status block and bookings list row: `Could not read the assigned vehicle. Reload the bookings list.`
+- Board card: a grey chip `Vehicle not read`, with the same sentence as its hover text.
+
+A vehicle that really was not chosen reads as before. The booking view of a finished trip still shows `-` under
+`Assigned vehicle` when the car could not be read.
 
 ## 2. Owner choices awaiting confirmation (recommended option applied)
 
@@ -63,9 +65,10 @@ Until the apply, the change goes into migration 121 or 122. After the apply it n
      the reservations of a test sender, so a mistake deletes nothing.
    - Alternative: no restore in the admin, and two repair statements written here for you to run.
    - Cost to change: medium (remove the database function and the second step of the screen).
-   - Code today: as recommended. The typed account number is a guard of the screen only; the server route accepts the
-     restore without it. Over the restore question the window title is `Edit partner`; with nothing to restore the only
-     button reads `Keep as it is`. A restore refused for another reason (partner gone, expired sign-in) shows the
+   - Code today: as recommended. The typed account number is checked on the screen and again by the server: the route
+     reads the stored account number of that partner and refuses any other value, and a partner without one, before it
+     calls the database. The database itself has no such guard. Over the restore question the window title is
+     `Edit partner`; with nothing to restore the only button reads `Keep as it is`. A restore refused for another reason (partner gone, expired sign-in) shows the
      existing sentence "Could not change the test sender setting...".
 
 **Do not restore the reservations of gnettest. If it happened, switch the sender on again: every reservation is marked TEST again and its office calendar event is removed.**
@@ -73,8 +76,8 @@ Until the apply, the change goes into migration 121 or 122. After the apply it n
 Why this needs saying: the database refuses a restore only while the sender is on or while a test driver is assigned,
 and the gnettest reservations that exist today have no test driver. Restored, they would count in revenue statistics,
 appear in the office calendar and leave the list of reservations kept as evidence. Never restore them; switch the
-sender back on instead. The purge script's line about switched-off senders ends with "or restore them to real in the
-admin" — that advice is not for gnettest.
+sender back on instead. The purge script's line about switched-off senders now says:
+`Switch the sender on to list them. Restore them to real in the admin only if that sender was marked test by mistake, never for the certification test sender.`
 
 4. **[SQL] What record is kept of who switched or restored a sender?** (planner addition, choice G-9; plans 100-01,
    100-31)
@@ -446,6 +449,7 @@ New:
 - `This partner has no reservations marked TEST.`
 - `Restore TEST reservations to real...`
 - `This partner is a test sender again. Turn the switch off first.`
+- `The account number does not match this partner. Nothing was restored.`
 - `{n} reservations of {name} restored to real.`
 - `1 reservation of {name} restored to real.`
 - `{name} is now a test sender. {n} reservations of this partner are marked TEST.`
@@ -467,6 +471,7 @@ sentence stands under the driver's name)
 
 - `Test filter unavailable`
 - `The database could not filter by test bookings. The rows on this page are filtered; the page count includes every booking. Reload the page to try again.`
+- `Vehicle not read` (board card; the list row uses the sentence about the assigned vehicle below)
 
 **Booking view, GNet evidence**
 
@@ -496,8 +501,8 @@ sentence stands under the driver's name)
 **Purge script (terminal)**
 
 - `Delete mode must be run from a terminal. Nothing was removed.`
-- `Not listed: {n} test reservations of senders that are switched off. They cannot be removed. Switch the sender on to list them, or restore them to real in the admin.`
-- `Not listed: 1 test reservation of a sender that is switched off. It cannot be removed. Switch the sender on to list it, or restore it to real in the admin.`
+- `Not listed: {n} test reservations of senders that are switched off. They cannot be removed. Switch the sender on to list them. Restore them to real in the admin only if that sender was marked test by mistake, never for the certification test sender.`
+- `Not listed: 1 test reservation of a sender that is switched off. It cannot be removed. Switch the sender on to list it. Restore it to real in the admin only if that sender was marked test by mistake, never for the certification test sender.`
 - `The delete request ended with HTTP 408.`
 
 ### Three notes
@@ -635,7 +640,7 @@ cancellation) are no longer synced, so an existing Lead or CRM booking keeps its
 - Copy the request, answer and callback JSON from the exchange list of **TEST reservations only**.
 - GNet asks for sanitized examples: no credentials and no real passengers. Read what you paste before you send it.
 - Outgoing rows contain the chauffeur's name and phone number: use your test driver.
-- Fix the open item of section 1 before sending a screenshot.
+- Take screenshots only after the deploy, so that the vehicle fix of section 1 is on the screen.
 
 ## Declared limits
 

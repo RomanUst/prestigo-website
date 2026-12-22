@@ -11,20 +11,24 @@ Recorded 2026-12-22. During the Phase 99 run on 2026-12-21 the owner said the mi
 by code review or verification is fixed in `116_gnet_partner_changes.sql` / `117_gnet_partner_update.sql`, not in
 a new 118.
 
-## Numbering (checked 2026-12-21, must be re-checked right before the apply)
+## Numbering (checked 2026-12-22, must be re-checked right before the apply)
 
-- Production `supabase_migrations.schema_migrations`: highest applied is `115_stop_marks` (version 20261219224245).
-  Production also carries the unrelated `112_booking_change_requests`.
-- `origin/main` `supabase/migrations/`: highest file is `112_booking_change_requests.sql`.
-- 116 and 117 were free in both places on 2026-12-21. Another session can take a number at any time: repeat both
-  checks on apply day and renumber the files and their tests first if either number is taken.
+- Production `supabase_migrations.schema_migrations`: the latest applied are 120 (recorded there under the name
+  `admin_search_bookings_pickup_time_sort`) and `115_stop_marks`. Production also carries the unrelated
+  `112_booking_change_requests`. Read by the orchestrator on 2026-12-22, read-only.
+- `origin/main` `supabase/migrations/`: files up to `112_booking_change_requests.sql`, plus 120.
+- `origin/main` was merged into branch `docs/97-context` on 2026-12-22 (merge commit `6779beb3`).
+- 116 and 117 are free in both places. Phase 100's migrations are numbered 121 and 122 (not 118 and 119), so that they
+  sort after the live 120.
+- Another session can take a number at any time: repeat the checks on apply day and renumber the files and their tests
+  first if a number is taken.
 
 ## What has NOT been proven
 
 - Neither migration and neither smoke (`99-01-smoke-116.sql`, `99-04-smoke-117.sql`) has ever been parsed or run by a
   database. `tests/migration-116.test.ts` and `tests/migration-117.test.ts` check the SQL text only.
-- No grants, no RLS state and no cleanup counts exist yet. The lines `SMOKE_OK_116`, `SMOKE_OK_117`, `SMOKE_OK_110`
-  and the ten `anon_execute=false` lines are added here only by the real apply (plan Task 2), never by hand.
+- No grants, no RLS state and no cleanup counts exist yet. The SMOKE_OK line of 116 / 117 / 110 and the ten lines that
+  record that `anon` may not execute are added here only by the real apply (plan Task 2), never by hand.
 - The grants check covers ten functions; the list is in the `must_haves` of `99-11-PLAN.md`.
   `gnet_partner_mark_reviewed(uuid, uuid, uuid[])` replaced the two-argument form, and the re-created
   `gnet_apply_price(uuid, double precision, integer, integer)` was added to the list.
@@ -32,7 +36,10 @@ a new 118.
 ## Deploy order (binding)
 
 1. Apply `116_gnet_partner_changes`, then `117_gnet_partner_update` (plan 99-11 Task 2, all seven steps).
-2. Deploy the Phase 99 code the same day.
+2. Apply `121_gnet_test_flag`, then `122_gnet_purge_exchange_log` (plan 100-26; its steps, checks and schema reload are
+   in `../100-certification-tooling-evidence/100-26-LIVE-APPLY.md`).
+3. Deploy the code of Phases 97 to 100 the same day. A merge to `main` is a production deploy, so nothing is merged
+   before steps 1 and 2 are done.
 
 Why the order is strict, from the executors of this phase:
 

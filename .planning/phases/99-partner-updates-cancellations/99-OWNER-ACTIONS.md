@@ -79,6 +79,9 @@ FI-20=
    - the booking status is Cancelled and the list shows **Cancelled by partner** with the time (FI-23);
    - the driver received the "Trip cancelled" push and email, and the office received "Cancelled by partner";
    - the event is gone from the ops calendar;
+     (Since Phase 100 a test reservation is never in the office calendar: once the sender is marked "Test sender", do
+     this in the optional test calendar (`GOOGLE_CALENDAR_TEST_ID`) or on a real partner booking; the same applies to
+     checks 6 and 7 of section 5 and to the two calendar items under "Deferred to deploy day".)
    - after the cancel nothing more is sent to GNet for this booking: the GNet block of the booking shows no new status
      (FI-24).
 5. Note the results. If FI-20 or FI-23 still shows "Needs review", send the new report id to GNet support with question 1.
@@ -117,8 +120,8 @@ the trip to En route before the robot sends its UPDATE or CANCEL.
 | 3 | "Changed by partner" email arrives at the office | Sent once, with no retry | Owner | |
 | 4 | "Trip cancelled" push and email arrive; the wording says the partner cancelled | Needs a real phone and mailbox (CHG-03) | Owner with a driver phone | |
 | 5 | "Seen" pressed on the trip link sheet and, after a second update, in the driver cabinet; each press clears the office "Driver has not seen the change" mark | Never seen on a real phone (D-13) | Owner with a driver phone | |
-| 6 | The ops calendar event shows the new details after a partner change | The calendar follows through a database trigger that no test runs (CHG-03) | Owner | |
-| 7 | The ops calendar event is removed after a partner cancel | Same trigger; no application code removes the event (CHG-03) | Owner | |
+| 6 | The ops calendar event shows the new details after a partner change. Since Phase 100 a test reservation is never in the office calendar: once the sender is marked "Test sender", do this in the optional test calendar (`GOOGLE_CALENDAR_TEST_ID`) or on a real partner booking. | The calendar follows through a database trigger that no test runs (CHG-03) | Owner | |
+| 7 | The ops calendar event is removed after a partner cancel. Since Phase 100 a test reservation is never in the office calendar: once the sender is marked "Test sender", do this in the optional test calendar (`GOOGLE_CALENDAR_TEST_ID`) or on a real partner booking. | Same trigger; no application code removes the event (CHG-03) | Owner | |
 | 8 | A refused CANCEL sends the urgent email to the office, and the booking is unchanged | Sent once, with no retry (D-05) | Owner | |
 | 9 | A refused UPDATE sends "Partner asked for a change, refused" to the office, and nothing on the booking changed | The refusal has never run against a database (D-06, D-07) | Owner | |
 | 10 | A partner UPDATE that changes the vehicle class releases the driver: "Trip removed" push and email, trip back to confirmed (D-09) | Needs a real driver. No robot case is known to change the class; leave blank if it cannot be produced | Owner | |
@@ -139,7 +142,7 @@ those two files; after the apply it goes into a new migration.
       applied to every field and answered (CHG-01), a CANCEL answer matches what dispatch did (CHG-02, CHG-03)
 - [ ] Partner cancel: driver push and email, office mail, calendar event removed, urgent mail on a refused cancel
       (checks 4, 7, 8) — plan 99-05; truths: the accepted driver is told of an accepted cancel, a refused cancel reaches
-      the office only, the calendar event is removed by the database trigger (CHG-02, CHG-03, D-05, D-14)
+      the office only, the calendar event is removed by the database trigger (CHG-02, CHG-03, D-05, D-14). Since Phase 100 a test reservation is never in the office calendar: once the sender is marked "Test sender", do this in the optional test calendar (`GOOGLE_CALENDAR_TEST_ID`) or on a real partner booking.
 - [ ] Partner chips on the list and at the narrowest board column, list and board open on real data (checks 1, 11) —
       plan 99-06; truth: partner changes and refusals are marked on the list and the board with fixed labels (D-05, D-07,
       D-13, D-16, D-17)
@@ -149,7 +152,7 @@ those two files; after the apply it goes into a new migration.
       truth: one press confirms every unseen partner change of the assignment (D-13)
 - [ ] Change notices: driver push and email, office mails, refused update, class change that releases a driver, calendar
       event updated (checks 2, 3, 6, 9, 10) — plan 99-09; truths: the accepted driver is told what changed, the office
-      gets the changes or the refused request (CHG-01, D-07, D-09)
+      gets the changes or the refused request (CHG-01, D-07, D-09). Since Phase 100 a test reservation is never in the office calendar: once the sender is marked "Test sender", do this in the optional test calendar (`GOOGLE_CALENDAR_TEST_ID`) or on a real partner booking.
 - [ ] **Reviewed** clears the marks and writes the history row (check 12) — plan 99-10; truth: the office confirms
       partner changes in one press (D-15, D-16)
 - [ ] GNet support answers the email of section 1 (first send it: `support_email=later`)
@@ -207,6 +210,7 @@ section 4.
    - Alternative: keep.
    - Code today: after a partner class change the email has its own sentence, which says the partner changed the vehicle
      class (plan 99-18). The choice is provisional; one condition brings the old sentence back.
+   - The sentence the code sends now, for your approval: `Booking {reference} on {date} at {time} was taken off your list because the partner changed the vehicle class. You do not need to do anything.`
 6. **Driver emails label the pickup time "(Prague)" even for a pickup in another time zone** (99-05, 99-09: the "Trip
    cancelled" and "Trip removed" emails; the new "Trip changed" email has no label).
    - Recommended: drop the label for partner trips.
