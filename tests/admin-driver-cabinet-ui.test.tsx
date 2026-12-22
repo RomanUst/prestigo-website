@@ -567,3 +567,34 @@ describe('DriverForm Test driver switch (S7)', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+describe('DriversTable Test driver chip (S7)', () => {
+  const realId = '22222222-2222-4222-8222-222222222222'
+  const plainId = '88888888-8888-4888-8888-888888888888'
+
+  it('shows the neutral chip after the name of a test driver only', async () => {
+    routeFetch(FLEET)
+    render(
+      <DriversTable
+        drivers={[
+          makeDriver({ is_test: true }),
+          makeDriver({ id: realId, name: 'Ben', is_test: false }),
+          makeDriver({ id: plainId, name: 'Cora' }),
+        ]}
+        onEdit={vi.fn()}
+        onDeleted={vi.fn()}
+        onDriverChanged={vi.fn()}
+      />,
+    )
+    const chip = screen.getByTestId(`driver-test-${DRIVER_ID}`)
+    expect(chip.textContent).toBe('Test driver')
+    const cell = chip.closest('td') as HTMLTableCellElement
+    expect(cell.textContent).toBe('Ana NovakTest driver')
+    expect(cell.cellIndex).toBe(0)
+    expect((chip.firstElementChild as HTMLElement).style.backgroundColor).toBe('var(--status-neutral-bg)')
+    expect(screen.queryByTestId(`driver-test-${realId}`)).toBeNull()
+    expect(screen.queryByTestId(`driver-test-${plainId}`)).toBeNull()
+    expect(screen.getAllByText('Test driver')).toHaveLength(1)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+  })
+})
