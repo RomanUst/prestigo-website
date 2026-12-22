@@ -120,10 +120,11 @@ if (a.status === "blocked") {
 console.log(lines.join("\n"))
 '
 
-# Reads the same listing and prints three lines: status, count, fingerprint. A value of the wrong type is left empty.
+# Reads the same listing and prints three lines: status, count, fingerprint. A value of the wrong type is left empty, and
+# so is the count of an "ok" answer that contradicts its own lists.
 META_JS='
 const a = JSON.parse(require("fs").readFileSync(0, "utf8"))
-const agrees = a.status !== "ok" || a.count === a.removable.length
+const agrees = a.status !== "ok" || (a.count === a.removable.length && a.blocked.length === 0)
 const count = typeof a.count === "number" && agrees ? String(a.count) : ""
 const fingerprint = typeof a.fingerprint === "string" && /^[0-9a-f]{32}$/.test(a.fingerprint) ? a.fingerprint : ""
 console.log([a.status, count, fingerprint].join("\n"))
