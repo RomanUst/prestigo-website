@@ -8,7 +8,10 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { sendStub } = vi.hoisted(() => ({ sendStub: vi.fn() }))
+const { sendStub, mockFrom } = vi.hoisted(() => ({ sendStub: vi.fn(), mockFrom: vi.fn() }))
+
+// Only the default reader of the test flag reaches the database here; everything else of the engine is injected.
+vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom }) }))
 
 vi.mock('resend', () => ({
   Resend: function MockResend() {
@@ -31,7 +34,14 @@ const savedPw = process.env.GNET_PW
 
 let errSpy: ReturnType<typeof vi.spyOn>
 
+/** bookings.is_test as the default reader selects it: select('is_test').eq('id', x).maybeSingle(). */
+function serveBookingFlag(answer: { data: unknown; error: unknown }) {
+  mockFrom.mockImplementation(() => ({ select: () => ({ eq: () => ({ maybeSingle: async () => answer }) }) }))
+}
+
 beforeEach(() => {
+  mockFrom.mockReset()
+  serveBookingFlag({ data: { is_test: false }, error: null })
   sendStub.mockReset()
   sendStub.mockResolvedValue({ data: { id: 'e1' }, error: null })
   process.env.MANAGER_EMAIL = 'office@example.com'
@@ -638,5 +648,107 @@ describe('sendGnetPushAlert, signin kind', () => {
     process.env.MANAGER_EMAIL = 'office@example.com'
     sendStub.mockRejectedValueOnce(new Error('network'))
     await expect(sendGnetPushAlert({ kind: 'signin', detail: 'x' })).resolves.toBe(false)
+  })
+})
+
+// ── Phase 100 (D-11): the two alerts about a test reservation say so in the subject ───────────────────────────────
+
+describe('"[TEST] " at the start of the push alert subjects (Phase 100, D-11)', () => {
+  type PushAlert = Parameters<typeof sendGnetPushAlert>[0]
+  const alerts: Array<[string, PushAlert, string]> = [
+    [
+      'exhausted',
+      { kind: 'exhausted', bookingReference: 'PRG-1', code: 'CONFIRMED', lastError: 'GNet down', attempts: 6 },
+      'GNet status not delivered: PRG-1',
+    ],
+    ['not_queued', { kind: 'not_queued', bookingReference: 'PRG-1', code: 'CANCEL' }, 'GNet status not queued: PRG-1'],
+  ]
+  const mailAt = (n: number) => sendStub.mock.calls[n][0] as { subject: string; text: string }
+
+  it.each(alerts)('%s: prefixed for a test reservation only, the body unchanged', async (_kind, data, subject) => {
+    await sendGnetPushAlert({ ...data, isTest: true })
+    await sendGnetPushAlert({ ...data, isTest: false })
+    await sendGnetPushAlert(data)
+    expect([mailAt(0).subject, mailAt(1).subject, mailAt(2).subject]).toEqual([`[TEST] ${subject}`, subject, subject])
+    expect(mailAt(0).text).toBe(mailAt(2).text)
+    expect(mailAt(1).text).toBe(mailAt(2).text)
+  })
+
+  it('the sign-in subject takes the flag like every other subject of the function', async () => {
+    await sendGnetPushAlert({ kind: 'signin', detail: 'GnetTokenError AUTH_FAILED', isTest: true })
+    expect(mailAt(0).subject).toBe('[TEST] GNet sign-in refused')
+  })
+
+  /** Six failed attempts: the sixth raises the exhausted alert. */
+  async function exhaust(over: Partial<GnetPushEngineDeps>) {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    await planConfirmed(d)
+    const { deps, alerts: stubs } = setup(d, vi.fn().mockRejectedValue(new Error('GNet down')))
+    Object.assign(deps, over)
+    let last
+    for (let n = 1; n <= 6; n += 1) {
+      last = await drainGnetPushes(d.bookingId, { source: 'retry', deps })
+      d.advance(61_000)
+    }
+    return { d, stubs, last }
+  }
+
+  /** The plan and the re-plan row both fail: the not-queued alert. */
+  async function notQueue(over: Partial<GnetPushEngineDeps>) {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+    const { deps, alerts: stubs } = setup(d, vi.fn())
+    deps.ledger = { ...d.ledger, plan: vi.fn().mockRejectedValue(new Error('db down')) }
+    deps.enqueue = vi.fn().mockResolvedValue('error')
+    Object.assign(deps, over)
+    await pushGnetForTransition(
+      { bookingId: d.bookingId, bookingSource: 'gnet', status: 'cancelled', amountEur: 120, logTag: '[t]' },
+      deps,
+    )
+    return { d, stubs }
+  }
+
+  it('the engine hands the flag of the booking to both alerts', async () => {
+    const loadBookingIsTest = vi.fn().mockResolvedValue(true)
+    const first = await exhaust({ loadBookingIsTest })
+    expect(loadBookingIsTest).toHaveBeenCalledWith(first.d.bookingId)
+    expect(first.stubs.exhausted).toHaveBeenCalledWith(expect.objectContaining({ isTest: true }))
+    const second = await notQueue({ loadBookingIsTest })
+    expect(second.stubs.notQueued).toHaveBeenCalledWith({
+      bookingReference: 'PRG-20990510-AAAAAA',
+      code: 'CANCEL',
+      isTest: true,
+    })
+  })
+
+  it('a reader that answers false or throws gives no prefix; the alert is still sent and the result unchanged', async () => {
+    for (const loadBookingIsTest of [vi.fn().mockResolvedValue(false), vi.fn().mockRejectedValue(new Error('db down'))]) {
+      const first = await exhaust({ loadBookingIsTest })
+      expect(first.last?.stop.reason).toBe('exhausted')
+      expect(first.stubs.exhausted).toHaveBeenCalledTimes(1)
+      expect(first.stubs.exhausted.mock.calls[0][0]).not.toHaveProperty('isTest')
+      const second = await notQueue({ loadBookingIsTest })
+      expect(second.stubs.notQueued).toHaveBeenCalledTimes(1)
+      expect(second.stubs.notQueued.mock.calls[0][0]).not.toHaveProperty('isTest')
+    }
+  })
+
+  it('by default the flag is read by the tolerant reader and reaches the real mail', async () => {
+    serveBookingFlag({ data: { is_test: true }, error: null })
+    await exhaust({ alerts: {} })
+    expect(mockFrom).toHaveBeenCalledWith('bookings')
+    expect(mailAt(0).subject).toBe('[TEST] GNet status not delivered: PRG-20990510-AAAAAA')
+
+    sendStub.mockClear()
+    await notQueue({ alerts: {} })
+    expect(mailAt(0).subject).toBe('[TEST] GNet status not queued: PRG-20990510-AAAAAA')
+  })
+
+  it('by default a failed read means no prefix, and only the code is logged', async () => {
+    serveBookingFlag({ data: null, error: { code: 'XX001', message: 'secret row text' } })
+    await exhaust({ alerts: {} })
+    expect(mailAt(0).subject).toBe('GNet status not delivered: PRG-20990510-AAAAAA')
+    const logged = JSON.stringify(errSpy.mock.calls)
+    expect(logged).toContain('XX001')
+    expect(logged).not.toContain('secret row text')
   })
 })

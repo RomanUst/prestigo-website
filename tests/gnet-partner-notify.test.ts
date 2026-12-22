@@ -1315,3 +1315,81 @@ describe('Phase 100 (D-09): the partner notices of a test reservation', () => {
     })
   })
 })
+
+// ── Plan 100-15, task 2: the office subject of a test reservation starts with "[TEST] " (D-11) ──────────────────────
+
+describe('Phase 100 (D-11): "[TEST] " in the partner change alerts', () => {
+  type Email = typeof import('@/lib/email')
+  type Alert = Parameters<Email['sendGnetPartnerChangeAlert']>[0]
+  const pickup = { pickupDate: '2099-05-10', pickupTime: '14:30' }
+
+  const subjects: Array<[string, Alert, string]> = [
+    [
+      'cancel_refused',
+      { kind: 'cancel_refused', bookingReference: 'PRG-1', reason: 'too_close', bookingStatus: 'confirmed', ...pickup },
+      'URGENT: partner asked to cancel, refused — PRG-1',
+    ],
+    [
+      'cancelled',
+      { kind: 'cancelled', bookingReference: 'PRG-1', driverName: 'Jan', previousStatus: 'assigned', ...pickup },
+      'Cancelled by partner — PRG-1',
+    ],
+    [
+      'update_refused',
+      { kind: 'update_refused', bookingReference: 'PRG-1', reason: 'too_close', bookingStatus: 'assigned', changes: [] },
+      'Partner asked for a change, refused — PRG-1',
+    ],
+    [
+      'updated',
+      {
+        kind: 'updated',
+        bookingReference: 'PRG-1',
+        changes: [],
+        driverName: 'Jan',
+        driverNotified: true,
+        assignmentRemoved: false,
+        priceCheck: false,
+        pickupMovedInsideHour: false,
+      },
+      'Changed by partner — PRG-1',
+    ],
+  ]
+
+  it.each(subjects)('%s: prefixed for a test reservation only, the body unchanged', async (_kind, data, subject) => {
+    const { sendGnetPartnerChangeAlert } = await vi.importActual<Email>('@/lib/email')
+    await sendGnetPartnerChangeAlert({ ...data, isTest: true })
+    await sendGnetPartnerChangeAlert({ ...data, isTest: false })
+    await sendGnetPartnerChangeAlert(data)
+    const mails = sendStub.mock.calls.map((c) => c[0] as { subject: string; text: string })
+    expect(mails.map((m) => m.subject)).toEqual([`[TEST] ${subject}`, subject, subject])
+    expect(mails[0].text).toBe(mails[2].text)
+  })
+
+  const notices: Array<[string, () => Promise<unknown>]> = [
+    ['a refused cancel', cancel(refused)],
+    ['an accepted cancel', cancel(cancelled())],
+    ['a refused update', update(refusedUpdate)],
+    ['an applied update', update(updatedOutcome())],
+  ]
+
+  it.each(notices)('%s: the notice module passes the flag of a test reservation, and only then', async (_name, run) => {
+    serve({ bookingIsTest: true, driverIsTest: true })
+    await run()
+    expect(mockOfficeAlert.mock.calls[0][0]).toHaveProperty('isTest', true)
+    mockOfficeAlert.mockClear()
+    serve()
+    await run()
+    expect(mockOfficeAlert.mock.calls[0][0].isTest).toBeUndefined()
+    mockOfficeAlert.mockClear()
+    serve({ bookingIsTest: true, flagError: 'bookings' })
+    await run()
+    expect(mockOfficeAlert.mock.calls[0][0].isTest).toBeUndefined()
+  })
+
+  it('without MANAGER_EMAIL the flag travels too', async () => {
+    delete process.env.MANAGER_EMAIL
+    serve({ bookingIsTest: true })
+    await notifyPartnerCancel({ bookingId: 'b-1', outcome: refused })
+    expect(mockOfficeAlert.mock.calls[0][0]).toHaveProperty('isTest', true)
+  })
+})
