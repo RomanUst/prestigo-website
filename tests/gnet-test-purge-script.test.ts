@@ -267,6 +267,65 @@ describe('listing mode', () => {
     expect(r.out).toContain('Detail: booking_surprises')
   })
 
+  // sender_off_count (plan 100-32): test reservations of a switched-off sender are in none of the three lists
+  const SEVERAL =
+    'Not listed: 3 test reservations of senders that are switched off. They cannot be removed. Switch the sender on to list them, or restore them to real in the admin.'
+  const ONE =
+    'Not listed: 1 test reservation of a sender that is switched off. It cannot be removed. Switch the sender on to list it, or restore it to real in the admin.'
+
+  function listed(overrides: Record<string, unknown>) {
+    canned('list', { body: listing(overrides) })
+    return run([PROJECT_URL])
+  }
+
+  it.each([
+    [3, SEVERAL],
+    [1, ONE],
+  ])('says after the count that %i are not listed because a sender is switched off', (count, sentence) => {
+    const r = listed({ sender_off_count: count })
+    expect(r.code).toBe(0)
+    expect(r.stdout.split('\n')).toContain(sentence)
+    expect(r.stdout).toContain(`Removable count: 2\n${sentence}\n`)
+  })
+
+  it.each<[string, unknown]>([
+    ['zero', 0],
+    ['negative', -2],
+    ['fractional', 2.5],
+    ['a number as text', '3'],
+    ['null', null],
+    ['true', true],
+    ['a list', [3]],
+    ['a shell command', '$(touch marker)'],
+    ['a terminal escape', '\u001b[2J3'],
+    ['a second line', '3\nNot listed: 9'],
+  ])('adds nothing when sender_off_count is %s', (_name, value) => {
+    const without = listed({})
+    const r = listed({ sender_off_count: value })
+    expect(without.stdout).not.toContain('Not listed')
+    expect(r.code).toBe(0)
+    expect(r.stdout).toBe(without.stdout)
+    expect(r.stderr).toBe(without.stderr)
+    expect(readdirSync(workDir)).toEqual([])
+  })
+
+  it('says it for a blocked listing too, without changing its exit status', () => {
+    const r = listed({ status: 'blocked', reason: 'money_trace', sender_off_count: 3 })
+    expect(r.code).toBe(1)
+    expect(r.stdout).toContain(SEVERAL)
+    expect(r.out).toContain('Nothing was removed.')
+  })
+
+  it('never lets the switched-off count enable a delete', () => {
+    canned('list', { body: listing({ removable: [], count: 0, sender_off_count: 3 }) })
+    canned('delete', { body: { status: 'purged', count: 3, run_id: 'x' } })
+    const r = run([PROJECT_URL, '--delete'], `${KEY}\nDELETE 3 TEST RESERVATIONS\n`)
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain(SEVERAL)
+    expect(r.stdout).toContain('There is nothing to remove.')
+    expect(calls()).toHaveLength(1)
+  })
+
   it.each<[string, Answer]>([
     ['an HTTP error', { status: 401, body: { message: 'RAW-BODY-MARKER' } }],
     // a listing removes nothing, so a server error here is not an unknown outcome
