@@ -53,23 +53,30 @@ export const UNKNOWN_KEY_PLACEHOLDER = '[unknown key]'
 const MAX_DEPTH = 64
 
 /**
- * Short words are compared whole, or with one word of the key (GNET_PW, gnetUid): as substrings they would catch
- * "passengers" and "author".
+ * Short words are compared whole, or with one word of the key (GNET_PW, gnetUid, webhookKey): as substrings they would
+ * catch "passengers", "author" and "monkey". A key that ends in "pw" or "pwd" (GNETPW) is a credential too.
  */
-const CREDENTIAL_WORDS = new Set(['auth', 'pass', 'pw', 'pwd', 'uid'])
-const CREDENTIAL_PARTS = ['authorization', 'token', 'password', 'secret', 'apikey', 'credential']
+const CREDENTIAL_WORDS = new Set(['auth', 'key', 'login', 'pass', 'pw', 'pwd', 'uid', 'username'])
+/** Long enough to mean a credential wherever they stand in a key. */
+const CREDENTIAL_PARTS = [
+  'accesskey', 'apikey', 'authorization', 'bearer', 'cookie', 'credential', 'gnetuid', 'jwt', 'passphrase', 'passwd',
+  'password', 'privatekey', 'secret', 'session', 'signature', 'token',
+]
 
 /**
- * "Basic x" or "Bearer x" as the whole value, or at its start when x is long enough to be a token. A sentence such as
- * "Basic transfer to the airport" is not one.
+ * A Basic or Bearer credential anywhere in a text: the word, then at least 12 characters of the token alphabet, so
+ * "Basic sedan" is not one. Only the credential is replaced. One rule for a stored value and for redactText.
  */
-const AUTH_VALUE = /^\s*(?:basic|bearer)\s+(?:[A-Za-z0-9._~+/=-]+\s*$|[A-Za-z0-9._~+/=-]{16,}(?=\s))/i
-
-/** A Basic or Bearer credential anywhere in a text: the word, then at least 12 characters of the token alphabet. */
 const SCHEME_CREDENTIAL = /\b((?:basic|bearer)\s+)[A-Za-z0-9._~+/=-]{12,}/gi
 
+function redactSchemes(text: string): string {
+  return text.replace(SCHEME_CREDENTIAL, `$1${REDACTED_MARKER}`)
+}
+
 /** The names whose value is replaced in a text. */
-const PAIR_NAMES = 'authorization|token|password|passwd|secret|api[ _-]?key|pwd|pw'
+const PAIR_NAMES =
+  'authorization|token|password|passwd|passphrase|secret(?:[ _-]?key)?|(?:api|access|private|webhook)[ _-]?key|' +
+  'signature|cookie|session(?:[ _-]?id)?|jwt|pwd|pw'
 
 /**
  * A name, a colon or an equals sign, a value. The first group is everything that stays: the name, the sign, a Basic or
@@ -92,8 +99,7 @@ const CREDENTIAL_PAIR = new RegExp(
  * a pattern, so a credential written in a form it does not know stays. Never throws.
  */
 export function redactText(text: string): string {
-  return text
-    .replace(SCHEME_CREDENTIAL, `$1${REDACTED_MARKER}`)
+  return redactSchemes(text)
     .replace(CREDENTIAL_PAIR, (match: string, kept: string, ...groups: unknown[]) => {
       // Four forms of (opening quote, value); exactly one pair is set.
       for (let i = 0; i < 8; i += 2) {
@@ -109,11 +115,16 @@ function normaliseKey(key: string): string {
   return key.toLowerCase().replace(/[_\-.\s]/g, '')
 }
 
+const WORD_BREAK = /[_\-.\s]+|(?<=[a-z0-9])(?=[A-Z])/
+const ACRONYM_BREAK = /[_\-.\s]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/
+
 function isCredentialKey(key: string): boolean {
   const whole = normaliseKey(key)
   if (CREDENTIAL_PARTS.some((part) => whole.includes(part))) return true
-  const words = key.split(/[_\-.\s]+|(?<=[a-z0-9])(?=[A-Z])/).map((word) => word.toLowerCase())
-  return CREDENTIAL_WORDS.has(whole) || words.some((word) => CREDENTIAL_WORDS.has(word))
+  if (CREDENTIAL_WORDS.has(whole) || whole.endsWith('pw') || whole.endsWith('pwd')) return true
+  // The words of "gnet_pw" and "gnetPw", then also with an acronym split from the word after it ("HTTPAuth").
+  const words = [...key.split(WORD_BREAK), ...key.split(ACRONYM_BREAK)]
+  return words.some((word) => CREDENTIAL_WORDS.has(word.toLowerCase()))
 }
 
 /** Postgres refuses U+0000 and lone surrogates; one of them in GNet's answer would lose the whole row. */
@@ -121,9 +132,21 @@ function cleanText(text: string): string {
   return stripUnsafeText(text) as string
 }
 
+/**
+ * jsonb stores 1e308 or 1e-300 with all their digits, while the writer's cap counts the short form: a few hundred of
+ * them would pass the cap and be refused by the size CHECK of migration 122, and the row would be lost. So a number
+ * outside the plain range is stored as its short text form. Infinity is left alone: JSON writes it as null.
+ */
+function storedNumber(value: number): number | string {
+  const size = Math.abs(value)
+  const long = Number.isFinite(value) && (size >= 1e21 || (size !== 0 && size < 1e-6))
+  return long ? String(value) : value
+}
+
 // Object.fromEntries defines own properties, so a "__proto__" key stays a plain key and never sets a prototype.
 function redactAt(value: unknown, depth: number): unknown {
-  if (typeof value === 'string') return AUTH_VALUE.test(value) ? REDACTED_MARKER : cleanText(value)
+  if (typeof value === 'string') return redactSchemes(cleanText(value))
+  if (typeof value === 'number') return storedNumber(value)
   if (value === null || typeof value !== 'object') return value
   if (depth >= MAX_DEPTH) return TOO_DEEP_MARKER
   if (Array.isArray(value)) return value.map((item) => redactAt(item, depth + 1))
@@ -302,8 +325,8 @@ export function scrubUnlinkedBody(value: unknown, side: ScrubSide): unknown {
 /**
  * D-20: the writer's cap, measured on the compact JSON in UTF-8 bytes. The database limit is the CHECK of migration 122
  * (131072 bytes of the jsonb text form). This cap makes hitting the CHECK rare, not impossible: the text form adds
- * spaces, and a number such as 1e308 is stored with all its digits. A row the CHECK refuses is not stored and the
- * writer logs a code (D-21).
+ * spaces. A number that jsonb would write out digit by digit is already a short text by then (storedNumber). A row the
+ * CHECK refuses is not stored and the writer logs a code (D-21).
  */
 export const EXCHANGE_BODY_MAX_BYTES = 64_000
 
