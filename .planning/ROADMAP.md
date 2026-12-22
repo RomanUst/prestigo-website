@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 40/43 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 14 gap-closure plans 100-30..100-43 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, revised after the plan check of 2026-12-22, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 41/43 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 14 gap-closure plans 100-30..100-43 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, revised after the plan check of 2026-12-22, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -487,7 +487,7 @@ Plans:
 - [x] 100-40-PLAN.md — Test sender switch on screen (wave 7): "could not confirm" instead of "nothing was changed", the restore question after switching off with a typed account number, true totals, cut list named (UWR-04, WR-02, SIN-09, UIN-04)
 - [x] 100-41-PLAN.md — Assignment dialog (wave 7): "drivers could not be loaded" told apart from "no test driver", fresh driver list after a rule refusal (UWR-07, UIN-05)
 - [x] 100-39-PLAN.md — GNet evidence section (wave 8): "could not read" told apart from "the partner sent none", notes of older reservations, load time with reload, checked lists inside a boundary, Refused chip per contract (UWR-01, UWR-02, UWR-03, UIN-01, UIN-02, UIN-03)
-- [ ] 100-42-PLAN.md — Bookings list and static scan (wave 8): "Test filter unavailable" sign, admin-only scan over the import graph of the driver roots with name pins (SWR-04, UWR-05)
+- [x] 100-42-PLAN.md — Bookings list and static scan (wave 8): "Test filter unavailable" sign, admin-only scan over the import graph of the driver roots with name pins (SWR-04, UWR-05)
 
 **UI hint**: yes
 **Security-relevant**: yes — commit with `security:` prefix. The exchange log holds partner passengers' names and phone numbers: admin-only, no secrets stored, with a check whether the erasure process must reach it; the purge command must be impossible to point at real bookings.
@@ -640,7 +640,7 @@ Plans:
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
-| 100. Certification Tooling & Evidence | v6.0 | 40/43 | In Progress|  |
+| 100. Certification Tooling & Evidence | v6.0 | 41/43 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 

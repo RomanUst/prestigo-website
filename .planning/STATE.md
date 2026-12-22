@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-39-PLAN.md
-last_updated: "2026-12-22T20:19:21.920Z"
+stopped_at: Completed 100-42-PLAN.md
+last_updated: "2026-12-22T20:28:43.352Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: b3e55bba04403b400cc33ddca86c8dcb55d0ff0c
+state_head: a31d1699b27287147387c6d3195a1f796007627c
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 140
-  completed_plans: 136
+  completed_plans: 137
   percent: 13
 ---
 
@@ -366,6 +366,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-41: after test_driver_required or test_driver_not_allowed the drivers are read again; a failed re-read keeps the list on screen
 - [Phase 100]: 100-39: the loaded-at line of the GNet evidence stands between item 5 and item 6, where 'the fields above follow the booking' is true; Reload stays top right
 - [Phase 100]: 100-39: a missing reservation or gnet object reads 'could not read'; items 6 to 8 are dated and reloaded by hand, no refetch on the poll
+- [Phase 100]: 100-42: the list shows 'Test filter unavailable' when the database could not apply the test filter; the admin-only scan walks the import graph from the four driver roots and pins the log table and route names (provisional owner copy)
+- [Phase 100]: 100-42 follow-up: a failed vehicle read is marked trip_vehicle_unread and the GNet evidence says could not read; list, board and push block still read it as no vehicle
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -557,8 +559,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T20:19:21.703Z
-Stopped at: Completed 100-39-PLAN.md
+Last session: 2026-12-22T20:28:43.158Z
+Stopped at: Completed 100-42-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -767,6 +769,7 @@ Resume file: None
 | Phase 100 P40 | 9 min | 3 tasks | 3 files |
 | Phase 100 P41 | 5min | 2 tasks | 6 files |
 | Phase 100 P39 | 5min | 3 tasks | 4 files |
+| Phase 100 P42 | 8 min | 2 tasks | 9 files |
 
 ## Operator Next Steps
 
