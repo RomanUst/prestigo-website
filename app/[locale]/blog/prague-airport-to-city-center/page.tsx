@@ -299,7 +299,7 @@ function buildArticle(p: Fares) {
     },
     {
       q: 'How do I get from Prague Airport to Old Town?',
-      a: 'Two practical ways. By public transport: trolleybus 59 from outside either arrivals hall to Nádraží Veleslavín, then metro A to Staroměstská — 45 to 55 minutes on a single 90-minute PID ticket, plus a 5-minute walk to Old Town Square. By car: a taxi, ride-hail or pre-booked chauffeur takes 30 to 40 minutes. Old Town (Staré Město) is pedestrian-restricted, so cars stop at the nearest permitted point and the last 100 to 200 metres to hotels in the inner lanes are usually on foot. With heavy luggage or a late-night arrival, a pre-booked door-to-door transfer saves the metro change and the walk over cobblestones.',
+      a: 'Two practical ways. By public transport: trolleybus 59 from outside either arrivals hall to Nádraží Veleslavín, then metro A to Staroměstská — 45 to 55 minutes on a single 90-minute PID ticket, plus a 5-minute walk to Old Town Square. By car: a taxi from Prague Airport to Old Town, a ride-hail or a pre-booked chauffeur takes 30 to 40 minutes off-peak, 40 to 50 minutes in the weekday rush hours and about 25 to 30 minutes late at night. Old Town (Staré Město) is largely a pedestrian zone, so where the car stops depends on the address: hotels on the edge — along Pařížská, around náměstí Republiky and on the embankment near Charles Bridge — are reached at the entrance, while for hotels in the inner lanes around Old Town Square, Celetná and Karlova the car stops at the nearest permitted point and the last 100 to 200 metres are on foot. With heavy luggage or a late-night arrival, a pre-booked door-to-door transfer saves the metro change, and the chauffeur helps with the bags over the cobblestones.',
     },
     {
       q: 'What is the cheapest way from Prague Airport to the city centre?',
@@ -622,6 +622,34 @@ export default async function GuidePragueAirportPage({ params }: { params: Promi
               </tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      {/* Old Town drop-off */}
+      <section className="bg-anthracite-mid py-16 md:py-24 border-b border-anthracite-light">
+        <div className="max-w-4xl mx-auto px-6 md:px-12">
+          <p className="label mb-6">Old Town drop-off</p>
+          <span className="copper-line mb-6 block" />
+          <h2 className="display text-[28px] md:text-[36px] mb-6">Prague Airport to Old Town: <span className="display-italic">where a car can actually stop.</span></h2>
+          <p className="body-text text-[13px] mb-8" style={{ lineHeight: '1.9' }}>
+            A taxi from Prague Airport to Old Town takes 30 to 40 minutes, but it rarely ends at the door.
+            The lanes around Old Town Square, Celetná and Karlova are a pedestrian zone, so every car — taxi,
+            ride-hail or chauffeur — stops at the nearest point where vehicles are allowed. How far you walk
+            from there depends on which side of Staré Město your hotel is on.
+          </p>
+          <ul className="flex flex-col gap-6">
+            {[
+              ['Hotels on the edge of Old Town', 'Addresses along Pařížská, around náměstí Republiky and the Municipal House, and on the embankment near the Rudolfinum and Charles Bridge sit on streets open to cars. The larger hotels there have a forecourt or a marked stopping bay, so the car pulls up at the entrance.'],
+              ['Hotels in the inner lanes', 'Around Old Town Square, on Celetná, Karlova and the passages between them, the car stops at the closest permitted corner and the last 100 to 200 metres are on foot. Send the driver the exact hotel name in advance — many hotels have an agreed drop-off point, and the reception can tell you which street to approach from.'],
+              ['Journey time by time of day', 'Late evening and night: about 25 to 30 minutes. Daytime off-peak (10:00–15:30 and after 19:00): 30 to 40 minutes. Weekday rush hours (07:30–09:30 and 16:00–18:30): 40 to 50 minutes, most of it on the approach to the centre rather than on the airport road.'],
+              ['Luggage on the cobblestones', `Suitcase wheels and Old Town cobbles do not get along, and that final walk is where a pre-booked transfer earns its place. A PRESTIGO chauffeur meets you in arrivals, loads the bags, stops at the closest permitted point to your hotel and helps with the luggage over the last stretch. The airport fare is fixed for Old Town like for the rest of the centre: €${fares.e} in an E-Class, €${fares.v} in a V-Class.`],
+            ].map(([title, body]) => (
+              <li key={title} className="border border-anthracite-light p-6">
+                <h3 className="font-display font-light text-[18px] text-offwhite mb-3">{title}</h3>
+                <p className="body-text text-[12px]" style={{ lineHeight: '1.85' }}>{body}</p>
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
 
