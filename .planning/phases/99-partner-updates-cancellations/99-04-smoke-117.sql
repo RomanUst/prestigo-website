@@ -6,7 +6,7 @@
 -- Any failed check raises SMOKE_FAIL_117 <token> instead of SMOKE_OK_117.
 -- Success looks like an error whose message starts with: SMOKE_OK_117
 -- No real personal data: Smoke / Test / +999000000000 / example.invalid only; plates start with SMK. Throwaway GNet
--- bookings are made through gnet_intake_new (transaction ids SMOKE-99-04-A..I, account SMOKE-99-04). Every update call
+-- bookings are made through gnet_intake_new (transaction ids SMOKE-99-04-A..J, account SMOKE-99-04). Every update call
 -- passes p_booking, p_content and p_snapshot in the shape the Farm In route sends (the 110 key list).
 -- What it proves (one token per rule):
 --   unchanged              the request a NEW stored answers unchanged, and so does the same UPDATE sent twice: no history
@@ -32,6 +32,10 @@
 --   unchanged_price_key    D: the same request again answers unchanged with the key of the last applied update, twice, also
 --                          next to a newer row of another event type; with every price row sent the key is JSON null
 --   needs_price_ignored    D updated with the fifth argument false is still re-priced
+--   price_write_applied    D (pending): the price write answers applied, with the amounts and the price state written
+--   price_write_locked     F (confirmed, no agreed price): the price write answers locked and the amounts stay
+--   price_write_delivered  I (CONFIRMED delivered) and J (pending, CONFIRMED delivered): the price write answers locked
+--                          and the amounts stay
 --   closed                 E (cancelled): answered closed, nothing written
 --   release_class          F (assigned, business_van vehicle) asked for first_class: back to confirmed through the status
 --                          writer, assignment declined and released, history and event rows (D-09)
@@ -42,14 +46,15 @@
 --   moved_inside_hour      I moved to 30 minutes from now is applied and flagged; the next change is refused
 --   no_gnet_push           no update call planned anything for GNet (D-08, D-09)
 --   calendar_trigger       the office calendar trigger watches pickup_date and pickup_time (D-14)
---   grants                 only service_role may call gnet_apply_update; nobody but the owner may call the three helpers
+--   grants                 only service_role may call gnet_apply_update and gnet_apply_price; nobody but the owner may
+--                          call the three helpers
 --
 -- Price jobs and the clock. The block is one transaction, so every outbox row has the same created_at, and every price
 -- job of one booking and one kind collides on the clock second and moves to the next one. gnet_apply_update tries ten
 -- seconds and then raises an error that is not a SMOKE token: keep every booking at 8 applied price-relevant updates
 -- (a changed date, time, trip type, hours, duration, class, address or route) at most. Applied price-relevant updates per
 -- booking, with the jobs they queue: A 5 (3 reference), B 0, C 0, D 5 (5 re-price), E 0, F 1 (1 reference),
--- G 1 (1 reference), H 2 (1 reference), I 2 (1 reference). Every NEW also left its own open row gnet.price:<booking id>.
+-- G 1 (1 reference), H 2 (1 reference), I 2 (1 reference), J 0. Every NEW also left its own open row gnet.price:<booking id>.
 DO $$
 DECLARE
   r        text := '';
@@ -519,6 +524,16 @@ BEGIN
   END IF;
   r := r || 'needs_price_ignored ';
 
+  -- Step 13d: price_write_applied (the price job of D, which is pending). Calls the price write itself: no job queued.
+  s2 := public.gnet_apply_price(bkD, 12.5, 420, 10500);
+  SELECT count(*) INTO n FROM public.bookings
+   WHERE id = bkD AND distance_km = 12.5 AND amount_eur = 420 AND amount_czk = 10500;
+  SELECT price_calc_state INTO s FROM public.gnet_bookings WHERE booking_id = bkD;
+  IF s2 IS DISTINCT FROM 'applied' OR n <> 1 OR s IS DISTINCT FROM 'done' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_write_applied % rows=% state=%', s2, n, s;
+  END IF;
+  r := r || 'price_write_applied ';
+
   -- Step 14: closed.
   j := public.gnet_apply_update(bkE, far_b || jsonb_build_object('pickup_time', '14:00'), content, snap, true);
   SELECT count(*) INTO n FROM public.gnet_partner_events WHERE booking_id = bkE;
@@ -563,6 +578,15 @@ BEGIN
     RAISE EXCEPTION 'SMOKE_FAIL_117 release_class log=% history=% event=%', n, n2, n3;
   END IF;
   r := r || 'release_class ';
+
+  -- Step 15a: price_write_locked (F is confirmed, no agreed price, nothing delivered: a job queued before the confirm).
+  st_before := pg_temp.smoke_state(bkF);
+  s2 := public.gnet_apply_price(bkF, 12.5, 420, 10500);
+  SELECT status INTO s FROM public.bookings WHERE id = bkF;
+  IF s2 IS DISTINCT FROM 'locked' OR s IS DISTINCT FROM 'confirmed' OR pg_temp.smoke_state(bkF) IS DISTINCT FROM st_before THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_write_locked % status=%', s2, s;
+  END IF;
+  r := r || 'price_write_locked ';
 
   -- Step 16: keep_class.
   j := public.gnet_apply_update(bkG, far_b || jsonb_build_object('vehicle_class', 'first_class'), content,
@@ -613,6 +637,26 @@ BEGIN
   END IF;
   r := r || 'price_delivered_lock ';
 
+  -- Step 18a: price_write_delivered (I has a delivered CONFIRMED).
+  st_before := pg_temp.smoke_state(bkI);
+  s2 := public.gnet_apply_price(bkI, 12.5, 420, 10500);
+  IF s2 IS DISTINCT FROM 'locked' OR pg_temp.smoke_state(bkI) IS DISTINCT FROM st_before THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_write_delivered %', s2;
+  END IF;
+  -- I is confirmed too, so the status rule alone would lock it. J stays pending: only the delivered row locks it.
+  j := public.gnet_intake_new('SMOKE-99-04-J', 'SMOKE-RES-99-04-J', 'PRG-SMK04J', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  u := (j ->> 'booking_id')::uuid;
+  UPDATE public.bookings SET amount_eur = 500 WHERE id = u;
+  INSERT INTO public.gnet_status_pushes (booking_id, code, state, delivered_at) VALUES (u, 'CONFIRMED', 'delivered', now());
+  st_before := pg_temp.smoke_state(u);
+  s2 := public.gnet_apply_price(u, 12.5, 420, 10500);
+  SELECT status INTO s FROM public.bookings WHERE id = u;
+  IF s2 IS DISTINCT FROM 'locked' OR s IS DISTINCT FROM 'pending' OR pg_temp.smoke_state(u) IS DISTINCT FROM st_before THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_write_delivered pending % status=%', s2, s;
+  END IF;
+  r := r || 'price_write_delivered ';
+
   -- Step 19: moved_inside_hour.
   i_flat := i_flat || jsonb_build_object('pickup_date', to_char(near_t, 'YYYY-MM-DD'), 'pickup_time', to_char(near_t, 'HH24:MI'));
   j := public.gnet_apply_update(bkI, i_flat, content, i_snap, true);
@@ -646,12 +690,16 @@ BEGIN
   r := r || 'calendar_trigger ';
 
   -- Step 22: grants.
-  s := 'public.gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean)';
-  IF has_function_privilege('anon', s, 'EXECUTE')
-     OR has_function_privilege('authenticated', s, 'EXECUTE')
-     OR NOT has_function_privilege('service_role', s, 'EXECUTE') THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_117 grants %', s;
-  END IF;
+  FOREACH s IN ARRAY ARRAY[
+    'public.gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean)',
+    'public.gnet_apply_price(uuid, double precision, integer, integer)'
+  ] LOOP
+    IF has_function_privilege('anon', s, 'EXECUTE')
+       OR has_function_privilege('authenticated', s, 'EXECUTE')
+       OR NOT has_function_privilege('service_role', s, 'EXECUTE') THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_117 grants %', s;
+    END IF;
+  END LOOP;
   FOREACH s IN ARRAY ARRAY[
     'public.gnet_change_snapshot(uuid)',
     'public.gnet_change_diff(jsonb, jsonb)',

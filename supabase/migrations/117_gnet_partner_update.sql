@@ -8,7 +8,8 @@
 -- D-18 (an agreed or delivered price is never re-priced; the office gets a reference figure).
 --
 -- Schema FILE only - applied LIVE by the orchestrator through the Supabase MCP after 116 (plan 99-11), with the
--- rolled-back smoke 99-04-smoke-117.sql run right after. 110 and 116 are not edited.
+-- rolled-back smoke 99-04-smoke-117.sql run right after. The files 105, 110 and 116 are not edited: the functions of 105
+-- and 110 that change are re-created here.
 --
 -- gnet_apply_update keeps its signature and old answer keys (status, booking_reference, booking_status). During the short
 -- window between this apply and the code deploy the old route reads a refused or unchanged answer as an unknown answer and
@@ -28,6 +29,8 @@
 --   4. public.gnet_apply_update(...)         re-created: locks, decides, writes or refuses, records, queues the price job
 --                                            and answers in one transaction (refusal D-06/D-07, class release D-09,
 --                                            price lock D-18)
+--   5. public.gnet_apply_price(...)          re-created from 105: locks gnet_bookings first and writes no price once the
+--                                            office has confirmed; answers applied, skipped or locked (D-18)
 --
 -- Rules kept here: every object name is schema qualified; SECURITY DEFINER functions set an empty search_path and are
 -- never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a re-created definer function
@@ -523,3 +526,80 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean) TO service_role;
+
+-- == 5. gnet_apply_price: the price write of the gnet.price job =======================================================
+-- The 105 function with the same signature, two more conditions and one more answer. The gnet_bookings row is locked
+-- first, as in every GNet function: the 105 body took bookings and then gnet_bookings, the reverse of gnet_apply_update
+-- and gnet_apply_cancel, so a partner request and the price job of one booking could deadlock. After the office has
+-- confirmed, or once CONFIRMED was delivered, the amount moves only by the office's hand: a job queued before that
+-- answers locked and writes nothing. skipped is every other untouched row (agreed price, closed booking, no booking).
+CREATE OR REPLACE FUNCTION public.gnet_apply_price(
+  p_booking_id  uuid,
+  p_distance_km double precision,
+  p_amount_eur  integer,
+  p_amount_czk  integer
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_booking_id uuid;
+  v_rows       integer;
+BEGIN
+  IF p_amount_eur IS NULL OR p_amount_eur <= 0 THEN
+    RAISE EXCEPTION 'gnet_apply_price: amount_eur must be positive';
+  END IF;
+  IF p_amount_czk IS NULL OR p_amount_czk <= 0 THEN
+    RAISE EXCEPTION 'gnet_apply_price: amount_czk must be positive';
+  END IF;
+
+  SELECT g.booking_id INTO v_booking_id
+    FROM public.gnet_bookings g
+   WHERE g.booking_id = p_booking_id
+     FOR UPDATE;
+
+  UPDATE public.bookings b
+     SET distance_km = p_distance_km,
+         amount_eur  = p_amount_eur,
+         amount_czk  = p_amount_czk
+   WHERE b.id = p_booking_id
+     AND b.status NOT IN ('cancelled', 'completed', 'no_show')
+     AND EXISTS (
+       SELECT 1 FROM public.gnet_bookings g
+        WHERE g.booking_id = b.id
+          AND g.agreed_amount_eur IS NULL
+     )
+     AND b.status IN ('pending', 'unpaid')
+     AND NOT EXISTS (
+       SELECT 1 FROM public.gnet_status_pushes p
+        WHERE p.booking_id = b.id AND p.code = 'CONFIRMED' AND p.state = 'delivered'
+     );
+
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+
+  IF v_rows > 0 THEN
+    UPDATE public.gnet_bookings
+       SET price_calc_state = 'done'
+     WHERE booking_id = p_booking_id;
+    RETURN 'applied';
+  END IF;
+
+  IF EXISTS (
+       SELECT 1 FROM public.bookings b
+        WHERE b.id = p_booking_id
+          AND b.status NOT IN ('pending', 'unpaid', 'cancelled', 'completed', 'no_show')
+     ) OR EXISTS (
+       SELECT 1 FROM public.gnet_status_pushes p
+        WHERE p.booking_id = p_booking_id AND p.code = 'CONFIRMED' AND p.state = 'delivered'
+     ) THEN
+    RETURN 'locked';
+  END IF;
+
+  RETURN 'skipped';
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_apply_price(uuid, double precision, integer, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_apply_price(uuid, double precision, integer, integer) TO service_role;
