@@ -59,6 +59,8 @@ function trace(over: Partial<FarmInTrace> = {}): FarmInTrace {
 
 const logged: unknown[][] = []
 
+const OWN_SECRET_VARS = ['GNET_WEBHOOK_KEY', 'GNET_WEBHOOK_SECRET', 'GNET_UID', 'GNET_PW'] as const
+
 async function flushAfter(): Promise<void> {
   const callbacks = afterCallbacks.splice(0)
   await Promise.all(callbacks.map((cb) => cb()))
@@ -92,6 +94,8 @@ beforeEach(() => {
   mockEq.mockReturnValue({ maybeSingle: mockMaybeSingle })
   mockMaybeSingle.mockResolvedValue({ data: { anonymised_at: null }, error: null })
   mockFrom.mockImplementation((table: string) => (table === 'bookings' ? { select: mockSelect } : { insert: mockInsert }))
+  // No credential of ours unless a case sets one, whatever the environment of the run holds.
+  for (const name of OWN_SECRET_VARS) vi.stubEnv(name, '')
   mockCreateClient.mockReturnValue({ from: mockFrom })
   for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
@@ -102,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 describe('recordInboundExchange: after the answer', () => {
@@ -447,7 +452,7 @@ describe('recordOutboundExchanges: one row per attempt', () => {
     ]
     await recordOutboundExchanges(outbound(attempts))
 
-    expect(mockFrom.mock.calls).toEqual([['gnet_exchange_log']])
+    expect(mockFrom.mock.calls).toEqual([['bookings'], ['gnet_exchange_log']])
     const rows = insertedRows()
     expect(rows).toEqual(
       attempts.map((a) =>
@@ -552,5 +557,161 @@ describe('recordOutboundExchanges: bounded and never rejecting', () => {
     mockCreateClient.mockImplementation(() => { throw new Error('missing env') })
     await expect(recordOutboundExchanges(outbound([attempt()]))).resolves.toBeUndefined()
     expectOneCodeLine('exception')
+  })
+})
+
+describe('recordOutboundExchanges: an erased booking (plan 100-36, SWR-02)', () => {
+  const answer = '{"success":false,"message":"Unknown driver Karel +420777000333"}'
+  const two = () => outbound([attempt({ httpStatus: 401, ok: false, responseText: answer }), attempt()])
+
+  function expectScrubbedRows(): void {
+    const rows = insertedRows()
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      const text = JSON.stringify([row.request_body, row.response_body])
+      expect(text).not.toContain('Karel')
+      expect(text).not.toContain('+420777000333')
+      expect(row).toMatchObject({ booking_id: BOOKING_ID, transaction_id: 'tx-001', kind: 'status_push' })
+    }
+    expect(rows.map((r) => [r.http_status, r.message])).toEqual([[401, 'ASSIGNED Failed'], [200, 'ASSIGNED OK']])
+  }
+
+  it('every row of the call has scrubbed bodies and keeps the link, the status and our own message', async () => {
+    mockMaybeSingle.mockResolvedValue(erased)
+    const input = two()
+    await recordOutboundExchanges(input)
+
+    expectScrubbedRows()
+    expect(insertedRows()).toEqual(
+      input.attempts.map((a) =>
+        buildOutboundRow(
+          { bookingId: BOOKING_ID, transactionId: 'tx-001', kind: 'status', code: 'ASSIGNED', attempt: a },
+          { scrub: true },
+        ),
+      ),
+    )
+    expect(logged).toEqual([])
+  })
+
+  it('the flag is read once per call, not once per attempt', async () => {
+    await recordOutboundExchanges(two())
+    expect(mockSelect.mock.calls).toEqual([['anonymised_at']])
+    expect(mockEq.mock.calls).toEqual([['id', BOOKING_ID]])
+    expect(mockMaybeSingle).toHaveBeenCalledTimes(1)
+    expect(mockCreateClient).toHaveBeenCalledTimes(1)
+  })
+
+  it('not erased: full bodies and nothing logged', async () => {
+    await recordOutboundExchanges(two())
+    expect(insertedRows()[1].request_body).toEqual(SENT)
+    expect(logged).toEqual([])
+  })
+
+  it.each([
+    ['answers an error', () => mockMaybeSingle.mockResolvedValue({ data: null, error: { code: '42501' } }), '42501'],
+    ['rejects', () => mockMaybeSingle.mockRejectedValue(new Error('fetch failed: Karel')), 'exception'],
+  ])('a flag read that %s scrubs every row, with one line for the call', async (_name, arrange, code) => {
+    arrange()
+    await recordOutboundExchanges(two())
+    expectScrubbedRows()
+    expect(logged).toEqual([erasedCheckLine(code)])
+  })
+
+  it('a flag read that never answers ends in the code timeout inside the 2 seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      mockMaybeSingle.mockReturnValue(new Promise(() => {}))
+      let settled = false
+      const run = recordOutboundExchanges(two()).then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(run).resolves.toBeUndefined()
+      expect(mockInsert).not.toHaveBeenCalled()
+      expect(logged).toEqual([writeFailedLine('timeout')])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('our own credential values never reach a stored body (plan 100-36, SIN-01, D-20)', () => {
+  const VALUES = {
+    GNET_WEBHOOK_KEY: 'whk-Invented-0001',
+    GNET_WEBHOOK_SECRET: 'whs-Invented-0002',
+    GNET_UID: 'uid-Invented-0003',
+    GNET_PW: 'pw+(Invented)$0004',
+  }
+  const [KEY, SECRET, UID, PW] = Object.values(VALUES)
+
+  /** Each value as a whole value, inside a longer text and under a harmless key. */
+  const holding = {
+    transactionId: 'tx-001',
+    reference: KEY,
+    remark: `sent ${SECRET} twice`,
+    nested: { list: [UID, `${PW};tail`] },
+  }
+  const cleaned = {
+    transactionId: 'tx-001',
+    reference: '[redacted]',
+    remark: 'sent [redacted] twice',
+    nested: { list: ['[redacted]', '[redacted];tail'] },
+  }
+
+  function setValues(): void {
+    for (const [name, value] of Object.entries(VALUES)) vi.stubEnv(name, value)
+  }
+
+  function expectNoValue(stored: unknown): void {
+    const text = JSON.stringify(stored)
+    for (const value of Object.values(VALUES)) expect(text).not.toContain(value)
+  }
+
+  it('in the request and in our answer of an inbound exchange', async () => {
+    setValues()
+    const row = await record(trace({ requestBody: holding }), Response.json({ success: false, message: `no ${PW}` }))
+    expect(row.request_body).toEqual(cleaned)
+    expect(row.response_body).toEqual({ success: false, message: 'no [redacted]' })
+    expectNoValue(row)
+  })
+
+  it('in the body we sent, in a JSON answer and in a text answer of a push', async () => {
+    setValues()
+    await recordOutboundExchanges(
+      outbound([
+        attempt({ body: holding, responseText: JSON.stringify(holding) }),
+        attempt({ httpStatus: 500, ok: false, responseText: `<p>rejected ${UID} / ${PW}</p>` }),
+      ]),
+    )
+    const rows = insertedRows()
+    expect(rows[0].request_body).toEqual(cleaned)
+    expect(rows[0].response_body).toEqual(cleaned)
+    expect(rows[1].response_body).toBe('<p>rejected [redacted] / [redacted]</p>')
+    expectNoValue(rows)
+  })
+
+  it('the values are read trimmed and without a trailing literal backslash-n, as the GNet client reads them', async () => {
+    vi.stubEnv('GNET_UID', `  ${UID}\\n  `)
+    const row = await record(trace({ requestBody: { reference: UID } }), Response.json(answerBody))
+    expect(row.request_body).toEqual({ reference: '[redacted]' })
+  })
+
+  it.each([
+    ['shorter than 8 characters', 'abc1234'],
+    ['shorter than 8 characters once trimmed', '   abc12   '],
+    ['empty', ''],
+    ['unset', undefined],
+  ])('a value that is %s is ignored', async (_name, value) => {
+    for (const name of OWN_SECRET_VARS) vi.stubEnv(name, value)
+    const body = { reference: 'abc1234 and abc12' }
+    const row = await record(trace({ requestBody: body }), Response.json(answerBody))
+    expect(row.request_body).toEqual(body)
+    expect(logged).toEqual([])
+  })
+
+  it('a value of exactly 8 characters is replaced', async () => {
+    vi.stubEnv('GNET_PW', 'abcd1234')
+    const row = await record(trace({ requestBody: { reference: 'abcd1234' } }), Response.json(answerBody))
+    expect(row.request_body).toEqual({ reference: '[redacted]' })
   })
 })

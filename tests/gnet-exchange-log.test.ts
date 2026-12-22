@@ -288,6 +288,77 @@ describe('buildInboundRow: the scrub option (plan 100-36, SWR-02)', () => {
   })
 })
 
+describe('the secrets option of the row builders (plan 100-36, SIN-01)', () => {
+  const SECRET = 'Invented+Secret.(1)$'
+  const LONGER = `${SECRET}-and-more`
+  const options = { secrets: [SECRET, LONGER] }
+  const body = {
+    transactionId: 'tx-1',
+    note: `before ${SECRET} after ${SECRET}`,
+    other: LONGER,
+    [`key ${SECRET}`]: 'kept',
+    list: [{ anything: SECRET }],
+  }
+  const cleaned = {
+    transactionId: 'tx-1',
+    note: 'before [redacted] after [redacted]',
+    other: '[redacted]',
+    'key [redacted]': 'kept',
+    list: [{ anything: '[redacted]' }],
+  }
+
+  it('replaces every occurrence in every text of the inbound bodies and of our message', () => {
+    const row = buildInboundRow(
+      trace({ requestBody: body }),
+      { status: 200, body: { success: false, message: `Vehicle type ${SECRET} is not offered` } },
+      options,
+    )
+    expect(row.request_body).toEqual(cleaned)
+    expect(row.response_body).toEqual({ success: false, message: 'Vehicle type [redacted] is not offered' })
+    expect(row.message).toBe('Vehicle type [redacted] is not offered')
+  })
+
+  it('does the same for the body we sent and for a JSON, a wrapped and a text answer', () => {
+    const row = (responseText: string) =>
+      buildOutboundRow(
+        { bookingId: 'b-1', transactionId: 'tx-1', kind: 'status', code: 'ASSIGNED', attempt: attempt({ body, responseText }) },
+        options,
+      )
+    expect(row(JSON.stringify(body)).request_body).toEqual(cleaned)
+    expect(row(JSON.stringify(body)).response_body).toEqual(cleaned)
+    expect(row(JSON.stringify(JSON.stringify(body))).response_body).toEqual(cleaned)
+    expect(row(`Error near ${SECRET}.`).response_body).toBe('Error near [redacted].')
+    expect(row(`password=${LONGER} rest`).response_body).toBe('password=[redacted] rest')
+  })
+
+  it('replaces a number that writes out one of the values', () => {
+    const row = buildInboundRow(trace({ requestBody: { a: 1234567890, b: 12 } }), OK_ANSWER, { secrets: ['1234567890'] })
+    expect(row.request_body).toEqual({ a: '[redacted]', b: 12 })
+  })
+
+  it('also holds for a row that is scrubbed', () => {
+    const row = buildInboundRow(trace({ requestBody: { transactionId: SECRET } }), OK_ANSWER, {
+      secrets: [SECRET],
+      scrub: true,
+    })
+    expect(row.request_body).toEqual({ transactionId: '[redacted]' })
+  })
+
+  it('is exact and case-sensitive, and an empty text in the list changes nothing', () => {
+    const request = { note: SECRET.toLowerCase(), other: 'plain' }
+    const row = buildInboundRow(trace({ requestBody: request }), OK_ANSWER, { secrets: ['', SECRET] })
+    expect(row.request_body).toEqual(request)
+  })
+
+  it('without the option the builders are the ones of today', () => {
+    const t = trace({ requestBody: body })
+    expect(buildInboundRow(t, OK_ANSWER).request_body).toEqual(body)
+    expect(buildInboundRow(t, OK_ANSWER, { secrets: [] })).toEqual(buildInboundRow(t, OK_ANSWER))
+    expect(redactText(`Error near ${SECRET}.`)).toBe(`Error near ${SECRET}.`)
+    expect(redactCredentials(body)).toEqual(body)
+  })
+})
+
 describe('buildOutboundRow', () => {
   it('builds the row of one attempt', () => {
     expect(outbound()).toEqual({
