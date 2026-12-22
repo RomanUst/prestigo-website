@@ -6,6 +6,7 @@ import { loadStopsSafe } from '@/lib/booking-stops'
 import { waitingTotalEur } from '@/lib/stops'
 import { pickupFromLanding } from '@/lib/airport-pickup'
 import { PARTNER_REFUSAL_REASON_LABELS, type PartnerRefusalReason } from '@/lib/gnet-partner-change'
+import { testSubject } from '@/lib/gnet-test-flag'
 import type { ReleaseReason } from '@/lib/fleet-release-notify'
 
 // D-11 (Phase 77-02): every customer-facing transactional email replies to the
@@ -888,6 +889,8 @@ export async function sendGnetNewPartnerAlert(data: {
       from: 'PRESTIGO System <bookings@rideprestigo.com>',
       to: [manager],
       replyTo: manager,
+      // Never "[TEST] " (Phase 100, D-11), on purpose: this mail goes out on the first reservation of an account nobody
+      // has seen, so its partner record cannot be a test sender yet and the reservation is not a test one.
       subject: 'New GNet partner account',
       text,
     })
@@ -910,12 +913,14 @@ export async function sendGnetNewPartnerAlert(data: {
  * Never throws; the log carries the error name only. Resolves true only when Resend accepted the mail (plan 97-17,
  * review WR-09): a missing MANAGER_EMAIL (logged as an error), a Resend error and an exception all resolve false,
  * so the caller can tell a mail that never left from one that did.
+ * Phase 100 (D-11): isTest puts "[TEST] " at the start of the subject, nothing else changes.
  */
 export async function sendGnetPushAlert(
-  data:
+  data: { isTest?: boolean } & (
     | { kind: 'signin'; detail: string; cause?: 'refused' | 'credentials_missing' | 'griddid_missing' }
     | { kind: 'exhausted'; bookingReference: string; code: string; lastError: string | null; attempts: number }
-    | { kind: 'not_queued'; bookingReference: string; code: string },
+    | { kind: 'not_queued'; bookingReference: string; code: string }
+  ),
 ): Promise<boolean> {
   const manager = process.env.MANAGER_EMAIL
   if (!manager) {
@@ -980,7 +985,7 @@ export async function sendGnetPushAlert(
       from: 'PRESTIGO System <bookings@rideprestigo.com>',
       to: [manager],
       replyTo: manager,
-      subject,
+      subject: testSubject(subject, data.isTest === true),
       text,
     })
     if (error) {
@@ -1002,7 +1007,10 @@ interface GnetPartnerAlertChange {
   new: string | null
 }
 
-export type GnetPartnerChangeAlert =
+export type GnetPartnerChangeAlert = {
+  /** A test reservation (Phase 100, D-11): "[TEST] " starts the subject. */
+  isTest?: boolean
+} & (
   | {
       kind: 'cancel_refused'
       bookingReference: string
@@ -1037,6 +1045,7 @@ export type GnetPartnerChangeAlert =
       priceCheck: boolean
       pickupMovedInsideHour: boolean
     }
+)
 
 const PARTNER_ALERT_VALUE_MAX = 200
 const PARTNER_ALERT_CHANGES_MAX = 40
@@ -1161,7 +1170,7 @@ export async function sendGnetPartnerChangeAlert(data: GnetPartnerChangeAlert): 
       from: 'PRESTIGO System <bookings@rideprestigo.com>',
       to: [manager],
       replyTo: manager,
-      subject,
+      subject: testSubject(subject, data.isTest === true),
       text: [...body, '', `${base}/admin/bookings?search=${encodeURIComponent(reference)}`].join('\n'),
     })
     if (error) {

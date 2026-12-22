@@ -88,9 +88,15 @@ async function readTripUrl(supabase: ServiceClient, assignmentId: string): Promi
 /**
  * The office mail, at most once per 10 minutes per booking and email type. Without MANAGER_EMAIL there is nothing to
  * deduplicate and nobody to send to: the sender logs that the alert was not sent. False only when the mail was not
- * accepted, now or by the earlier call the email log remembers.
+ * accepted, now or by the earlier call the email log remembers. A test reservation is marked for the subject (D-11).
  */
-async function alertOffice(bookingId: string, emailType: string, alert: GnetPartnerChangeAlert): Promise<boolean> {
+async function alertOffice(
+  bookingId: string,
+  emailType: string,
+  data: GnetPartnerChangeAlert,
+  isTest: boolean,
+): Promise<boolean> {
+  const alert: GnetPartnerChangeAlert = isTest ? { ...data, isTest } : data
   const manager = process.env.MANAGER_EMAIL
   if (!manager) {
     await sendGnetPartnerChangeAlert(alert)
@@ -210,7 +216,7 @@ export async function notifyPartnerCancel(input: {
           bookingStatus: outcome.bookingStatus,
           pickupDate: outcome.pickupDate,
           pickupTime: outcome.pickupTime,
-        }),
+        }, isTest),
       )
     }
     if (outcome.status === 'cancelled') {
@@ -224,7 +230,7 @@ export async function notifyPartnerCancel(input: {
           previousStatus: outcome.previousStatus,
           pickupDate: outcome.pickupDate,
           pickupTime: outcome.pickupTime,
-        }),
+        }, isTest),
       )
       complete = driverTold && officeTold
     }
@@ -375,7 +381,7 @@ export async function notifyPartnerUpdate(input: {
           reason: outcome.reason,
           bookingStatus: outcome.bookingStatus,
           changes: outcome.changes.map(officeChange),
-        }),
+        }, isTest),
       )
     }
     if (outcome.status === 'updated') {
@@ -400,7 +406,7 @@ export async function notifyPartnerUpdate(input: {
           assignmentRemoved: release !== null,
           priceCheck: outcome.priceCheck,
           pickupMovedInsideHour: outcome.pickupMovedInsideHour,
-        }),
+        }, isTest),
       )
       complete = driverTold && releaseTold && officeTold
     }

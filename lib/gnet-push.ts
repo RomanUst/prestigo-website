@@ -12,6 +12,7 @@ import { GnetTokenError } from '@/lib/gnet-token'
 import { recordOutboundExchanges } from '@/lib/gnet-exchange-writer'
 import { enqueueOutboxEventOutcome, gnetPushReplanKey, publishOutboxDispatch } from '@/lib/outbox'
 import { sendGnetPushAlert } from '@/lib/email'
+import { loadBookingIsTest } from '@/lib/gnet-test-flag-read'
 import { fleetVehicleToGnet } from '@/lib/fleet'
 import { loadCurrentAssignment } from '@/lib/fleet-vehicle'
 import { closeVersionToFees, centsToWire, type CloseLine } from '@/lib/gnet-close-lines'
@@ -238,10 +239,11 @@ export interface GnetPushEngineDeps {
       code: GnetPushCode
       lastError: string | null
       attempts: number
+      isTest?: boolean
     }) => Promise<boolean>
     signin?: (detail: string, cause: GnetSigninCause) => Promise<boolean>
     /** The re-plan row could not be written either (plan 97-16, WR-05). `code` is a GNet code or 'UPDATE'. */
-    notQueued?: (data: { bookingReference: string; code: string }) => Promise<boolean>
+    notQueued?: (data: { bookingReference: string; code: string; isTest?: boolean }) => Promise<boolean>
   }
   /**
    * Writes the HTTP attempts of one push to the exchange log (Phase 100, D-19). Default: recordOutboundExchanges. It
@@ -252,6 +254,11 @@ export interface GnetPushEngineDeps {
   enqueue?: typeof enqueueOutboxEventOutcome
   /** Reads bookings.booking_reference for the exhausted alert. Default: the service client. */
   loadBookingReference?: (bookingId: string) => Promise<string | null>
+  /**
+   * The test flag of the booking, for the subject of the two alerts that name one (Phase 100, D-11). Never part of a
+   * push (D-04). Default: the tolerant reader of lib/gnet-test-flag-read.ts.
+   */
+  loadBookingIsTest?: (bookingId: string) => Promise<boolean>
   /**
    * What replanGnetPush needs to re-plan a booking from its own state (plan 97-16, WR-05). null = no such booking.
    * Default: the service client (bookings + gnet_bookings). Throws on a read error.
@@ -606,6 +613,19 @@ async function loadBookingReference(bookingId: string): Promise<string | null> {
   return typeof reference === 'string' && reference ? reference : null
 }
 
+async function readBookingIsTest(bookingId: string): Promise<boolean> {
+  return (await loadBookingIsTest(createSupabaseServiceClient(), bookingId)).isTest
+}
+
+/** What an alert about a test reservation adds to its data. A flag that cannot be read adds nothing. */
+async function alertTestMark(deps: GnetPushEngineDeps | undefined, bookingId: string): Promise<{ isTest?: true }> {
+  try {
+    return (await (deps?.loadBookingIsTest ?? readBookingIsTest)(bookingId)) ? { isTest: true } : {}
+  } catch {
+    return {}
+  }
+}
+
 /**
  * The retries of one code just stopped (the record that made the row exhausted, the sixth failure): tell
  * the operator once. Called only from that record, so it fires whichever drain recorded it. Never throws
@@ -631,6 +651,7 @@ async function alertExhausted(
       code: input.code,
       lastError: input.lastError,
       attempts: input.attempts,
+      ...(await alertTestMark(deps, input.bookingId)),
     })
     if (sent !== true) console.error(`[gnet-push] exhausted alert not sent booking=${input.bookingId} code=${input.code}`)
   } catch (err) {
@@ -657,8 +678,9 @@ async function alertNotQueued(
     }
     const send =
       deps?.alerts?.notQueued ??
-      ((data: { bookingReference: string; code: string }) => sendGnetPushAlert({ kind: 'not_queued', ...data }))
-    const sent = await send({ bookingReference, code: input.code })
+      ((data: { bookingReference: string; code: string; isTest?: boolean }) =>
+        sendGnetPushAlert({ kind: 'not_queued', ...data }))
+    const sent = await send({ bookingReference, code: input.code, ...(await alertTestMark(deps, input.bookingId)) })
     if (sent !== true) console.error(`[gnet-push] not_queued alert not sent booking=${input.bookingId} code=${input.code}`)
   } catch (err) {
     console.error(`[gnet-push] not_queued alert not sent booking=${input.bookingId} code=${input.code}`)
