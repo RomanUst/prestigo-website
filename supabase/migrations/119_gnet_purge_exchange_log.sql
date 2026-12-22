@@ -19,6 +19,8 @@
 --   3. public.gnet_test_purge_runs            one row per purge run, without personal data (D-17)
 --   4. public.gnet_test_purge_scan()          internal: the one place that decides what a purge may remove
 --   5. public.gnet_test_purge_list()          the listing the owner reads; it removes nothing (D-15)
+--   6. public.gnet_test_purge_delete(integer, text, text)  the one removal: locked, re-scanned and tied to the listing
+--                                             by count and fingerprint (D-14, D-17, D-18)
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
@@ -769,3 +771,170 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_list() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_test_purge_list() TO service_role;
+
+-- == 6. gnet_test_purge_delete: the one removal =======================================================================
+-- Called by the owner's script only (scripts/gnet-test-purge.sh, plan 100-25), never by a route: there is no purge
+-- button (D-15). The caller passes the count and the fingerprint of the listing it has just read, and a name for the
+-- run record.
+--
+-- Lock order: one advisory lock (one purge at a time), then the repo rule, GNet rows first and bookings second: the
+-- released test senders, their gnet_bookings rows, their test bookings in id order. A reservation that arrives for one
+-- of these senders meanwhile waits at the partner row, and a cancel or an update of one of these trips waits at its
+-- rows. The scan runs after the locks, in a statement of its own, so what is compared with the caller's numbers is a
+-- state nobody else can change any more.
+--
+-- Answers. Only 'purged' removed anything.
+--   {status: 'invalid'}                     an argument is NULL, or the actor is blank or longer than 200 characters
+--   {status: 'blocked', reason, detail}     the scan refuses the run (section 4)
+--   {status: 'nothing'}                     no removable booking
+--   {status: 'mismatch', count}             the set is not the one the caller listed
+--   {status: 'purged', count, run_id}
+--
+-- The order of the removal. The exchange log goes first, by booking id and by the bookings' transaction ids (read before
+-- gnet_bookings is emptied): its booking link is SET NULL on delete, so removing the booking first would leave the bodies
+-- behind with no link. email_log and driver_assignments are removed by name for the same reason. Partner events and stop
+-- marks go before the assignments they point at, close versions before the status pushes. booking_change_requests is
+-- reached through EXECUTE because the table is not in every database this file is applied to.
+-- The money tables are never touched: a booking with a row there blocks the run, so their RESTRICT keys never fire. The
+-- contact identity, the CRM lead and the chat contact stay (A-05): deleting an identity could take a real person's chat
+-- history with it; only the booking's own link row goes.
+-- No trigger fires when a booking is deleted, so this function removes the pending outbox jobs itself and queues one
+-- calendar call per removed booking (the webhook finds no row and deletes a leftover event).
+-- A booking count that differs from the scan raises, and the whole transaction is rolled back.
+CREATE OR REPLACE FUNCTION public.gnet_test_purge_delete(
+  p_expected_count integer,
+  p_fingerprint    text,
+  p_actor          text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_scan        jsonb;
+  v_count       integer;
+  v_ids         uuid[];
+  v_partner_ids uuid[];
+  v_refs        text[];
+  v_tx          text[];
+  v_deleted     integer;
+  v_run_id      uuid;
+  v_id          uuid;
+BEGIN
+  IF p_expected_count IS NULL OR p_fingerprint IS NULL OR p_actor IS NULL
+     OR btrim(p_actor) = '' OR char_length(p_actor) > 200 THEN
+    RETURN jsonb_build_object('status', 'invalid');
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('gnet:test-purge', 0));
+
+  PERFORM p.id
+     FROM public.gnet_partners p
+    WHERE p.is_test = true
+      AND p.evidence_hold = false
+    ORDER BY p.id
+      FOR UPDATE;
+
+  PERFORM g.id
+     FROM public.gnet_bookings g
+     JOIN public.gnet_partners p ON p.id = g.partner_id
+    WHERE p.is_test = true
+      AND p.evidence_hold = false
+    ORDER BY g.booking_id
+      FOR UPDATE OF g;
+
+  PERFORM b.id
+     FROM public.bookings b
+    WHERE b.is_test = true
+      AND b.id IN (SELECT g.booking_id
+                     FROM public.gnet_bookings g
+                     JOIN public.gnet_partners p ON p.id = g.partner_id
+                    WHERE p.is_test = true
+                      AND p.evidence_hold = false)
+    ORDER BY b.id
+      FOR UPDATE;
+
+  v_scan := public.gnet_test_purge_scan();
+
+  IF v_scan ->> 'status' IS DISTINCT FROM 'ok' THEN
+    RETURN jsonb_build_object('status', 'blocked', 'reason', v_scan ->> 'reason', 'detail', v_scan ->> 'detail');
+  END IF;
+
+  v_count := (v_scan ->> 'count')::integer;
+  IF v_count = 0 THEN
+    RETURN jsonb_build_object('status', 'nothing');
+  END IF;
+
+  IF v_count IS DISTINCT FROM p_expected_count OR (v_scan ->> 'fingerprint') IS DISTINCT FROM p_fingerprint THEN
+    RETURN jsonb_build_object('status', 'mismatch', 'count', v_count);
+  END IF;
+
+  v_ids := ARRAY(SELECT x.id::uuid FROM jsonb_array_elements_text(v_scan -> 'ids') AS x(id));
+  v_partner_ids := ARRAY(SELECT x.id::uuid FROM jsonb_array_elements_text(v_scan -> 'partner_ids') AS x(id));
+  v_refs := ARRAY(SELECT e.entry ->> 'reference' FROM jsonb_array_elements(v_scan -> 'removable') AS e(entry));
+  v_tx := ARRAY(SELECT g.transaction_id FROM public.gnet_bookings g WHERE g.booking_id = ANY (v_ids));
+
+  -- A row that is linked to another booking stays, even when it carries one of these transaction ids.
+  DELETE FROM public.gnet_exchange_log x
+   WHERE x.booking_id = ANY (v_ids)
+      OR (x.booking_id IS NULL AND x.transaction_id = ANY (v_tx));
+
+  DELETE FROM public.integration_outbox o
+   WHERE o.aggregate_type = 'booking'
+     AND o.aggregate_id = ANY (v_ids);
+
+  DELETE FROM public.email_log l WHERE l.booking_id = ANY (v_ids);
+
+  DELETE FROM public.gnet_partner_events pe WHERE pe.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_stop_marks m WHERE m.booking_id = ANY (v_ids);
+
+  DELETE FROM public.driver_assignments d WHERE d.booking_id = ANY (v_ids);
+
+  DELETE FROM public.gnet_close_versions cv WHERE cv.booking_id = ANY (v_ids);
+
+  DELETE FROM public.gnet_status_pushes sp WHERE sp.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_passengers bp WHERE bp.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_location_parts lp WHERE lp.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_notes bn WHERE bn.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_stops bs WHERE bs.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_status_log sl WHERE sl.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_edit_audit_log a WHERE a.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_identity bi WHERE bi.booking_id = ANY (v_ids);
+
+  DELETE FROM public.booking_manage_tokens mt WHERE mt.booking_id = ANY (v_ids);
+
+  IF to_regclass('public.booking_change_requests') IS NOT NULL THEN
+    EXECUTE 'DELETE FROM public.booking_change_requests r WHERE r.booking_id = ANY ($1)' USING v_ids;
+  END IF;
+
+  DELETE FROM public.gnet_bookings g WHERE g.booking_id = ANY (v_ids);
+
+  DELETE FROM public.bookings b WHERE b.id = ANY (v_ids);
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  IF v_deleted IS DISTINCT FROM v_count THEN
+    RAISE EXCEPTION 'purge_count_drift';
+  END IF;
+
+  INSERT INTO public.gnet_test_purge_runs (actor, partner_ids, booking_count, booking_references, fingerprint)
+  VALUES (p_actor, v_partner_ids, v_count, v_refs, v_scan ->> 'fingerprint')
+  RETURNING id INTO v_run_id;
+
+  FOREACH v_id IN ARRAY v_ids LOOP
+    PERFORM public.gcal_sync_post(v_id);
+  END LOOP;
+
+  RETURN jsonb_build_object('status', 'purged', 'count', v_count, 'run_id', v_run_id);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_delete(integer, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_test_purge_delete(integer, text, text) TO service_role;

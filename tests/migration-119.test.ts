@@ -826,12 +826,12 @@ describe('119 gnet_test_purge_delete: locked, re-scanned and tied to the listing
   it('reads the scan once, and the count, the ids and the partner ids from that one answer', () => {
     expect(delFlat.match(/gnet_test_purge_scan\(\)/g)).toHaveLength(1)
     expect(delFlat).toContain("v_count := (v_scan ->> 'count')::integer;")
-    expect(delFlat).toContain("v_ids := ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(v_scan -> 'ids') AS x);")
+    expect(delFlat).toContain("v_ids := ARRAY(SELECT x.id::uuid FROM jsonb_array_elements_text(v_scan -> 'ids') AS x(id));")
     expect(delFlat).toContain(
-      "v_partner_ids := ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(v_scan -> 'partner_ids') AS x);",
+      "v_partner_ids := ARRAY(SELECT x.id::uuid FROM jsonb_array_elements_text(v_scan -> 'partner_ids') AS x(id));",
     )
     expect(delFlat).toContain(
-      "v_refs := ARRAY(SELECT e ->> 'reference' FROM jsonb_array_elements(v_scan -> 'removable') AS e);",
+      "v_refs := ARRAY(SELECT e.entry ->> 'reference' FROM jsonb_array_elements(v_scan -> 'removable') AS e(entry));",
     )
   })
 
