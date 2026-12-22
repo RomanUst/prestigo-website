@@ -161,3 +161,28 @@ not lost:
 2. "Time one gnet_apply_cancel: the pg_timezone_names lookup" is obsolete: the lookup is removed by 99-13.
 3. Window note to add: between the apply of 117 and the deploy, the still-deployed route queues its own price job next
    to the one the database queued. Harmless (a second job, or a short `failed` price state the job overwrites).
+
+## Follow-up fixes after the gap plans
+
+The gap plans 99-13 to 99-20 are executed. Three small fixes followed on 2026-12-22, each with unit tests; nothing was
+run against a database, GNet or a mail service.
+
+| Fix | What changed | Closes |
+|---|---|---|
+| 1 Lost partner e-mail | `lib/partner-notice-email.ts`: a failed send removes its email_log row, an accepted send is recorded, and a suppressed send counts as done only when an accepted one is on record. Used by the partner notices and the class-change "Trip removed" e-mail; `logEmail` and its other callers are unchanged. | the rest of CR-01 (the limit declared by 99-16) |
+| 2 Pickup zone change | `pickup_tz` is driver visible in `lib/gnet-partner-change.ts` and in `gnet_change_diff` of migration 117; the driver reads "Pickup time". Smoke step `tz_change` now has an accepted driver. | owner choice 17, recommended option, provisional |
+| 3 Wording | Outbox hints for `price_locked` and `reference_superseded`; the price helper of a confirmed booking without a price no longer says the distance service is retried. | the two notes of 99-15 |
+
+The three stale lines of `99-11-LIVE-APPLY.md` named under "Plan 99-11" above, and the smoke re-run hint of 99-20, are
+now written into that file. The decision there is still hold.
+
+Left open:
+
+- A failed partner e-mail is sent again only when GNet repeats the request within 1 hour (no sweep, owner choice 13).
+- A partner "Trip cancelled" suppressed by the row of an office cancel counts as not done, because that path records no
+  acceptance. It needs both cancels of one booking within 10 minutes, which the statuses make practically impossible.
+- With a zone-only change the driver sees "Pickup time changed" next to an unchanged date and clock time (no screen or
+  e-mail may name a zone, D-11). Owner choice 17 is for review.
+- The price helper still names the distance service for a failed calculation of a pending booking with another cause
+  (no usable place), as before these fixes.
+

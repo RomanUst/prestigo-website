@@ -24,7 +24,10 @@ a new 118.
 - Neither migration and neither smoke (`99-01-smoke-116.sql`, `99-04-smoke-117.sql`) has ever been parsed or run by a
   database. `tests/migration-116.test.ts` and `tests/migration-117.test.ts` check the SQL text only.
 - No grants, no RLS state and no cleanup counts exist yet. The lines `SMOKE_OK_116`, `SMOKE_OK_117`, `SMOKE_OK_110`
-  and the nine `anon_execute=false` lines are added here only by the real apply (plan Task 2), never by hand.
+  and the ten `anon_execute=false` lines are added here only by the real apply (plan Task 2), never by hand.
+- The grants check covers ten functions; the list is in the `must_haves` of `99-11-PLAN.md`.
+  `gnet_partner_mark_reviewed(uuid, uuid, uuid[])` replaced the two-argument form, and the re-created
+  `gnet_apply_price(uuid, double precision, integer, integer)` was added to the list.
 
 ## Deploy order (binding)
 
@@ -41,11 +44,13 @@ Why the order is strict, from the executors of this phase:
   queued (99-09).
 - 117 before the code: the old route reads the new `refused` / `unchanged` answers as unknown and answers 503; GNet
   retries (RESEARCH Pitfall 5). Keep this window to the same day.
+- In that window the old route also queues its own price job next to the one the database queued. This is harmless (a
+  second job, or a short "failed" price state that the job overwrites), and one more reason to deploy the same day.
 
 ## To do on apply day (carried from the executors)
 
-- Time one `gnet_apply_cancel` on a confirmed booking: the `pg_timezone_names` lookup was never measured on
-  production, against a 3-second answer budget (99-01).
+- Step `refused_no_calendar_call` of `99-04-smoke-117.sql` counts `net.http_request_queue` twice. If another session's
+  call leaves the queue between the two counts, the step fails: run the smoke again (99-20).
 - Open the bookings list and the dispatch board on real data: the new events query (`.or` filter and the
   `driver_assignments` embed) has only run against a test double (99-06).
 - Open the change history of one partner booking; press "Reviewed" once on a real GNet booking with a partner event

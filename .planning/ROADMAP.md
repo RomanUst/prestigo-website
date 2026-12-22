@@ -373,7 +373,7 @@ Plans:
   3. A CANCEL is answered explicitly — cancelled, or refused with a reason — and the answer always matches the booking's state in dispatch; a trip already in progress is never cancelled silently (FI-22 and FI-23 Pass).
   4. On an accepted cancel the assigned driver is notified and the ops calendar event is removed (FI-23).
 
-**Plans**: 19/20 plans executed (11/12 executed, 99-11 open by owner decision; 8 gap-closure plans 99-13..99-20 from 99-REVIEW.md and 99-REVIEW-UI.md, not yet executed)
+**Plans**: 19/20 plans executed (11/12 executed, 99-11 live apply open by owner decision; 8 gap-closure plans 99-13..99-20 from 99-REVIEW.md and 99-REVIEW-UI.md executed)
 
 Plans:
 **Wave 1**

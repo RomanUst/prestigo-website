@@ -158,8 +158,8 @@ change is accepted (`reminder_decision=follow_up`, provisional).
 
 ## Apply-day corrections
 
-For whoever runs the live apply (plan 99-11). The gap plans do not edit `99-11-LIVE-APPLY.md`, so it is out of date in
-three places.
+For whoever runs the live apply (plan 99-11). The gap plans did not edit `99-11-LIVE-APPLY.md`; the follow-up fixes
+after them wrote these points into it.
 
 - The grants check covers ten functions, not nine: `gnet_partner_mark_reviewed` now takes three arguments and the
   re-created `gnet_apply_price` is on the list (`99-11-PLAN.md` is already corrected).
@@ -168,13 +168,16 @@ three places.
 - Between the apply of 117 and the code deploy the still-deployed route queues its own price job next to the one the
   database queued, which is harmless (a second job, or a short "failed" price state that the job overwrites) and is one
   more reason to deploy the same day.
+- Step `refused_no_calendar_call` of the 117 smoke counts `net.http_request_queue` twice. If another session's call
+  leaves the queue between the two counts, the step fails: run the smoke again.
 
 ## Owner choices awaiting confirmation (recommended option applied or proposed)
 
 Raised by the executors of this phase. The owner has not decided any of them. He told the orchestrator to go on with
 the recommended options and reviews them afterwards, so everything built here is provisional and he can reverse it.
-"Code today" says what the code does on 2026-12-22, after the gap plans (99-13 to 99-20). A change that is in the SQL
-can be reversed in migration 116 or 117 only before the live apply. The reminder question is in section 4.
+"Code today" says what the code does on 2026-12-22, after the gap plans (99-13 to 99-20) and the follow-up fixes. A
+change that is in the SQL can be reversed in migration 116 or 117 only before the live apply. The reminder question is in
+section 4.
 
 1. **History row "Partner changes reviewed" shows a "Not notified" badge** (99-07).
    - Recommended: hide the badge on that row only.
@@ -240,8 +243,9 @@ can be reversed in migration 116 or 117 only before the live apply. The reminder
     - Recommended: keep what is built.
     - Alternative: the same, plus a panel text of its own for the rare case without any amount (not built).
     - Code today: no price is written. The job ends "done" if the booking has an amount or an agreed price; otherwise
-      the office is asked to enter the partner price. Known wording issue: in that rare case the panel helper text says
-      the distance service did not answer, which is not the cause. This is provisional.
+      the office is asked to enter the partner price. The panel helper of a confirmed booking without a price now says
+      that no price is calculated automatically after confirmation, and the Outbox page explains the two job codes.
+      This is provisional.
 12. **"Reviewed" also clears a price check whose figure has not arrived** (99-17).
     - Recommended: accept for now.
     - Alternative: keep the price check until the figure arrives.
@@ -266,11 +270,15 @@ can be reversed in migration 116 or 117 only before the live apply. The reminder
     - Code today: "Cancel refused by us", "Change refused by us", "Partner change", "Change not seen", "Check price",
       "Partner cancelled". The refused cancel and the partner cancel also show their time under the chip. This is
       provisional.
-17. **A change of the pickup time zone alone is not told to the driver** (99-20), although the pickup moment moves.
+17. **A change of the pickup time zone alone** moves the pickup moment (99-20). Is the driver told?
     - Recommended: tell the driver, the same as for a time change.
     - Alternative: keep it for the office only.
-    - Code today: recorded for the office (event and history row); the driver is not told. The recommendation is not
-      built.
+    - Code today: **built as recommended (provisional)**, in the code and in migration 117. The driver who accepted the
+      trip gets "Pickup time changed" (push, email, "Changed by partner" block). No zone is named, so the date and the
+      clock time he sees are the same as before: only the moment they stand for has moved. The 2-hour reminder and the
+      calendar do not use the zone and do not move; the time from which the driver sees the passenger's phone number does
+      follow the new zone. To reverse: remove `pickup_tz` from the two driver-visible lists (the SQL one only before the
+      apply).
 18. **An identical resend whose pickup has passed in the meantime** (99-20).
     - Recommended: keep.
     - Alternative: answer it as "unchanged".
@@ -281,13 +289,16 @@ can be reversed in migration 116 or 117 only before the live apply. The reminder
     - Alternative: check the current assignment before a late notice is sent (not built).
     - Code today: the earlier driver can still get the change notice.
 
-### Open, fix in progress (not a choice)
+### Fixed after the gap plans (not a choice)
 
-This is a known gap, not an accepted limit (99-16).
+An email of a partner notice could be lost for good: the email log wrote its row before the send, so GNet's repeat within
+10 minutes of a failed send counted the email as sent (99-16). Fixed by the follow-up fixes:
 
-- **Question:** can an email of a partner notice be lost for good? Yes, today it can.
-- **Recommended:** fix it.
-- **Alternative:** accept the loss in this narrow case (not recommended).
-- **Code today:** the email log writes its row before the send. If the send fails and GNet repeats the request within 10
-  minutes, the repeat finds the row, counts the email as sent and marks the notice complete, so the email is lost. A fix
-  follows right after plan 99-19.
+- A send that fails removes its row, so the next repeat sends again, also inside 10 minutes. A notice is marked complete
+  only after its emails were accepted. This covers the driver's "Trip cancelled", "Trip changed" and "Trip removed"
+  (class change) emails and the office mails. Booking confirmations, reminders and the other emails work as before.
+- What remains: a failed email is sent again only when GNet repeats the request within 1 hour (choice 13). When GNet got
+  its answer there is no repeat, and that email is not tried again.
+- While the database cannot remove the row of a failed send, a repeat within those 10 minutes sends nothing and leaves
+  the notice incomplete; a later repeat sends it.
+- Proven by unit tests with doubles only. No real email was sent and no database was used.
