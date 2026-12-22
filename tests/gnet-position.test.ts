@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 /**
@@ -516,5 +518,318 @@ describe('the 8 second deadline', () => {
     await vi.advanceTimersByTimeAsync(5_000)
     expect(guardCommands()).toHaveLength(0)
     expect(world.gnetCalls()).toHaveLength(0)
+  })
+})
+
+// ── Task 3: a refused token (A-01 on top of A-15), and the static pins ──────────
+
+// Another token of the same shape, as a renewal can return.
+const NEW_TOKEN = 'new999-xyz888-uvw777'
+
+const unauthorized = () => json({ error: 'Unauthorized, missing user token' }, 401)
+
+/** The location service answers in this order, then keeps the last answer. */
+function locationAnswers(...answers: Answer[]) {
+  let i = 0
+  world.location = (init) => answers[Math.min(i++, answers.length - 1)](init)
+}
+
+const sentTokens = () => world.locationCalls().map((c) => (c.init.headers as Record<string, string>).token)
+const cacheReads = () => world.commands().filter((c) => c[0] === 'GET' && c[1] === SHARED_TOKEN_KEY)
+const RENEW = { ...INPUT, renewAllowed: true }
+
+describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    world.put(SHARED_TOKEN_KEY, TOKEN)
+    world.location = unauthorized
+  })
+
+  it('renews nothing when the caller does not allow it', async () => {
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
+    expect(world.commands()).toEqual([['GET', SHARED_TOKEN_KEY]])
+    expect(world.loginCalls()).toHaveLength(0)
+    expect(world.locationCalls()).toHaveLength(1)
+  })
+
+  const somebodyElseRenewed: Answer = () => {
+    world.put(SHARED_TOKEN_KEY, NEW_TOKEN)
+    return unauthorized()
+  }
+
+  it('repeats once with a different token from the cache, without guard or sign-in', async () => {
+    locationAnswers(somebodyElseRenewed, () => json({ status: 'OK' }))
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: true, httpStatus: 200, renewed: false })
+    expect(sentTokens()).toEqual([TOKEN, NEW_TOKEN])
+    expect(cacheReads()).toHaveLength(2)
+    expect(guardCommands()).toHaveLength(0)
+    expect(world.loginCalls()).toHaveLength(0)
+  })
+
+  it('ends as http_401 after a second 401 with the other token, and never sends a third time', async () => {
+    locationAnswers(somebodyElseRenewed, unauthorized)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
+    expect(sentTokens()).toEqual([TOKEN, NEW_TOKEN])
+    expect(guardCommands()).toHaveLength(0)
+    expect(world.loginCalls()).toHaveLength(0)
+  })
+
+  it('forces one sign-in behind the guard and does not repeat when GNet gives the same token back', async () => {
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: true })
+    expect(guardCommands()).toHaveLength(1)
+    // Forced: the sign-in happens although the cache holds a token.
+    expect(world.loginCalls().map((c) => c.url)).toEqual([GATEWAY_LOGIN, CORE_LOGIN])
+    expect(sentTokens()).toEqual([TOKEN])
+  })
+
+  it.each([
+    ['is delivered', () => json({ status: 'OK' }), { delivered: true, httpStatus: 200, renewed: true }],
+    ['is refused again', unauthorized, { delivered: false, code: 'http_401', httpStatus: 401, renewed: true }],
+  ] as [string, Answer, object][])(
+    'repeats once with a renewed token that differs: the repeat %s',
+    async (_name, second, expected) => {
+      world.core = () => json({ success: true, legacy: NEW_TOKEN })
+      locationAnswers(unauthorized, second)
+      const { sendPosition } = await sender()
+
+      const result = await sendPosition(RENEW)
+
+      expect(result).toMatchObject(expected)
+      expect(sentTokens()).toEqual([TOKEN, NEW_TOKEN])
+      expect(world.coreCalls()).toHaveLength(1)
+      expect(guardCommands()).toHaveLength(1)
+    },
+  )
+
+  it('renews when the cache holds no token any more', async () => {
+    world.core = () => json({ success: true, legacy: NEW_TOKEN })
+    locationAnswers(
+      () => {
+        world.kv.delete(SHARED_TOKEN_KEY)
+        return unauthorized()
+      },
+      () => json({ status: 'OK' }),
+    )
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: true, renewed: true })
+    expect(guardCommands()).toHaveLength(1)
+    expect(sentTokens()).toEqual([TOKEN, NEW_TOKEN])
+  })
+
+  it.each([
+    ['refused', () => unauthorized()],
+    ['an error', () => json({ error: 'Internal server error' }, 500)],
+    ['rejected', () => Promise.reject(new TypeError('fetch failed'))],
+    ['a 200 without OK', () => json({})],
+  ] as [string, Answer][])('stays http_401 when the repeat is %s', async (_name, second) => {
+    world.core = () => json({ success: true, legacy: NEW_TOKEN })
+    locationAnswers(unauthorized, second)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: true })
+    expect(world.locationCalls()).toHaveLength(2)
+  })
+
+  const onGuard = (answer: (init: RequestInit) => Response | Promise<Response>) => () => {
+    world.upstash = (command, init) => (command[1] === GUARD_KEY ? answer(init) : undefined)
+  }
+
+  it.each([
+    ['taken', () => world.put(GUARD_KEY, '1')],
+    ['unreadable', onGuard(() => Promise.reject(new TypeError('fetch failed')))],
+    ['slower than one second', onGuard(hangUntilAborted)],
+  ] as [string, () => void][])('signs in nowhere when the guard is %s', async (_name, arrange) => {
+    arrange()
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: false, code: 'http_401', renewed: false })
+    expect(world.loginCalls()).toHaveLength(0)
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(world.read(SHARED_TOKEN_KEY)).toBe(TOKEN)
+  })
+
+  it('signs in nowhere after a 401 when Upstash is not configured', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
+    // The status push of this instance left its token in memory.
+    const { getGnetToken } = await import('@/lib/gnet-token')
+    await getGnetToken()
+    const loginsBefore = world.loginCalls().length
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: false, code: 'http_401', renewed: false })
+    expect(world.loginCalls()).toHaveLength(loginsBefore)
+    expect(world.locationCalls()).toHaveLength(1)
+  })
+
+  it('ends as http_401 when the forced sign-in fails, and leaves the cached token', async () => {
+    world.core = () => json({ success: false, message: 'Unauthorized' }, 401)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(world.read(SHARED_TOKEN_KEY)).toBe(TOKEN)
+    expectNothingRemoved()
+  })
+
+  it('ends as http_401, not timeout, when the deadline passes during the forced sign-in', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const login = heldLogin()
+    world.core = login.answer
+    const { sendPosition } = await sender()
+
+    const pending = sendPosition(RENEW)
+    await vi.advanceTimersByTimeAsync(8_000)
+    await expect(pending).resolves.toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
+
+    login.release(json({ success: true, legacy: NEW_TOKEN }))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(world.read(GUARD_KEY)).not.toBeNull()
+  })
+
+  it('does not sign in a second time in a call that already signed in for an empty cache', async () => {
+    world.kv.delete(SHARED_TOKEN_KEY)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result).toMatchObject({ delivered: false, code: 'http_401', renewed: true })
+    expect(guardCommands()).toHaveLength(1)
+    expect(world.coreCalls()).toHaveLength(1)
+    expect(world.locationCalls()).toHaveLength(1)
+  })
+
+  it.each([
+    ['the same token', () => TOKEN],
+    ['a new token', (n: number) => `${NEW_TOKEN}-${n}`],
+  ] as [string, (n: number) => string][])(
+    'twenty refused positions reach the Core login once, with a login that gives %s each time',
+    async (_name, legacy) => {
+      let n = 0
+      world.core = () => json({ success: true, legacy: legacy(++n) })
+      const { sendPosition } = await sender()
+
+      for (let i = 0; i < 20; i++) {
+        expect(await sendPosition(RENEW)).toMatchObject({ delivered: false, code: 'http_401' })
+      }
+
+      expect(world.coreCalls()).toHaveLength(1)
+      expectNothingRemoved()
+    },
+  )
+})
+
+describe('the token leaves in no result and no log line (T-101-14)', () => {
+  const METHODS = ['log', 'info', 'warn', 'error', 'debug'] as const
+  let spies: ReturnType<typeof vi.spyOn>[]
+
+  beforeEach(() => {
+    spies = METHODS.map((method) => vi.spyOn(console, method).mockImplementation(() => {}))
+    world.put(SHARED_TOKEN_KEY, TOKEN)
+  })
+
+  function expectNoToken(result: unknown) {
+    const logged = spies.flatMap((spy) => spy.mock.calls.flat()).map(String)
+    const text = [JSON.stringify(result), ...logged].join('\n').toLowerCase()
+    expect(text).not.toContain(TOKEN.toLowerCase())
+    expect(text).not.toContain(NEW_TOKEN.toLowerCase())
+  }
+
+  const echo = (status: number, body: (token: string) => object): Answer => (init) =>
+    json(body((init.headers as Record<string, string>).token.toUpperCase()), status)
+
+  it.each([
+    ['a delivery', 200, (t: string) => ({ status: 'OK', seen: t })],
+    ['a refusal', 401, (t: string) => ({ error: `bad token ${t}` })],
+    ['another answer', 400, (t: string) => ({ error: t })],
+  ] as [string, number, (t: string) => object][])('when GNet echoes it in %s', async (_name, status, body) => {
+    world.location = echo(status, body)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result.answerText).toContain('[redacted]')
+    expectNoToken(result)
+  })
+
+  it('when the renewed token is echoed by the repeat', async () => {
+    world.core = () => json({ success: true, legacy: NEW_TOKEN })
+    locationAnswers(
+      echo(401, (t) => ({ error: t })),
+      echo(200, (t) => ({ status: 'OK', seen: t })),
+    )
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(RENEW)
+
+    expect(result.delivered).toBe(true)
+    expect(result.answerText).toContain('[redacted]')
+    expectNoToken(result)
+  })
+
+  it('cuts the answer to 2000 characters after the token was taken out', async () => {
+    world.location = () => new Response(`${'x'.repeat(1990)}${TOKEN}${'y'.repeat(500)}`, { status: 400 })
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result.answerText).toHaveLength(2000)
+    expect(result.answerText).not.toContain(TOKEN.slice(0, 6))
+    expectNoToken(result)
+  })
+})
+
+describe('static pins of the two new modules', () => {
+  const source = (file: string) => readFileSync(path.resolve(__dirname, '..', file), 'utf8')
+
+  it('the sender names the guard key as its only key, and no shared token key or delete', () => {
+    const text = source('lib/gnet-position.ts')
+    expect(text).not.toContain(SHARED_TOKEN_KEY)
+    expect(text).not.toMatch(/\b(DEL|GETDEL|UNLINK)\b/)
+    expect(text).not.toMatch(/\/del\//)
+    expect([...new Set(text.match(/prestigo:[a-z:]+/g))]).toEqual([GUARD_KEY])
+  })
+
+  it('the sender imports neither the status client nor the push engine', () => {
+    const imports = source('lib/gnet-position.ts').match(/from '[^']+'/g) ?? []
+    expect(imports.length).toBeGreaterThan(0)
+    expect(imports.filter((line) => /gnet-client|gnet-push/.test(line))).toEqual([])
+  })
+
+  it('neither module reads the test flag, and the rules module stays pure', () => {
+    for (const file of ['lib/gnet-position.ts', 'lib/gnet-position-rules.ts']) {
+      expect(source(file)).not.toMatch(/is_?test/i)
+    }
+    const imports = source('lib/gnet-position-rules.ts').match(/from '[^']+'/g)
+    expect(imports).toEqual(["from 'zod'"])
+    expect(source('lib/gnet-position-rules.ts')).not.toMatch(/fetch\(/)
   })
 })
