@@ -107,11 +107,25 @@
       "¿Reserva para otra persona: un cliente, uno de sus padres, un colega en su primer viaje a Praga? Indique su nombre al finalizar la reserva. El cartel mostrará su nombre, el chófer tendrá su vuelo y usted recibirá la confirmación."
     ]
   },
+  "spotlight": {
+    "label": "Servicio VIP",
+    "headingLine1": "Servicio VIP en el aeropuerto de Praga:",
+    "headingItalic": "qué incluye.",
+    "paragraphs": [
+      "El servicio VIP en el aeropuerto de Praga empieza con lo que ya incluye toda llegada con Prestigo: su chófer le recibe dentro de la sala de Llegadas con un cartel con su nombre, se ocupa del equipaje y le acompaña hasta el coche. Después de aterrizar no tiene que buscar ni organizar nada.",
+      "A petición añadimos lo que convierte una llegada en VIP: un S-Class con chófer sénior, fast-track en el control de pasaportes y de seguridad, servicio de mozo de equipajes y varios vehículos coordinados para una delegación o una familia. Para la llegada más privada nos coordinamos con la sala VIP del propio aeropuerto, Club CONTINENTAL, que dispone de un paso privado por seguridad y control de pasaportes; en ese caso su chófer le espera en la entrada VIP y no en la sala pública.",
+      "En qué se diferencia de un traslado normal: una recogida estándar le da un coche y un punto de encuentro. El servicio VIP le da una persona que le acompaña desde las puertas de la terminal hasta la recepción de su hotel, un recorrido más corto por el aeropuerto y un solo equipo que planifica la llegada según su vuelo. El fast-track y la sala VIP requieren la confirmación del aeropuerto, así que solicítelos entre 24 y 48 horas antes de aterrizar."
+    ]
+  },
   "faqsHeading": "Preguntas sobre la recepción personalizada",
   "faqs": [
     {
       "q": "¿Qué es el servicio de recepción personalizada en el aeropuerto de Praga?",
       "a": "Su chófer le espera dentro de la sala de Llegadas del aeropuerto Václav Havel de Praga (PRG) con un cartel con su nombre, se ocupa de su equipaje y le acompaña hasta el coche. Está incluida en todos los traslados al aeropuerto de Prestigo sin coste adicional."
+    },
+    {
+      "q": "¿Qué es el servicio VIP en el aeropuerto de Praga?",
+      "a": "Es una recepción personalizada con los trámites del aeropuerto acortados. Su chófer le recibe en la sala de Llegadas con un cartel con su nombre y le acompaña hasta un Mercedes; a petición añadimos fast-track en el control de pasaportes, mozo de equipajes, un S-Class con chófer sénior y la sala VIP Club CONTINENTAL del aeropuerto. La recepción con cartel está incluida en cada traslado; los extras se organizan entre 24 y 48 horas antes del aterrizaje."
     },
     {
       "q": "¿Cuánto cuesta la recepción personalizada en el aeropuerto de Praga?",

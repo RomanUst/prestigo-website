@@ -133,6 +133,8 @@ export type LandingContent = {
   features: { label: string; headingLine1: string; headingItalic: string; items: { title: string; body: string }[] }
   steps: { label: string; heading: string; items: { title: string; body: string }[] }
   editorial: { label: string; headingLine1: string; headingItalic: string; paragraphs: string[] }
+  /** Optional extra two-column section between the editorial and the FAQ (e.g. the airport VIP service block). */
+  spotlight?: { label: string; headingLine1: string; headingItalic: string; paragraphs: string[] }
   faqsHeading: string
   faqs: { q: string; a: string }[]
   related: { label: string; heading: string; links: { href: string; title: string; body: string }[] }

@@ -65,9 +65,20 @@
       "Vous réservez pour quelqu'un d'autre — un client, un parent, un collègue qui vient à Prague pour la première fois ? Indiquez son nom lors de la réservation. La pancarte affiche son nom, le chauffeur dispose de son vol, et c'est vous qui recevez la confirmation."
     ]
   },
+  "spotlight": {
+    "label": "Service VIP",
+    "headingLine1": "Service VIP à l'aéroport de Prague :",
+    "headingItalic": "ce qui est inclus.",
+    "paragraphs": [
+      "Le service VIP à l'aéroport de Prague commence par ce que comprend déjà chaque arrivée avec Prestigo : votre chauffeur vous accueille dans le hall des arrivées avec une pancarte à votre nom, prend vos bagages et vous accompagne jusqu'à la voiture. Après l'atterrissage, vous n'avez rien à chercher ni à organiser.",
+      "Sur demande, nous ajoutons ce qui fait d'une arrivée une arrivée VIP : une S-Class avec chauffeur senior, un passage coupe-file au contrôle des passeports et à la sécurité, l'aide d'un porteur et plusieurs voitures coordonnées pour une délégation ou une famille. Pour l'arrivée la plus discrète, nous nous coordonnons avec le salon VIP de l'aéroport, le Club CONTINENTAL, qui dispose d'un passage privé pour la sécurité et le contrôle des passeports ; votre chauffeur vous attend alors à l'entrée VIP plutôt que dans le hall public.",
+      "Ce qui le distingue d'un transfert ordinaire : une prise en charge classique vous donne une voiture et un point de rendez-vous. Le service VIP vous donne une personne qui vous accompagne des portes du terminal à la réception de votre hôtel, un parcours plus court dans l'aéroport et une seule équipe qui organise l'arrivée autour de votre vol. Le coupe-file et le salon VIP nécessitent une confirmation de l'aéroport : merci d'en faire la demande 24 à 48 heures avant l'atterrissage."
+    ]
+  },
   "faqsHeading": "Questions sur l'accueil personnalisé",
   "faqs": [
     { "q": "En quoi consiste le service d'accueil personnalisé à l'aéroport de Prague ?", "a": "Votre chauffeur vous attend dans le hall des arrivées de l'aéroport Václav Havel de Prague (PRG) avec une pancarte nominative, prend vos bagages et vous accompagne jusqu'à la voiture. Ce service est inclus dans chaque transfert aéroport Prestigo, sans supplément." },
+    { "q": "Qu'est-ce que le service VIP à l'aéroport de Prague ?", "a": "C'est un accueil personnalisé avec des formalités aéroportuaires raccourcies. Votre chauffeur vous accueille dans le hall des arrivées avec une pancarte à votre nom et vous accompagne jusqu'à une Mercedes ; sur demande, nous ajoutons un passage coupe-file au contrôle des passeports, l'aide d'un porteur, une S-Class avec chauffeur senior et le salon VIP Club CONTINENTAL de l'aéroport. L'accueil avec pancarte est inclus dans chaque transfert ; les options s'organisent 24 à 48 heures avant l'atterrissage." },
     { "q": "Combien coûte un accueil personnalisé à l'aéroport de Prague ?", "a": "L'accueil lui-même est gratuit — vous payez un prix fixe pour la voiture : à partir de {businessPrice} € pour une Mercedes E-Class, {vClassAirport} € pour un van V-Class et {sClassAirport} € pour une S-Class. Le coupe-file et le service de porteur sont les seuls suppléments, chiffrés pour chaque arrivée." },
     { "q": "Où mon chauffeur m'attendra-t-il à l'aéroport de Prague ?", "a": "Dans le hall public des arrivées de votre terminal — le terminal 1 pour les vols hors Schengen, le terminal 2 pour les vols Schengen — avec une pancarte au nom du passager. Vous recevez également le numéro de téléphone du chauffeur avant l'atterrissage." },
     { "q": "Que se passe-t-il si mon vol est retardé ?", "a": "Rien ne change pour vous. Nous suivons le vol en temps réel et votre chauffeur s'adapte à l'heure d'atterrissage effective. Jusqu'à 60 minutes d'attente après l'atterrissage sont incluses, sans supplément." },
