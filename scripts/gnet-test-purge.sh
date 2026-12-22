@@ -22,7 +22,8 @@
 # kept as evidence, and nothing here can change that.
 #
 # Exit status: 0 listed, removed, or nothing to remove; 1 nothing was removed (refused, blocked, wrong phrase or no
-# usable answer); 2 wrong arguments; 3 the delete was sent and its outcome is not known (list again).
+# usable answer); 2 wrong arguments; 3 the delete was sent and its outcome is not known (no answer, HTTP 408, a 5xx or
+# an unreadable answer: list again).
 set -euo pipefail
 # No tracing and no automatic export: either one would copy the key somewhere it must not be.
 set +x +a
@@ -208,9 +209,13 @@ BODY="$(printf '%s\n%s\n%s\n' "$LIST_COUNT" "$LIST_FINGERPRINT" "$ACTOR" | node 
 send "${BASE_URL}/rest/v1/rpc/gnet_test_purge_delete" 180 "$BODY"
 case "$HTTP_STATUS" in
   200) ;;
-  # the database answered with an error, so its transaction was rolled back
-  4[0-9][0-9] | 500) fail "The delete request failed (HTTP ${HTTP_STATUS})." ;;
+  # A gateway sends 408 when it stopped waiting, while the database may still be working. It stands before the 4xx
+  # branch because the first matching pattern wins.
+  408) unknown "The delete request ended with HTTP 408." ;;
+  # Any other 4xx comes from the API layer or from a refused request: nothing ran, or everything was rolled back.
+  4[0-9][0-9]) fail "The delete request failed (HTTP ${HTTP_STATUS})." ;;
   000) unknown "The delete got no answer." ;;
+  # Everything else, 5xx included: a gateway can answer without knowing what the database did.
   *) unknown "The delete request ended with HTTP ${HTTP_STATUS//[!0-9]/}." ;;
 esac
 
