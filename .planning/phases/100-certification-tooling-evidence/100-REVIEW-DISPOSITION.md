@@ -13,12 +13,14 @@ declared_accepted: 3
 One row per finding of the three reviews. Disposition is one of: `planned in 100-NN`, `deferred` (with a reason),
 `declared-accepted` (with a reason). Where one finding has several parts, the reason says which part goes where.
 
-Gap closure planned 2026-12-22 as plans 100-30 to 100-42 (thirteen plans). Nothing is executed yet.
+Gap closure planned 2026-12-22 as plans 100-30 to 100-43 (fourteen plans). Nothing is executed yet. Revised the same
+day after the plan check (0 blockers, 6 warnings, 8 info): plan 100-30 was split (its rebuild of the list function is
+plan 100-43), and the changes listed under "Revision after the plan check" at the end of this file were made.
 
-Execution order by wave, one executor at a time: 1 = 100-30; 2 = 100-31, 100-32; 3 = 100-33, 100-34, 100-37;
-4 = 100-35; 5 = 100-36; 6 = 100-38, 100-40, 100-41; 7 = 100-39, 100-42; then 100-26 (wave 8, orchestrator and owner)
-and 100-27 (wave 9). First the renumbering, then SQL, then the script and TypeScript, then the screens. No gap plan
-depends on 100-26 or 100-27; 100-26 depends on all of them.
+Execution order by wave, one executor at a time: 1 = 100-30; 2 = 100-43; 3 = 100-31, 100-32; 4 = 100-33, 100-34,
+100-37; 5 = 100-35; 6 = 100-36; 7 = 100-38, 100-40, 100-41; 8 = 100-39, 100-42; then 100-26 (wave 9, orchestrator and
+owner) and 100-27 (wave 10). First the renumbering, then the base of the list function, then SQL, then the script and
+TypeScript, then the screens. No gap plan depends on 100-26 or 100-27; 100-26 depends on all of them.
 
 No database, no SQL parser and no browser exist on the planning or executing machine. Every SQL statement of the gap
 plans is proven by reading, by text tests and by the rolled-back smokes that run for the first time in plan 100-26.
@@ -55,6 +57,10 @@ Plan 100-30 therefore does this, first and alone:
 - 116 and 117 keep their numbers: they do not touch `admin_search_bookings`, they belong to Phase 99 and are not
   edited from this phase.
 - Section 8 of 121 is rebuilt from the 120 body (the tenth argument `p_test` and its filter are the only additions).
+  That is plan 100-43, in a fresh context. Between plan 100-30 and plan 100-43 the renamed file still holds the
+  089-based body and the tree is green in that state: plan 100-30 adds no test, the verbatim case keeps comparing with
+  file 089, and the guard against later re-definitions arrives together with the rebuilt body. Nothing may be applied
+  in that state; plan 100-26 depends on plan 100-43.
 - **Not rewritten, on purpose:** the PLAN and SUMMARY files of the finished plans 100-01 to 100-29, 100-PATTERNS.md,
   100-RESEARCH.md and the decision text of 100-CONTEXT.md (an addendum A-13 points here). Wherever they say 118 or
   119 they mean the files that are now 121 and 122. 100-26-PLAN.md, 100-27-PLAN.md and (by plan 100-30)
@@ -64,7 +70,7 @@ Plan 100-30 therefore does this, first and alone:
 
 | ID | Severity | Disposition | Reason / what closes it | Finding |
 |---|---|---|---|---|
-| CR-01 | critical | planned in 100-30 | Renumbered to 121 / 122; section 8 rebuilt from the 120 body; the verbatim test reads file 120; a new guard test fails when a later migration re-defines admin_search_bookings, stats_trips or erasure_anonymise_person without this phase's clauses; smoke step for the pickup-time order. Plan 100-26 compares the live definition with file 120 before the apply. | Migration 118 rebuilds admin_search_bookings from 089 and reverts the pickup-time ordering of main's migration 120 |
+| CR-01 | critical | planned in 100-30, 100-43 | Renumbered to 121 / 122 (100-30). Section 8 rebuilt from the 120 body; the verbatim test reads file 120; a new guard test fails when a later migration re-defines admin_search_bookings, stats_trips or erasure_anonymise_person without this phase's clauses; smoke step for the pickup-time order (100-43). Plan 100-26 compares the live definition with file 120 before the apply. | Migration 118 rebuilds admin_search_bookings from 089 and reverts the pickup-time ordering of main's migration 120 |
 | WR-01 | warning | planned in 100-32 | The parity test reads every migration from 116 on (directory listing) for booking id columns and for foreign keys to bookings, gnet_bookings and driver_assignments; the detector is tested on synthetic SQL. | No test guards the purge allow-list against a later migration that adds a booking-id column |
 | WR-02 | warning | planned in 100-31, 100-37, 100-40 | A database function restores the reservations of a sender that is off (100-31), a guarded route calls it (100-37), the switch offers it as an explicit second step (100-40). Provisional owner choice, see below. | A sender switched on by mistake cannot be repaired, and the new trigger then refuses real drivers on its trips |
 | WR-03 | warning | planned in 100-32 | Smoke steps for the two-sender rule and for referenced_elsewhere. too_many stays text-only and the smoke header says so. | The 119 smoke never runs three safety branches of the scan |
@@ -128,9 +134,9 @@ reversed; the SQL ones only before the live apply. Plan 100-27 puts all of them 
 | # | Choice | Built (recommended) | Alternative | Plans | How to reverse |
 |---|---|---|---|---|---|
 | G-1 | Numbers of this phase's migrations | 121 and 122, applied in the order 116, 117, 121, 122 | none: any number that sorts after every applied migration works | 100-30 | rename again before the apply |
-| G-2 | A sender marked test by mistake (WR-02) | An explicit restore per sender, reachable after switching off and from a partner that is off; refused while the sender is on and while a test driver is assigned; switching off alone still un-marks nothing (D-03 unchanged) | No restore in the admin; the repair statements written into the owner's page | 100-31, 100-37, 100-40 | remove the function from 121 before the apply, and the second step of the screen |
-| G-3 | What is stored for a request without a booking (SWR-01; replaces choice 5 of plan 100-06 and narrows A-04) | Strict allow-list by path and shape: ids, codes, counts, times, the sender's account number. No address, landmark, city, zip, country, coordinates, flight, note, name sign, person container or unknown field | Keep full bodies and blank rows without a booking by age (for example 30 days) | 100-34 | the path table of lib/gnet-exchange-log.ts |
-| G-4 | Rows written for an erased booking (SWR-02) | Stored like a row without a booking; when the erased flag cannot be read the bodies are scrubbed too (fail closed) | Keep the full body when the flag cannot be read | 100-36 | one line of the writer |
+| G-2 | A sender marked test by mistake (WR-02) | An explicit restore per sender, reachable after switching off and from a partner that is off; the screen asks for the typed account number and warns that the reservations will count in revenue statistics, appear in the office calendar and take real drivers again; refused while the sender is on and while a test driver is assigned; switching off alone still un-marks nothing (D-03 unchanged). The database does not stop a restore on the true test sender once it is off; switching it on again undoes it | No restore in the admin; the repair statements written into the owner's page | 100-31, 100-37, 100-40 | remove the function from 121 before the apply, and the second step of the screen |
+| G-3 | What is stored for a request without a booking (SWR-01; replaces choice 5 of plan 100-06 and narrows A-04) | Strict allow-list by path and shape: ids, codes, counts, times, the sender's account number. No address, landmark, city, zip, country, coordinates, flight, note, name sign, person container or unknown field. A key name that the payload schema does not know is not stored either | Keep full bodies and blank rows without a booking by age (for example 30 days) | 100-34 | the path table of lib/gnet-exchange-log.ts |
+| G-4 | Rows written for an erased booking (SWR-02) | Stored like a row without a booking; when the erased flag cannot be read the bodies are scrubbed too (fail closed), and that failure is logged with a fixed code | Keep the full body when the flag cannot be read | 100-36 | one line of the writer |
 | G-5 | Purge delete mode (IN-02) | Only from a terminal; the key and the phrase cannot be piped in | Keep piped input and rely on the database gates | 100-33 | one check in the script |
 | G-6 | Fallback of the test filter (SWR-04) | The page is filtered by the stored flag, the totals are not, and the list shows "Test filter unavailable" | Answer an error instead of a list when the database cannot filter | 100-37, 100-42 | the fallback branch of the route |
 | G-7 | Evidence items 6 to 8 (UWR-02) | Dated answer with "Reload evidence"; no automatic refetch when the booking changes | Refetch when the booking on screen changes | 100-39 | one effect in the section |
@@ -141,10 +147,12 @@ reversed; the SQL ones only before the live apply. Plan 100-27 puts all of them 
 ## Design decisions
 
 - **Renumbering mechanics (100-30).** `git mv` for the six files so history follows them; mechanical replacement by
-  fixed rules at a listed set of lines (26 source and test files, one to three comment or title lines each), checked
-  by a negative search over those folders. No UI string names a migration number. Historical plan and summary files
-  are left alone and this file is the one place that explains it.
-- **The helper for `$function$` (100-30).** `tests/helpers/latest-migration.ts` gets a NEW export,
+  fixed rules at a listed set of lines (24 source and test files, one to three comment or title lines each), checked
+  by a negative search over those folders and over the two smokes. No UI string names a migration number. Historical
+  plan and summary files are left alone and this file is the one place that explains it. The plan writes no new test
+  and no new logic; that was split off as plan 100-43 so that the body applied to production is written in a fresh
+  context.
+- **The helper for `$function$` (100-43).** `tests/helpers/latest-migration.ts` gets a NEW export,
   `latestFunctionDefinition(name)`, that reads a definition with any dollar tag and names its file.
   `latestFunctionBody` is not changed: it looks for the plain tag only, and for a function that an older file wrote
   with a named tag (two guard functions of migration 099) it answers a wider slice today. Whether the tests that read
@@ -154,19 +162,25 @@ reversed; the SQL ones only before the live apply. Plan 100-27 puts all of them 
 - **WR-02 (100-31).** One function per sender, not a per-booking un-mark (D-05 keeps single bookings out of scope)
   and not an automatic un-mark on OFF (D-03). It restores every test reservation of the sender, however it was
   marked: if the sender was flagged by mistake, the ones stamped at intake meanwhile are real too. The whole call is
-  refused while one candidate has a test driver assigned: simpler than skipping single reservations, it keeps D-09
-  (a real trip never has a test driver), and it protects the robot's own reservations, which carry the owner's test
-  driver. A booking that also has a row of another test sender is not restored (the mirror of the purge's two-sender
-  rule). The calendar is re-synced by the same call the switch uses.
+  refused while one candidate has a test driver assigned: simpler than skipping single reservations, and it keeps D-09
+  (a real trip never has a test driver). It protects only reservations that have a current test-driver assignment;
+  the reservations that exist today have none. A restore on the true test sender is undone by switching it on again.
+  The guard against that mistake is therefore on the screen (the typed account number and the warning, plan 100-40)
+  and on the owner's page (plan 100-27). A booking that also has a row of another test sender is not restored (the
+  mirror of the purge's two-sender rule). The calendar is re-synced by the same call the switch uses.
 - **SWR-01 (100-34).** Allow-list by PATH, not by key name, plus a value shape per path. A person container is
   dropped because its path is not on the list, not because its name was recognised, so `leadPassenger`, `traveler`
   or any invented key needs no rule. A listed key inside such a container is dropped too. Key names themselves are
-  kept only as plain identifiers. Shapes stop an e-mail or a sentence typed into an id, code, count or time field.
-  The same rule decides the transaction_id column of a row without a booking.
+  kept only when the payload schema knows them (one literal list, tied to the schema by a test); every other key
+  name is stored under one placeholder key. Shapes stop an e-mail or a sentence typed into an id, code, count or
+  time field. The time shape is the date and clock form the route's own parser reads, closed at the end (the parser
+  itself only looks at the start), so a phone number does not pass as a time. The same id rule decides the
+  transaction_id column of a row without a booking.
 - **SWR-02 (100-36).** The check is at write time and off the answer path: the inbound writer reads the flag inside
   its `after()` callback, the outbound writer inside its 2-second budget. No lookup of the Farm In route changes.
   A row of an erased booking keeps its link and its transaction id (they are the booking's own and already stored)
-  and loses its bodies' free text.
+  and loses its bodies' free text. A read that fails scrubs the bodies and writes one log line with the fixed code
+  `erased_check`, so a read that fails every time cannot empty the evidence log unseen.
 - **SWR-04 (100-37).** The rows already carry `is_test` (live since migration 107), so the route can honour the
   filter on the page it has. It cannot correct the total, which is why the answer is marked and the list says so.
 - **Order.** Ordering-only dependencies (100-34 on the SQL plans; 100-40 and 100-41 on 100-36) keep the sequence
@@ -177,7 +191,17 @@ reversed; the SQL ones only before the live apply. Plan 100-27 puts all of them 
 Declared, not built:
 
 - **Shapes cannot read minds (100-34).** One bare word typed into a code field and an id-shaped text typed into an id
-  field survive in a row without a booking.
+  field survive in a row without a booking. So does a phone number written as digits only in an id field:
+  reservation numbers and ids are digits too.
+- **The restore has no database guard for the true test sender (100-31).** Once gnettest is switched off, a restore
+  turns its reservations into real ones: they count in revenue statistics, get office calendar events and leave the
+  list of reservations kept as evidence. Nothing is deleted, the hold is untouched, and switching the sender on again
+  marks every one of them TEST again. The screen asks for the typed account number; the owner's page says not to do
+  it.
+- **Restore and an assignment in the same moment (100-31).** An assignment of a test driver that is being inserted
+  while the restore runs can commit on a reservation that becomes real: the assign route inserts directly and its
+  trigger reads the booking's flag before the foreign-key lock waits for the restore. Same class as the driver switch
+  below.
 - **Text redaction is a pattern (100-35).** A credential in a form the patterns do not know stays in an answer that
   is stored as text. A credential value of ours shorter than 8 characters is not replaced by value (100-36).
 - **Erasure and a write in the same moment (100-36).** An erasure that commits between the writer's read and its
@@ -203,8 +227,31 @@ Both were updated by the planner on 2026-12-22 and are still open:
   1b that compares the live definition of `admin_search_bookings` with file 120 and counts its overloads before 121
   is applied; the grants list has eleven functions (`gnet_partner_restore_real(uuid, uuid)` is new); post-checks for
   the pickup-time order, the overload count and the validated size CHECKs; the smoke of 122 locks
-  `driver_assignments`; `depends_on` includes the gap plans 100-30 to 100-42. It stays the non-autonomous leaf before
-  100-27.
-- **100-27 (owner actions, not autonomous):** the item "cannot be undone" is replaced by the restore; the choices
-  G-1 to G-10 and the new sentences join the owner's list; three notes (the evidence hold, the terminal, the
-  numbers); the deferred checks name the gap plans.
+  `driver_assignments`; a schema cache reload (`NOTIFY pgrst, 'reload schema'`) right after the two applies;
+  `depends_on` includes the gap plans 100-30 to 100-43; wave 9. It stays the non-autonomous leaf before 100-27.
+- **100-27 (owner actions, not autonomous, wave 10):** the item "cannot be undone" is replaced by the restore, with
+  the warning not to restore the reservations of gnettest and how to undo it; the choices G-1 to G-10 and the new
+  sentences join the owner's list; three notes (the evidence hold, the terminal, the numbers); the deferred checks
+  name the gap plans, among them one live exchange with real values and no `erased_check` log line, and "Only test"
+  without the "Test filter unavailable" sign after the deploy.
+
+## Revision after the plan check
+
+Plan check of 2026-12-22: 0 blockers, 6 warnings, 8 info. All were applied as plan text, except I2, which is the
+orchestrator's (the untracked executor brief and STATE.md still name the old numbers).
+
+| Issue | What changed | Where |
+|---|---|---|
+| W1 | 100-30 keeps its two mechanical tasks and adds no test; the rebuild of the list function with its tests and smoke step is the new plan 100-43 (wave 2); 100-31 and 100-32 depend on it; every later wave moved by one | 100-30, 100-43, 100-31, 100-32, all waves, 100-26, ROADMAP, 100-VALIDATION |
+| W2 | The sentence that the test-driver refusal protects the robot's reservations was wrong and is corrected; the restore question asks for the typed account number and warns with the count; the owner's page says not to restore gnettest and how to undo it | 100-31, 100-40, 100-27, this file |
+| W3 | The smoke calls the restore with a second throwaway actor, so the check of the trace can fail; the two refused calls prove a refusal writes nothing | 100-31 |
+| W4 | The time shape is the route's date and clock form, closed at the end; three phone rows in the test table; digits-only phones in an id field declared | 100-34 |
+| W5 | A failed read of the erased flag logs one code-only `erased_check` line in both writers; a deploy-day check looks at one live exchange and at the log | 100-36, 100-27 |
+| W6 | The two test files whose fixtures hold the old too-large marker are in the plan's file lists | 100-35 |
+| I1 | A negative check for a bare old number in the two smokes | 100-30 |
+| I3 | The race of a test-driver assignment inserted while the restore runs is a declared limit | 100-31, this file |
+| I4 | HTTP 408 on the delete is "outcome unknown" | 100-33 |
+| I5 | The name pins of the static scan run on comment-stripped source and pin the full route address | 100-42 |
+| I6 | Schema cache reload after the applies; "Only test" checked after the deploy | 100-26, 100-27 |
+| I7 | Key names outside the known list are not stored (chosen over declaring the limit) | 100-34 |
+| I8 | The 0 of sender_off_count in a blocked answer is said to mean "not counted" | 100-32 |

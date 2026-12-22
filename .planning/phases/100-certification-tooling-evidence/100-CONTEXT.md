@@ -337,7 +337,7 @@ not consulted; every item is `(provisional — owner to confirm)` and belongs to
 
 ## Orchestrator addendum after the code review (2026-12-22)
 
-Decisions taken for the gap-closure round (plans 100-30 to 100-42). The owner was not consulted; every item is
+Decisions taken for the gap-closure round (plans 100-30 to 100-43). The owner was not consulted; every item is
 `(provisional — owner to confirm)`. The full list, with alternatives, is in `100-REVIEW-DISPOSITION.md`.
 
 - **A-13 (corrects A-09, migration numbers and order):** `origin/main` was merged into this branch and brought
@@ -349,10 +349,13 @@ Decisions taken for the gap-closure round (plans 100-30 to 100-42). The owner wa
   (this replaces the A-12 sentence about reading file 089).
 - **A-14 (adds to D-03, keeps it):** switching a sender OFF still un-marks nothing. A sender that was marked by
   mistake has an explicit, separate restore (per sender, refused while the sender is on or while a test driver is
-  assigned). D-05 is unchanged: no control for a single booking.
+  assigned; on screen it needs the typed account number). The database does not stop a restore on the true test
+  sender once it is switched off: the reservations of gnettest must not be restored, and switching the sender on
+  again undoes it. D-05 is unchanged: no control for a single booking.
 - **A-15 (narrows A-04 and replaces choice 5 of plan 100-06):** an exchange row without a booking keeps only known
   non-personal structural values (ids, codes, counts, times, the sender's account number). Addresses, landmarks,
-  cities, flights, notes, person containers under any key and every unknown field are replaced by the marker.
+  cities, flights, notes, person containers under any key, every unknown field and every unknown key name are
+  replaced by the marker.
 - **A-16 (adds to D-24):** an exchange row written for a booking that is already erased is stored like a row without
   a booking; the decision is taken at write time, after the answer to GNet.
 - **A-17 (adds to D-15):** delete mode of the purge script runs only from a terminal.
