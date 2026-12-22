@@ -101,61 +101,121 @@ export function redactCredentials(value: unknown): unknown {
 
 export type ScrubSide = 'request' | 'answer'
 
+// == The scrub of an exchange without a booking =====================================================================
+
+/** Whether one plain value may be stored for a path. */
+export type ValueShape = (value: unknown) => boolean
+
+const ID_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/
+const CODE_TEXT = /^[A-Za-z0-9_-]{1,50}$/
+const COUNT_TEXT = /^\d{1,6}(?:\.\d{1,3})?$/
+const COUNT_LIMIT = 1_000_000
+// The date and time the Farm In route reads (parsePickupDateTime), closed at the end: the route looks only at the
+// start, but here the whole value is stored.
+const DATE_TIME_TEXT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)?$/
+const CLOCK_TEXT = /^\d{2}:\d{2}(?::\d{2})?$/
+
+/** A reservation number or an id: no space and no at-sign, or a whole number. */
+export function isIdValue(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0
+  return typeof value === 'string' && ID_TEXT.test(value)
+}
+
+/** A type, a status or an action: one word. */
+export function isCodeValue(value: unknown): boolean {
+  return typeof value === 'string' && CODE_TEXT.test(value)
+}
+
+/** A number below a million, so a phone number sent as a number is not one. */
+export function isCountValue(value: unknown): boolean {
+  if (typeof value === 'number') return Math.abs(value) < COUNT_LIMIT
+  return typeof value === 'string' && COUNT_TEXT.test(value)
+}
+
+/** A date with a clock time, or a clock time, and nothing else. */
+export function isTimeValue(value: unknown): boolean {
+  return typeof value === 'string' && (DATE_TIME_TEXT.test(value) || CLOCK_TEXT.test(value))
+}
+
 /**
- * A-04: the keys of the GNet payload that carry no personal data (ids, the action, dates and times, types and counts,
- * address and flight fields). "message" and "context" are absent on purpose: in a request they are a note's free text.
+ * A-04: everything a request without a booking keeps. A path is written from the root; a list adds no step, so one
+ * entry covers every stop.
  */
-export const UNLINKED_KEEP_KEYS_REQUEST: readonly string[] = [
-  'transactionId', 'griddID', 'requesterResNo', 'providerResNo', 'requesterId', 'providerId',
-  'action', 'reservationType', 'runType', 'totalTripDuration', 'time',
-  'preferredVehicleType', 'passengerCount', 'luggageCount',
-  'locationType', 'address', 'lat', 'lon', 'country', 'city', 'state', 'zipCode', 'landmark',
-  'airlineCode', 'flightNumber',
-]
+export const UNLINKED_REQUEST_PATHS: Readonly<Record<string, ValueShape>> = {
+  transactionId: isIdValue,
+  griddID: isIdValue,
+  preferredVehicleType: isCodeValue,
+  reservationType: isCodeValue,
+  runType: isCodeValue,
+  totalTripDuration: isCountValue,
+  passengerCount: isCountValue,
+  luggageCount: isCountValue,
+  'affiliateReservation.requesterResNo': isIdValue,
+  'affiliateReservation.providerResNo': isIdValue,
+  'affiliateReservation.requesterId': isIdValue,
+  'affiliateReservation.providerId': isIdValue,
+  'affiliateReservation.status': isCodeValue,
+  'affiliateReservation.action': isCodeValue,
+  'account.accountNumber': isIdValue,
+  'locations.pickup.time': isTimeValue,
+  'locations.dropOff.time': isTimeValue,
+  'locations.stops.time': isTimeValue,
+  'locations.pickup.locationType': isCodeValue,
+  'locations.dropOff.locationType': isCodeValue,
+  'locations.stops.locationType': isCodeValue,
+}
 
 /** A-04: the keys of OUR answer. Here "message" is our own fixed text and totalAmount our own quoted price. */
 export const UNLINKED_KEEP_KEYS_ANSWER: readonly string[] = [
   'success', 'message', 'reservationId', 'transactionId', 'totalAmount',
 ]
 
-const KEEP: Record<ScrubSide, ReadonlySet<string>> = {
-  request: new Set(UNLINKED_KEEP_KEYS_REQUEST.map(normaliseKey)),
-  answer: new Set(UNLINKED_KEEP_KEYS_ANSWER.map(normaliseKey)),
+type PathTable = ReadonlyMap<string, ValueShape>
+
+/** The table with every step of a path normalised. A step never holds a ".", so the joined path is unambiguous. */
+function pathTable(paths: Readonly<Record<string, ValueShape>>): PathTable {
+  return new Map(
+    Object.entries(paths).map(([path, shape]) => [path.split('.').map(normaliseKey).join('.'), shape]),
+  )
 }
 
-/** Everything under such a key is replaced, keep-list or not. */
-function isPersonalKey(normalised: string): boolean {
-  return /^(?:notes?|passengers?|phones?)$|contact|booker|caller/.test(normalised)
+const TABLES: Record<ScrubSide, PathTable> = {
+  request: pathTable(UNLINKED_REQUEST_PATHS),
+  answer: pathTable(Object.fromEntries(UNLINKED_KEEP_KEYS_ANSWER.map((key) => [key, () => true]))),
 }
 
-type ScrubAt = { keep: ReadonlySet<string>; personal: boolean; key: string | null; depth: number }
+/** `path` is the way from the root ("" is the root itself), or null below a place where nothing may be kept. */
+type ScrubAt = { table: PathTable; path: string | null; depth: number }
 
-function scrubAt(value: unknown, { keep, personal, key, depth }: ScrubAt): unknown {
+function scrubAt(value: unknown, { table, path, depth }: ScrubAt): unknown {
   if (value === null || value === undefined) return value
   if (typeof value === 'object') {
     if (depth >= MAX_DEPTH) return TOO_DEEP_MARKER
-    // An array or an object never inherits the keep of the key it sits under.
-    if (Array.isArray(value)) return value.map((item) => scrubAt(item, { keep, personal, key: null, depth: depth + 1 }))
+    // A listed path holds one plain value: whatever sits in an object or a list there is replaced.
+    const open = path !== null && !table.has(path) ? path : null
+    if (Array.isArray(value)) return value.map((item) => scrubAt(item, { table, path: open, depth: depth + 1 }))
     return Object.fromEntries(
       Object.entries(value).map(([rawKey, inner]) => {
         const name = cleanText(rawKey)
-        const normalised = normaliseKey(name)
-        const under = { keep, personal: personal || isPersonalKey(normalised), key: normalised, depth: depth + 1 }
-        return [name, scrubAt(inner, under)]
+        const step = normaliseKey(name)
+        const under = open === null ? null : open === '' ? step : `${open}.${step}`
+        return [name, scrubAt(inner, { table, path: under, depth: depth + 1 })]
       }),
     )
   }
   if (value === REDACTED_MARKER || value === TOO_DEEP_MARKER) return value
-  if (personal || key === null || !keep.has(key)) return NOT_STORED_MARKER
-  return typeof value === 'string' ? cleanText(value) : value
+  const shape = path === null ? undefined : table.get(path)
+  const leaf = typeof value === 'string' ? cleanText(value) : value
+  return shape?.(leaf) ? leaf : NOT_STORED_MARKER
 }
 
 /**
- * A-04: for a body of an exchange without a booking, which neither erasure nor the purge can reach. A leaf keeps its
- * value only when its key is on the keep-list of that side; keys and array lengths stay so the shape is readable.
+ * A-04: for a body of an exchange without a booking. Such a row is never erased and never purged, so it must hold
+ * nothing personal. A value stays only when its path is listed and the value has the shape of that path; everything
+ * else is replaced by the "not stored" marker, so an unknown key is replaced by default. List lengths stay.
  */
 export function scrubUnlinkedBody(value: unknown, side: ScrubSide): unknown {
-  return scrubAt(value, { keep: KEEP[side], personal: false, key: null, depth: 0 })
+  return scrubAt(value, { table: TABLES[side], path: '', depth: 0 })
 }
 
 // == Size cap ========================================================================================================
