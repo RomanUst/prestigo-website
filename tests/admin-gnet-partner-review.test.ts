@@ -15,11 +15,18 @@ vi.mock('@/lib/gnet-booking-info', () => ({ loadPartnerChangeSummary: mockSummar
 import { POST } from '@/app/api/admin/bookings/[id]/gnet-change-reviewed/route'
 
 // Phase 99 plan 10 (D-15, D-16; T-99-34, T-99-35, T-99-36): the office "Reviewed" press.
+// Plan 17 (WR-05, UWR-02, T-99-58): the press names the events it confirms.
 
 const ID = '11111111-1111-4111-8111-111111111111'
+const EVENT_IDS = ['22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333']
 const URL_ = `https://rideprestigo.com/api/admin/bookings/${ID}/gnet-change-reviewed`
 const params = (id = ID) => ({ params: Promise.resolve({ id }) })
-const req = (init: RequestInit = {}) => new Request(URL_, { method: 'POST', ...init })
+const req = (init: RequestInit = {}) =>
+  new Request(URL_, { method: 'POST', body: JSON.stringify({ eventIds: EVENT_IDS }), ...init })
+/** A body with its length header, as a browser sends it: the size limit reads that header. */
+const sized = (body: string) => req({ body, headers: { 'content-length': String(Buffer.byteLength(body)) } })
+const uuid = (n: number) => `${String(n).padStart(8, '0')}-2222-4222-8222-222222222222`
+const RPC_ARGS = { p_booking_id: ID, p_operator_id: 'admin-1', p_event_ids: EVENT_IDS }
 
 const SUMMARY = {
   unreviewed: [],
@@ -54,27 +61,66 @@ afterEach(() => {
 })
 
 describe('POST /api/admin/bookings/[id]/gnet-change-reviewed', () => {
-  it('401 without an admin session, before anything is read', async () => {
+  it('401 without an admin session, before the body or anything else is read', async () => {
     mockGetAdminUser.mockResolvedValue({ user: null, error: '401' })
-    const res = await POST(req(), params())
+    const request = req()
+    const res = await POST(request, params())
     expect(res.status).toBe(401)
+    expect(request.bodyUsed).toBe(false)
     expect(mockFrom).not.toHaveBeenCalled()
     expect(mockRpc).not.toHaveBeenCalled()
   })
 
-  it('403 for a non-admin', async () => {
+  it('403 for a non-admin, before the body is read', async () => {
     mockGetAdminUser.mockResolvedValue({ user: null, error: '403' })
-    const res = await POST(req(), params())
+    const request = req()
+    const res = await POST(request, params())
     expect(res.status).toBe(403)
+    expect(request.bodyUsed).toBe(false)
     expect(mockFrom).not.toHaveBeenCalled()
     expect(mockRpc).not.toHaveBeenCalled()
   })
 
-  it('413 for a body over 2 KB, before the admin check', async () => {
-    const res = await POST(req({ headers: { 'content-length': '2001' }, body: 'x' }), params())
+  it('413 for a body over 5 KB, before the admin check', async () => {
+    const res = await POST(req({ headers: { 'content-length': '5001' }, body: 'x' }), params())
     expect(res.status).toBe(413)
     expect(mockGetAdminUser).not.toHaveBeenCalled()
     expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['text that is not JSON', 'eventIds='],
+    ['an empty body', ''],
+  ])('400 for %s, before the booking is read', async (_name, body) => {
+    const res = await POST(req({ body }), params())
+    expect(res.status).toBe(400)
+    expect(mockFrom).not.toHaveBeenCalled()
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, unknown]>([
+    ['no eventIds', {}],
+    ['an empty list', { eventIds: [] }],
+    ['101 entries', { eventIds: Array.from({ length: 101 }, (_, i) => uuid(i)) }],
+    ['an entry that is not a uuid', { eventIds: [EVENT_IDS[0], 'abc'] }],
+    ['an entry that is not a string', { eventIds: [7] }],
+    ['a value that is not a list', { eventIds: EVENT_IDS[0] }],
+    ['a second key', { eventIds: EVENT_IDS, p_operator_id: 'other' }],
+    ['a list instead of an object', EVENT_IDS],
+    ['null', null],
+  ])('422 for %s, before the booking is read', async (_name, body) => {
+    const res = await POST(sized(JSON.stringify(body)), params())
+    expect(res.status).toBe(422)
+    expect((await res.json()).error).toBe('Invalid payload')
+    expect(mockFrom).not.toHaveBeenCalled()
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('takes a full list of 100 events: the size limit does not cut it off', async () => {
+    const eventIds = Array.from({ length: 100 }, (_, i) => uuid(i))
+    const res = await POST(sized(JSON.stringify({ eventIds })), params())
+    expect(res.status).toBe(200)
+    expect(mockRpc).toHaveBeenCalledWith('gnet_partner_mark_reviewed', { ...RPC_ARGS, p_event_ids: eventIds })
   })
 
   it('400 for an id that is not a uuid', async () => {
@@ -106,10 +152,10 @@ describe('POST /api/admin/bookings/[id]/gnet-change-reviewed', () => {
     expect(mockRpc).not.toHaveBeenCalled()
   })
 
-  it('calls the audited RPC once with the session operator id and answers the count and the fresh summary', async () => {
+  it('calls the audited RPC once with the session operator id and the listed events, and answers the fresh summary', async () => {
     const res = await POST(req(), params())
     expect(mockRpc).toHaveBeenCalledTimes(1)
-    expect(mockRpc).toHaveBeenCalledWith('gnet_partner_mark_reviewed', { p_booking_id: ID, p_operator_id: 'admin-1' })
+    expect(mockRpc).toHaveBeenCalledWith('gnet_partner_mark_reviewed', RPC_ARGS)
     expect(mockSummary).toHaveBeenCalledWith(ID)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true, reviewed: 2, partnerChanges: SUMMARY })
@@ -131,7 +177,7 @@ describe('POST /api/admin/bookings/[id]/gnet-change-reviewed', () => {
     expect(await res.json()).toEqual({ ok: true, reviewed: 2, partnerChanges: null })
   })
 
-  it('500 review_failed on an RPC error, with only the error code in the log', async () => {
+  it('500 review_failed on an RPC error, with only the booking id and the error code in the log', async () => {
     mockRpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'secret detail' } })
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await POST(req(), params())
@@ -140,18 +186,15 @@ describe('POST /api/admin/bookings/[id]/gnet-change-reviewed', () => {
     expect(mockSummary).not.toHaveBeenCalled()
     expect(log).toHaveBeenCalledTimes(1)
     const line = log.mock.calls[0].map(String).join(' ')
+    expect(line).toContain(ID)
     expect(line).toContain('42501')
     expect(line).not.toContain('secret detail')
   })
 
-  it('reads no body field: a forged p_operator_id changes nothing', async () => {
-    const forged = req({
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ p_operator_id: 'other', operator_id: 'other', p_booking_id: 'other' }),
-    })
+  it('takes the operator only from the session: a body that names one is refused', async () => {
+    const forged = sized(JSON.stringify({ eventIds: EVENT_IDS, operator_id: 'other' }))
     const res = await POST(forged, params())
-    expect(res.status).toBe(200)
-    expect(mockRpc).toHaveBeenCalledWith('gnet_partner_mark_reviewed', { p_booking_id: ID, p_operator_id: 'admin-1' })
-    expect(forged.bodyUsed).toBe(false)
+    expect(res.status).toBe(422)
+    expect(mockRpc).not.toHaveBeenCalled()
   })
 })

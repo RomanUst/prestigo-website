@@ -1,3 +1,4 @@
+import React, { useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { GnetPartnerChangesBlock, hasPartnerChangeContent } from '@/components/admin/gnet/GnetPartnerChangesBlock'
@@ -212,6 +213,73 @@ describe('GnetPartnerChangesBlock: Reviewed', () => {
     expect(reviewCalls()).toHaveLength(1)
     expect(reviewed.disabled).toBe(true)
     expect(reviewed.textContent).toBe('Saving...')
+  })
+})
+
+describe('GnetPartnerChangesBlock: Reviewed confirms only what was on screen (WR-05, UWR-02)', () => {
+  const sentBody = () => JSON.parse(String((reviewCalls()[0][1] as RequestInit).body))
+
+  /** Keeps the row the way the list does: the patch of the press comes back as the next booking. */
+  function Stateful({ initial }: { initial: AdminBooking }) {
+    const [booking, setBooking] = useState(initial)
+    return <GnetPartnerChangesBlock booking={booking} onPatched={(_id, patch) => setBooking(b => ({ ...b, ...patch }))} />
+  }
+
+  it('posts the ids of the unreviewed events it was drawn from, newest first', async () => {
+    render(
+      <GnetPartnerChangesBlock
+        booking={gnetBooking(
+          summary({
+            unreviewed: [
+              event({ id: 'e3', kind: 'cancel', outcome: 'cancelled', fields: [] }),
+              event({ id: 'e2', kind: 'cancel', outcome: 'refused', reason: 'too_close', fields: [] }),
+              event({ id: 'e1' }),
+            ],
+          }),
+        )}
+        onPatched={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(button()!)
+
+    await waitFor(() => expect(reviewCalls()).toHaveLength(1))
+    expect(sentBody()).toEqual({ eventIds: ['e3', 'e2', 'e1'] })
+  })
+
+  it('sends at most 100 ids, the newest ones', async () => {
+    const unreviewed = Array.from({ length: 101 }, (_, i) => event({ id: `e${i}` }))
+    render(<GnetPartnerChangesBlock booking={gnetBooking(summary({ unreviewed }))} onPatched={vi.fn()} />)
+
+    fireEvent.click(button()!)
+
+    await waitFor(() => expect(reviewCalls()).toHaveLength(1))
+    expect(sentBody().eventIds).toEqual(unreviewed.slice(0, 100).map(e => e.id))
+  })
+
+  it('keeps on screen an event that arrived after the screen was drawn', async () => {
+    const late = event({ id: 'late', kind: 'cancel', outcome: 'refused', reason: 'too_close', fields: [] })
+    reviewAnswer = answer({ ok: true, reviewed: 1, partnerChanges: summary({ unreviewed: [late], cancelRefusedAt: AT }) })
+    render(<Stateful initial={gnetBooking(summary({ unreviewed: [event()], changedAt: AT }))} />)
+
+    fireEvent.click(button()!)
+
+    await waitFor(() => expect(screen.queryByTestId('gnet-partner-event-e1')).toBeNull())
+    expect(sentBody()).toEqual({ eventIds: ['e1'] })
+    expect(screen.getByTestId('gnet-partner-event-late').textContent).toContain('Partner asked to cancel — refused')
+    expect(button()).not.toBeNull()
+  })
+
+  it('changes nothing without a fresh summary when not every unreviewed event was sent', async () => {
+    reviewAnswer = answer({ ok: true, reviewed: 100, partnerChanges: null })
+    const onPatched = vi.fn()
+    const before = summary({ unreviewed: Array.from({ length: 101 }, (_, i) => event({ id: `e${i}` })), changedAt: AT })
+    render(<GnetPartnerChangesBlock booking={gnetBooking(before)} onPatched={onPatched} />)
+
+    fireEvent.click(button()!)
+
+    await waitFor(() => expect(onPatched).toHaveBeenCalledTimes(1))
+    expect(onPatched.mock.calls[0][1].gnet.partner_changes).toEqual(before)
   })
 })
 
