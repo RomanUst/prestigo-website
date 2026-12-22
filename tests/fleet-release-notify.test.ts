@@ -5,6 +5,7 @@
  * log and the sender are doubles; no network, no database and no real mail.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { emailLogDouble } from './helpers/email-log-double'
 
 const { mockFrom, mockPush, mockLogEmail, mockRemovedEmail } = vi.hoisted(() => ({
   mockFrom: vi.fn(),
@@ -38,7 +39,7 @@ interface World {
 }
 
 function serve(world: World = {}) {
-  mockFrom.mockImplementation(() => ({
+  mockFrom.mockImplementation((table: string) => table === 'email_log' ? emailLog.table() : ({
     insert: async () => ({ error: world.auditError ? { code: 'XX010', message: 'secret row text' } : null }),
     select: () => ({
       in: async (_column: string, ids: string[]) =>
@@ -50,8 +51,10 @@ function serve(world: World = {}) {
 }
 
 let errSpy: ReturnType<typeof vi.spyOn>
+let emailLog: ReturnType<typeof emailLogDouble>
 
 beforeEach(() => {
+  emailLog = emailLogDouble()
   mockFrom.mockReset()
   mockPush.mockReset()
   mockPush.mockResolvedValue({ sent: 1, pruned: 0 })
@@ -119,5 +122,30 @@ describe('notifyReleasedDrivers: not complete', () => {
     arrange()
     await expect(notifyReleasedDrivers([trip(1)], null, { writeAudit: false })).resolves.toEqual({ complete: false })
     expect(JSON.stringify(errSpy.mock.calls)).not.toContain('secret')
+  })
+})
+
+describe('notifyReleasedDrivers: a failed e-mail and the email log', () => {
+  const partner = { reason: 'partner_class_change', writeAudit: false } as const
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import('@/lib/email-log')>('@/lib/email-log')
+    mockLogEmail.mockImplementation(actual.logEmail)
+  })
+
+  it('partner class change: a failed send does not block the repeat, an accepted one is not doubled (CR-01)', async () => {
+    mockRemovedEmail.mockResolvedValueOnce(false)
+    await expect(notifyReleasedDrivers([trip(1)], null, partner)).resolves.toEqual({ complete: false })
+    await expect(notifyReleasedDrivers([trip(1)], null, partner)).resolves.toEqual({ complete: true })
+    await expect(notifyReleasedDrivers([trip(1)], null, partner)).resolves.toEqual({ complete: true })
+    expect(mockRemovedEmail).toHaveBeenCalledTimes(2)
+  })
+
+  it('vehicle switch-off is not a partner notice: the log works as before and its row stays', async () => {
+    mockRemovedEmail.mockResolvedValueOnce(false)
+    await expect(notifyReleasedDrivers([trip(1)], null, { writeAudit: false })).resolves.toEqual({ complete: false })
+    await expect(notifyReleasedDrivers([trip(1)], null, { writeAudit: false })).resolves.toEqual({ complete: true })
+    expect(mockRemovedEmail).toHaveBeenCalledTimes(1)
+    expect(emailLog.rows.map((row) => row.email_type)).toEqual(['fleet_release:as-1'])
   })
 })

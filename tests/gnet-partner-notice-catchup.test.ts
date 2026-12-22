@@ -7,6 +7,7 @@
  * database and no real mail.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { emailLogDouble } from './helpers/email-log-double'
 
 const {
   mockFrom, mockNotifyCancel, mockNotifyUpdate, mockPush, mockLogEmail, mockDriverEmail, mockOfficeAlert,
@@ -105,6 +106,7 @@ function serve(world: World = {}) {
     drivers: world.drivers ?? [{ id: 'd-1', email: 'driver@example.com', name: 'Jan' }],
   }
   const queries: Query[] = []
+  const emailLog = emailLogDouble()
 
   const run = (query: Query) => {
     const failure = world.errors?.[query.table]
@@ -136,6 +138,7 @@ function serve(world: World = {}) {
   }
 
   mockFrom.mockImplementation((table: string) => {
+    if (table === 'email_log') return emailLog.table()
     const query: Query = { table, ops: [] }
     queries.push(query)
     const builder: Record<string, unknown> = {}
@@ -153,7 +156,7 @@ function serve(world: World = {}) {
       new Promise((done) => done(run(query))).then(resolve, reject)
     return builder
   })
-  return { queries, tables }
+  return { queries, tables, emailLog }
 }
 
 /** The ids of the events handed to the notice module, in call order. */
@@ -345,6 +348,20 @@ describe('the lost CANCEL, end to end with the real notices (CR-01, D-11, D-14, 
     expect(mockPush).toHaveBeenCalledTimes(1)
     expect(mockDriverEmail).toHaveBeenCalledTimes(1)
     expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+  })
+
+  it('an office mail that failed on one retry goes out on the next one, inside 10 minutes, and only then is stamped', async () => {
+    await handToRealNotices()
+    const actualLog = await vi.importActual<typeof import('@/lib/email-log')>('@/lib/email-log')
+    mockLogEmail.mockImplementation(actualLog.logEmail)
+    const { tables } = serve()
+    mockOfficeAlert.mockResolvedValueOnce(false)
+    await notifyPendingPartnerEvents('b-1')
+    expect(tables.gnet_partner_events[0].notified_at).toBeNull()
+    await notifyPendingPartnerEvents('b-1')
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(2)
+    expect(mockDriverEmail).toHaveBeenCalledTimes(1)
+    expect(tables.gnet_partner_events[0].notified_at).toEqual(expect.any(String))
   })
 })
 

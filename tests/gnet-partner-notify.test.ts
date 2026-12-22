@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PartnerCancelOutcome, PartnerUpdateOutcome } from '@/lib/gnet-partner-change'
+import { emailLogDouble } from './helpers/email-log-double'
 
 const { mockFrom, mockPush, mockLogEmail, mockDriverEmail, mockOfficeAlert, sendStub, mockChangeEmail, mockLoadStops, mockRemovedEmail } = vi.hoisted(() => ({
   mockRemovedEmail: vi.fn(),
@@ -92,7 +93,7 @@ function serve(world: World = {}) {
   const reads: Array<{ table: string; column: string; value: string }> = []
   const inserts: Array<{ table: string; rows: unknown }> = []
   const stamps: Array<{ table: string; values: unknown; filters: unknown[][] }> = []
-  mockFrom.mockImplementation((table: string) => ({
+  mockFrom.mockImplementation((table: string) => table === 'email_log' ? emailLog.table() : ({
     update: (values: unknown) => ({
       eq: (column: string, value: unknown) => ({
         is: async (nullColumn: string, nullValue: unknown) => {
@@ -136,6 +137,9 @@ function serve(world: World = {}) {
 /** Called for every notified_at stamp, so its order against the senders can be asserted. */
 const mockStamp = vi.fn()
 
+/** The email_log rows the sender helper reads and writes; logEmail itself is a mock unless a test hands it the real one. */
+let emailLog: ReturnType<typeof emailLogDouble>
+
 const driverLogs = () => mockLogEmail.mock.calls.filter((c) => c[0].emailType === 'driver_cancelled')
 
 const savedSite = process.env.NEXT_PUBLIC_SITE_URL
@@ -143,6 +147,7 @@ const savedManager = process.env.MANAGER_EMAIL
 let errSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
+  emailLog = emailLogDouble()
   mockStamp.mockReset()
   mockFrom.mockReset()
   mockPush.mockReset()
@@ -988,6 +993,12 @@ const stampOf = (eventId: string) => ({
   filters: [['eq', 'id', eventId], ['is', 'notified_at', null]],
 })
 
+/** logEmail answers "already logged" and the earlier send is on record as accepted. */
+function suppressedAsSent() {
+  mockLogEmail.mockResolvedValue(false)
+  emailLog.acceptAll = true
+}
+
 const cancel = (outcome: PartnerCancelOutcome) => () => notifyPartnerCancel({ bookingId: 'b-1', outcome })
 const update = (outcome: PartnerUpdateOutcome) => () => notifyPartnerUpdate({ bookingId: 'b-1', outcome })
 
@@ -1010,7 +1021,7 @@ describe('the notified_at stamp: a complete notice (99-16, CR-01)', () => {
     ['no assignment', {}, () => {}, cancel(cancelled({ assignment: null }))],
     ['an offered, not accepted, driver', {}, () => {}, cancel(cancelled({ assignment: { assignmentId: 'as-1', driverId: 'd-1', assignmentStatus: 'pending' } }))],
     ['a driver without an e-mail', { drivers: { email: null, name: 'Jan' } }, () => {}, cancel(cancelled())],
-    ['every e-mail suppressed by the email log', {}, () => mockLogEmail.mockResolvedValue(false), cancel(cancelled())],
+    ['every e-mail already accepted and suppressed by the email log', {}, () => suppressedAsSent(), cancel(cancelled())],
     [
       'no MANAGER_EMAIL (the sender answers false)',
       {},
@@ -1021,7 +1032,7 @@ describe('the notified_at stamp: a complete notice (99-16, CR-01)', () => {
       cancel(refused),
     ],
     ['a removed driver without an e-mail', { releaseEmail: null }, () => {}, update(released())],
-    ['a removed-driver e-mail suppressed by the email log', {}, () => mockLogEmail.mockResolvedValue(false), update(released())],
+    ['a removed-driver e-mail already accepted and suppressed by the email log', {}, () => suppressedAsSent(), update(released())],
   ]
   it.each(nothingToDo)('nothing to do counts as done: %s', async (_name, world, arrange, run) => {
     const { stamps } = serve(world)
@@ -1079,20 +1090,25 @@ describe('the notified_at stamp: a failed step leaves the event unsent (99-16, C
   })
 })
 
-describe('the notices are at-least-once: declared limits (99-16)', () => {
-  /** The email log as lib/email-log.ts behaves: the row is written before the send and suppresses for 10 minutes. */
-  function tenMinuteLog() {
-    let now = 0
-    const recorded = new Map<string, number>()
-    mockLogEmail.mockImplementation(async (p: { bookingId: string; emailType: string; recipient: string }) => {
-      const key = `${p.bookingId}|${p.emailType}|${p.recipient}`
-      const at = recorded.get(key)
-      if (at !== undefined && now - at < 10 * 60_000) return false
-      recorded.set(key, now)
-      return true
-    })
-    return { pass: (minutes: number) => { now += minutes * 60_000 } }
+/** The real lib/email-log.ts over the in-memory email_log, with a clock the test moves. */
+async function realEmailLog() {
+  const actual = await vi.importActual<typeof import('@/lib/email-log')>('@/lib/email-log')
+  mockLogEmail.mockImplementation(actual.logEmail)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  let now = Date.parse('2099-05-10T10:00:00Z')
+  vi.setSystemTime(now)
+  return {
+    pass: (minutes: number) => {
+      now += minutes * 60_000
+      vi.setSystemTime(now)
+    },
   }
+}
+
+describe('the notices are at-least-once: declared limits (99-16)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('overlap: two runs whose email-log check both passed send the e-mail twice; both pushes carry the same tag', async () => {
     // The log checks and then inserts, so a catch-up that overlaps the first request's own after() can pass too.
@@ -1104,7 +1120,7 @@ describe('the notices are at-least-once: declared limits (99-16)', () => {
   })
 
   it('a step that keeps failing: each repeat after 10 minutes sends the steps that had worked again', async () => {
-    const clock = tenMinuteLog()
+    const clock = await realEmailLog()
     const { stamps } = serve()
     mockOfficeAlert.mockResolvedValue(false)
     await expect(cancel(cancelled())()).resolves.toEqual({ complete: false })
@@ -1114,16 +1130,90 @@ describe('the notices are at-least-once: declared limits (99-16)', () => {
     expect(mockOfficeAlert).toHaveBeenCalledTimes(2)
     expect(stamps).toEqual([])
   })
+})
 
-  it('a repeat inside 10 minutes of a failed send sends nothing the log recorded and counts as complete', async () => {
-    // The log records the attempt, not the success: the failed mail is not sent again and the event is stamped.
-    tenMinuteLog()
+describe('a failed send does not block its own retry inside 10 minutes (CR-01)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const lost: Array<[string, typeof mockOfficeAlert, () => Promise<unknown>, string]> = [
+    ['the office mail of a cancel', mockOfficeAlert, cancel(cancelled()), 'ev-1'],
+    ['the office mail of a refused cancel', mockOfficeAlert, cancel(refused), 'ev-2'],
+    ['the office mail of an applied update', mockOfficeAlert, update(updatedOutcome()), 'ev-u-1'],
+    ['the office mail of a refused update', mockOfficeAlert, update(refusedUpdate), 'ev-u-2'],
+    ['the driver "Trip cancelled" e-mail', mockDriverEmail, cancel(cancelled()), 'ev-1'],
+    ['the driver "Trip changed" e-mail', mockChangeEmail, update(updatedOutcome()), 'ev-u-1'],
+    ['the "Trip removed" e-mail', mockRemovedEmail, update(released()), 'ev-u-1'],
+  ]
+
+  it.each(lost)('%s: the repeat sends it again and the event is stamped only then', async (_name, sender, run, eventId) => {
+    const clock = await realEmailLog()
     const { stamps } = serve()
-    mockOfficeAlert.mockResolvedValue(false)
-    await expect(cancel(cancelled())()).resolves.toEqual({ complete: false })
-    await expect(cancel(cancelled())()).resolves.toEqual({ complete: true })
+    sender.mockResolvedValueOnce(false)
+    await expect(run()).resolves.toEqual({ complete: false })
+    expect(stamps).toEqual([])
+    clock.pass(1)
+    await expect(run()).resolves.toEqual({ complete: true })
+    expect(sender).toHaveBeenCalledTimes(2)
+    expect(stamps).toEqual([stampOf(eventId)])
+  })
+
+  it.each(lost)('%s: a sender that throws is sent again too', async (_name, sender, run, eventId) => {
+    await realEmailLog()
+    const { stamps } = serve()
+    sender.mockRejectedValueOnce(new Error('secret driver@example.com'))
+    await expect(run()).resolves.toEqual({ complete: false })
+    await expect(run()).resolves.toEqual({ complete: true })
+    expect(sender).toHaveBeenCalledTimes(2)
+    expect(stamps).toEqual([stampOf(eventId)])
+  })
+
+  it.each(lost)('%s: once accepted, a repeat inside 10 minutes sends no second e-mail', async (_name, sender, run) => {
+    await realEmailLog()
+    await expect(run()).resolves.toEqual({ complete: true })
+    await expect(run()).resolves.toEqual({ complete: true })
+    expect(sender).toHaveBeenCalledTimes(1)
+  })
+
+  it('only the failed step is sent again: the e-mail that went out is not doubled', async () => {
+    await realEmailLog()
+    const { stamps } = serve()
+    mockOfficeAlert.mockResolvedValueOnce(false)
+    await cancel(cancelled())()
+    await cancel(cancelled())()
     expect(mockDriverEmail).toHaveBeenCalledTimes(1)
-    expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(2)
     expect(stamps).toEqual([stampOf('ev-1')])
+  })
+
+  it('a repeat that arrives while the first send is still on its way does not stamp the event', async () => {
+    await realEmailLog()
+    const { stamps } = serve()
+    let finish: (accepted: boolean) => void = () => {}
+    mockOfficeAlert.mockImplementationOnce(() => new Promise<boolean>((resolve) => (finish = resolve)))
+    const first = cancel(refused)()
+    await vi.waitFor(() => expect(mockOfficeAlert).toHaveBeenCalledTimes(1))
+    await expect(cancel(refused)()).resolves.toEqual({ complete: false })
+    finish(false)
+    await expect(first).resolves.toEqual({ complete: false })
+    expect(stamps).toEqual([])
+    await expect(cancel(refused)()).resolves.toEqual({ complete: true })
+    expect(stamps).toEqual([stampOf('ev-2')])
+  })
+
+  it('a database that refuses to remove the row does not throw, is logged with a code, and nothing is stamped', async () => {
+    await realEmailLog()
+    const { stamps } = serve()
+    emailLog.failing.delete = 'throw'
+    mockOfficeAlert.mockResolvedValue(false)
+    await expect(cancel(refused)()).resolves.toEqual({ complete: false })
+    await expect(cancel(refused)()).resolves.toEqual({ complete: false })
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+    expect(stamps).toEqual([])
+    const logged = JSON.stringify(errSpy.mock.calls)
+    expect(logged).toContain('code=thrown')
+    expect(logged).not.toContain('secret')
+    expect(logged).not.toContain('office@example.com')
   })
 })
