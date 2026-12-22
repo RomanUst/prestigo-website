@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-06-PLAN.md
-last_updated: "2026-12-22T05:07:38.524Z"
+stopped_at: Completed 100-07-PLAN.md
+last_updated: "2026-12-22T05:11:54.078Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 2c6e845b3ea9c4c17e4385a6e8d45e3ab8b21382
+state_head: 7db156e84c24a6f756a0204719c5361aa0c578ab
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 99
+  completed_plans: 100
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 4 of 29
+Plan: 5 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -303,6 +303,7 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-03: erasure keeps GNet exchange-log rows and blanks request_body, response_body and message (migration 119, file only, not applied); 119 must be applied before the log writers deploy
 - [Phase 100]: GNet exchange log: a short credential word matches the whole key or one word of it (GNET_PW redacted, passengers not)
 - [Phase 100]: Exchange without a booking: per-side keep-lists; the answer list also keeps totalAmount (our quoted price); account.accountNumber is not stored (provisional, owner to confirm)
+- [Phase 100]: A-05 (100-07): test reservations skip the CRM lead job and the booking sync job (code test_booking); records already created by the existing gnettest bookings stay untouched
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -494,8 +495,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T05:07:38.308Z
-Stopped at: Completed 100-06-PLAN.md
+Last session: 2026-12-22T05:11:53.887Z
+Stopped at: Completed 100-07-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -667,6 +668,7 @@ Resume file: None
 | Phase 100 P01 | 5 min | 3 tasks | 2 files |
 | Phase 100 P03 | 4min | 3 tasks | 5 files |
 | Phase 100 P06 | 5 min | 3 tasks | 4 files |
+| Phase 100 P07 | 2min | 2 tasks | 5 files |
 
 ## Operator Next Steps
 
