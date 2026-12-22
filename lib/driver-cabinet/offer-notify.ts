@@ -4,11 +4,14 @@
 // push to every stored browser. The lock screen shows day, time, place labels and class only: never a passenger name,
 // a fee, a booking reference or a token (D-12). Both channels are best effort: this module never rejects, and the push
 // runs even when the email sender fails.
+//
+// Phase 100 (D-09, send-time guard): a driver who is not a test driver gets neither channel about a test reservation.
 
 import { formatVehicleLabel, sendDriverCabinetOfferEmail, type DriverCabinetOfferEmailData } from '@/lib/email'
 import { getPragueTodayISO } from '@/lib/prague-date'
 import { pragueDayLabel, placeLabel } from '@/lib/driver-cabinet/format'
 import { sendDriverPush, type DriverPushPayload } from '@/lib/driver-cabinet/push'
+import { canNotifyDriver } from '@/lib/gnet-test-flag'
 
 // Minimal structural type of the service client, like lib/driver-cabinet/push.ts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -46,13 +49,19 @@ export function buildOfferPushPayload(input: {
   }
 }
 
-/** Email first, then push. Never rejects: a failed email does not stop the push and the reverse. */
+/**
+ * Email first, then push. Never rejects: a failed email does not stop the push and the reverse.
+ * testFlags are the two marks of the booking and the driver; without them the driver may be notified.
+ */
 export async function notifyCabinetDriverOfOffer(input: {
   supabase: ServiceClient
   driverId: string
   assignmentId: string
   email: DriverCabinetOfferEmailData
+  testFlags?: { bookingIsTest: boolean; driverIsTest: boolean }
 }): Promise<void> {
+  if (input.testFlags && !canNotifyDriver(input.testFlags)) return
+
   try {
     await sendDriverCabinetOfferEmail(input.email)
   } catch (err) {

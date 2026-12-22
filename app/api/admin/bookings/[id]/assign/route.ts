@@ -11,7 +11,7 @@ import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/b
 import { advanceBookingStatus } from '@/lib/booking-status-service'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 import { isVehicleAllowedForBooking } from '@/lib/fleet'
-import { ASSIGNMENT_RULE_MESSAGES, assignmentRuleError, isTestBooking } from '@/lib/gnet-test-flag'
+import { ASSIGNMENT_RULE_MESSAGES, assignmentRuleError, canNotifyDriver, isTestBooking } from '@/lib/gnet-test-flag'
 import { loadDriverIsTest } from '@/lib/gnet-test-flag-read'
 
 // Phase 98 (D-01, D-09): vehicle_id absent = the driver's default vehicle, explicit null = no vehicle.
@@ -282,7 +282,9 @@ export async function POST(
     .eq('id', 1)
     .single()
 
-  const shouldSendEmail = config?.notification_flags?.driver_assigned !== false
+  // D-09 (send-time guard): every driver sender asks the rule. The gate above has already refused the mismatch.
+  const shouldSendEmail =
+    config?.notification_flags?.driver_assigned !== false && canNotifyDriver({ bookingIsTest, driverIsTest })
 
   // 5e. Send assignment email (gated on notification_flags + logEmail dedup)
   // Dedup key: assignment.id encoded in emailType so each new assignment gets
@@ -303,6 +305,7 @@ export async function POST(
           supabase,
           driverId: driver.id as string,
           assignmentId: assignment.id as string,
+          testFlags: { bookingIsTest, driverIsTest },
           email: {
             to: driver.email,
             pickupDate: booking.pickup_date,
