@@ -108,6 +108,28 @@ describe('BookingsWorkspace — KPI decoupling guard (Phase 65 Plan 04, DISP-04/
     })
   })
 
+  // Phase 100 plan 17 (T7, D-13): robot runs never inflate the two cards, whatever the list filter says.
+  it('both KPI fetches always carry test=hide, and the list filter does not touch them', async () => {
+    const fetchMock = stubFetch()
+    const { default: BookingsWorkspace } = await import('@/components/admin/BookingsWorkspace')
+    render(<BookingsWorkspace initialView="list" initialCalendarView="week" />)
+
+    const urls = () => fetchMock.mock.calls.map(([url]) => url as string)
+    const kpi = () => urls().filter(u => isKpiTodayUrl(u) || isKpiWeekUrl(u))
+    const lists = () => urls().filter(u => u.startsWith('/api/admin/bookings?page='))
+
+    await waitFor(() => expect(kpi()).toHaveLength(2))
+    await waitFor(() => expect(lists().length).toBeGreaterThan(0))
+    for (const url of kpi()) expect(new URL(url, 'http://x').searchParams.get('test')).toBe('hide')
+    expect(new URL(lists()[0], 'http://x').searchParams.has('test')).toBe(false)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Only test' }))
+    await waitFor(() => expect(lists().at(-1)).toContain('test=only'))
+
+    expect(kpi()).toHaveLength(2)
+    for (const url of kpi()) expect(new URL(url, 'http://x').searchParams.get('test')).toBe('hide')
+  })
+
   it('CR-01 regression: a persisted horizon that differs from the hardcoded "future" fallback is honored on initial load, not silently dropped', async () => {
     // Distinct from stubFetch() above — settings resolves with 'all', which
     // is NOT the same value as BookingsTable's hardcoded 'future' prop
