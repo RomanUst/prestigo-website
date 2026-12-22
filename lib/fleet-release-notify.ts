@@ -9,6 +9,7 @@ import { sendDriverPush } from '@/lib/driver-cabinet/push'
 import { logEmail } from '@/lib/email-log'
 import { sendPartnerNoticeEmail } from '@/lib/partner-notice-email'
 import { sendDriverTripRemovedEmail } from '@/lib/email'
+import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 
 /** One trip released by fleet_deactivate_vehicle (migration 113), camelCase. */
 export interface ReleasedTrip {
@@ -115,6 +116,13 @@ export async function notifyReleasedDrivers(
     for (const r of released) {
       if (!r.driverId) continue
       const driverId = r.driverId
+
+      // Phase 100 (D-09): a real driver on a booking that became test hears nothing about it. The trip stays released,
+      // and a notice that is not owed leaves the answer complete, so no caller repeats it.
+      if (!(await mayNotifyDriver(supabase, { bookingId: r.bookingId, driverId }))) {
+        console.log(`[fleet-release] notice skipped booking=${r.bookingId} code=test_booking_real_driver`)
+        continue
+      }
 
       await attempt('push', `booking=${r.bookingId}`, () =>
         sendDriverPush(supabase, driverId, {
