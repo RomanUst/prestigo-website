@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { czkToEur, formatCZK, formatEUR } from '@/lib/currency'
 import { TERMINAL_STATUSES } from '@/lib/trip-token'
+import { DRIVER_SCREEN_TEXT, isTestBooking } from '@/lib/gnet-test-flag'
 import { loadDriverReservationContent } from '@/lib/reservation-content'
 import {
   LOAD_FAILED_TEXT,
@@ -160,7 +161,7 @@ export default async function DriverResponsePage({ searchParams }: PageProps) {
   // phones and notes come only from loadDriverReservationContent, which owns the one-hour phone gate and the note filter.
   const { data: booking } = await supabase
     .from('bookings')
-    .select('pickup_date, pickup_time, origin_address, destination_address, amount_czk, status, driver_id')
+    .select('pickup_date, pickup_time, origin_address, destination_address, amount_czk, status, driver_id, is_test')
     .eq('id', assignment.booking_id)
     .single()
 
@@ -273,6 +274,14 @@ export default async function DriverResponsePage({ searchParams }: PageProps) {
               marginBottom: '32px',
             }}
           >
+            {/* Phase 100 (D-10): a test trip says so first; any other trip has no such row. */}
+            {isTestBooking(booking) ? (
+              <>
+                <span style={labelStyle}>{DRIVER_SCREEN_TEXT.responseLabel}</span>
+                <span style={valueStyle}>{DRIVER_SCREEN_TEXT.responseValue}</span>
+              </>
+            ) : null}
+
             <span style={labelStyle}>Date</span>
             <span style={valueStyle}>{booking.pickup_date}</span>
 
