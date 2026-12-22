@@ -383,3 +383,113 @@ describe('119 gnet_test_purge_list: the listing (D-15)', () => {
     expect(m119).toContain('GRANT EXECUTE ON FUNCTION public.gnet_test_purge_list() TO service_role;')
   })
 })
+
+// -- Money trace and references from elsewhere: one such row stops the whole run (D-14) ---------------------------------
+
+const MONEY_TABLES = [
+  'booking_payment_events',
+  'booking_payment_consents',
+  'booking_extra_charges',
+  'booking_fee_cases',
+  'booking_payment_notes',
+]
+
+// The column and the exact condition on it. The last one is the quote the booking was converted from.
+const MONEY_COLUMNS: [string, string][] = [
+  ['payment_intent_id', 'bk.payment_intent_id IS NOT NULL'],
+  ['stripe_customer_id', 'bk.stripe_customer_id IS NOT NULL'],
+  ['stripe_payment_method_id', 'bk.stripe_payment_method_id IS NOT NULL'],
+  ['setup_intent_id', 'bk.setup_intent_id IS NOT NULL'],
+  ['hold_payment_intent_id', 'bk.hold_payment_intent_id IS NOT NULL'],
+  ['payment_link_id', 'bk.payment_link_id IS NOT NULL'],
+  ['recovery_link_id', 'bk.recovery_link_id IS NOT NULL'],
+  ['payment_state', "bk.payment_state IS DISTINCT FROM 'none'"],
+  ['captured_amount_minor', 'bk.captured_amount_minor > 0'],
+  ['paid_at', 'bk.paid_at IS NOT NULL'],
+  ['invoice_number', 'bk.invoice_number IS NOT NULL'],
+  ['quote_id', 'bk.quote_id IS NOT NULL'],
+]
+
+const MONEY_CONDITIONS = [
+  ...MONEY_TABLES.map((t) => `EXISTS (SELECT 1 FROM public.${t} x WHERE x.booking_id = c.id)`),
+  ...MONEY_COLUMNS.map(([, condition]) => condition),
+]
+
+const REFERENCE_CONDITIONS = [
+  'EXISTS (SELECT 1 FROM public.chat_leads l WHERE l.converted_booking_id = c.id)',
+  "EXISTS (SELECT 1 FROM public.erasure_requests e WHERE c.id = ANY (e.booking_ids) AND e.status <> 'completed')",
+  'bk.linked_booking_id IS NOT NULL',
+  'EXISTS (SELECT 1 FROM public.bookings o WHERE o.linked_booking_id = c.id)',
+]
+
+/** The text between two markers of the scan, both excluded. */
+function between(text: string, from: string, to: string): string {
+  const a = text.indexOf(from)
+  const b = text.indexOf(to, a + from.length)
+  return a < 0 || b < 0 ? '' : text.slice(a + from.length, b).trim()
+}
+
+const HELD_GUARD = 'CASE WHEN c.evidence_hold IS NOT FALSE THEN NULL'
+const moneyBlock = between(scanFlat, HELD_GUARD, "THEN 'money_trace'")
+const referenceBlock = between(scanFlat, "THEN 'money_trace'", "THEN 'referenced_elsewhere'")
+
+describe('119 scan: money trace (D-14)', () => {
+  it('judges only a released candidate: a held one stays kept as evidence whatever hangs on it', () => {
+    expect(scanFlat).toContain(HELD_GUARD)
+    expect(scanFlat).toContain('FROM candidate c JOIN public.bookings bk ON bk.id = c.id )')
+  })
+
+  for (const [i, table] of MONEY_TABLES.entries()) {
+    it(`a row in ${table} is a money trace`, () => {
+      expect(moneyBlock).toContain(MONEY_CONDITIONS[i])
+    })
+  }
+
+  for (const [column, condition] of MONEY_COLUMNS) {
+    it(`${column} is a money trace`, () => {
+      expect(moneyBlock).toContain(condition)
+    })
+  }
+
+  it('is exactly these conditions, any one of which is enough', () => {
+    expect(moneyBlock).toBe(`WHEN ( ${MONEY_CONDITIONS.join(' OR ')} )`)
+  })
+
+  it('does not treat the partner price as money: a robot run always has one', () => {
+    expect(scan).not.toBe('')
+    for (const column of ['amount_eur', 'agreed_amount_eur', 'closed_total_eur']) {
+      expect(scan, column).not.toContain(column)
+    }
+  })
+})
+
+describe('119 scan: references from elsewhere (D-14, D-17)', () => {
+  it('a chat lead, an unfinished erasure request and a linked booking in either direction each block', () => {
+    expect(referenceBlock).toBe(`WHEN ( ${REFERENCE_CONDITIONS.join(' OR ')} )`)
+  })
+})
+
+describe('119 scan: a blocked row stops the whole run, and the run is bounded', () => {
+  it('takes a blocked candidate out of the removable set, the ids, the count and the fingerprint', () => {
+    const removable = 'FILTER (WHERE b.released AND b.block_reason IS NULL)'
+    expect(scanFlat.split(removable).length - 1).toBe(5)
+    expect(scanFlat.match(/FILTER \(WHERE b\.released[^)]*\)/g)?.every((f) => f === removable)).toBe(true)
+  })
+
+  it('lists a blocked booking by reference and reason only, in id order', () => {
+    expect(scanFlat).toContain(
+      "COALESCE(jsonb_agg(jsonb_build_object('reference', b.reference, 'reason', b.block_reason) ORDER BY b.id) FILTER (WHERE b.block_reason IS NOT NULL), '[]'::jsonb),",
+    )
+  })
+
+  it('answers blocked with the reason of the first blocked row', () => {
+    expect(scanFlat).toContain(
+      "IF jsonb_array_length(v_blocked) > 0 THEN v_status := 'blocked'; v_reason := v_blocked -> 0 ->> 'reason';",
+    )
+  })
+
+  it('answers blocked too_many above 500 removable bookings: no partial batch', () => {
+    expect(scanFlat).toContain("ELSIF v_count > 500 THEN v_status := 'blocked'; v_reason := 'too_many'; END IF;")
+    expect(scanFlat).not.toMatch(/\bLIMIT 500\b/)
+  })
+})
