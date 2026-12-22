@@ -16,6 +16,8 @@
 --   2. gnet_partners.evidence_hold                  on by default; plus who switched the sender last and when
 --      (test_changed_at, test_changed_by)
 --   3. public.gnet_stamp_test_booking()             trigger gnet_bookings_stamp_test: the intake stamp
+--   4. public.gnet_partner_test_preview(uuid)       read-only counts for the confirm step of the switch
+--   5. public.gnet_partner_set_test(...)            the sender switch: one locked decision
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
@@ -77,3 +79,143 @@ CREATE TRIGGER gnet_bookings_stamp_test
   AFTER INSERT ON public.gnet_bookings
   FOR EACH ROW
   EXECUTE FUNCTION public.gnet_stamp_test_booking();
+
+-- == 4. gnet_partner_test_preview: what the confirm step shows ========================================================
+-- D-03. Read-only. "Live assignment" is decided by public.gnet_current_assignment of migration 116, not restated here: a
+-- definer function may call that internal helper. with_real_driver lists the reservations whose current driver is not a
+-- test driver, as reference, status and pickup date only: no name, phone or address. The list holds at most 200 entries;
+-- with_real_driver_count is the full number.
+-- Answer: {status: 'ok', is_service_record, is_test, reservations_total, reservations_to_mark, with_real_driver_count,
+-- with_real_driver: [{reference, status, pickup_date}]} or {status: 'not_found'}.
+CREATE OR REPLACE FUNCTION public.gnet_partner_test_preview(p_partner_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_account text;
+  v_is_test boolean;
+  v_total   integer := 0;
+  v_to_mark integer := 0;
+  v_real    integer := 0;
+  v_list    jsonb := '[]'::jsonb;
+BEGIN
+  SELECT p.account_number, p.is_test INTO v_account, v_is_test
+    FROM public.gnet_partners p
+   WHERE p.id = p_partner_id;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'not_found');
+  END IF;
+
+  SELECT count(*), count(*) FILTER (WHERE b.is_test = false)
+    INTO v_total, v_to_mark
+    FROM public.bookings b
+   WHERE b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id);
+
+  SELECT count(*),
+         COALESCE(
+           jsonb_agg(
+             jsonb_build_object('reference', h.booking_reference, 'status', h.status, 'pickup_date', h.pickup_date)
+             ORDER BY h.booking_reference
+           ) FILTER (WHERE h.rn <= 200),
+           '[]'::jsonb
+         )
+    INTO v_real, v_list
+    FROM (
+      SELECT b.booking_reference, b.status, b.pickup_date,
+             row_number() OVER (ORDER BY b.booking_reference, b.id) AS rn
+        FROM public.bookings b
+       CROSS JOIN LATERAL public.gnet_current_assignment(b.id) c
+        JOIN public.drivers d ON d.id = c.driver_id
+       WHERE b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+         AND d.is_test = false
+    ) h;
+
+  RETURN jsonb_build_object(
+    'status', 'ok',
+    'is_service_record', v_account IS NULL,
+    'is_test', v_is_test,
+    'reservations_total', v_total,
+    'reservations_to_mark', v_to_mark,
+    'with_real_driver_count', v_real,
+    'with_real_driver', v_list
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_partner_test_preview(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_partner_test_preview(uuid) TO service_role;
+
+-- == 5. gnet_partner_set_test: the sender switch ======================================================================
+-- D-03 and D-07. The partner row is locked FOR UPDATE, not updated straight away: the intake stamp (section 3) takes
+-- FOR KEY SHARE on the same row and the two conflict. Either the switch waits for the reservation in flight and then
+-- marks it, or the reservation waits and its stamp trigger reads the committed flag.
+-- The service record (no account number) can never be a test sender. ON marks every reservation of the partner that is
+-- not marked yet, also when the partner is on already (repair path), and queues one calendar re-sync for each marked
+-- booking in a calendar-active status, so its office event is removed. The status list is the one of the live
+-- notify_booking_gcal_sync (migration 084). OFF writes the partner row only and affects future reservations: a
+-- reservation never goes from test back to real here.
+-- p_actor is the operator's auth user id, taken from the session by the admin route.
+-- Answer: {status: 'on' | 'off', marked} or {status: 'service_record' | 'not_found' | 'invalid', marked: 0}.
+CREATE OR REPLACE FUNCTION public.gnet_partner_set_test(
+  p_partner_id uuid,
+  p_is_test boolean,
+  p_actor uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  active constant text[] := ARRAY['confirmed','assigned','en_route','on_location','on_board','completed','no_show'];
+  v_account text;
+  v_marked  integer := 0;
+  r         record;
+BEGIN
+  IF p_is_test IS NULL OR p_actor IS NULL THEN
+    RETURN jsonb_build_object('status', 'invalid', 'marked', 0);
+  END IF;
+
+  SELECT p.account_number INTO v_account
+    FROM public.gnet_partners p
+   WHERE p.id = p_partner_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'not_found', 'marked', 0);
+  END IF;
+  IF v_account IS NULL THEN
+    RETURN jsonb_build_object('status', 'service_record', 'marked', 0);
+  END IF;
+
+  UPDATE public.gnet_partners p
+     SET is_test = p_is_test,
+         test_changed_at = now(),
+         test_changed_by = p_actor
+   WHERE p.id = p_partner_id;
+
+  IF NOT p_is_test THEN
+    RETURN jsonb_build_object('status', 'off', 'marked', 0);
+  END IF;
+
+  FOR r IN
+    UPDATE public.bookings b
+       SET is_test = true
+     WHERE b.is_test = false
+       AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+    RETURNING b.id, b.status
+  LOOP
+    v_marked := v_marked + 1;
+    IF r.status = ANY (active) THEN
+      PERFORM public.gcal_sync_post(r.id);
+    END IF;
+  END LOOP;
+
+  RETURN jsonb_build_object('status', 'on', 'marked', v_marked);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_partner_set_test(uuid, boolean, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_partner_set_test(uuid, boolean, uuid) TO service_role;
