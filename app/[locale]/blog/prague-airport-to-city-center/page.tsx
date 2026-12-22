@@ -18,7 +18,7 @@ const CANONICAL_PATH = '/blog/prague-airport-to-city-center'
 const CANONICAL_ABS = `https://rideprestigo.com${CANONICAL_PATH}`
 
 const ARTICLE_PUBLISHED = '2026-04-09'
-const ARTICLE_MODIFIED = '2026-11-30'
+const ARTICLE_MODIFIED = '2026-12-22'
 
 // Exhaustive Prague Airport → city guide, verified against PID Lítačka 2026
 // tariff (effective 1 Jan 2026), DPP network changes (bus 119 → trolleybus 59
@@ -42,12 +42,12 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
     locale,
   })
   return {
-    title: 'Prague Airport to City Centre 2026 — By Passenger Type',
+    title: 'Prague Airport to City Centre 2027 — By Passenger Type',
     description: DESCRIPTION,
     alternates,
     openGraph: {
       url: toAbsoluteUrl(alternates.canonical),
-      title: 'Prague Airport to City Centre 2026 — By Passenger Type',
+      title: 'Prague Airport to City Centre 2027 — By Passenger Type',
       description: DESCRIPTION,
       images: [{ url: 'https://rideprestigo.com/hero-airport-transfer.webp', width: 1200, height: 630 }],
     },
@@ -302,7 +302,7 @@ function buildArticle(p: Fares) {
       a: 'Two practical ways. By public transport: trolleybus 59 from outside either arrivals hall to Nádraží Veleslavín, then metro A to Staroměstská — 45 to 55 minutes on a single 90-minute PID ticket, plus a 5-minute walk to Old Town Square. By car: a taxi, ride-hail or pre-booked chauffeur takes 30 to 40 minutes. Old Town (Staré Město) is pedestrian-restricted, so cars stop at the nearest permitted point and the last 100 to 200 metres to hotels in the inner lanes are usually on foot. With heavy luggage or a late-night arrival, a pre-booked door-to-door transfer saves the metro change and the walk over cobblestones.',
     },
     {
-      q: 'What is the cheapest way from Prague Airport to the city centre in 2026?',
+      q: 'What is the cheapest way from Prague Airport to the city centre?',
       a: `Trolleybus 59 plus metro A is the cheapest legitimate option at 46 CZK (about €1.80) for a 90-minute PID ticket that covers the entire journey to anywhere in central Prague with unlimited transfers. The ticket is cheapest in the PID Lítačka mobile app, marginally more expensive on paper at the yellow ticket machine (50 CZK) or at the DPP Visitor Centre inside the terminal. A 24-hour PID pass is 120 CZK and worth it if you plan to use Prague public transport at all during your visit. The next cheapest is the Airport Express (AE) bus at 200 CZK — note this doubled from 100 CZK on 1 January 2026, making it significantly less attractive than before. Ride-hail (Bolt, Liftago) runs €18–€26 off-peak, Uber Airport is a fixed €26–€32, and a PRESTIGO chauffeur is €${p.e} in an E-Class. The cheapest option is viable only for travellers with light luggage, confidence navigating a transfer, and a destination near a metro stop — for everyone else the minor extra cost of a taxi is justified.`,
     },
     {
@@ -350,7 +350,7 @@ function buildArticle(p: Fares) {
       {
         '@type': 'BlogPosting',
         '@id': `${CANONICAL_ABS}#article`,
-        headline: 'Prague Airport to City Centre 2026 — By Passenger Type',
+        headline: 'Prague Airport to City Centre 2027 — By Passenger Type',
         description: DESCRIPTION,
         image: {
           '@type': 'ImageObject',
@@ -495,7 +495,7 @@ export default async function GuidePragueAirportPage({ params }: { params: Promi
         <div className="max-w-5xl mx-auto px-6 md:px-12">
           <p className="label mb-6">All six options</p>
           <span className="copper-line mb-6 block" />
-          <h2 className="display text-[28px] md:text-[36px] mb-14">Every route from PRG to the city centre and Old Town, <span className="display-italic">with current 2026 fares.</span></h2>
+          <h2 className="display text-[28px] md:text-[36px] mb-14">Every route from PRG to the city centre and Old Town, <span className="display-italic">with current fares.</span></h2>
           <div className="flex flex-col gap-10">
             {options.map((opt, i) => (
               <div key={opt.name} className={`py-10 ${i < options.length - 1 ? 'border-b border-anthracite-light' : ''}`}>
