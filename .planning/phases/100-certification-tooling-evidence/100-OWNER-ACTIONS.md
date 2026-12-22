@@ -521,6 +521,12 @@ whether the reviewer wants the request, answer and callback JSON, screenshots, o
 
 needs_review_question=added
 
+support_email=later
+
+**Provisional.** Set by the orchestrator on 2026-12-22, on the owner's instruction to proceed with recommended options;
+the owner can change it. The e-mail has **not** been sent: send it from the business mailbox, then change the line
+above (and the one in `99-OWNER-ACTIONS.md`) to `sent`.
+
 ## 4. Deploy day, in this order
 
 First the database and the code: apply 116, 117, 121, 122, reload the schema cache, deploy the code the same day
