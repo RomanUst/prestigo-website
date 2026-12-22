@@ -30,7 +30,8 @@ import { ackPartnerChange } from '@/lib/gnet-partner-driver'
  * writes bookings, and no position appears in an answer or a log line.
  *
  * Phase 99 (D-13): the ack_partner_change variant ("Seen") goes through lib/gnet-partner-driver.ts and writes
- * gnet_partner_events only, for the assignment of the token. The body carries no id.
+ * gnet_partner_events only, for the assignment of the token. The body carries no id, only the time of the block the
+ * driver was shown (`at`), an upper bound on what the press confirms.
  */
 
 export async function POST(
@@ -83,7 +84,7 @@ export async function POST(
         result = await requestNoShowForDriver({ supabase, trip, nowMs: Date.now() })
         break
       case 'ack_partner_change':
-        result = await ackPartnerChange({ supabase, trip })
+        result = await ackPartnerChange({ supabase, trip, at: data.at })
         break
       case 'confirm_cash':
         // D-11: the settle goes through lib/payments/cash.ts (the one writer of payment_state); no amount is read.

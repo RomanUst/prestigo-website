@@ -43,9 +43,10 @@ export const driverTripRequestSchema = z.union([
   z.object({ note: z.string().max(2000) }).strict(),
   // D-15/D-16: the driver may only ASK for a no-show; the operator alone sets the status.
   z.object({ action: z.literal('request_no_show') }).strict(),
-  // Phase 99 (D-13): the driver says he has seen a partner change. No id is taken from the body: the assignment
-  // is the one the trip token resolves to.
-  z.object({ action: z.literal('ack_partner_change') }).strict(),
+  // Phase 99 (D-13): the driver confirms the partner-change block he was shown. `at` is that block's time, used only
+  // as an upper bound: nothing newer is confirmed. No id is taken from the body: the assignment is the one the trip
+  // token resolves to.
+  z.object({ action: z.literal('ack_partner_change'), at: z.iso.datetime({ offset: true }) }).strict(),
   // D-11 (Phase 89): the driver confirms the cash was received. No amount field exists, so one is a 400.
   z.object({ action: z.literal('confirm_cash') }).strict(),
   // D-15/D-16 (Phase 98): "at the stop" / "left the stop". The time is never sent: the server stamps it.

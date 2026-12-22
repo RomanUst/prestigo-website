@@ -561,18 +561,22 @@ export default function TripScreen({
     }
   }, [router, postProgress, handleSharedFailure, closeNoShowDialog])
 
-  // Phase 99 (D-13): "Seen" sends the action alone; the server takes the assignment from the token. It has its own
-  // busy flag, so confirming a change never blocks a step, a stop mark or a no-show request.
+  // Phase 99 (D-13): "Seen" sends the time of the block on screen, so nothing newer is confirmed; the server takes the
+  // assignment from the token. It has its own busy flag, so confirming a change never blocks a step, a stop mark or a
+  // no-show request.
   const confirmPartnerChange = useCallback(async () => {
     if (!partnerChange || seenBusyRef.current) return
     seenBusyRef.current = true
     setSeenState('saving')
     try {
-      const { status, body } = await postProgress({ action: 'ack_partner_change' })
+      const { status, body } = await postProgress({ action: 'ack_partner_change', at: partnerChange.at })
       if (status === 200 && body?.ok) {
         setSeenChangeAt(partnerChange.at)
         setSeenState('idle')
         setAnnouncement('Change confirmed.')
+      } else if (status === 400 && handleSharedFailure(status, body, () => {})) {
+        // A dead link: the refreshed page renders the ended view. There is no dialog to close.
+        setSeenState('idle')
       } else {
         setSeenState('error')
       }
@@ -581,7 +585,7 @@ export default function TripScreen({
     } finally {
       seenBusyRef.current = false
     }
-  }, [partnerChange, postProgress])
+  }, [partnerChange, postProgress, handleSharedFailure])
 
   const badgeVariant = view.status as StatusBadgeVariant
 

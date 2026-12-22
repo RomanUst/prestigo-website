@@ -63,15 +63,18 @@ export type AckPartnerChangeResult =
   | { httpStatus: 500; body: { error: 'update_failed' } }
 
 /**
- * "Seen" (D-13): stamps every unseen applied update of the trip's assignment, so one press confirms them all. The
- * assignment id comes only from the record the route resolved live from the token (T-99-26); the caller has already
- * checked hasTripIdentity. A closed trip takes no writes from its link, as with the driver note.
+ * "Seen" (D-13): one press confirms the unseen applied updates of the trip's assignment up to the block on screen.
+ * `at` is the time of that block (the newest event in it): a change created later was never shown and stays unseen.
+ * The assignment id comes only from the record the route resolved live from the token (T-99-26); the caller has
+ * already checked hasTripIdentity. A closed trip takes no writes from its link, as with the driver note.
  */
 export async function ackPartnerChange(input: {
   supabase: ServiceClient
   trip: DriverTripRecord
+  /** Validated ISO instant from the request. Only an upper bound on created_at. */
+  at: string
 }): Promise<AckPartnerChangeResult> {
-  const { supabase, trip } = input
+  const { supabase, trip, at } = input
 
   if ((TERMINAL_BOOKING_STATUSES as ReadonlySet<string>).has(trip.booking.status)) {
     return { httpStatus: 400, body: { error: 'invalid_token' } }
@@ -81,9 +84,11 @@ export async function ackPartnerChange(input: {
     .from('gnet_partner_events')
     .update({ driver_seen_at: new Date().toISOString() })
     .eq('assignment_id', trip.assignmentId)
+    .eq('kind', 'update')
     .eq('outcome', 'applied')
     .eq('driver_notice', true)
     .is('driver_seen_at', null)
+    .lte('created_at', at)
     .select('id')
 
   if (error || !data) {
