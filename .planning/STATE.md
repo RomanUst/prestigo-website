@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-32-PLAN.md
-last_updated: "2026-12-22T19:01:46.303Z"
+stopped_at: Completed 100-33-PLAN.md
+last_updated: "2026-12-22T19:09:41.829Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 2eacf5b2b33fec5a35040ffb652e4aa59c3b921a
+state_head: abba70a2434b0fa0862f2a9ea2dd446044010ef8
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 140
-  completed_plans: 127
+  completed_plans: 128
   percent: 13
 ---
 
@@ -348,6 +348,8 @@ Recent decisions affecting current work:
 - [Phase 100]: The test-sender switch locks its bookings in id order, marks booking_source gnet only and answers test_total next to marked
 - [Phase 100]: Purge guard reads every migration from 116 on against the last scan definition, and requires a treatment (scan or delete) for each table it finds (100-32)
 - [Phase 100]: Purge scan and listing answer sender_off_count: test GNet reservations of senders switched off are counted, not listed; 0 in a catalogue-blocked answer means not counted (100-32)
+- [Phase 100]: Purge script: delete only from a terminal (test-only switch needs a not-a-real-project- host); 408 and 5xx on delete are outcome unknown, exit 3
+- [Phase 100]: Purge listing prints sender_off_count; owner page must say never to restore gnettest reservations although the line mentions restore
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -539,8 +541,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T19:01:46.009Z
-Stopped at: Completed 100-32-PLAN.md
+Last session: 2026-12-22T19:09:41.630Z
+Stopped at: Completed 100-33-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -740,6 +742,7 @@ Resume file: None
 | Phase 100 P43 | 4 min | 2 tasks | 5 files |
 | Phase 100 P31 | 5 min | 3 tasks | 3 files |
 | Phase 100 P32 | 7min | 3 tasks | 3 files |
+| Phase 100 P33 | 7 min | 3 tasks | 2 files |
 
 ## Operator Next Steps
 
