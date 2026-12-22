@@ -121,9 +121,12 @@ the trip to En route before the robot sends its UPDATE or CANCEL.
 | 8 | A refused CANCEL sends the urgent email to the office, and the booking is unchanged | Sent once, with no retry (D-05) | Owner | |
 | 9 | A refused UPDATE sends "Partner asked for a change, refused" to the office, and nothing on the booking changed | The refusal has never run against a database (D-06, D-07) | Owner | |
 | 10 | A partner UPDATE that changes the vehicle class releases the driver: "Trip removed" push and email, trip back to confirmed (D-09) | Needs a real driver. No robot case is known to change the class; leave blank if it cannot be produced | Owner | |
-| 11 | Partner chips in the bookings list and on the dispatch board at the narrowest column | Long labels in the 120px status column may widen it or be cut | Owner | |
+| 11 | Partner chips: the short labels wrap inside the status column at 1280px and on the narrowest board column, and a refused partner cancel shows its time under the chip | The layout is checked by style tests only; it has not been seen in a browser | Owner | |
 | 12 | **Reviewed** on a partner booking clears the marks, and Change history gets a "Partner changes reviewed" row | First real run of the route | Owner | |
 | 13 | Change history of a partner booking opens, names "Partner (GNet)" and shows field names as words | It reads a column that migration 116 adds | Owner | |
+| 14 | A partner UPDATE on a trip in progress whose pickup time has passed is answered with the "Change refused" reason and is marked for the office | The database now decides this before "Pickup time is in the past"; it has never run (99-20, 99-15) | Owner | |
+| 15 | A partner UPDATE that needs a price shows its price job in Admin > Outbox right away | The database now queues the job itself; it has never run (99-14, 99-15) | Owner | |
+| 16 | After the apply, the price job of a confirmed partner booking writes no price | The price lock after confirmation has only run against text tests and test doubles (99-14, 99-15) | Owner | |
 
 ## Deferred to deploy day
 
@@ -153,25 +156,43 @@ those two files; after the apply it goes into a new migration.
 Backlog candidate for the roadmap (not built in Phase 99): re-schedule the driver's 2-hour reminder when a partner time
 change is accepted (`reminder_decision=follow_up`, provisional).
 
+## Apply-day corrections
+
+For whoever runs the live apply (plan 99-11). The gap plans do not edit `99-11-LIVE-APPLY.md`, so it is out of date in
+three places.
+
+- The grants check covers ten functions, not nine: `gnet_partner_mark_reviewed` now takes three arguments and the
+  re-created `gnet_apply_price` is on the list (`99-11-PLAN.md` is already corrected).
+- The item "time one `gnet_apply_cancel`" because of the zone-catalogue lookup is obsolete: plan 99-13 removed that
+  lookup, and timing one cancel is optional now.
+- Between the apply of 117 and the code deploy the still-deployed route queues its own price job next to the one the
+  database queued, which is harmless (a second job, or a short "failed" price state that the job overwrites) and is one
+  more reason to deploy the same day.
+
 ## Owner choices awaiting confirmation (recommended option applied or proposed)
 
-Raised by the executors of this phase. The owner has not decided any of them. "Code today" says what the code did on
-2026-12-22: none of the proposed changes is built. Which ones get built is decided after code review. The reminder
-question is in section 4.
+Raised by the executors of this phase. The owner has not decided any of them. He told the orchestrator to go on with
+the recommended options and reviews them afterwards, so everything built here is provisional and he can reverse it.
+"Code today" says what the code does on 2026-12-22, after the gap plans (99-13 to 99-20). A change that is in the SQL
+can be reversed in migration 116 or 117 only before the live apply. The reminder question is in section 4.
 
 1. **History row "Partner changes reviewed" shows a "Not notified" badge** (99-07).
    - Recommended: hide the badge on that row only.
    - Alternative: keep it.
-   - Code today: shows the badge, so it does not follow the recommendation yet.
+   - Code today: no badge on that row (plan 99-19). The choice is provisional; one condition in the history brings the
+     badge back.
 2. **History label "Other note (no context)"** (99-02, 99-07; also in the Partner changes block, 99-10).
    - Recommended: shorten to "Other note".
    - Alternative: keep.
-   - Code today: long label, not yet as recommended.
+   - Code today: "Other note" in Change history, in the Partner changes block and in the office change email (plan
+     99-19). The notes block of a booking keeps "Other note (no context)". The choice is provisional; one line brings
+     the long label back.
 3. **A second partner update that lands between the sheet's last 30-second refresh and the driver's "Seen" press is also
    marked seen** (99-08). The driver is not shown it and the office mark clears.
    - Recommended: send the block's `at` with the press and stamp only events created at or before it.
    - Alternative: accept the narrow window.
-   - Code today: the window exists, not yet as recommended.
+   - Code today: the press sends the time of the block on screen, and nothing created after it is marked seen (plan
+     99-18). The choice is provisional; dropping that limit brings the old behaviour back.
 4. **A driver with a pending, not yet accepted, offer gets no change notice** (99-09).
    - Recommended: keep (the offer page shows the live trip).
    - Alternative: notify him too.
@@ -180,24 +201,93 @@ question is in section 4.
    the trip is only back to confirmed, so that may not be true yet. The push already states the real reason.
    - Recommended: give this case its own sentence.
    - Alternative: keep.
-   - Code today: reused sentence, not yet as recommended.
+   - Code today: after a partner class change the email has its own sentence, which says the partner changed the vehicle
+     class (plan 99-18). The choice is provisional; one condition brings the old sentence back.
 6. **Driver emails label the pickup time "(Prague)" even for a pickup in another time zone** (99-05, 99-09: the "Trip
    cancelled" and "Trip removed" emails; the new "Trip changed" email has no label).
    - Recommended: drop the label for partner trips.
    - Alternative: keep.
-   - Code today: label present, not yet as recommended.
+   - Code today: the label is dropped in the two emails this phase sends ("Trip cancelled" and "Trip removed" after a
+     partner request). It stays in the office-cancel and vehicle switch-off emails of a partner trip, which are older
+     code (plan 99-18). The choice is provisional.
 7. **"Reviewed" clears every unreviewed event of the booking** (99-10), including one that arrived after the office opened
    it and was never on screen. The event stays in Change history and its operator email is sent anyway.
    - Recommended: pass the shown event ids to `gnet_partner_mark_reviewed`. This changes migration 116, so it is possible
      only while 116 is not applied: decide before the apply.
    - Alternative: keep.
-   - Code today: clears everything, not yet as recommended.
+   - Code today: only the events that were on screen are cleared; one press covers at most 100 (plans 99-13 and 99-17).
+     The choice is provisional; the SQL part can be reversed only before the apply.
 8. **Two flagged plan assumptions in the cancel rule** (99-01): a partner CANCEL on a booking whose pickup cannot be read
    is refused; a repeated CANCEL after a refusal writes a second refused event.
    - Recommended: keep both.
    - Alternative: change them in 116 before the apply.
-   - Code today: follows the recommendation (in the migration file, which has never run against a database).
+   - Code today: the first half is kept. The second half was narrowed (plan 99-13): a repeated refused CANCEL leaves one
+     record per 10 minutes while nobody pressed Reviewed, because a lost answer makes GNet repeat the same request and
+     that must not look like two requests. This replaces the recommendation to keep a second record every time.
+     This is provisional, and it is in the migration file only, which has never run against a database.
 9. **Long chip labels sit in a 120px status column** (99-06) and may widen it or be cut.
    - Recommended: check on deploy day (check 11).
    - Alternative: shorten the labels before the deploy.
-   - Code today: follows the recommendation, nothing changed; the layout has not been looked at in a browser.
+   - Code today: the labels were shortened now, because the code review rated the long ones a defect, and the chips may
+     wrap (plan 99-19). The check on deploy day stays: the layout has not been looked at in a browser. The choice is
+     provisional.
+10. **Is a confirmed partner booking re-priced when the partner changes it?** (99-14, 99-15)
+    - Recommended: no. The agreed price stays; this matches the price lock decided for this phase (D-18).
+    - Alternative: keep re-pricing until CONFIRMED is delivered to GNet.
+    - Code today: once the office has confirmed, a change of route, class or duration gives a reference figure and
+      "Check the price" instead of a new price; a change of date or time alone asks for nothing. This is provisional.
+11. **What happens to a price job that was stopped because the price is locked?** (99-15)
+    - Recommended: keep what is built.
+    - Alternative: the same, plus a panel text of its own for the rare case without any amount (not built).
+    - Code today: no price is written. The job ends "done" if the booking has an amount or an agreed price; otherwise
+      the office is asked to enter the partner price. Known wording issue: in that rare case the panel helper text says
+      the distance service did not answer, which is not the cause. This is provisional.
+12. **"Reviewed" also clears a price check whose figure has not arrived** (99-17).
+    - Recommended: accept for now.
+    - Alternative: keep the price check until the figure arrives.
+    - Code today: one press clears it, and the figure is then shown nowhere. This is provisional.
+13. **When is a notice that was not sent tried again?** (99-16)
+    - Recommended: only when GNet repeats the request within 1 hour.
+    - Alternative: a regular sweep that sends what is still unsent.
+    - Code today: no sweep. An older unsent notice is never sent. A repeat can also send a second copy of an email or
+      push that had already gone out. This is provisional.
+14. **"Driver has not seen the change" stays when the same driver is assigned again** through a new assignment (99-17).
+    - Recommended: accept.
+    - Alternative: one condition that compares the event's assignment with the current one clears the mark (not built).
+    - Code today: the mark stays until he presses "Seen" on the earlier link or the trip ends.
+15. **A repeated refused UPDATE with the same asked values** (99-20).
+    - Recommended: one record per 10 minutes while nobody pressed Reviewed.
+    - Alternative: record every repeat.
+    - Code today: as recommended, in migration 117 only. A repeat that asks for another value is recorded again.
+      This is provisional.
+16. **Short chip labels in the bookings list and on the dispatch board** (99-19).
+    - Recommended: keep the short labels. The full sentence and the time are in the chip title and in the booking view.
+    - Alternative: other wording, or the full sentences again.
+    - Code today: "Cancel refused by us", "Change refused by us", "Partner change", "Change not seen", "Check price",
+      "Partner cancelled". The refused cancel and the partner cancel also show their time under the chip. This is
+      provisional.
+17. **A change of the pickup time zone alone is not told to the driver** (99-20), although the pickup moment moves.
+    - Recommended: tell the driver, the same as for a time change.
+    - Alternative: keep it for the office only.
+    - Code today: recorded for the office (event and history row); the driver is not told. The recommendation is not
+      built.
+18. **An identical resend whose pickup has passed in the meantime** (99-20).
+    - Recommended: keep.
+    - Alternative: answer it as "unchanged".
+    - Code today: on a booking the office has not confirmed yet it is answered "past", so no price job is published and
+      no unsent notice is caught up.
+19. **The office reassigns the trip between a lost request and GNet's retry** (99-16).
+    - Recommended: accept.
+    - Alternative: check the current assignment before a late notice is sent (not built).
+    - Code today: the earlier driver can still get the change notice.
+
+### Open, fix in progress (not a choice)
+
+This is a known gap, not an accepted limit (99-16).
+
+- **Question:** can an email of a partner notice be lost for good? Yes, today it can.
+- **Recommended:** fix it.
+- **Alternative:** accept the loss in this narrow case (not recommended).
+- **Code today:** the email log writes its row before the send. If the send fails and GNet repeats the request within 10
+  minutes, the repeat finds the row, counts the email as sent and marks the notice complete, so the email is lost. A fix
+  follows right after plan 99-19.
