@@ -881,6 +881,7 @@ describe('notifyPartnerUpdate: the removed driver (D-09)', () => {
       bookingReference: 'PRG-U-1',
       pickupDate: '2099-05-10',
       pickupTime: '14:30',
+      reason: 'partner_class_change',
     })
     expect(mockChangeEmail).not.toHaveBeenCalled()
     expect(inserts).toEqual([])

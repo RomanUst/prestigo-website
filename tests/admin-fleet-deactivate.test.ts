@@ -171,7 +171,7 @@ describe('notifyReleasedDrivers', () => {
     expect(mockLogEmail).toHaveBeenCalledWith({ bookingId: 'b1', emailType: 'fleet_release:as1', recipient: 'ada@example.com' })
     expect(mockLogEmail).toHaveBeenCalledWith({ bookingId: 'b2', emailType: 'fleet_release:as2', recipient: 'bo@example.com' })
     expect(mockSendEmail).toHaveBeenCalledWith({
-      driverEmail: 'ada@example.com', bookingReference: 'PRG-100', pickupDate: '2026-12-24', pickupTime: '10:00',
+      driverEmail: 'ada@example.com', bookingReference: 'PRG-100', pickupDate: '2026-12-24', pickupTime: '10:00', reason: 'vehicle_off',
     })
 
     mockSendEmail.mockClear()
