@@ -80,6 +80,8 @@ beforeEach(() => {
   vi.stubEnv('GOOGLE_CALENDAR_ID', 'ops@group.calendar.google.com')
   vi.stubEnv('GOOGLE_CALENDAR_SA_EMAIL', 'sync@proj.iam.gserviceaccount.com')
   vi.stubEnv('GOOGLE_CALENDAR_SA_KEY', PEM.replace(/\n/g, '\\n'))
+  // Phase 100-08: the optional test calendar is off unless a case sets it.
+  vi.stubEnv('GOOGLE_CALENDAR_TEST_ID', '')
   vi.stubEnv('GCAL_SYNC_SECRET', 'test-secret')
   mockMaybeSingle.mockReset()
   mockSelect.mockReset()
@@ -394,6 +396,55 @@ describe('syncBookingToCalendar', () => {
     mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
     responder = () => new Response('', { status: 403 })
     await expect(syncBookingToCalendar(BOOKING_ID)).rejects.toThrow('403')
+  })
+})
+
+// ── Phase 100-08: test reservations (D-07) ──────────────────────────────────
+
+const eventsUrlOf = (calendarId: string) =>
+  `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
+const OFFICE_EVENT_URL = `${eventsUrlOf('ops@group.calendar.google.com')}/${calendarEventId(BOOKING_ID)}`
+const requests = () => apiCalls().map((c) => [c.method, c.url])
+
+describe('a test reservation and the office calendar (100-08)', () => {
+  it('selects is_test in the booking read', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    expect(mockSelect.mock.calls[0][0]).toMatch(/\bis_test\b/)
+  })
+
+  it('only deletes the office event of an active test booking, and never writes one', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, is_test: true }, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted', reason: 'test_booking' })
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+    expect(mockLoadStopsSafe).not.toHaveBeenCalled()
+  })
+
+  it.each([404, 410])('counts a %s answer to that delete as done', async (status) => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, is_test: true }, error: null })
+    responder = () => new Response('', { status })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'skipped', reason: 'test_booking' })
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+
+  it('reports a failed delete of a test booking event', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, is_test: true }, error: null })
+    responder = () => new Response('', { status: 403 })
+    await expect(syncBookingToCalendar(BOOKING_ID)).rejects.toThrow('Calendar delete failed: 403')
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+
+  it.each([
+    ['is_test false', { ...BOOKING, is_test: false }],
+    ['no is_test field', { ...BOOKING }],
+    ['is_test null', { ...BOOKING, is_test: null }],
+  ])('writes a booking with %s to the office calendar as before', async (_label, data) => {
+    mockMaybeSingle.mockResolvedValue({ data, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted' })
+    expect(requests()).toEqual([['PUT', OFFICE_EVENT_URL]])
+    expect(JSON.parse(apiCalls()[0].body!)).toEqual(
+      JSON.parse(JSON.stringify(buildCalendarEvent({ ...BOOKING, stops: [], landing: null }))),
+    )
   })
 })
 
