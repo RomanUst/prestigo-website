@@ -868,6 +868,19 @@ describe('122 scan: the allow-list guard reads every migration from 116 on (WR-0
     )
   })
 
+  it('gives each of those tables a treatment in the last definitions: the scan or the delete reads it', () => {
+    // Being listed is not enough: a listed table that nothing blocks on or removes would be left behind or cascaded.
+    const bodies = norm(
+      `${latestFunctionDefinition('gnet_test_purge_scan').text} ${latestFunctionDefinition('gnet_test_purge_delete').text}`,
+    )
+    for (const { file, child } of foreignKeys) {
+      expect(bodies, whatToDo(child, file)).toContain(`FROM public.${child} `)
+    }
+    for (const { file, column } of columns) {
+      expect(bodies, whatToDo(column, file)).toContain(`FROM public.${column.split('.')[0]} `)
+    }
+  })
+
   it('finds exactly the columns added on top of the production list, so a removed one is noticed too', () => {
     expect([...new Set(columns.map((c) => c.column))].sort()).toEqual(
       sorted([...BOOKING_ID_COLUMNS_ADDED, ...BOOKING_ID_COLUMNS_AFTER_APPLY]),
