@@ -552,3 +552,69 @@ describe('AssignDriverDialog - the Test driver rule', () => {
     expect(primary('Save vehicle').disabled).toBe(false)
   })
 })
+
+// Phase 100 plan 41 (UWR-07): an empty list that was never read is not "nobody is marked".
+describe('AssignDriverDialog - the driver list could not be read', () => {
+  const FAILED = 'Could not load the drivers. Close this window and open the booking again.'
+  const NONE_LINE = 'No driver is marked Test driver.'
+  const current = { driverId: 'd-anna', driverName: 'Anna', vehicleId: 'v-e1', vehicle: E1 }
+
+  function expectUnavailableSelect() {
+    const select = driverSelect()
+    expect(select.disabled).toBe(true)
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['Drivers unavailable'])
+    expect(select.options[0].disabled).toBe(true)
+    const line = screen.getByText(FAILED)
+    expect(line.getAttribute('role')).toBeNull()
+    expect(line.getAttribute('aria-live')).toBeNull()
+    expect(select.getAttribute('aria-describedby')?.split(' ')).toContain(line.id)
+    expect(screen.queryByText(NONE_LINE)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open Drivers' })).toBeNull()
+  }
+
+  it('a test booking says the drivers could not be loaded, never that no driver is marked', () => {
+    setup({ bookingIsTest: true, drivers: [], driversUnavailable: true })
+    expectUnavailableSelect()
+    expect(screen.queryByText('No test driver')).toBeNull()
+    expect(primary('Assign driver').disabled).toBe(true)
+  })
+
+  it('a real booking says the same', () => {
+    setup({ drivers: [], driversUnavailable: true })
+    expectUnavailableSelect()
+    expect(screen.queryByText('No active drivers')).toBeNull()
+    expect(primary('Assign driver').disabled).toBe(true)
+  })
+
+  it('cannot send an assignment without a driver', () => {
+    setup({ drivers: [], driversUnavailable: true })
+    fireEvent.submit(primary('Assign driver').closest('form') as HTMLFormElement)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('a read list without a test driver does not say the read failed', () => {
+    setup({ bookingIsTest: true, drivers: DRIVERS, driversUnavailable: false })
+    expect(screen.queryByText(FAILED)).toBeNull()
+    expect(within(driverSelect()).getByText('No test driver')).toBeTruthy()
+    expect(screen.getByText(NONE_LINE)).toBeTruthy()
+  })
+
+  it('loading: neither sentence', () => {
+    setup({ bookingIsTest: true, drivers: [], driversUnavailable: true, loading: true })
+    expect(within(driverSelect()).getByText('Loading...')).toBeTruthy()
+    expect(screen.queryByText(FAILED)).toBeNull()
+    expect(screen.queryByText(NONE_LINE)).toBeNull()
+  })
+
+  it('change vehicle: the driver of the assignment is still shown and the vehicle can be saved', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) })
+    const { onSaved } = setup({ mode: 'change_vehicle', current, drivers: [], driversUnavailable: true })
+    expect(screen.getByText('Anna')).toBeTruthy()
+    expect(screen.getByText(FAILED)).toBeTruthy()
+    await user.selectOptions(screen.getByLabelText('Vehicle', { selector: 'select' }), 'v-s1')
+    await user.click(primary('Save vehicle'))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(lastBody()).toEqual({ vehicle_id: 'v-s1' })
+  })
+})

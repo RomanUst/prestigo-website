@@ -561,3 +561,47 @@ describe('DriverAssignmentSection - test booking (A-06)', () => {
     expect(Array.from(select.options).map((o) => o.value).filter(Boolean)).toEqual(['d-tina'])
   })
 })
+
+// Phase 100 plan 41 (UWR-07): the section tells the dialog that the driver list was never read.
+describe('DriverAssignmentSection - the driver list could not be read', () => {
+  let originalFetch: typeof fetch
+  beforeEach(() => {
+    originalFetch = global.fetch
+  })
+  afterEach(() => {
+    global.fetch = originalFetch
+    vi.clearAllMocks()
+  })
+
+  const FAILED = 'Could not load the drivers. Close this window and open the booking again.'
+
+  async function openAssignDialog(answer: () => Promise<unknown>) {
+    stubRoutes({ assignment: null })
+    const routed = global.fetch
+    global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) =>
+      url === '/api/admin/drivers' ? answer() : routed(url, init),
+    ) as unknown as typeof fetch
+    render(<DriverAssignmentSection bookingId="b1" bookingStatus="confirmed" bookingIsTest />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Assign driver' }))
+    const dialog = screen.getByRole('dialog')
+    await waitFor(() => expect(within(dialog).queryByText('Loading...')).toBeNull())
+    return dialog
+  }
+
+  it.each([
+    ['answers 500', () => Promise.resolve({ ok: false, status: 500, json: async () => ({}) })],
+    ['throws', () => Promise.reject(new Error('offline'))],
+    ['answers 200 with a body that is not JSON', () => Promise.resolve({ ok: true, json: () => Promise.reject(new Error('bad')) })],
+  ])('the drivers request %s: the dialog says the list could not be loaded', async (_name, answer) => {
+    const dialog = await openAssignDialog(answer)
+    expect(within(dialog).getByText(FAILED)).toBeTruthy()
+    expect(within(dialog).getByRole('option', { name: 'Drivers unavailable' })).toBeTruthy()
+    expect(within(dialog).queryByText('No driver is marked Test driver.')).toBeNull()
+  })
+
+  it('the drivers request answers 200 with no test driver: the dialog says nobody is marked', async () => {
+    const dialog = await openAssignDialog(() => Promise.resolve({ ok: true, json: async () => ({ data: [] }) }))
+    expect(within(dialog).queryByText(FAILED)).toBeNull()
+    expect(within(dialog).getByText('No driver is marked Test driver.')).toBeTruthy()
+  })
+})

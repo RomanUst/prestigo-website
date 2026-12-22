@@ -143,6 +143,8 @@ describe('the vocabulary of the UI contract (D-11, D-12, D-13)', () => {
       noDriverOption: 'No test driver',
       noDriverLine: 'No driver is marked Test driver.',
       openDriversLink: 'Open Drivers',
+      listNotLoadedLine: 'Could not load the drivers. Close this window and open the booking again.',
+      listNotLoadedOption: 'Drivers unavailable',
     })
     expect(DRIVER_SWITCH_REFUSAL).toEqual({
       hasRealTrips: 'This driver has trips that are not test. Finish or reassign them first.',
