@@ -27,7 +27,7 @@ import {
   type PartnerCancelOutcome,
   type PartnerUpdateOutcome,
 } from '@/lib/gnet-partner-change'
-import { newFarmInTrace, type FarmInTrace } from '@/lib/gnet-exchange-log'
+import { newFarmInTrace, safeExchangeId, type FarmInTrace } from '@/lib/gnet-exchange-log'
 import { recordInboundExchange } from '@/lib/gnet-exchange-writer'
 import type { VehicleClass } from '@/types/booking'
 
@@ -265,6 +265,9 @@ async function handleFarmIn(req: Request, trace: FarmInTrace): Promise<Response>
     return businessFailure('Invalid JSON payload')
   }
   trace.requestBody = raw
+  // An invalid UPDATE of a known reservation must be findable by its transaction id (D-22, D-30).
+  // Nobody has validated this payload yet, so only an id-shaped value is taken from it.
+  if (raw !== null && typeof raw === 'object') trace.transactionId = safeExchangeId((raw as Record<string, unknown>).transactionId)
 
   // 4. Zod validation
   const parsed = GnetPayloadSchema.safeParse(raw)
