@@ -497,3 +497,242 @@ describe('119 scan: a blocked row stops the whole run, and the run is bounded', 
     expect(scanFlat).not.toMatch(/\bLIMIT 500\b/)
   })
 })
+
+// -- The catalogue checks: a database whose shape the scan does not fully know is refused (D-17) -----------------------
+// The lists below are the facts the scan was built on. Plan 100-05 checks DELETED_BY_PURGE against its delete body.
+
+// Tables with a foreign key to public.bookings: production, read 2026-12-22, plus gnet_partner_events of migration 116.
+const BOOKING_FK_CHILDREN = [
+  'booking_change_requests', // live on production; this branch has no migration for it
+  'booking_edit_audit_log',
+  'booking_extra_charges',
+  'booking_fee_cases',
+  'booking_identity',
+  'booking_location_parts',
+  'booking_manage_tokens',
+  'booking_notes',
+  'booking_passengers',
+  'booking_payment_consents',
+  'booking_payment_events',
+  'booking_payment_notes',
+  'booking_status_log',
+  'booking_stop_marks',
+  'booking_stops',
+  'bookings', // linked_booking_id
+  'driver_assignments',
+  'email_log',
+  'gnet_bookings',
+  'gnet_close_versions',
+  'gnet_exchange_log',
+  'gnet_status_pushes',
+  'gnet_partner_events',
+]
+const ASSIGNMENT_FK_CHILDREN = ['booking_stop_marks', 'gnet_partner_events']
+const GNET_BOOKINGS_FK_CHILDREN: string[] = []
+
+// Columns named like a booking id: the 24 of production (read 2026-12-22) ...
+const BOOKING_ID_COLUMNS_PRODUCTION = [
+  'booking_change_requests.booking_id',
+  'booking_edit_audit_log.booking_id',
+  'booking_extra_charges.booking_id',
+  'booking_fee_cases.booking_id',
+  'booking_identity.booking_id',
+  'booking_location_parts.booking_id',
+  'booking_manage_tokens.booking_id',
+  'booking_notes.booking_id',
+  'booking_passengers.booking_id',
+  'booking_payment_consents.booking_id',
+  'booking_payment_events.booking_id',
+  'booking_payment_notes.booking_id',
+  'booking_status_log.booking_id',
+  'booking_stop_marks.booking_id',
+  'booking_stops.booking_id',
+  'bookings.linked_booking_id',
+  'chat_leads.converted_booking_id',
+  'driver_assignments.booking_id',
+  'email_log.booking_id',
+  'erasure_requests.booking_ids',
+  'gnet_bookings.booking_id',
+  'gnet_close_versions.booking_id',
+  'gnet_exchange_log.booking_id',
+  'gnet_status_pushes.booking_id',
+]
+// ... plus what the migrations that are not applied yet (116 to 119) add.
+const BOOKING_ID_COLUMNS_ADDED = ['gnet_partner_events.booking_id']
+
+// Treatment of every allow-listed table. Blocks: the scan stops the run when a row is there.
+const BLOCKS_THE_RUN = [...MONEY_TABLES, 'chat_leads', 'erasure_requests', 'bookings']
+// Deleted by plan 100-05, in this order. integration_outbox has no booking id column (aggregate_id), so no check of the
+// catalogue can see it: the delete has to name it. bookings is in both lists: a linked booking blocks, the purged
+// booking itself is deleted.
+const DELETED_BY_PURGE = [
+  'gnet_exchange_log',
+  'integration_outbox',
+  'email_log',
+  'gnet_partner_events',
+  'booking_stop_marks',
+  'driver_assignments',
+  'gnet_close_versions',
+  'gnet_status_pushes',
+  'booking_passengers',
+  'booking_location_parts',
+  'booking_notes',
+  'booking_stops',
+  'booking_status_log',
+  'booking_edit_audit_log',
+  'booking_identity',
+  'booking_manage_tokens',
+  'booking_change_requests',
+  'gnet_bookings',
+  'bookings',
+]
+
+/** The quoted items of the literal array the scan assigns to `variable`; undefined when it declares none. */
+function literalArray(variable: string): string[] | undefined {
+  const found = new RegExp(`${variable} text\\[\\] := ARRAY\\[([^\\]]*)\\]`).exec(scanFlat)
+  return found ? [...found[1].matchAll(/'([a-z_.]+)'/g)].map((m) => m[1]) : undefined
+}
+
+const sorted = (values: string[] | undefined) => [...(values ?? [])].sort()
+
+describe('119 scan: allow-list parity (D-17)', () => {
+  for (const [variable, expected] of [
+    ['v_booking_children', BOOKING_FK_CHILDREN],
+    ['v_assignment_children', ASSIGNMENT_FK_CHILDREN],
+    ['v_gnet_children', GNET_BOOKINGS_FK_CHILDREN],
+    ['v_booking_columns', [...BOOKING_ID_COLUMNS_PRODUCTION, ...BOOKING_ID_COLUMNS_ADDED]],
+  ] as const) {
+    it(`${variable} is exactly its list here, without repeats`, () => {
+      const inSql = literalArray(variable)
+      expect(inSql).toBeDefined()
+      expect(sorted(inSql)).toEqual(sorted([...expected]))
+      expect(new Set(inSql).size).toBe(inSql?.length)
+    })
+  }
+
+  it('holds the 24 production pairs', () => {
+    expect(new Set(BOOKING_ID_COLUMNS_PRODUCTION).size).toBe(24)
+  })
+
+  it('adds exactly the booking id columns that migrations 116 to 119 create', () => {
+    const added: string[] = []
+    for (const file of [
+      '116_gnet_partner_changes.sql',
+      '117_gnet_partner_update.sql',
+      '118_gnet_test_flag.sql',
+      FILE,
+    ]) {
+      const sql = loadMigration(file)
+      for (const t of sql.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\n\);/g)) {
+        for (const c of t[2].matchAll(/^\s+((?:\w+_)?booking_ids?)\s/gm)) added.push(`${t[1]}.${c[1]}`)
+      }
+      for (const a of sql.matchAll(/ALTER TABLE public\.(\w+)\s+([^;]*);/g)) {
+        for (const c of a[2].matchAll(/ADD COLUMN (?:IF NOT EXISTS )?((?:\w+_)?booking_ids?)\s/g)) {
+          added.push(`${a[1]}.${c[1]}`)
+        }
+      }
+    }
+    expect(added.sort()).toEqual(sorted(BOOKING_ID_COLUMNS_ADDED))
+  })
+
+  it('gives every allow-listed table a treatment: it blocks or plan 100-05 deletes it', () => {
+    const allowed = new Set([
+      ...(literalArray('v_booking_children') ?? []),
+      ...(literalArray('v_assignment_children') ?? []),
+      ...(literalArray('v_booking_columns') ?? []).map((c) => c.split('.')[0]),
+    ])
+    expect(allowed.size).toBe(25)
+    for (const table of allowed) {
+      expect(BLOCKS_THE_RUN.includes(table) || DELETED_BY_PURGE.includes(table), table).toBe(true)
+    }
+    expect(BLOCKS_THE_RUN.filter((t) => DELETED_BY_PURGE.includes(t))).toEqual(['bookings'])
+    for (const table of BLOCKS_THE_RUN) {
+      expect(`${moneyBlock} ${referenceBlock}`, table).toContain(`FROM public.${table} `)
+    }
+  })
+
+  it('names each of the three columns that no cascade or delete handles in the reference block', () => {
+    expect(referenceBlock).toContain('FROM public.chat_leads l WHERE l.converted_booking_id = c.id')
+    expect(referenceBlock).toContain('FROM public.erasure_requests e WHERE c.id = ANY (e.booking_ids)')
+    expect(referenceBlock).toContain('FROM public.bookings o WHERE o.linked_booking_id = c.id')
+  })
+})
+
+describe('119 scan: the three catalogue checks fail closed (D-17)', () => {
+  const refusal = (reason: string) =>
+    `IF v_detail IS NOT NULL THEN RETURN v_refused || jsonb_build_object('reason', '${reason}', 'detail', v_detail); END IF;`
+
+  it('refuses with the shape of the answer and nothing removable', () => {
+    expect(scanFlat).toContain(
+      "v_refused := jsonb_build_object( 'status', 'blocked', 'removable', '[]'::jsonb, 'kept_as_evidence', '[]'::jsonb, 'blocked', '[]'::jsonb, 'count', 0, 'fingerprint', md5(''), 'ids', '[]'::jsonb, 'partner_ids', '[]'::jsonb );",
+    )
+  })
+
+  it('a: a foreign key to the three parents from a table outside the list of that parent is unknown_dependent', () => {
+    expect(scanFlat).toContain(
+      "FROM pg_catalog.pg_constraint f JOIN pg_catalog.pg_class child ON child.oid = f.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = child.relnamespace WHERE f.contype = 'f' AND (",
+    )
+    for (const [parent, variable] of [
+      ['bookings', 'v_booking_children'],
+      ['driver_assignments', 'v_assignment_children'],
+      ['gnet_bookings', 'v_gnet_children'],
+    ]) {
+      expect(scanFlat, parent).toContain(
+        `(f.confrelid = 'public.${parent}'::regclass AND NOT (n.nspname = 'public' AND child.relname::text = ANY (${variable})))`,
+      )
+    }
+    expect(scanFlat).toContain(refusal('unknown_dependent'))
+  })
+
+  it('a: the detail is the table name, with its schema when it is not public', () => {
+    expect(scanFlat).toContain(
+      "SELECT CASE WHEN n.nspname = 'public' THEN child.relname::text ELSE n.nspname::text || '.' || child.relname::text END INTO v_detail",
+    )
+  })
+
+  it('b: a column named like a booking id outside the list is unknown_booking_column', () => {
+    expect(scanFlat).toContain(
+      "SELECT c.relname::text || '.' || a.attname::text INTO v_detail FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped AND a.attname::text ~ '(^|_)booking_ids?$' AND NOT ((c.relname::text || '.' || a.attname::text) = ANY (v_booking_columns))",
+    )
+    expect(scanFlat).toContain(refusal('unknown_booking_column'))
+  })
+
+  it('b: the name pattern is booking_id, booking_ids or anything ending in them', () => {
+    const pattern = /a\.attname::text ~ '([^']+)'/.exec(scanFlat)?.[1]
+    expect(pattern).toBeDefined()
+    const re = new RegExp(pattern as string)
+    for (const name of ['booking_id', 'booking_ids', 'linked_booking_id', 'x_booking_ids']) {
+      expect(re.test(name), name).toBe(true)
+    }
+    for (const name of ['rebooking_id', 'booking_count', 'booking_references', 'booking_identity']) {
+      expect(re.test(name), name).toBe(false)
+    }
+  })
+
+  it('c: a trigger that is not internal and fires on DELETE on one of the three tables is unknown_delete_trigger', () => {
+    expect(scanFlat).toContain(
+      "SELECT t.tgname::text INTO v_detail FROM pg_catalog.pg_trigger t WHERE NOT t.tgisinternal AND (t.tgtype::integer & 8) <> 0 AND (t.tgrelid = 'public.bookings'::regclass OR t.tgrelid = 'public.gnet_bookings'::regclass OR t.tgrelid = 'public.driver_assignments'::regclass)",
+    )
+    expect(scanFlat).toContain(refusal('unknown_delete_trigger'))
+  })
+
+  it('runs all three, in order, before the first read of any row', () => {
+    const at = [
+      'pg_catalog.pg_constraint',
+      "'unknown_dependent'",
+      'pg_catalog.pg_attribute',
+      "'unknown_booking_column'",
+      'pg_catalog.pg_trigger',
+      "'unknown_delete_trigger'",
+      'WITH candidate AS (',
+    ].map((marker) => scanFlat.indexOf(marker))
+    expect(at.every((position) => position >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(scanFlat.slice(0, at[at.length - 1])).not.toMatch(/(FROM|JOIN) public\./)
+  })
+
+  it('raises nothing: an answer carries catalogue names, references and reasons only', () => {
+    expect(scan).not.toBe('')
+    expect(scan).not.toContain('RAISE')
+  })
+})
