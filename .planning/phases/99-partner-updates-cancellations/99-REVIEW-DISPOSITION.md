@@ -1,0 +1,125 @@
+---
+phase: 99-partner-updates-cancellations
+source: 99-REVIEW.md (backend + SQL), 99-REVIEW-UI.md (office and driver screens)
+updated: 2026-12-22
+findings: 26
+planned: 23
+deferred: 2
+declared_accepted: 1
+---
+
+# Phase 99: review finding dispositions
+
+One row per finding of both reviews. Disposition is one of: `planned in 99-NN`, `deferred` (with a reason),
+`declared-accepted` (with a reason).
+
+Gap closure planned 2026-12-22 as plans 99-13 to 99-19. Nothing is executed yet.
+
+Migrations 116 and 117 are files only (99-11-LIVE-APPLY.md: decision=hold). Every SQL fix goes into those two files,
+their text tests and their smokes; no migration 118. Plan 99-11 stays open and is not completed by the gap plans. Its
+grants list was corrected for the two signatures the gap plans change (see "Plan 99-11" below).
+
+No database and no SQL parser exist on the planning or executing machine. Every SQL statement of the gap plans is
+proven by reading, by text tests and by the rolled-back smokes that run for the first time in plan 99-11.
+
+## Backend and SQL (99-REVIEW.md)
+
+| ID | Severity | Disposition | Reason / what closes it | Finding |
+|---|---|---|---|---|
+| CR-01 | critical | planned in 99-13, 99-14, 99-15, 99-16 | Price job: queued inside gnet_apply_update (99-14), the route publishes the returned key and, on a retry, the open key (99-15). Notices: `notified_at` per event (99-13), stamped after a complete notice, and a catch-up on the `replay` / `unchanged` answers (99-16). No sweep: see "Declared limits". | A committed request whose answer is lost is retried as replay / unchanged, and its price job and every notice are dropped for good |
+| WR-01 | warning | planned in 99-14, 99-15 | The route passes `pickup_in_past` inside p_snapshot; the database answers `past` only after the refusal rule (99-14); the route stops answering it for a stored booking (99-15). An UPDATE that is invalid in itself (vehicle type, unreadable time, coordinates) keeps its own refusal. | An UPDATE on a trip in progress is answered "Pickup time is in the past" before the database is asked |
+| WR-02 | warning | planned in 99-14 | gnet_apply_price is re-created in 117 with the gnet_bookings row lock first. erasure_anonymise_person keeps its order (admin-confirmed job, both sides retry). | Lock order is the reverse of the live gnet_apply_price |
+| WR-03 | warning | planned in 99-14, 99-15 | One rule at the decision and at the write: after the office has confirmed (status other than pending, unpaid) or CONFIRMED was delivered, the amount is never written automatically; the job reads `locked` (99-15). Owner-facing, provisional. | The price lock is decided once; a price delivered with CONFIRMED can be overwritten |
+| WR-04 | warning | planned in 99-17 | Same root cause as UWR-01, fixed once in summarizePartnerChanges (booking status and driver). | "Driver has not seen the change" can never be cleared once the trip is finished or cancelled |
+| WR-05 | warning | planned in 99-13, 99-17, 99-18 | "Reviewed": event ids in the RPC (99-13), route and block (99-17). "Seen": the block's time as an upper bound (99-18). | "Reviewed" and "Seen" stamp events that were never shown |
+| WR-06 | warning | planned in 99-13, 99-14 | One event per identical refused request per 10 minutes while unreviewed: CANCEL (99-13), UPDATE with the asked values compared (99-14). The office mail is then deduped by its existing key. | A repeated refused request writes a new event, new history rows and a new mail every time |
+| IN-01 | info | planned in 99-14 | `pickup_tz` joins the snapshot, the diff order and CHANGE_FIELDS; the header says what stays outside. | Written columns outside the snapshot |
+| IN-02 | info | planned in 99-13, 99-14, 99-15 | (a) `reference_job_key` (99-13) set by 117 (99-14), compare-and-set in the job (99-15). (b) the route has no enqueue any more; the SQL moves a taken key to the next second (99-14). | Two small faults around the price jobs |
+| IN-03 | info | planned in 99-17, 99-19 | Loaders log codes (99-17); the history route checks the id and logs a code (99-19). | Database error text in logs |
+| IN-04 | info | planned in 99-14, 99-15 | The unlocked branch always re-prices; the parameter stays in the signature unread (99-14); the route stops reading the agreed amount (99-15). | `p_needs_price` is decided from an unlocked read |
+| IN-05 | info | planned in 99-13 | The zone is tested with one AT TIME ZONE call in an exception block. The timing of one cancel is still measured on apply day. | `pg_timezone_names` read on every request, exact-case match |
+| IN-06 | info | planned in 99-13, 99-14 | The four cheap cases and one case per new rule. Not closed, declared: no concurrency in a single DO block; the implicit clock margins fail loudly, never pass wrongly. | What the two smokes do not prove |
+
+## Office and driver screens (99-REVIEW-UI.md)
+
+| ID | Severity | Disposition | Reason / what closes it | Finding |
+|---|---|---|---|---|
+| UWR-01 | warning | planned in 99-17 | The mark needs an open booking whose driver is the driver of the event. Declared: the same driver assigned again through a new row keeps the mark until Seen on the earlier link or the trip ends. | "Driver has not seen the change" never clears after a driver change or once the trip is over |
+| UWR-02 | warning | planned in 99-13, 99-17 | Owner choice 7, recommended option. | "Reviewed" clears partner requests the operator never saw |
+| UWR-03 | warning | planned in 99-18 | Owner choice 3, recommended option. | "Seen" confirms a change the driver was never shown |
+| UWR-04 | warning | planned in 99-17 | "Partner changes unavailable." in the booking view for a null summary. | A failed events read removes every partner mark with nothing on screen |
+| UWR-05 | warning | planned in 99-13, 99-14, 99-15, 99-17 | Stored `reference_calc_state` (99-13), set by 117 (99-14), written by the job (99-15), read by the block with a 10-minute bound (99-17). Second part (one press also clears a price check without a figure): accepted, recorded for the owner. | The reference figure reads "being calculated" for good |
+| UWR-06 | warning | planned in 99-19 | Short wrapping chips, time on a second line for two kinds, asserted on styles and label lengths. The look at 1280px stays on the deploy-day list. | Chips far wider than the 120px status column and the board card |
+| UIN-01 | info | planned in 99-19 | Same file as the history changes. | History times are browser-local |
+| UIN-02 | info | deferred | The board's flag order is a fixed rule of Phases 87 and 97 and not touched by any gap plan; changing which flag shows first is an owner-facing choice. Recommended follow-up: colour "+N" red when a hidden flag is red. | The board shows 3 flags and "GNet" takes the first one |
+| UIN-03 | info | planned in 99-18 | Same handler as UWR-03. | "Seen" on a dead link says "Could not save" |
+| UIN-04 | info | deferred | Needs a merge of `gnet` in the patch sinks of the list, the board and GnetPushBlock (Phase 97 code); the stale window is one request long and the next poll heals it. | The "Reviewed" patch spreads a `gnet` object captured before the request |
+| UIN-05 | info | declared-accepted | The two chips that D-05 and D-17 want timed get a visible time line (99-19); the other four keep the time in the title and in the booking view, as the review says is acceptable. | Four of six chips keep their time in `title` only |
+| UIN-06 | info | planned in 99-18, 99-19 | (a) kind filter in the acknowledgement (99-18); (b) one time formatter (99-19). | Small consistency items |
+| UIN-07 | info | planned in 99-17 | Scenario cases for the driver mark, literal values in the loader tests, a stateful harness for "Reviewed", a null-summary test. Not closable here: the events query against a real database (apply-day check 1). | Tests that would pass with the behaviour broken |
+
+## Owner choices built provisionally
+
+The owner told the orchestrator to proceed with the recommended option wherever his choice is needed and reviews
+afterwards. Numbers are those of "Owner choices awaiting confirmation" in 99-OWNER-ACTIONS.md. Every one can be
+reversed; the SQL ones only before the live apply.
+
+| Choice | Built | Plan | How to reverse |
+|---|---|---|---|
+| 1 "Not notified" badge on the reviewed row | hidden on that row | 99-19 | one condition in BookingChangeHistory.tsx |
+| 2 "Other note (no context)" | "Other note" in the history and the Partner changes block | 99-19 | one line in noteSlotLabel |
+| 3 "Seen" between refresh and press | the block's time is sent; nothing newer is stamped | 99-18 | drop the bound in ackPartnerChange |
+| 4 pending offer gets no notice | kept | - | - |
+| 5 "Trip removed" sentence | own sentence for the partner class change | 99-18 | the reason branch in lib/email.ts |
+| 6 "(Prague)" label | dropped in the partner cancel and the partner class-change e-mails; kept in the office-cancel and vehicle switch-off e-mails of a partner trip (code of Phases 89 and 98, not touched) | 99-18 | two conditions in lib/email.ts |
+| 7 "Reviewed" clears everything | only the event ids that were on screen | 99-13, 99-17 | SQL: before the apply only |
+| 8 unreadable pickup refused | kept | - | - |
+| 8 repeated CANCEL writes a second refused event | narrowed by WR-06: one event per 10 minutes while unreviewed (recommended was "keep"; a lost answer makes GNet repeat the same request, which must not look like two) | 99-13 | remove the reuse block of gnet_apply_cancel before the apply |
+| 9 long chips, check on deploy day | shortened now (UWR-06); the check stays | 99-19 | the label map |
+
+New provisional choices made by the gap plans (recorded for the owner by plan 99-19, Task 3):
+
+- Once the office has confirmed a partner booking, its price is never re-priced automatically, also while CONFIRMED is
+  still on its way: a changed route, class or duration gives a reference figure and "Check the price" (99-14).
+  Alternative: keep re-pricing until CONFIRMED is delivered.
+- A repeated refused UPDATE with the same asked values is one record per 10 minutes while unreviewed (99-14).
+- "Reviewed" also clears a price check whose figure has not arrived (99-17). Alternative: keep the price line.
+- An unsent notice is sent only when GNet repeats the request within 1 hour; there is no sweep (99-16).
+
+## Design decisions
+
+- **CR-01.** Checked against the outbox (lib/outbox.ts, migration 064, lib/lead-sync.ts, the daily sweep). A queued
+  row is delivered only after a QStash publish that runs after the answer, and the only safety net is a daily sweep, so
+  durability alone does not make a lost-answer case timely: the fast recovery is GNet's retry in either design. Price
+  job: the row is written in the transaction and its key travels in the answer; the `unchanged` answer carries the open
+  key so the retry publishes it. Notices: `notified_at` per event plus a catch-up on `replay` / `unchanged`, rebuilt in
+  TypeScript from the event row and the change history (testable here), not in new SQL (not runnable here). An outbox
+  row per notice was rejected: it adds an event type, a handler and a queue behind the booking's price job, and still
+  needs the retry to be timely.
+- **WR-02.** gnet_apply_price is re-created in 117 (CREATE OR REPLACE, same signature, REVOKE restated) with the
+  gnet_bookings lock first. The body keeps the statements of migration 105 so the older text test, which reads the
+  latest definition, stays green.
+- **WR-03.** Lock by booking status (not pending, not unpaid), next to the agreed amount and the delivered CONFIRMED,
+  at the decision and at the write. A check at the write alone would stop the price but could not raise "Check the
+  price"; a check on "a CONFIRMED row exists" misses a failed push plan.
+- **WR-01.** The flag travels inside p_snapshot, so gnet_apply_update keeps its signature: the Phase 96 smoke that
+  plan 99-11 re-runs verbatim, the grants list and the still-deployed route are not affected.
+
+## Declared limits
+
+- No sweep for notices: an event stays unsent when GNet received its answer but the work after the answer died, or when
+  GNet never repeats a lost request within the hour. `notified_at` shows it; `notifyPendingPartnerEvents` is the one
+  function a later sweep would call.
+- A lost answer of a NEW still leaves its first price job unpublished until the daily sweep (Phase 95 behaviour, not
+  a finding of these reviews, not changed).
+- The same driver assigned again through a new assignment row keeps "Driver has not seen the change" until he presses
+  Seen on the earlier link or the trip ends.
+- The chip layout, the `.or()` events filter, the `driver_assignments` embed and every SQL statement have still not run
+  in a browser or on a database.
+
+## Plan 99-11
+
+Plan 99-11 (live apply, decision=hold) is not completed or re-planned. Only its grants list was corrected, so apply day
+checks the right signatures: `gnet_partner_mark_reviewed(uuid, uuid, uuid[])` (was two arguments) and the re-created
+`gnet_apply_price(uuid, double precision, integer, integer)` (new on the list); the count of checked functions is ten.
+`99-11-LIVE-APPLY.md` still says "nine" in its prose: the orchestrator corrects it when it runs the apply.
