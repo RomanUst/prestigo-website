@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { dispatchOutboxKey, type DispatchDeps } from '@/lib/lead-sync'
 import { syncBucketKey } from '@/lib/outbox'
-import { OutboxStoreError, type OutboxRow, type OutboxStore } from '@/lib/outbox-store'
+import { OutboxStoreError, type BookingRecord, type OutboxRow, type OutboxStore } from '@/lib/outbox-store'
 import type { IdentityStore, ResolveResult } from '@/lib/identity-store'
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
@@ -289,6 +289,64 @@ describe('sync.booking resolver hop', () => {
     h.rows.get(bookingKey)!.status = 'pending'
     await dispatchOutboxKey(bookingKey, h.deps)
     expect(h.rows.size).toBe(before)
+  })
+})
+
+describe('sync.booking - test reservations get no identity and no chat contact (A-05)', () => {
+  /** Only the field under test matters to the resolver hop. */
+  const bookingRow = (over: Partial<BookingRecord> = {}) => ({ id: BOOKING, ...over }) as BookingRecord
+
+  function withBooking(row: BookingRecord | null) {
+    const h = bookingHarness()
+    const readBooking = vi.fn(async () => row)
+    h.store.readBooking = readBooking
+    return { ...h, readBooking }
+  }
+
+  it('a test booking is skipped test_booking before the identity call, nothing fanned out', async () => {
+    const h = withBooking(bookingRow({ is_test: true }))
+
+    expect(await dispatchOutboxKey(bookingKey, h.deps)).toEqual({ outcome: 'skipped', code: 'test_booking' })
+
+    expect(h.readBooking).toHaveBeenCalledWith(BOOKING)
+    expect(h.identity.resolveBooking).not.toHaveBeenCalled()
+    expect(h.enqueued).toHaveLength(0)
+    expect(newRows(h.rows, bookingKey)).toHaveLength(0)
+    expect(h.publish).not.toHaveBeenCalled()
+    expect(h.rows.get(bookingKey)?.status).toBe('skipped')
+    expect(h.rows.get(bookingKey)?.last_error).toBe('test_booking')
+  })
+
+  it.each([
+    ['is_test false', { is_test: false }],
+    ['no is_test field', {}],
+  ] as const)('a booking with %s is resolved and fanned out as before', async (_name, over) => {
+    const h = withBooking(bookingRow(over))
+
+    expect(await dispatchOutboxKey(bookingKey, h.deps)).toEqual({ outcome: 'sent' })
+
+    expect(h.identity.resolveBooking).toHaveBeenCalledWith(BOOKING)
+    expect(newRows(h.rows, bookingKey).map((r) => r.event_type).sort()).toEqual(['sync.chatwoot', 'sync.espo'])
+  })
+
+  it('a missing booking is still answered by the resolver as source_missing', async () => {
+    const h = bookingHarness({ booking: () => result('source_missing') })
+
+    expect(await dispatchOutboxKey(bookingKey, h.deps)).toEqual({ outcome: 'skipped', code: 'source_missing' })
+
+    expect(h.identity.resolveBooking).toHaveBeenCalledWith(BOOKING)
+  })
+
+  it('a failed flag read reschedules with db_error and resolves nothing', async () => {
+    const h = bookingHarness()
+    h.store.readBooking = vi.fn(async () => {
+      throw new OutboxStoreError('db_error')
+    })
+
+    expect(await dispatchOutboxKey(bookingKey, h.deps)).toEqual({ outcome: 'rescheduled', code: 'db_error' })
+
+    expect(h.identity.resolveBooking).not.toHaveBeenCalled()
+    expect(newRows(h.rows, bookingKey)).toHaveLength(0)
   })
 })
 
