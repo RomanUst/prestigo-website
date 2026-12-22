@@ -774,7 +774,7 @@ describe('safeExchangeId', () => {
     expect(safeExchangeId(value)).toBe(expected)
   })
 
-  it.each([
+  it.each<unknown>([
     'a'.repeat(201), '', 'John Smith', 'jsmith@example.com', '+420777123456', 'a/b', 12345, null, undefined, true,
     {}, ['tx-1'], Symbol('tx'), BigInt(1), { toString: () => { throw new Error('no') } },
   ])('answers null for case %#', (value) => {

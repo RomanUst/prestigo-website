@@ -47,6 +47,8 @@ export function outboundExchangeKind(ledgerKind: 'status' | 'update'): OutboundE
 export const REDACTED_MARKER = '[redacted]'
 export const NOT_STORED_MARKER = '[not stored]'
 export const TOO_DEEP_MARKER = '[too deep]'
+/** The one key every unknown key of a body without a booking is stored under. */
+export const UNKNOWN_KEY_PLACEHOLDER = '[unknown key]'
 /** Containers below this many levels are replaced by TOO_DEEP_MARKER and never recursed into. */
 const MAX_DEPTH = 64
 
@@ -165,10 +167,46 @@ export const UNLINKED_REQUEST_PATHS: Readonly<Record<string, ValueShape>> = {
   'locations.stops.locationType': isCodeValue,
 }
 
-/** A-04: the keys of OUR answer. Here "message" is our own fixed text and totalAmount our own quoted price. */
-export const UNLINKED_KEEP_KEYS_ANSWER: readonly string[] = [
-  'success', 'message', 'reservationId', 'transactionId', 'totalAmount',
+const AMOUNT_TEXT = /^(?:\d+(?:\.\d{1,2})?)?$/
+
+/**
+ * A-04: everything OUR answer keeps. "message" is our own fixed text (cleaned like every string) and totalAmount our
+ * own quoted price, empty when a reply carries none.
+ */
+export const UNLINKED_ANSWER_PATHS: Readonly<Record<string, ValueShape>> = {
+  success: (value) => typeof value === 'boolean',
+  message: (value) => typeof value === 'string',
+  reservationId: isIdValue,
+  transactionId: isIdValue,
+  totalAmount: (value) =>
+    typeof value === 'number' ? Number.isFinite(value) : typeof value === 'string' && AMOUNT_TEXT.test(value),
+  currency: isCodeValue,
+}
+
+/**
+ * The key names a body without a booking may show: the keys of the GNet payload schema (a test compares the two) and
+ * the keys of our own answers. Any other key can be a surname or an e-mail, so it is stored as
+ * UNKNOWN_KEY_PLACEHOLDER. A known name says nothing about its value: what stays is decided by the path tables.
+ */
+export const UNLINKED_KNOWN_KEYS: readonly string[] = [
+  // the payload
+  'griddID', 'transactionId', 'preferredVehicleType', 'locations', 'runType', 'totalTripDuration', 'notes',
+  'passengerCount', 'passengers', 'reservationType', 'luggageCount', 'specialInstructions', 'namesignInstructions',
+  'account', 'affiliateReservation',
+  // locations and flight
+  'pickup', 'dropOff', 'stops', 'address', 'lat', 'lon', 'locationType', 'country', 'city', 'state', 'zipCode',
+  'landmark', 'time', 'flightInfo', 'airlineCode', 'flightNumber',
+  // notes and passengers
+  'context', 'message', 'firstName', 'middleName', 'lastName', 'email', 'phoneNumber', 'phones', 'number', 'type',
+  'commentsForDriver', 'commentsForDispatcher',
+  // account and affiliate reservation
+  'accountName', 'accountNumber', 'callerName', 'requesterResNo', 'providerResNo', 'requesterId', 'providerId',
+  'status', 'action',
+  // our own answers
+  'success', 'reservationId', 'totalAmount', 'currency', 'error',
 ]
+
+const KNOWN_KEYS: ReadonlySet<string> = new Set(UNLINKED_KNOWN_KEYS.map(normaliseKey))
 
 type PathTable = ReadonlyMap<string, ValueShape>
 
@@ -181,7 +219,7 @@ function pathTable(paths: Readonly<Record<string, ValueShape>>): PathTable {
 
 const TABLES: Record<ScrubSide, PathTable> = {
   request: pathTable(UNLINKED_REQUEST_PATHS),
-  answer: pathTable(Object.fromEntries(UNLINKED_KEEP_KEYS_ANSWER.map((key) => [key, () => true]))),
+  answer: pathTable(UNLINKED_ANSWER_PATHS),
 }
 
 /** `path` is the way from the root ("" is the root itself), or null below a place where nothing may be kept. */
@@ -198,6 +236,7 @@ function scrubAt(value: unknown, { table, path, depth }: ScrubAt): unknown {
       Object.entries(value).map(([rawKey, inner]) => {
         const name = cleanText(rawKey)
         const step = normaliseKey(name)
+        if (!KNOWN_KEYS.has(step)) return [UNKNOWN_KEY_PLACEHOLDER, NOT_STORED_MARKER]
         const under = open === null ? null : open === '' ? step : `${open}.${step}`
         return [name, scrubAt(inner, { table, path: under, depth: depth + 1 })]
       }),
@@ -212,7 +251,8 @@ function scrubAt(value: unknown, { table, path, depth }: ScrubAt): unknown {
 /**
  * A-04: for a body of an exchange without a booking. Such a row is never erased and never purged, so it must hold
  * nothing personal. A value stays only when its path is listed and the value has the shape of that path; everything
- * else is replaced by the "not stored" marker, so an unknown key is replaced by default. List lengths stay.
+ * else is replaced by the "not stored" marker, so an unknown key is replaced by default. A known key keeps its name,
+ * an unknown one is stored under the placeholder with the marker. List lengths stay.
  */
 export function scrubUnlinkedBody(value: unknown, side: ScrubSide): unknown {
   return scrubAt(value, { table: TABLES[side], path: '', depth: 0 })
@@ -249,6 +289,17 @@ export function capBody(value: unknown): unknown {
 /** The column limits of gnet_exchange_log (migration 107). */
 export const EXCHANGE_MESSAGE_MAX_CHARS = 1000
 const TRANSACTION_ID_MAX_CHARS = 200
+
+/**
+ * The cleaned id when `value` is a text in id shape, else null; never throws. For the transaction_id column of a row
+ * without a booking, which is never erased: the writer uses it here, and the Farm In route uses it for a payload that
+ * failed validation (plan 100-36).
+ */
+export function safeExchangeId(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const id = cleanText(value)
+  return isIdValue(id) ? id : null
+}
 
 /** What the Farm In route learns about one request while it handles it. */
 export type FarmInTrace = {
@@ -306,7 +357,9 @@ function storedBody(value: unknown, bookingId: string | null, side: ScrubSide): 
   return capBody(bookingId ? redacted : scrubUnlinkedBody(redacted, side))
 }
 
-function storedTransactionId(id: string | null): string | null {
+/** A row with a booking keeps the id it got; one without holds an id shape or nothing. */
+function storedTransactionId(id: string | null, bookingId: string | null): string | null {
+  if (!bookingId) return safeExchangeId(id)
   return id && id.length <= TRANSACTION_ID_MAX_CHARS ? id : null
 }
 
@@ -327,7 +380,7 @@ export function buildInboundRow(trace: FarmInTrace, answer: InboundAnswer): Exch
 
   return {
     booking_id: trace.bookingId,
-    transaction_id: storedTransactionId(trace.transactionId),
+    transaction_id: storedTransactionId(trace.transactionId, trace.bookingId),
     direction: 'in',
     kind: trace.kind,
     http_status: answer === null ? 500 : answer.status,
@@ -362,7 +415,7 @@ export function buildOutboundRow(input: {
   const result = exchangeResult({ direction: 'out', success: attempt.ok, httpStatus: attempt.httpStatus })
   return {
     booking_id: bookingId,
-    transaction_id: storedTransactionId(input.transactionId),
+    transaction_id: storedTransactionId(input.transactionId, bookingId),
     direction: 'out',
     kind: outboundExchangeKind(input.kind),
     http_status: attempt.httpStatus,
