@@ -226,6 +226,16 @@ describe('GnetExchangeLogPanel: states', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_ERROR)
   })
 
+  it.each([
+    ['null', null],
+    ['a row with kind null', { ...row({ id: 'bad' }), kind: null }],
+  ])('reads a page that holds %s as a load error, with no table row (UWR-03)', async (_name, bad) => {
+    fetchMock.mockResolvedValueOnce(response({ rows: [row({ id: 'r1' }), bad], nextCursor: null }))
+    render(<GnetExchangeLogPanel />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_ERROR)
+    expect(screen.queryAllByTestId(/^gnet-log-row-/)).toHaveLength(0)
+  })
+
   it('says that nothing is recorded yet on an empty log', async () => {
     await renderLog([])
     expect(screen.getByText('No exchanges recorded yet')).toBeInTheDocument()
@@ -439,6 +449,15 @@ describe('GnetExchangeLogPanel: Show 50 older', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(rowIds()).toHaveLength(51)
     expect(urls()[2]).toBe(`${API}?cursor=CUR-1`)
+  })
+
+  it('keeps the rows on screen when an older page holds one bad element (UWR-03)', async () => {
+    await renderLog([row({ id: 'r1' })], 'CUR-1')
+    fetchMock.mockResolvedValueOnce(response({ rows: [row({ id: 'older' }), null], nextCursor: null }))
+    press('Show 50 older')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load older exchanges. Try again.')
+    expect(rowIds()).toEqual(['r1'])
+    expect(button('Show 50 older')).toBeInTheDocument()
   })
 
   it('drops an older page that arrives after the log was reloaded', async () => {

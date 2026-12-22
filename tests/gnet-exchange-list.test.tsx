@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, fireEvent, act } from '@testing-library/react'
-import type { BodyView, ExchangeRow } from '@/lib/gnet-exchange-log'
+import { isBodyView, isExchangeLogRow, isExchangeRow, type BodyView, type ExchangeRow } from '@/lib/gnet-exchange-log'
 import { GnetExchangeList, GnetExchangeEntry } from '@/components/admin/gnet/GnetExchangeList'
 import { formatExchangeTime, formatExchangeDate } from '@/components/admin/gnet/pushTime'
 
@@ -363,7 +363,7 @@ describe('GnetExchangeEntry: JSON on demand', () => {
   it('shows each legend line only when its marker is in the text', async () => {
     const redacted = '[redacted] is a value that looked like a credential. It was not stored.'
     const notStored =
-      '[not stored] is a passenger or contact value. It is not kept for a request that did not become a booking.'
+      '[not stored] is a value we do not keep for a request without a booking or for an erased booking: passenger and contact details, addresses, notes and fields we do not know.'
     fetchMock.mockResolvedValue(answerWith(json({ token: '[redacted]' }), json({ name: '[not stored]' })))
     list([row({ id: 'r1' })])
     await press(showName('Received'))
@@ -394,6 +394,33 @@ describe('GnetExchangeEntry: JSON on demand', () => {
     list([row({ id: 'r1' })])
     await press(showName('Received'))
     expect(screen.getByRole('alert').textContent).toContain('Could not load this JSON.')
+  })
+
+  it.each([
+    ['json without a value', { state: 'json' }],
+    ['too_large without a number of bytes', { state: 'too_large' }],
+  ])('shows the load error for a body answer %s (UWR-03)', async (_name, view) => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ request: view, answer: json({ success: true }) }),
+    })
+    list([row({ id: 'r1' })])
+    await press(showName('Received'))
+    expect(screen.getByRole('alert').textContent).toContain('Could not load this JSON.')
+    expect(box('request')).toBeNull()
+    expect(screen.queryByText(/undefined/)).toBeNull()
+  })
+
+  it('names the JSON box as a group and adds no live region and no id (UIN-07, T17)', async () => {
+    const ids = () => Array.from(document.querySelectorAll('[id]'), (el) => el.id).sort()
+    list([row({ id: 'r1' })])
+    const idsBefore = ids()
+    const statusBefore = screen.queryAllByRole('status').length
+    await press(showName('Received'))
+    expect(screen.getByRole('group', { name: `JSON: Received, New reservation, ${TIME}` })).toBe(box('request'))
+    expect(screen.queryAllByRole('status')).toHaveLength(statusBefore)
+    expect(ids()).toEqual(idsBefore)
   })
 
   it('sends nothing for a second press while the request runs', async () => {
@@ -436,6 +463,69 @@ describe('GnetExchangeEntry: JSON on demand', () => {
       )
     })
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('the guards of an answer (UWR-03)', () => {
+  const full = row({ id: 'g1' })
+
+  it('takes a full row, also with the four values that may be null', () => {
+    expect(isExchangeRow(full)).toBe(true)
+    expect(isExchangeRow({ ...full, httpStatus: null, success: null, message: null, transactionId: null })).toBe(true)
+    expect(isExchangeRow({ ...full, direction: 'out' })).toBe(true)
+  })
+
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['a text', 'row'],
+    ['an array', [full]],
+    ['a row without id', { ...full, id: undefined }],
+    ['a row with a number as time', { ...full, at: 1 }],
+    ['a row with kind null', { ...full, kind: null }],
+    ['a row with another direction', { ...full, direction: 'sideways' }],
+    ['a row with an object as message', { ...full, message: {} }],
+    ['a row with an object as transaction id', { ...full, transactionId: {} }],
+    ['a row with a text as HTTP status', { ...full, httpStatus: '200' }],
+    ['a row with a text as success', { ...full, success: 'yes' }],
+    ['a row without the erased mark', { ...full, erased: undefined }],
+  ])('refuses %s', (_name, value) => {
+    expect(isExchangeRow(value)).toBe(false)
+    expect(isExchangeLogRow(value)).toBe(false)
+  })
+
+  it('takes a log row only with a booking reference that is a text or null', () => {
+    expect(isExchangeLogRow({ ...full, bookingReference: null })).toBe(true)
+    expect(isExchangeLogRow({ ...full, bookingReference: 'PRG-1' })).toBe(true)
+    expect(isExchangeLogRow(full)).toBe(false)
+    expect(isExchangeLogRow({ ...full, bookingReference: 5 })).toBe(false)
+    expect(isExchangeLogRow({ ...full, kind: null, bookingReference: null })).toBe(false)
+  })
+
+  it.each([
+    { state: 'json', value: { a: 1 } },
+    { state: 'json', value: 'cut text' },
+    { state: 'json', value: null },
+    { state: 'json', value: 0 },
+    { state: 'none' },
+    { state: 'too_large', bytes: 70001 },
+    { state: 'erased' },
+  ])('takes the body answer %j', (view) => {
+    expect(isBodyView(view)).toBe(true)
+  })
+
+  it.each([
+    null,
+    'json',
+    [],
+    {},
+    { state: 'other' },
+    { state: 'json' },
+    { state: 'too_large' },
+    { state: 'too_large', bytes: '70001' },
+    { state: 'too_large', bytes: Number.NaN },
+  ])('refuses the body answer %j', (view) => {
+    expect(isBodyView(view)).toBe(false)
   })
 })
 
