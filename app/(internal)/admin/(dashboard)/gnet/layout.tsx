@@ -1,6 +1,6 @@
 import GnetTabs from '@/components/admin/gnet/GnetTabs'
 
-// Shell of the admin "GNet" section (D-10): heading, subtitle and the tab links. Later phases append tabs to GnetTabs.
+// Shell of the admin "GNet" section (D-10): heading, subtitle and the tab links of GnetTabs.
 // Server component with no data access: each tab page loads its own data through the admin API.
 export default function GnetLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -27,7 +27,7 @@ export default function GnetLayout({ children }: { children: React.ReactNode }) 
           margin: '4px 0 0',
         }}
       >
-        Partner accounts and vehicle types for reservations that arrive from GNet.
+        Partner accounts, vehicle types and the exchange log for reservations that arrive from GNet.
       </p>
       <div style={{ marginTop: '24px' }}>
         <GnetTabs />

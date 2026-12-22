@@ -21,7 +21,7 @@ import {
 const CAPTION = 'Times are Prague time.'
 const FOOTER = 'Statuses that are waiting or were never sent are not listed here. See GNet status delivery above.'
 const ERASED_TEXT = 'Removed by a data erasure request.'
-const NO_HTTP_ANSWER = 'No HTTP answer'
+export const NO_HTTP_ANSWER = 'No HTTP answer'
 const LOG_UNREADABLE = 'Could not read the exchange log.'
 const LOG_EMPTY = 'No exchange has been recorded yet. The log starts with the first request after this release.'
 const BOOKING_EMPTY = 'No exchange recorded for this booking.'
@@ -55,7 +55,7 @@ const LINE_LABELS: Record<ExchangeDirection, Record<Side, string>> = {
 }
 
 // A refusal is a correct answer, not a fault, so it is amber.
-const RESULT_FAMILY: Record<ExchangeResult, BadgeFamily> = {
+export const RESULT_FAMILY: Record<ExchangeResult, BadgeFamily> = {
   OK: 'ok',
   Refused: 'amber',
   Error: 'danger',
