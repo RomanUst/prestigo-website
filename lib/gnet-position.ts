@@ -17,6 +17,16 @@
  * What a taken guard costs: positions are dropped until a token is in the cache again (the status push puts one there
  * whenever it signs in). The status push itself is never affected.
  *
+ * A refused token (401, D-19, A-01). A sign-in needs TWO permissions: the assignment's (renewAllowed, an input - this
+ * module does not know the assignment) and the account's (the guard). The cache is read again first, because the status
+ * push may have renewed the token a moment ago: a different token is used for the one repeat and nobody signs in. GNet
+ * gives the same legacy token back to a user who already has one, so a renewal that returns the refused token is not
+ * followed by a repeat. At most one repeat and one sign-in per call. Whatever happens after a 401 - a failed renewal,
+ * a failed repeat, the deadline - the result is http_401: the refusal is known and it is what the database must store.
+ *
+ * The order of a send: the address (https only), the cached token, (no token: guard, sign-in), one POST, and after a
+ * 401 with permission: the cache again, (same or no token: guard, forced sign-in), one repeat.
+ *
  * The whole send ends within 8 seconds and starts no request of its own after that. A request already inside the token
  * module cannot be recalled, which is why the guard is taken first.
  */
@@ -46,6 +56,7 @@ export interface PositionSendInput {
 
 /** Lower-case letters, digits and underscore, at most 40 characters: the database column refuses anything else. */
 export type PositionFailureCode =
+  | 'http_401' // GNet refused the token
   | 'bad_answer'
   | 'config'
   | 'token' // the sign-in this call made failed
@@ -72,6 +83,8 @@ interface SendState {
   expired: boolean
   /** The guard is asked for at most once per send. */
   guardAsked: boolean
+  /** Set when GNet answered 401: from then on a send that is not delivered ends as http_401. */
+  refusal: { answerText: string | null } | null
 }
 
 function failed(
@@ -81,6 +94,11 @@ function failed(
   answerText: string | null = null,
 ): PositionSendResult {
   return { delivered: false, code, httpStatus, startedAt: state.startedAt, renewed: state.renewed, answerText }
+}
+
+/** The end of a send that GNet refused and that no repeat delivered. */
+function refused(state: SendState): PositionSendResult {
+  return failed(state, 'http_401', 401, state.refusal?.answerText ?? null)
 }
 
 /** The save address, or null when the setting is not https. */
@@ -157,7 +175,25 @@ async function post(state: SendState, url: string, token: string, body: Position
   if (status === 200 && saysOk(text)) {
     return { delivered: true, httpStatus: status, startedAt: state.startedAt, renewed: state.renewed, answerText }
   }
-  return failed(state, 'bad_answer', status, answerText)
+  return failed(state, status === 401 ? 'http_401' : 'bad_answer', status, answerText)
+}
+
+/**
+ * The token for the one repeat after a 401, or null when there is none worth sending. Never clears or replaces the
+ * shared token itself: the token module writes it only when the sign-in succeeded.
+ */
+async function tokenForRepeat(state: SendState, refusedToken: string): Promise<string | null> {
+  if (state.expired) return null
+  const cached = await readCachedGnetToken()
+  if (cached && cached !== refusedToken) return cached
+  if (!(await takeSignInGuard(state)) || state.expired) return null
+  try {
+    const fresh = await getGnetToken(true)
+    state.renewed = true
+    return fresh === refusedToken ? null : fresh
+  } catch {
+    return null
+  }
 }
 
 async function deliver(state: SendState, input: PositionSendInput): Promise<PositionSendResult> {
@@ -176,21 +212,32 @@ async function deliver(state: SendState, input: PositionSendInput): Promise<Posi
     state.renewed = true
   }
   if (state.expired) return failed(state, 'timeout')
-  return post(state, url, token, buildPositionWireBody(input))
+  const body = buildPositionWireBody(input)
+  const first = await post(state, url, token, body)
+  if (first.delivered || first.code !== 'http_401') return first
+
+  state.refusal = { answerText: first.answerText }
+  if (!input.renewAllowed) return refused(state)
+  const other = await tokenForRepeat(state, token)
+  if (!other || state.expired) return refused(state)
+  const second = await post(state, url, other, body)
+  return second.delivered ? second : refused(state)
 }
 
 /** Sends one position. Returns a result within 8 seconds, never throws. */
 export async function sendPosition(input: PositionSendInput): Promise<PositionSendResult> {
-  const state: SendState = { startedAt: new Date(), renewed: false, expired: false, guardAsked: false }
+  const state: SendState = { startedAt: new Date(), renewed: false, expired: false, guardAsked: false, refusal: null }
+  // A send that did not finish: the known refusal wins over the reason it stopped.
+  const stopped = (code: PositionFailureCode) => (state.refusal ? refused(state) : failed(state, code))
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<PositionSendResult>((resolve) => {
     timer = setTimeout(() => {
       state.expired = true
-      resolve(failed(state, 'timeout'))
+      resolve(stopped('timeout'))
     }, SEND_DEADLINE_MS)
   })
   try {
-    return await Promise.race([deliver(state, input).catch(() => failed(state, 'bad_answer')), deadline])
+    return await Promise.race([deliver(state, input).catch(() => stopped('bad_answer')), deadline])
   } finally {
     clearTimeout(timer)
   }
