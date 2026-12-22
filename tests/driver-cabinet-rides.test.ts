@@ -98,6 +98,24 @@ describe('loadDriverRides (D-04: one driver, no client money)', () => {
     expect(JSON.stringify(upcomingGroups(source, TODAY))).not.toMatch(/Other driver pickup|Novak|jan@example|9999/)
   })
 
+  // Phase 100 D-10: the one new column. A row without it (every fixture above) is not a test trip.
+  it('selects bookings.is_test and maps it to isTest, false for a row without the column', async () => {
+    expect(RIDE_SELECT).toMatch(/bookings!inner\([^)]*\bis_test\b[^)]*\)/)
+    const db = dbWith(
+      [
+        booking(1, { pickup_date: '2026-11-25', pickup_time: '09:00' }),
+        booking(2, { pickup_date: '2026-11-25', pickup_time: '10:00', is_test: true }),
+        booking(3, { pickup_date: '2026-11-25', pickup_time: '11:00', is_test: null }),
+      ],
+      [assignment(1, 1), assignment(2, 2), assignment(3, 3)],
+    )
+    const source = await loadDriverRides(db.client as never, DRIVER)
+    const rows = upcomingGroups(source, TODAY)[0].rows
+    expect(rows.map((r) => r.isTest)).toEqual([false, true, false])
+    // The stored name is the trip itself; the prefix is added by the row component.
+    expect(rows[1].accessibleName.startsWith('10:00, ')).toBe(true)
+  })
+
   it('a failing query yields empty rides', async () => {
     const source = await loadDriverRides(
       {
