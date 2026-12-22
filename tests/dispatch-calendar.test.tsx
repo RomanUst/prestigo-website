@@ -39,6 +39,7 @@ interface Row {
   destination_address: string
   client_first_name: string
   client_last_name: string
+  is_test?: boolean
 }
 
 let seq = 0
@@ -696,5 +697,73 @@ describe('DispatchCalendar events and polling pause', () => {
       await vi.advanceTimersByTimeAsync(30_000)
     })
     expect(dispatchCalls(fetchMock)).toHaveLength(2)
+  })
+})
+
+// Phase 100 plan 18 (D-12, A-12, T9): a block has no room for a chip and colour already means status, so a test
+// reservation is a word before the reference and a dashed border.
+describe('DispatchCalendar TEST mark (Phase 100 plan 18)', () => {
+  const pair = () => [
+    at('2027-10-28T08:00:00Z', { id: 'tst', booking_reference: 'PRE-TST', is_test: true }),
+    at('2027-10-28T12:00:00Z', { id: 'real', booking_reference: 'PRE-REAL', is_test: false }),
+    at('2027-10-29T08:00:00Z', { id: 'old', booking_reference: 'PRE-OLD' }),
+  ]
+  const ROUTE = 'Prague Airport \u2192 Old Town Square'
+  const firstLine = (el: HTMLElement) => el.querySelector('span')?.textContent
+
+  it('marks a test block in the week view with the word, the dashed border, the attribute and the labels', async () => {
+    stubDispatch(pair())
+    mount()
+    const block = await screen.findByTestId('calendar-block-tst')
+    expect(firstLine(block)).toBe('10:00 TEST PRE-TST')
+    expect(block.textContent).toBe('10:00 TEST PRE-TSTConfirmed')
+    expect(block.getAttribute('data-test-booking')).toBe('true')
+    const style = block.getAttribute('style') ?? ''
+    expect(style).toContain('1px dashed var(--status-info-border)')
+    // The status colours of the block are unchanged.
+    expect(style).toContain('var(--status-info-bg)')
+    expect(style).toContain('var(--status-info-fg)')
+    expect(block.getAttribute('title')).toBe(`10:00 PRE-TST \u00b7 Confirmed \u00b7 Test booking\n${ROUTE}`)
+    expect(block.getAttribute('aria-label')).toBe('10:00 PRE-TST, Confirmed, test booking')
+  })
+
+  it('leaves a block that is not test, or has no field, exactly as before', async () => {
+    stubDispatch(pair())
+    mount()
+    for (const [id, time, ref] of [['real', '14:00', 'PRE-REAL'], ['old', '10:00', 'PRE-OLD']]) {
+      const block = await screen.findByTestId(`calendar-block-${id}`)
+      expect(block.textContent).toBe(`${time} ${ref}Confirmed`)
+      expect(block.getAttribute('data-test-booking')).toBeNull()
+      expect(block.getAttribute('aria-label')).toBeNull()
+      expect(block.getAttribute('title')).toBe(`${time} ${ref} \u00b7 Confirmed\n${ROUTE}`)
+      expect(block.getAttribute('style')).toContain('1px solid var(--status-info-border)')
+      expect(block.getAttribute('style')).not.toContain('dashed')
+    }
+  })
+
+  it('marks a test block in the day view too', async () => {
+    stubDispatch(pair())
+    mount({ initialView: 'day' })
+    const block = await screen.findByTestId('calendar-block-tst')
+    expect(firstLine(block)).toBe('10:00 TEST PRE-TST')
+    expect(block.getAttribute('data-test-booking')).toBe('true')
+  })
+
+  it('applies the same rule to the month item and leaves the others unchanged', async () => {
+    stubDispatch(pair())
+    mount({ initialView: 'month' })
+    const item = await screen.findByTestId('calendar-item-tst')
+    expect(item.textContent).toBe('10:00 TEST PRE-TST')
+    expect(item.getAttribute('data-test-booking')).toBe('true')
+    expect(item.getAttribute('style')).toContain('1px dashed var(--status-info-border)')
+    expect(item.getAttribute('title')).toBe(`10:00 PRE-TST \u00b7 Confirmed \u00b7 Test booking\n${ROUTE}`)
+    expect(item.getAttribute('aria-label')).toBe('10:00 PRE-TST, Confirmed, test booking')
+
+    const real = screen.getByTestId('calendar-item-real')
+    expect(real.textContent).toBe('14:00 PRE-REAL')
+    expect(real.getAttribute('data-test-booking')).toBeNull()
+    expect(real.getAttribute('style')).toContain('1px solid var(--status-info-border)')
+    expect(real.getAttribute('title')).toBe(`14:00 PRE-REAL \u00b7 Confirmed\n${ROUTE}`)
+    expect(real.getAttribute('aria-label')).toBe('14:00 PRE-REAL, Confirmed')
   })
 })
