@@ -325,3 +325,196 @@ describe('sendPosition with the shared token in the cache (D-19, D-20)', () => {
     },
   )
 })
+
+// ── Task 2: no cached token, the account-wide guard (A-15) and the deadline ─────
+
+const GUARD_KEY = 'prestigo:gnet:position:login'
+
+/** The guard commands that were sent. */
+const guardCommands = () => world.commands().filter((c) => c[1] === GUARD_KEY)
+
+/** Nothing was ever removed from the key store: no command but GET and SET was sent. */
+function expectNothingRemoved() {
+  expect([...new Set(world.commands().map((c) => c[0]))].filter((name) => name !== 'GET' && name !== 'SET')).toEqual([])
+}
+
+/** Never answers, but gives up when the caller's cut-off fires, as fetch does. */
+const hangUntilAborted = (init: RequestInit) =>
+  new Promise<Response>((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+  })
+
+/** A login answer the test releases by hand. */
+function heldLogin() {
+  let release!: (response: Response) => void
+  const answer = new Promise<Response>((resolve) => {
+    release = resolve
+  })
+  return { answer: () => answer, release }
+}
+
+describe('sendPosition with no cached token (A-15)', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+  })
+
+  it('takes the guard with one SET NX EX 900, signs in once and delivers', async () => {
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: true, httpStatus: 200, renewed: true })
+    expect(guardCommands()).toEqual([['SET', GUARD_KEY, expect.any(String), 'NX', 'EX', 900]])
+    // One sign-in: a Gateway request that gives no token, then the Core login.
+    expect(world.loginCalls().map((c) => c.url)).toEqual([GATEWAY_LOGIN, CORE_LOGIN])
+    expect(world.locationCalls()).toHaveLength(1)
+    expect((world.locationCalls()[0].init.headers as Record<string, string>).token).toBe(TOKEN)
+    expect(world.read(SHARED_TOKEN_KEY)).toBe(TOKEN)
+    expectNothingRemoved()
+  })
+
+  it('the guard is taken before the sign-in', async () => {
+    const { sendPosition } = await sender()
+    await sendPosition(INPUT)
+    const order = world.calls.map((c) => (c.url === UPSTASH ? (JSON.parse(String(c.init.body)) as string[])[1] : c.url))
+    expect(order.indexOf(GUARD_KEY)).toBeGreaterThanOrEqual(0)
+    expect(order.indexOf(GUARD_KEY)).toBeLessThan(order.indexOf(GATEWAY_LOGIN))
+  })
+
+  it('does not sign in when the guard is already taken', async () => {
+    world.put(GUARD_KEY, '1')
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: false, code: 'token_wait', httpStatus: null, renewed: false, answerText: null })
+    expect(world.gnetCalls()).toHaveLength(0)
+    expect(guardCommands()).toHaveLength(1)
+  })
+
+  const onGuard = (answer: (init: RequestInit) => Response | Promise<Response>) => () => {
+    world.upstash = (command, init) => (command[1] === GUARD_KEY ? answer(init) : undefined)
+  }
+
+  it.each([
+    ['the guard command fails', onGuard(() => Promise.reject(new TypeError('fetch failed')))],
+    ['Upstash answers not ok', onGuard(() => json({ result: 'OK' }, 500))],
+    ['Upstash answers with an error', onGuard(() => json({ error: 'ERR max requests limit exceeded' }))],
+    ['the answer is not JSON', onGuard(() => new Response('<html>', { status: 200 }))],
+    ['Upstash is not configured', () => {
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
+      vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
+    }],
+  ] as [string, () => void][])('does not sign in when %s', async (_name, arrange) => {
+    arrange()
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: false, code: 'token_wait', httpStatus: null, renewed: false })
+    expect(world.gnetCalls()).toHaveLength(0)
+  })
+
+  it('does not sign in when the guard command has not answered after one second', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    world.upstash = (command, init) => (command[1] === GUARD_KEY ? hangUntilAborted(init) : undefined)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: false, code: 'token_wait', renewed: false })
+    expect(timeout).toHaveBeenCalledWith(1000)
+    expect(world.gnetCalls()).toHaveLength(0)
+  })
+
+  it.each([
+    ['the Core login answers 401', () => json({ success: false, message: 'Unauthorized' }, 401)],
+    ['the Core login asks for an e-mail code', () => json({ success: true, mfaRequired: true })],
+    ['the Core login answers 500', () => json({ success: false }, 500)],
+    ['the Core login request rejects', () => Promise.reject(new TypeError('fetch failed'))],
+  ] as [string, Answer][])('ends as token when %s, and keeps the guard', async (_name, core) => {
+    world.core = core
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: false, code: 'token', httpStatus: null, renewed: false })
+    expect(world.locationCalls()).toHaveLength(0)
+    expect(world.read(GUARD_KEY)).not.toBeNull()
+    expectNothingRemoved()
+  })
+
+  it('twenty positions with a login that fails every time reach the Core login once', async () => {
+    world.core = () => json({ success: false, message: 'Unauthorized' }, 401)
+    const { sendPosition } = await sender()
+
+    const codes: string[] = []
+    for (let i = 0; i < 20; i++) {
+      const result = await sendPosition(INPUT)
+      codes.push(result.delivered ? 'delivered' : result.code)
+    }
+
+    expect(world.coreCalls()).toHaveLength(1)
+    expect(codes).toEqual(['token', ...Array<string>(19).fill('token_wait')])
+    expect(world.locationCalls()).toHaveLength(0)
+    expectNothingRemoved()
+  })
+})
+
+describe('the 8 second deadline', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  })
+
+  it('ends a send whose sign-in never settles after 8 seconds; the guard stays taken', async () => {
+    world.core = () => new Promise<Response>(() => {})
+    const { sendPosition } = await sender()
+
+    let result: unknown = null
+    void sendPosition(INPUT).then((r) => {
+      result = r
+    })
+    await vi.advanceTimersByTimeAsync(7_999)
+    expect(result).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(result).toMatchObject({ delivered: false, code: 'timeout', httpStatus: null, renewed: false })
+
+    const second = await sendPosition(INPUT)
+    expect(second).toMatchObject({ delivered: false, code: 'token_wait' })
+    expect(world.coreCalls()).toHaveLength(1)
+    expectNothingRemoved()
+  })
+
+  it('sends nothing when the sign-in settles after the deadline', async () => {
+    const login = heldLogin()
+    world.core = login.answer
+    const { sendPosition } = await sender()
+
+    const pending = sendPosition(INPUT)
+    await vi.advanceTimersByTimeAsync(8_000)
+    await expect(pending).resolves.toMatchObject({ delivered: false, code: 'timeout' })
+
+    login.release(json({ success: true, legacy: TOKEN }))
+    await vi.advanceTimersByTimeAsync(5_000)
+    // The token module finished its own work (the cache holds the token) and nothing of the sender followed.
+    expect(world.read(SHARED_TOKEN_KEY)).toBe(TOKEN)
+    expect(world.locationCalls()).toHaveLength(0)
+  })
+
+  it('does not take the guard after the deadline when the cache read is what hangs', async () => {
+    let answerRead!: (response: Response) => void
+    world.upstash = (command) =>
+      command[0] === 'GET' ? new Promise<Response>((resolve) => { answerRead = resolve }) : undefined
+    const { sendPosition } = await sender()
+
+    const pending = sendPosition(INPUT)
+    await vi.advanceTimersByTimeAsync(8_000)
+    await expect(pending).resolves.toMatchObject({ delivered: false, code: 'timeout' })
+
+    answerRead(json({ result: null }))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(guardCommands()).toHaveLength(0)
+    expect(world.gnetCalls()).toHaveLength(0)
+  })
+})

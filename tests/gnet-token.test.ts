@@ -446,3 +446,34 @@ describe('readCachedGnetToken never signs in and never writes', () => {
     expect(fetchStub).not.toHaveBeenCalled()
   })
 })
+
+describe('a forced sign-in that fails leaves the cached token (Phase 101, T-101-74)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.stubGlobal('fetch', mockFetch)
+  })
+
+  it('throws, sends no SET and no delete for the shared key, and the old token is still read', async () => {
+    vi.resetModules()
+    vi.stubEnv('GNET_UID', 'test-uid')
+    vi.stubEnv('GNET_PW', 'test-pw')
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://test.upstash.io')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'test-upstash-token')
+    const fetchStub = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.startsWith('https://test.upstash.io/get/')) return upstashGetHit('old-token-1234')
+      if (url.includes('getToken2')) return new Response(JSON.stringify('Unauthorized'), { status: 200 })
+      return new Response(JSON.stringify({ success: false, message: 'Unauthorized' }), { status: 401 })
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    const { getGnetToken, readCachedGnetToken } = await import('@/lib/gnet-token')
+
+    await expect(getGnetToken(true)).rejects.toMatchObject({ code: 'AUTH_FAILED' })
+    // Two login requests and nothing else: no SET and no delete went to the key store.
+    expect(fetchStub.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.grdd.net/Platform.svc/getToken2',
+      'https://core.grdd.net/api/token',
+    ])
+    await expect(readCachedGnetToken()).resolves.toBe('old-token-1234')
+  })
+})
