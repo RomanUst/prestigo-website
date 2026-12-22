@@ -11,6 +11,7 @@ vi.mock('@/lib/supabase/server', () => ({ getAdminUser: mockGetAdminUser }))
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom, rpc: mockRpc }) }))
 
 import { GET as getOne } from '@/app/api/admin/gnet/exchange-log/[id]/route'
+import { GET as getPage } from '@/app/api/admin/gnet/exchange-log/route'
 
 const xid = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`
 
@@ -196,5 +197,220 @@ describe('GET /api/admin/gnet/exchange-log/[id]', () => {
     expect(res.headers.get('Cache-Control')).toBe('no-store')
     expect(await res.json()).toEqual({ error: 'DB read failed' })
     expect(logged.mock.calls).toEqual([[`[admin/gnet-exchange-log:one] read failed id=${xid(1)} code=XX001`]])
+  })
+})
+
+// == The paged log ====================================================================================================
+
+const BOOKING_A = '11111111-1111-4111-8111-111111111111'
+const BOOKING_B = '22222222-2222-4222-8222-222222222222'
+
+/** Row n is one second older than row n - 1, so the newest row is number 1. */
+const logRow = (n: number, over: Row = {}): Row => ({
+  id: xid(n),
+  booking_id: BOOKING_A,
+  transaction_id: `T${n}`,
+  direction: 'in',
+  kind: 'new',
+  http_status: 200,
+  success: true,
+  message: 'Booking created',
+  request_body: { passenger: 'Jan Novak' },
+  response_body: { success: true },
+  created_at: `2026-12-22T10:${String(59 - Math.floor(n / 60)).padStart(2, '0')}:${String(59 - (n % 60)).padStart(2, '0')}.000000+00:00`,
+  ...over,
+})
+
+const cursorOf = (at: string, id: string) => Buffer.from(`${at}|${id}`, 'utf8').toString('base64url')
+
+describe('GET /api/admin/gnet/exchange-log', () => {
+  const list = (params: Record<string, string> = {}) =>
+    getPage(new Request(`https://rideprestigo.com/api/admin/gnet/exchange-log?${new URLSearchParams(params)}`))
+
+  const logQueries = () => queries.filter((q) => q.table === 'gnet_exchange_log')
+  const pageQuery = () => logQueries()[0]
+  const callsOf = (query: Query, method: string) => query.calls.filter((c) => c.method === method).map((c) => c.args)
+  const allCalls = (method: string) => queries.flatMap((q) => callsOf(q, method))
+
+  beforeEach(() => {
+    tables = {
+      gnet_exchange_log: [logRow(1), logRow(2), logRow(3)],
+      bookings: [
+        { id: BOOKING_A, booking_reference: 'PRG-A' },
+        { id: BOOKING_B, booking_reference: 'PRG-B' },
+      ],
+    }
+  })
+
+  it.each([
+    ['401', 401],
+    ['403', 403],
+  ])('%s before any read', async (error, status) => {
+    mockGetAdminUser.mockResolvedValue({ user: null, error })
+    const res = await list({ tx: 'T1' })
+    expect(res.status).toBe(status)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it('reads the newest rows by time then id, 51 of them, without a filter', async () => {
+    const res = await list()
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(callsOf(pageQuery(), 'order')).toEqual([
+      ['created_at', { ascending: false }],
+      ['id', { ascending: false }],
+    ])
+    expect(callsOf(pageQuery(), 'limit')).toEqual([[51]])
+    for (const method of ['or', 'filter', 'eq']) expect(callsOf(pageQuery(), method)).toEqual([])
+    expect(callsOf(pageQuery(), 'is')).toEqual([])
+  })
+
+  it('returns { rows, nextCursor } with the list fields and the booking reference, and no body', async () => {
+    const res = await list()
+    const text = await res.text()
+    expect(text).not.toContain('Jan Novak')
+    const body = JSON.parse(text)
+    expect(Object.keys(body)).toEqual(['rows', 'nextCursor'])
+    expect(body.rows[0]).toEqual({
+      id: xid(1),
+      at: '2026-12-22T10:59:58.000000+00:00',
+      direction: 'in',
+      kind: 'new',
+      transactionId: 'T1',
+      httpStatus: 200,
+      success: true,
+      message: 'Booking created',
+      erased: false,
+      bookingReference: 'PRG-A',
+    })
+    expect(body.nextCursor).toBeNull()
+    for (const query of queries) {
+      expect(columnsOf(query)).not.toContain('request_body')
+      expect(columnsOf(query)).not.toContain('response_body')
+      expect(columnsOf(query)).not.toContain('*')
+    }
+  })
+
+  it('reads the booking references of the page with one query on its booking ids', async () => {
+    tables.gnet_exchange_log = [logRow(1), logRow(2, { booking_id: null }), logRow(3, { booking_id: BOOKING_B }), logRow(4)]
+    const body = await (await list()).json()
+    expect(body.rows.map((r: Row) => r.bookingReference)).toEqual(['PRG-A', null, 'PRG-B', 'PRG-A'])
+    const bookingReads = queries.filter((q) => q.table === 'bookings')
+    expect(bookingReads).toHaveLength(1)
+    expect(callsOf(bookingReads[0], 'in')).toEqual([['id', [BOOKING_A, BOOKING_B]]])
+  })
+
+  it('reads no booking when no row of the page has one', async () => {
+    tables.gnet_exchange_log = [logRow(1, { booking_id: null })]
+    await list()
+    expect(queries.filter((q) => q.table === 'bookings')).toEqual([])
+  })
+
+  it('marks an erased row', async () => {
+    tables.gnet_exchange_log = [logRow(1), logRow(2, { message: null, request_body: null, response_body: null })]
+    const body = await (await list()).json()
+    expect(body.rows.map((r: Row) => r.erased)).toEqual([false, true])
+  })
+
+  it('answers an empty page for an empty log, with one read', async () => {
+    tables.gnet_exchange_log = []
+    expect(await (await list()).json()).toEqual({ rows: [], nextCursor: null })
+    expect(queries).toHaveLength(1)
+  })
+
+  it('sends 50 rows and a cursor of the last one when a 51st exists', async () => {
+    tables.gnet_exchange_log = Array.from({ length: 51 }, (_, i) => logRow(i + 1))
+    const body = await (await list()).json()
+    expect(body.rows).toHaveLength(50)
+    expect(body.rows[49].id).toBe(xid(50))
+    expect(body.nextCursor).toBe(cursorOf(body.rows[49].at, xid(50)))
+    expect(body.nextCursor).toMatch(/^[A-Za-z0-9_-]+$/)
+  })
+
+  it('gives no cursor for exactly 50 rows', async () => {
+    tables.gnet_exchange_log = Array.from({ length: 50 }, (_, i) => logRow(i + 1))
+    const body = await (await list()).json()
+    expect(body.rows).toHaveLength(50)
+    expect(body.nextCursor).toBeNull()
+  })
+
+  it('writes the keyset filter with the decoded time and id, double-quoted', async () => {
+    const at = '2026-12-22T10:59:09.123456+00:00'
+    const res = await list({ cursor: cursorOf(at, xid(50)) })
+    expect(res.status).toBe(200)
+    expect(allCalls('or')).toEqual([[`created_at.lt."${at}",and(created_at.eq."${at}",id.lt."${xid(50)}")`]])
+    expect(callsOf(pageQuery(), 'limit')).toEqual([[51]])
+  })
+
+  it.each([
+    ['is empty', ''],
+    ['is not base64url', '!!!'],
+    ['has no separator', Buffer.from('2026-12-22T10:00:00Z', 'utf8').toString('base64url')],
+    ['has no time', cursorOf('yesterday', xid(1))],
+    ['has no uuid', cursorOf('2026-12-22T10:00:00.000000+00:00', 'abc')],
+    ['carries filter syntax in the time', cursorOf('2026-12-22T10:00:00Z",id.neq."0', xid(1))],
+    ['carries filter syntax after the id', cursorOf('2026-12-22T10:00:00Z', `${xid(1)}"),or(id.neq."0`)],
+  ])('answers 400 before any query when the cursor %s', async (_name, cursor) => {
+    const res = await list({ cursor })
+    expect(res.status).toBe(400)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(await res.json()).toEqual({ error: 'Invalid cursor' })
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'a,b.c(d)',
+    'T,1.booking_id.eq.x),or(id.neq."0"',
+    "quo'te\"d",
+    '*%_\\',
+  ])('searches %s as the argument of eq and puts it in no filter string', async (value) => {
+    tables.gnet_exchange_log = [logRow(1, { transaction_id: value }), logRow(2)]
+    const res = await list({ tx: `  ${value}  `, cursor: cursorOf('2026-12-22T10:59:59.000000+00:00', xid(1)) })
+    expect(res.status).toBe(200)
+    expect(callsOf(pageQuery(), 'eq')).toEqual([['transaction_id', value]])
+    expect(allCalls('or').flat().join()).not.toContain(value)
+    expect(allCalls('filter')).toEqual([])
+    expect((await res.json()).rows.map((r: Row) => r.id)).toEqual([xid(1)])
+  })
+
+  it('applies no transaction filter for a blank search', async () => {
+    await list({ tx: '   ' })
+    expect(callsOf(pageQuery(), 'eq')).toEqual([])
+  })
+
+  it('takes 200 characters and refuses 201 before any query', async () => {
+    expect((await list({ tx: 'x'.repeat(200) })).status).toBe(200)
+    queries = []
+    mockFrom.mockClear()
+    const res = await list({ tx: 'x'.repeat(201) })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'Invalid transaction id' })
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it('keeps only rows without a booking for unlinked=1', async () => {
+    tables.gnet_exchange_log = [logRow(1), logRow(2, { booking_id: null })]
+    const body = await (await list({ unlinked: '1' })).json()
+    expect(callsOf(pageQuery(), 'is')).toEqual([['booking_id', null]])
+    expect(body.rows.map((r: Row) => r.id)).toEqual([xid(2)])
+  })
+
+  it.each(['0', 'true', ''])('ignores unlinked=%s', async (unlinked) => {
+    await list({ unlinked })
+    expect(callsOf(pageQuery(), 'is')).toEqual([])
+  })
+
+  it.each([
+    ['page', (q: Query) => q.table === 'gnet_exchange_log' && has(q, 'limit')],
+    ['erased', (q: Query) => has(q, 'in', 'id') && q.table === 'gnet_exchange_log'],
+    ['bookings', (q: Query) => q.table === 'bookings'],
+  ])('answers 500 and logs the code only when the %s read fails', async (part, failing) => {
+    fails = failing
+    const res = await list({ tx: 'T1' })
+    expect(res.status).toBe(500)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(await res.json()).toEqual({ error: 'DB read failed' })
+    expect(logged.mock.calls).toEqual([[`[admin/gnet-exchange-log:${part}] read failed code=XX001`]])
   })
 })
