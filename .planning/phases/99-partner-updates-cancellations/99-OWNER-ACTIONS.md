@@ -15,7 +15,7 @@ Send from the business mailbox to **support@grdd.net**.
 > Hello,
 >
 > We are preparing the Farm In certification for Prestigo (baseline robot report
-> 0494892c-43b5-469e-a06a-87c3073e9e72) and have three questions.
+> 0494892c-43b5-469e-a06a-87c3073e9e72) and have four questions.
 >
 > 1. In that report FI-20 "UPDATE applied" and FI-23 "Cancel answer matches dispatch" show "Needs review". What exactly
 >    do these two checks look at, and what turns "Needs review" into Pass?
@@ -23,6 +23,7 @@ Send from the business mailbox to **support@grdd.net**.
 >    `success: false` with a reason, the same way as for a refused CANCEL. What does GNet then do with the trip, and is
 >    this the reply you expect?
 > 3. At which trip stage, and how far ahead of the pickup, does the Integration Robot send UPDATE and CANCEL?
+> 4. What turns "Needs review" into Pass for FI-3, FI-4, FI-5, FI-6, FI-7, FI-20 and FI-23, and does the reviewer want the request, answer and callback JSON, screenshots, or both?
 >
 > Thank you,
 > Prestigo
