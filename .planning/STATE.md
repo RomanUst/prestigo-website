@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-29-PLAN.md
-last_updated: "2026-12-22T16:52:01.139Z"
+stopped_at: Completed 100-30-PLAN.md
+last_updated: "2026-12-22T18:40:17.755Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: d203829f6ab7039c8940b5b666acb2eb654fa9f1
+state_head: b0155edc55523d8f519c9ddc7a6f7efb2f848cc1
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 126
-  completed_plans: 123
+  total_plans: 140
+  completed_plans: 124
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 28 of 29
+Plan: 29 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -340,6 +340,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-28: pickers offer only drivers that fit the Test driver rule (UI choice 10, provisional); the A-06 mismatch is read from every loaded driver, switched-off ones too
 - [Phase 100]: 100-28: BookingDetailPanel and DriverPickerDialog pass the booking test flag to DriverAssignmentSection (without it a test booking could not be assigned)
 - [Phase 100]: 100-29: the GNet evidence section adds the name sign to its notes from reservation.nameSign, reads the status before a partner cancel from the partner_cancel history row of the same instant, and sits closed under the change history (provisional owner choices D-26, UI choice 12)
+- [Phase 100]: Phase 100 migrations are 121 (test flag) and 122 (purge and exchange log), applied 116, 117, 121, 122 after the live 120; working numbers, re-checked on apply day
+- [Phase 100]: Migration 121 must not be applied before plan 100-43 rebuilds its section 8 from the 120 body
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -531,8 +533,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T16:52:00.948Z
-Stopped at: Completed 100-29-PLAN.md
+Last session: 2026-12-22T18:40:17.557Z
+Stopped at: Completed 100-30-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -728,6 +730,7 @@ Resume file: None
 | Phase 100 P19 | 3min | 2 tasks | 5 files |
 | Phase 100 P28 | 4 min | 2 tasks | 7 files |
 | Phase 100 P29 | 6min | 3 tasks | 4 files |
+| Phase 100 P30 | 4 min | 2 tasks | 31 files |
 
 ## Operator Next Steps
 
