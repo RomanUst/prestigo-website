@@ -196,6 +196,19 @@ async function fetchNewToken(): Promise<string> {
 }
 
 /**
+ * The shared token as the cache holds it: Upstash first, then the in-memory copy, null when neither has one. It never
+ * signs in and never writes. Used by the driver position path (Phase 101, A-15, lib/gnet-position.ts), which may read
+ * the shared token but may sign in only behind its own account-wide guard: GNet counts every sign-in towards a limit
+ * the status push depends on.
+ */
+export async function readCachedGnetToken(): Promise<string | null> {
+  const upstashHit = await upstashGet(TOKEN_KEY)
+  if (upstashHit) return upstashHit
+  if (memToken && memToken.expiresAt > Date.now()) return memToken.token
+  return null
+}
+
+/**
  * Get a GNet auth token. Returns cached value when available.
  * Pass `force = true` to bypass cache (used by retry-on-401 in callers).
  */
