@@ -107,8 +107,15 @@ describe('122 gnet_exchange_log: size caps and time index (D-20)', () => {
 
     it(`caps ${column} at 131072 bytes of its text form under ${name}`, () => {
       expect(flat).toContain(
-        `ALTER TABLE public.gnet_exchange_log ADD CONSTRAINT ${name} CHECK (${column} IS NULL OR octet_length(${column}::text) <= 131072);`,
+        `ALTER TABLE public.gnet_exchange_log ADD CONSTRAINT ${name} CHECK (${column} IS NULL OR octet_length(${column}::text) <= 131072) NOT VALID;`,
       )
+    })
+
+    it(`validates ${name} in a block of its own, so one oversized row cannot abort the file (IN-07)`, () => {
+      expect(flat).toContain(
+        `<= 131072) NOT VALID; END IF; BEGIN ALTER TABLE public.gnet_exchange_log VALIDATE CONSTRAINT ${name}; EXCEPTION WHEN check_violation THEN NULL; END; END $$;`,
+      )
+      expect(m122).not.toMatch(/WHEN\s+OTHERS/i)
     })
 
     it(`adds ${name} only after looking it up in pg_constraint`, () => {
@@ -372,6 +379,31 @@ describe('122 gnet_test_purge_scan: the five-part match and the hold (D-14, D-16
     expect(m122).toContain(revoke)
     expect(m122.indexOf(revoke)).toBeGreaterThan(m122.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan('))
     expect(m122).not.toMatch(/GRANT [^;]*gnet_test_purge_scan/)
+  })
+})
+
+describe('122 scan: test reservations of a switched-off sender are counted (IN-04)', () => {
+  const COUNT =
+    "SELECT (count(*))::integer INTO v_sender_off FROM public.bookings b WHERE b.is_test = true AND b.booking_source = 'gnet' AND EXISTS ( SELECT 1 FROM public.gnet_bookings g LEFT JOIN public.gnet_partners p ON p.id = g.partner_id WHERE g.booking_id = b.id AND p.is_test IS NOT TRUE );"
+
+  it('counts, in one statement, the test GNet bookings with a row of a sender that is not a test sender now', () => {
+    expect(scanFlat).toContain(COUNT)
+    expect(scanFlat).toContain('v_sender_off integer;')
+  })
+
+  it('answers the count as sender_off_count, and 0 where the catalogue checks stopped before any row', () => {
+    expect(scanFlat).toContain(
+      "'count', v_count, 'sender_off_count', v_sender_off, 'fingerprint', v_fingerprint,",
+    )
+    expect(scanFlat).toContain("'count', 0, 'sender_off_count', 0, 'fingerprint', md5(''),")
+    expect(scan.match(/'sender_off_count'/g)).toHaveLength(2)
+  })
+
+  it('travels through the listing, and the delete does not read it', () => {
+    expect(listFlat).toContain("SELECT public.gnet_test_purge_scan() - 'ids' - 'partner_ids';")
+    const del = bodyIn(m122, 'gnet_test_purge_delete')
+    expect(del).not.toBe('')
+    expect(del).not.toContain('sender_off')
   })
 })
 
@@ -849,7 +881,7 @@ describe('122 scan: the three catalogue checks fail closed (D-17)', () => {
 
   it('refuses with the shape of the answer and nothing removable', () => {
     expect(scanFlat).toContain(
-      "v_refused := jsonb_build_object( 'status', 'blocked', 'removable', '[]'::jsonb, 'kept_as_evidence', '[]'::jsonb, 'blocked', '[]'::jsonb, 'count', 0, 'fingerprint', md5(''), 'ids', '[]'::jsonb, 'partner_ids', '[]'::jsonb );",
+      "v_refused := jsonb_build_object( 'status', 'blocked', 'removable', '[]'::jsonb, 'kept_as_evidence', '[]'::jsonb, 'blocked', '[]'::jsonb, 'count', 0, 'sender_off_count', 0, 'fingerprint', md5(''), 'ids', '[]'::jsonb, 'partner_ids', '[]'::jsonb );",
     )
   })
 
@@ -909,11 +941,13 @@ describe('122 scan: the three catalogue checks fail closed (D-17)', () => {
       "'unknown_booking_column'",
       'pg_catalog.pg_trigger',
       "'unknown_delete_trigger'",
+      'INTO v_sender_off',
       'WITH candidate AS (',
     ].map((marker) => scanFlat.indexOf(marker))
     expect(at.every((position) => position >= 0)).toBe(true)
     expect(at).toEqual([...at].sort((a, b) => a - b))
-    expect(scanFlat.slice(0, at[at.length - 1])).not.toMatch(/(FROM|JOIN) public\./)
+    // Up to the last refusal no public table is read.
+    expect(scanFlat.slice(0, at[5])).not.toMatch(/(FROM|JOIN) public\./)
   })
 
   it('raises nothing: an answer carries catalogue names, references and reasons only', () => {
