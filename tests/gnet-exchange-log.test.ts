@@ -15,9 +15,17 @@ import {
   isErasedExchange,
   newFarmInTrace,
   outboundExchangeKind,
+  redactCredentials,
+  scrubUnlinkedBody,
+  NOT_STORED_MARKER,
+  REDACTED_MARKER,
+  TOO_DEEP_MARKER,
+  UNLINKED_KEEP_KEYS_ANSWER,
+  UNLINKED_KEEP_KEYS_REQUEST,
   type ExchangeAttempt,
   type FarmInTrace,
 } from '@/lib/gnet-exchange-log'
+import { GnetPayloadSchema } from '@/lib/gnet-farmin-schema'
 
 const RECEIVED = new Date('2026-12-22T09:15:30.123Z')
 
@@ -316,5 +324,316 @@ describe('bodyView', () => {
     [[1, 2]],
   ])('returns %o as json', (value) => {
     expect(bodyView(value, false)).toEqual({ state: 'json', value })
+  })
+})
+
+// == Credential keys (D-20) ==========================================================================================
+
+describe('redactCredentials: keys that name a credential', () => {
+  it('uses the fixed markers', () => {
+    expect([REDACTED_MARKER, NOT_STORED_MARKER, TOO_DEEP_MARKER]).toEqual(['[redacted]', '[not stored]', '[too deep]'])
+  })
+
+  it.each([
+    'Authorization', 'AUTHORIZATION', 'x-auth-token', 'access_token', 'refresh-token', 'Password', 'client_secret',
+    'apiKey', 'api-key', 'X-API-KEY', 'uid', 'UID', 'pw', 'credentials', 'GNET_PW', 'GNET_UID', 'gnetPw', 'auth',
+    'pass', 'pwd', 'p.w.d', 'Api Key', 'pass\u0000word',
+  ])('replaces the value of %s and keeps the key', (key) => {
+    const out = redactCredentials({ [key]: 'hunter2' }) as Record<string, unknown>
+    expect(Object.values(out)).toEqual([REDACTED_MARKER])
+    expect(Object.keys(out)).toEqual([key.replace('\u0000', '')])
+  })
+
+  it.each(['passengers', 'passengerName', 'passengerCount', 'author', 'griddID', 'transactionId', 'pickup', 'status'])(
+    'keeps the value of %s',
+    (key) => {
+      expect(redactCredentials({ [key]: 'value' })).toEqual({ [key]: 'value' })
+    },
+  )
+
+  it('works at any depth, inside arrays and for a key that appears twice', () => {
+    const input = { token: 'a', list: [{ deep: { token: 'b', keep: 1 } }, [{ password: 'c' }]] }
+    expect(redactCredentials(input)).toEqual({
+      token: REDACTED_MARKER,
+      list: [{ deep: { token: REDACTED_MARKER, keep: 1 } }, [{ password: REDACTED_MARKER }]],
+    })
+  })
+
+  it('replaces an object or an array under a credential key as a whole', () => {
+    expect(redactCredentials({ credentials: { user: 'u', value: 'v' }, secret: ['a', 'b'], token: null })).toEqual({
+      credentials: REDACTED_MARKER,
+      secret: REDACTED_MARKER,
+      token: REDACTED_MARKER,
+    })
+  })
+
+  it.each([
+    'Basic dXNlcjpwYXNz',
+    'Bearer abc.def.ghi',
+    'bearer abc',
+    '  BASIC dXNlcjpwYXNz  ',
+    'Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig was refused',
+  ])('redacts the value %s whatever its key', (value) => {
+    expect(redactCredentials({ note: value, list: [value] })).toEqual({ note: REDACTED_MARKER, list: [REDACTED_MARKER] })
+    expect(redactCredentials(value)).toBe(REDACTED_MARKER)
+  })
+
+  it.each(['Basic transfer to the airport', 'Bearer of this voucher', 'Basic', 'We need a basic sedan'])(
+    'keeps the sentence "%s"',
+    (value) => {
+      expect(redactCredentials({ note: value })).toEqual({ note: value })
+    },
+  )
+})
+
+// == The no-booking scrub (A-04) =====================================================================================
+
+type Schema = { shape?: Record<string, Schema>; element?: Schema; unwrap?: () => Schema }
+
+/** Every leaf path the payload schema declares, arrays written as "[]". */
+function leafPaths(schema: Schema, path = ''): string[] {
+  if (schema.shape) {
+    return Object.entries(schema.shape).flatMap(([key, inner]) => leafPaths(inner, path ? `${path}.${key}` : key))
+  }
+  if (schema.element) return leafPaths(schema.element, `${path}[]`)
+  if (schema.unwrap) return leafPaths(schema.unwrap(), path)
+  return [path]
+}
+
+/** A payload holding one distinct sentinel at every leaf path. */
+function payloadOf(paths: string[]): Record<string, unknown> {
+  const root: Record<string, unknown> = {}
+  for (const path of paths) {
+    const parts = path.split('.')
+    let at = root
+    parts.forEach((part, i) => {
+      const list = part.endsWith('[]')
+      const key = list ? part.slice(0, -2) : part
+      if (i === parts.length - 1) {
+        at[key] = `<${path}>`
+        return
+      }
+      if (list) at = ((at[key] ??= [{}]) as Record<string, unknown>[])[0]
+      else at = (at[key] ??= {}) as Record<string, unknown>
+    })
+  }
+  return root
+}
+
+const location = (prefix: string) =>
+  [
+    'address', 'lat', 'lon', 'locationType', 'country', 'city', 'state', 'zipCode', 'landmark', 'time',
+    'flightInfo.airlineCode', 'flightInfo.flightNumber',
+  ].map((key) => `${prefix}.${key}`)
+
+// The keys of the GNet payload that carry no personal data: they are the evidence of a refused request and a quote.
+const KEPT_PATHS = [
+  'griddID', 'transactionId', 'preferredVehicleType', 'runType', 'totalTripDuration', 'passengerCount',
+  'reservationType', 'luggageCount',
+  ...location('locations.pickup'),
+  ...location('locations.dropOff'),
+  ...location('locations.stops[]'),
+  'affiliateReservation.requesterResNo', 'affiliateReservation.providerResNo', 'affiliateReservation.requesterId',
+  'affiliateReservation.providerId', 'affiliateReservation.action',
+]
+
+// Names, phones, e-mails and free note text.
+const PERSONAL_PATHS = [
+  'notes[].context', 'notes[].message',
+  'passengers[].firstName', 'passengers[].middleName', 'passengers[].lastName', 'passengers[].email',
+  'passengers[].phoneNumber', 'passengers[].phones[].number', 'passengers[].phones[].type',
+  'passengers[].commentsForDriver', 'passengers[].commentsForDispatcher',
+  'locations.pickup.specialInstructions', 'locations.dropOff.specialInstructions',
+  'locations.stops[].specialInstructions', 'specialInstructions', 'namesignInstructions',
+  'account.accountName', 'account.callerName',
+]
+
+// Not personal, but not needed as evidence either: not on the list, so not stored.
+const OTHER_PATHS = ['account.accountNumber', 'affiliateReservation.status']
+
+describe('scrubUnlinkedBody: the keep-lists', () => {
+  const paths = leafPaths(GnetPayloadSchema as unknown as Schema)
+
+  it('decides every leaf the payload schema declares', () => {
+    expect([...paths].sort()).toEqual([...KEPT_PATHS, ...PERSONAL_PATHS, ...OTHER_PATHS].sort())
+  })
+
+  it('keeps exactly the non-personal leaves of a full payload, with every key and array in place', () => {
+    const payload = payloadOf(paths)
+    const out = JSON.stringify(scrubUnlinkedBody(payload, 'request'))
+    for (const path of KEPT_PATHS) expect(out).toContain(`<${path}>`)
+    for (const path of [...PERSONAL_PATHS, ...OTHER_PATHS]) expect(out).not.toContain(`<${path}>`)
+    // Same shape: only the values differ.
+    expect(out.replace(/"(<[^"]*>|\[not stored\])"/g, '0')).toBe(JSON.stringify(payload).replace(/"<[^"]*>"/g, '0'))
+  })
+
+  it('puts neither message nor context on the request list', () => {
+    const request = UNLINKED_KEEP_KEYS_REQUEST.map((k) => k.toLowerCase())
+    expect(request).not.toContain('message')
+    expect(request).not.toContain('context')
+  })
+
+  it('holds only the keys of our own answer on the answer list', () => {
+    expect([...UNLINKED_KEEP_KEYS_ANSWER]).toEqual(['success', 'message', 'reservationId', 'transactionId', 'totalAmount'])
+    const answer = { success: true, message: 'ok', reservationId: 'PRG-1', transactionId: 't', totalAmount: '10.00' }
+    expect(scrubUnlinkedBody(answer, 'answer')).toEqual(answer)
+    expect(scrubUnlinkedBody({ name: 'Mr Smith' }, 'answer')).toEqual({ name: NOT_STORED_MARKER })
+  })
+
+  it('compares keys without case and separators', () => {
+    expect(scrubUnlinkedBody({ TRANSACTION_ID: 't', 'grid-d.id': 'g' }, 'request')).toEqual({
+      TRANSACTION_ID: 't',
+      'grid-d.id': 'g',
+    })
+  })
+
+  it('replaces every other string, number and boolean leaf, and leaves null', () => {
+    expect(scrubUnlinkedBody({ a: 'x', b: 1, c: false, d: null, e: ['y', 2], f: {} }, 'request')).toEqual({
+      a: NOT_STORED_MARKER,
+      b: NOT_STORED_MARKER,
+      c: NOT_STORED_MARKER,
+      d: null,
+      e: [NOT_STORED_MARKER, NOT_STORED_MARKER],
+      f: {},
+    })
+  })
+
+  it('does not keep a value through an array or an object under a listed key', () => {
+    expect(scrubUnlinkedBody({ address: ['Mr Smith'], time: { name: 'Mr Smith' } }, 'request')).toEqual({
+      address: [NOT_STORED_MARKER],
+      time: { name: NOT_STORED_MARKER },
+    })
+  })
+
+  it.each([
+    'notes', 'note', 'passengers', 'passenger', 'phones', 'phone', 'contact', 'emergencyContact', 'contact_info',
+    'booker', 'bookerDetails', 'caller', 'callerName',
+  ])('replaces everything under %s, listed keys included, on both sides', (key) => {
+    const body = { [key]: [{ address: 'Home 1', message: 'call me', success: true, deeper: { city: 'Brno' } }] }
+    const scrubbed = {
+      [key]: [
+        {
+          address: NOT_STORED_MARKER,
+          message: NOT_STORED_MARKER,
+          success: NOT_STORED_MARKER,
+          deeper: { city: NOT_STORED_MARKER },
+        },
+      ],
+    }
+    expect(scrubUnlinkedBody(body, 'request')).toEqual(scrubbed)
+    expect(scrubUnlinkedBody(body, 'answer')).toEqual(scrubbed)
+  })
+
+  it('keeps the redaction marker visible', () => {
+    expect(scrubUnlinkedBody(redactCredentials({ password: 'x' }), 'request')).toEqual({ password: REDACTED_MARKER })
+  })
+})
+
+describe('rows with and without a booking', () => {
+  const request = { transactionId: 'tx-9', notes: [{ context: 'driver', message: 'Mr Smith +420 777 000 000' }] }
+  const answer = { status: 200, body: { success: false, message: 'Invalid payload schema' } }
+
+  it('stores no note text of a request that has no booking, and keeps our answer message', () => {
+    const row = buildInboundRow(trace({ kind: 'invalid', bookingId: null, requestBody: request }), answer)
+    expect(row.request_body).toEqual({
+      transactionId: 'tx-9',
+      notes: [{ context: NOT_STORED_MARKER, message: NOT_STORED_MARKER }],
+    })
+    expect(row.response_body).toEqual({ success: false, message: 'Invalid payload schema' })
+    expect(row.message).toBe('Invalid payload schema')
+    for (const personal of ['Smith', '777', '420']) expect(JSON.stringify(row)).not.toContain(personal)
+  })
+
+  it('scrubs a top-level message of a request and everything under notes of an answer', () => {
+    const row = buildInboundRow(trace({ bookingId: null, requestBody: { message: 'Mr Smith' } }), {
+      status: 200,
+      body: { success: false, notes: [{ message: 'Mr Smith' }] },
+    })
+    expect(row.request_body).toEqual({ message: NOT_STORED_MARKER })
+    expect(row.response_body).toEqual({ success: false, notes: [{ message: NOT_STORED_MARKER }] })
+    expect(JSON.stringify(row)).not.toContain('Smith')
+  })
+
+  it('keeps the full bodies of a row with a booking, credentials excepted', () => {
+    const row = buildInboundRow(trace({ requestBody: { ...request, apiKey: 'k-123' } }), answer)
+    expect(row.request_body).toEqual({ ...request, apiKey: REDACTED_MARKER })
+  })
+
+  it('redacts both bodies of an attempt', () => {
+    const row = outbound({ attempt: attempt({ body: { token: 'abc' }, responseText: '{"authToken":"xyz"}' }) })
+    expect(row.request_body).toEqual({ token: REDACTED_MARKER })
+    expect(row.response_body).toEqual({ authToken: REDACTED_MARKER })
+  })
+
+  it('scrubs both bodies of an attempt without a booking with the request side', () => {
+    const row = outbound({
+      bookingId: null,
+      attempt: attempt({
+        body: { chauffeur: { firstName: 'John' }, status: 'ASSIGNED' },
+        responseText: '{"message":"Mr Smith","success":true}',
+      }),
+    })
+    expect(row.request_body).toEqual({ chauffeur: { firstName: NOT_STORED_MARKER }, status: NOT_STORED_MARKER })
+    expect(row.response_body).toEqual({ message: NOT_STORED_MARKER, success: NOT_STORED_MARKER })
+    expect(outbound({ bookingId: null, attempt: attempt({ responseText: 'Mr Smith' }) }).response_body).toBe(
+      NOT_STORED_MARKER,
+    )
+  })
+})
+
+// == Hostile shapes ==================================================================================================
+
+/** `levels` objects inside one another, the innermost holding a leaf. */
+function nest(levels: number): unknown {
+  let value: unknown = 'leaf'
+  for (let i = 0; i < levels; i += 1) value = { level: value }
+  return value
+}
+
+describe.each([
+  ['redactCredentials', (value: unknown) => redactCredentials(value)],
+  ['scrubUnlinkedBody request', (value: unknown) => scrubUnlinkedBody(value, 'request')],
+  ['scrubUnlinkedBody answer', (value: unknown) => scrubUnlinkedBody(value, 'answer')],
+])('hostile shapes: %s', (_name, walk) => {
+  it('walks 64 levels and replaces anything deeper with one marker', () => {
+    expect(JSON.stringify(walk(nest(64)))).not.toContain(TOO_DEEP_MARKER)
+    const deep = JSON.stringify(walk(nest(65)))
+    expect(deep).toContain(TOO_DEEP_MARKER)
+    expect(deep).not.toContain('leaf')
+    expect(deep.split('{').length - 1).toBe(64)
+  })
+
+  it('does not throw on 50000 characters of nested brackets', () => {
+    const value = JSON.parse('['.repeat(25000) + ']'.repeat(25000))
+    expect(() => JSON.stringify(walk(value))).not.toThrow()
+    expect(JSON.stringify(walk(value))).toContain(TOO_DEEP_MARKER)
+  })
+
+  it.each([null, undefined, 0, 7, '', 'text', true, [], [null, 1, 'a'], {}])('does not throw on %o', (value) => {
+    expect(() => walk(value)).not.toThrow()
+  })
+
+  it('treats __proto__, constructor and prototype as plain keys', () => {
+    const input = JSON.parse('{"__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":2}},"prototype":3}')
+    const out = walk(input) as Record<string, unknown>
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.keys(out)).toEqual(['__proto__', 'constructor', 'prototype'])
+    expect((out as { polluted?: unknown }).polluted).toBeUndefined()
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
+  })
+
+  it('never mutates the input and returns new objects', () => {
+    const input = { token: 'a', notes: [{ message: 'b' }], list: [{ passengers: ['c'] }] }
+    const before = JSON.stringify(input)
+    const out = walk(input)
+    expect(JSON.stringify(input)).toBe(before)
+    expect(out).not.toBe(input)
+  })
+
+  it('removes the characters the database refuses, from keys and strings', () => {
+    const out = JSON.stringify(walk({ 'mess\u0000age': 'a\u0000b\uD800', success: 'ok\uDC00', city: 'Brno 🚗\u0000' }))
+    expect(out).not.toContain('\\u0000')
+    expect(out).not.toMatch(/\\ud[89a-f]/i)
+    expect(out).toContain('"message"')
   })
 })
