@@ -732,7 +732,7 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
 
       {/* Change history (D-11, FOLLOW-02) */}
       <div style={{ marginTop: '16px' }} onClick={(e) => e.stopPropagation()}>
-        <BookingChangeHistory bookingId={booking.id} refreshKey={historyBump} />
+        <BookingChangeHistory bookingId={booking.id} refreshKey={historyBump + refreshSignal} />
       </div>
 
       {/* Cancel Booking button — only for cancellable statuses */}

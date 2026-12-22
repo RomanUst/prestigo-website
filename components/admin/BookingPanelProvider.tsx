@@ -37,7 +37,14 @@ export interface BookingPanelValue {
 
 const BookingPanelContext = createContext<BookingPanelValue | null>(null)
 
-export function BookingPanelProvider({ children }: { children: React.ReactNode }) {
+export function BookingPanelProvider({
+  children,
+  paused = false,
+}: {
+  children: React.ReactNode
+  /** The host holds input of its own (the New Booking form is open): the views must not refetch under it. */
+  paused?: boolean
+}) {
   const [selected, setSelected] = useState<AdminBooking | null>(null)
   // Read from callbacks that must see the latest snapshot without being re-created.
   const selectedRef = useRef<AdminBooking | null>(null)
@@ -132,7 +139,7 @@ export function BookingPanelProvider({ children }: { children: React.ReactNode }
     commitSelected(fresh)
   }, [commitSelected])
 
-  const pausePolling = moves.anyDialogOpen || panelDirty
+  const pausePolling = moves.anyDialogOpen || panelDirty || paused
 
   const value: BookingPanelValue = {
     selected,
