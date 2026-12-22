@@ -52,6 +52,8 @@ export interface AssignDriverDialogProps {
   vehicles: FleetVehicleRow[]
   /** True until the drivers, the vehicles and the assignment have all been read. */
   loading?: boolean
+  /** The read of the drivers failed, so an empty `drivers` says nothing about who exists or who is marked. */
+  driversUnavailable?: boolean
   onClose: () => void
   /** Called after the server accepted the change; `newStatus` is the booking status an assign reports. */
   onSaved: (newStatus?: string) => void
@@ -195,6 +197,7 @@ function DialogBody({
   drivers,
   vehicles,
   loading = false,
+  driversUnavailable = false,
   onClose,
   onSaved,
   pending,
@@ -216,8 +219,9 @@ function DialogBody({
     (d) => assignmentRuleError({ bookingIsTest, driverIsTest: d.is_test === true }) === null,
   )
   const selectableDrivers = isChangeDriver ? ruleDrivers.filter((d) => d.id !== current?.driverId) : ruleDrivers
+  const listNotLoaded = driversUnavailable && !loading
   // Empty list on a test booking: the select reads 'No test driver' (the words live in lib/gnet-test-flag.ts).
-  const noTestDriver = bookingIsTest && !loading && selectableDrivers.length === 0
+  const noTestDriver = bookingIsTest && !loading && !driversUnavailable && selectableDrivers.length === 0
   // Only an offered driver can be sent; Change vehicle shows the current driver whatever his flag says.
   const driver = (isVehicleOnly ? drivers : selectableDrivers).find((d) => d.id === driverId) ?? null
   const driverName = driver?.name ?? current?.driverName ?? drivers.find((d) => d.id === current?.driverId)?.name ?? ''
@@ -317,10 +321,12 @@ function DialogBody({
   const phoneErrorId = `${uid}-phone`
   const testHintId = `${uid}-test-hint`
   const noTestDriverId = `${uid}-no-test-driver`
+  const listNotLoadedId = `${uid}-list-not-loaded`
   // The line says that nobody is marked, so it stays away when the only test driver already has this trip.
   const noneMarked = noTestDriver && ruleDrivers.length === 0
   const driverDescribedBy = [
     bookingIsTest ? testHintId : null,
+    listNotLoaded ? listNotLoadedId : null,
     noneMarked ? noTestDriverId : null,
     phoneMissing ? phoneErrorId : null,
   ]
@@ -353,6 +359,9 @@ function DialogBody({
   }
 
   const showSelect = isVehicleOnly || choice === 'other'
+  const listNotLoadedEl = listNotLoaded ? (
+    <div id={listNotLoadedId} style={helperStyle}>{ASSIGN_DRIVER_TEXT.listNotLoadedLine}</div>
+  ) : null
 
   return (
     <form
@@ -370,6 +379,7 @@ function DialogBody({
             <div style={{ fontFamily: 'var(--font-montserrat)', fontSize: 'var(--admin-fs-body)', color: 'var(--admin-text)', overflowWrap: 'anywhere' }}>
               {driverName || 'Unknown driver'}
             </div>
+            {listNotLoadedEl}
           </>
         ) : (
           <>
@@ -377,7 +387,7 @@ function DialogBody({
             <select
               id={driverSelectId}
               value={driverId}
-              disabled={loading || pending || noTestDriver}
+              disabled={loading || pending || noTestDriver || listNotLoaded}
               aria-describedby={driverDescribedBy || undefined}
               onChange={(e) => {
                 setDriverId(e.target.value)
@@ -390,9 +400,11 @@ function DialogBody({
               ) : (
                 <>
                   <option value="" disabled>
-                    {noTestDriver
-                      ? ASSIGN_DRIVER_TEXT.noDriverOption
-                      : selectableDrivers.length === 0 ? 'No active drivers' : 'Select driver...'}
+                    {listNotLoaded
+                      ? ASSIGN_DRIVER_TEXT.listNotLoadedOption
+                      : noTestDriver
+                        ? ASSIGN_DRIVER_TEXT.noDriverOption
+                        : selectableDrivers.length === 0 ? 'No active drivers' : 'Select driver...'}
                   </option>
                   {selectableDrivers.map((d) => {
                     const noPhone = isPartner && String(d.phone ?? '').trim() === ''
@@ -408,6 +420,7 @@ function DialogBody({
             {bookingIsTest && (
               <div id={testHintId} style={helperStyle}>{ASSIGN_DRIVER_TEXT.hint}</div>
             )}
+            {listNotLoadedEl}
             {noneMarked && (
               <div id={noTestDriverId} style={helperStyle}>
                 {ASSIGN_DRIVER_TEXT.noDriverLine}{' '}

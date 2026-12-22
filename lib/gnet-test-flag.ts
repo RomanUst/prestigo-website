@@ -84,12 +84,14 @@ export const ASSIGNMENT_RULE_MESSAGES = {
   test_driver_not_allowed: 'This driver is a test driver and cannot take a real booking.',
 } as const satisfies Record<AssignmentRuleError, string>
 
-/** D-09: the assignment dialog of a test booking. */
+/** D-09: the assignment dialog of a test booking; the last two are for any booking whose driver list was not read. */
 export const ASSIGN_DRIVER_TEXT = {
   hint: 'Test booking: only drivers marked Test driver are listed.',
   noDriverOption: 'No test driver',
   noDriverLine: 'No driver is marked Test driver.',
   openDriversLink: 'Open Drivers',
+  listNotLoadedLine: 'Could not load the drivers. Close this window and open the booking again.',
+  listNotLoadedOption: 'Drivers unavailable',
 } as const
 
 /** A-06: why the Test driver switch of the driver form was refused. */

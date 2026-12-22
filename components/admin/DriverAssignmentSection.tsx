@@ -112,6 +112,40 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, bookingIsTes
   const [dialog, setDialog] = useState<{ open: boolean; mode: AssignDialogMode }>({ open: false, mode: 'assign' })
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
 
+  // Callable again after the mount (UIN-05). Only the newest read may write; a failed one leaves what was read before.
+  const driversSeqRef = useRef(0)
+  const loadDrivers = useCallback(async () => {
+    const seq = ++driversSeqRef.current
+    try {
+      const driversRes = await fetch('/api/admin/drivers')
+      if (seq !== driversSeqRef.current) return
+      if (driversRes.ok) {
+        const data = await driversRes.json()
+        if (seq !== driversSeqRef.current) return
+        const activeDrivers: AssignDialogDriver[] = (data.data ?? [])
+          .filter((d: { active?: boolean }) => d.active !== false)
+          .map((d: { id: string; name: string; cabinet_enabled?: boolean; phone?: string | null; default_vehicle_id?: string | null; is_test?: boolean }) => ({
+            id: d.id,
+            name: d.name,
+            cabinet_enabled: d.cabinet_enabled === true,
+            phone: d.phone ?? null,
+            default_vehicle_id: d.default_vehicle_id ?? null,
+            is_test: d.is_test === true,
+          }))
+        setDrivers(activeDrivers)
+        // The list is every column of drivers; a row without is_test (before migration 121) is not a test driver.
+        setTestDriverById(
+          Object.fromEntries(
+            (data.data ?? []).map((d: { id: string; is_test?: boolean }) => [d.id, d.is_test === true]),
+          ),
+        )
+      }
+    } catch {
+      // a list that was never read stays null, and the dialog says so (UWR-07)
+    }
+    if (seq === driversSeqRef.current) setDriversLoading(false)
+  }, [])
+
   useEffect(() => {
     let cancelled = false
 
@@ -135,36 +169,6 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, bookingIsTes
       }
     }
 
-    async function loadDrivers() {
-      try {
-        const driversRes = await fetch('/api/admin/drivers')
-        if (cancelled) return
-        if (driversRes.ok) {
-          const data = await driversRes.json()
-          const activeDrivers: AssignDialogDriver[] = (data.data ?? [])
-            .filter((d: { active?: boolean }) => d.active !== false)
-            .map((d: { id: string; name: string; cabinet_enabled?: boolean; phone?: string | null; default_vehicle_id?: string | null; is_test?: boolean }) => ({
-              id: d.id,
-              name: d.name,
-              cabinet_enabled: d.cabinet_enabled === true,
-              phone: d.phone ?? null,
-              default_vehicle_id: d.default_vehicle_id ?? null,
-              is_test: d.is_test === true,
-            }))
-          setDrivers(activeDrivers)
-          // The list is every column of drivers; a row without is_test (before migration 121) is not a test driver.
-          setTestDriverById(
-            Object.fromEntries(
-              (data.data ?? []).map((d: { id: string; is_test?: boolean }) => [d.id, d.is_test === true]),
-            ),
-          )
-        }
-      } catch {
-        // the dialog then shows an empty driver list
-      }
-      if (!cancelled) setDriversLoading(false)
-    }
-
     async function loadVehicles() {
       try {
         const res = await fetch('/api/admin/fleet')
@@ -182,8 +186,11 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, bookingIsTes
     void loadAssignment()
     void loadDrivers()
     void loadVehicles()
-    return () => { cancelled = true }
-  }, [bookingId])
+    return () => {
+      cancelled = true
+      driversSeqRef.current++
+    }
+  }, [bookingId, loadDrivers])
 
   // The driver answers the offer and moves the trip on from their own screen, so the shown assignment is refreshed
   // in the background: every 30 s while the tab is visible, and at once when the booking's status changes. Only the
@@ -353,6 +360,7 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, bookingIsTes
       drivers={drivers}
       vehicles={vehicles}
       loading={driversLoading || vehiclesLoading}
+      driversUnavailable={!driversLoading && testDriverById === null}
       onClose={() => setDialog((d) => ({ ...d, open: false }))}
       onSaved={handleSaved}
     />
