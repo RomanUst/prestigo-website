@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-40-PLAN.md
-last_updated: "2026-12-22T20:06:09.847Z"
+stopped_at: Completed 100-41-PLAN.md
+last_updated: "2026-12-22T20:11:25.352Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: fe36a404bd7f176f1ee7b149dd258f2ba95bae48
+state_head: e3aae265ea407fcc14dfd7a04dc94aec17802534
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 140
-  completed_plans: 134
+  completed_plans: 135
   percent: 13
 ---
 
@@ -362,6 +362,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-38: admin list answers are checked element by element on receipt (guards in lib/gnet-exchange-log.ts); a render fault is held by AdminSectionBoundary around one section, no route-level error.tsx
 - [Phase 100]: 100-40: the restore of TEST reservations is offered after switching a sender off and from a partner that is off, behind the typed account number; leaving them TEST is the default (provisional)
 - [Phase 100]: 100-40: after an unknown switch outcome the screen reads the state once and reads the partner rows again when the window closes
+- [Phase 100]: 100-41: the assignment section passes 'driver list never read' to the dialog, which says so instead of 'no driver is marked Test driver' (two provisional sentences)
+- [Phase 100]: 100-41: after test_driver_required or test_driver_not_allowed the drivers are read again; a failed re-read keeps the list on screen
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -553,8 +555,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T20:06:09.525Z
-Stopped at: Completed 100-40-PLAN.md
+Last session: 2026-12-22T20:11:25.136Z
+Stopped at: Completed 100-41-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -761,6 +763,7 @@ Resume file: None
 | Phase 100 P36 | 8 min | 3 tasks | 6 files |
 | Phase 100 P38 | 13 min | 3 tasks | 8 files |
 | Phase 100 P40 | 9 min | 3 tasks | 3 files |
+| Phase 100 P41 | 5min | 2 tasks | 6 files |
 
 ## Operator Next Steps
 
