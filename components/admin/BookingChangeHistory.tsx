@@ -21,6 +21,9 @@ interface AuditRow {
 // rows: they carry notified = false although the driver is told by push and email (Pitfall 8).
 const PARTNER_SOURCE = 'gnet_partner'
 const PARTNER_AUTHOR = 'Partner (GNet)'
+// The office's "Reviewed" press (D-15, D-16). It is an office row, but it records a press and not a change: there is
+// nobody to notify, so it carries no badge either.
+const REVIEWED_FIELD = 'partner_reviewed'
 
 interface BookingChangeHistoryProps {
   bookingId: string
@@ -74,7 +77,9 @@ function humanizeField(field: string): string {
 function formatTimestamp(iso: string): string {
   const parsed = new Date(iso)
   if (Number.isNaN(parsed.getTime())) return iso
+  // Prague time, like the Partner changes block and the partner chips on the same screen.
   return parsed.toLocaleString('en-GB', {
+    timeZone: 'Europe/Prague',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -241,7 +246,7 @@ export function BookingChangeHistory({ bookingId, refreshKey = 0 }: BookingChang
                     >
                       {humanizeField(row.field)}: {row.old_value || '—'} → {row.new_value || '—'}
                     </span>
-                    {row.source !== PARTNER_SOURCE && (
+                    {row.source !== PARTNER_SOURCE && row.field !== REVIEWED_FIELD && (
                       <StatusBadge
                         variant={row.notified ? 'active' : 'inactive'}
                         label={row.notified ? 'Notified' : 'Not notified'}

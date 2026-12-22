@@ -378,6 +378,8 @@ function noteSlotLabel(field: string): string | undefined {
   const [scope, position, ...rest] = field.slice(NOTE_FIELD_PREFIX.length).split(':')
   if (rest.length > 0 || !(DISPLAY_NOTE_SCOPES as ReadonlyArray<string>).includes(scope)) return undefined
   if (position !== undefined && (scope !== 'stop' || !/^\d+$/.test(position))) return undefined
+  // The history names the slot, not the note's context: without this the shared caption reads 'Other note (no context)'.
+  if (scope === 'other') return 'Other note'
   return noteCaption(scope as DisplayNoteScope, position === undefined ? null : Number(position), 'office', null)
 }
 
