@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 30/43 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 14 gap-closure plans 100-30..100-43 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, revised after the plan check of 2026-12-22, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 31/43 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 14 gap-closure plans 100-30..100-43 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, revised after the plan check of 2026-12-22, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -477,7 +477,7 @@ Plans:
 - [x] 100-30-PLAN.md — Renumbering (wave 1, first and alone, mechanical): migrations, tests and smokes moved to 121 / 122, every reference updated; no new test, section 8 still on its old base until 100-43 (CR-01)
 - [x] 100-43-PLAN.md — Base of the list function (wave 2, split from 100-30 after the plan check): admin_search_bookings rebuilt from the 120 body, verbatim test re-pointed, guard against later re-definitions, smoke step for the pickup-time order (CR-01)
 - [x] 100-31-PLAN.md — Migration 121 (wave 3): restore of a sender marked test by mistake, ordered locks and source filter of the switch, true total on a repeat, smoke steps with a second actor (WR-02, IN-05, SIN-09)
-- [ ] 100-32-PLAN.md — Migration 122 (wave 3): allow-list guard over every migration from 116 on, count of reservations under switched-off senders, size checks that cannot abort the file, smoke steps for the two-sender rule and references, no lock on bookings (WR-01, WR-03, IN-01, IN-04, IN-07)
+- [x] 100-32-PLAN.md — Migration 122 (wave 3): allow-list guard over every migration from 116 on, count of reservations under switched-off senders, size checks that cannot abort the file, smoke steps for the two-sender rule and references, no lock on bookings (WR-01, WR-03, IN-01, IN-04, IN-07)
 - [ ] 100-33-PLAN.md — Owner purge script (wave 4): delete only from a terminal, 5xx and 408 are "outcome unknown", count of switched-off senders printed (IN-02, IN-03, IN-04)
 - [ ] 100-34-PLAN.md — Exchange log, requests without a booking (wave 4): strict allow-list by path and value shape, unknown keys and key names replaced, safe transaction id (SWR-01, SIN-05)
 - [ ] 100-37-PLAN.md — Admin routes (wave 4): truthful fallback of the test filter, restore route and true totals, second read in the Test driver switch (SWR-04, WR-02, SIN-08, SIN-09, SIN-11)
@@ -640,7 +640,7 @@ Plans:
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
-| 100. Certification Tooling & Evidence | v6.0 | 30/43 | In Progress|  |
+| 100. Certification Tooling & Evidence | v6.0 | 31/43 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
