@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-01-PLAN.md
-last_updated: "2026-12-22T23:09:24.149Z"
+stopped_at: Completed 101-02-PLAN.md
+last_updated: "2026-12-22T23:17:13.519Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 3aa9c8fbea984f0ed051a852e5aa7be613e72dc8
+state_head: 8a07a0998f786a69acb03324db89988d9856f232
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 154
-  completed_plans: 139
+  completed_plans: 140
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 101 (Driver GPS to GNet) — EXECUTING
-Plan: 2 of 14
+Plan: 3 of 14
 Status: Ready to execute
 Last activity: 2026-12-23 — Phase 101 execution started
 
@@ -371,6 +371,8 @@ Recent decisions affecting current work:
 - [Phase 100]: Live apply of 121 and 122 is on hold (100-26 Task 1); the owner answers of 100-27 are provisional and the GNet support e-mail is not sent
 - [Phase 101]: 101-01: the position window has no condition on the ledger row state; once a later code was planned for GNet it stays closed (D-11)
 - [Phase 101]: 101-01: driver_position_report answers only {status, reason}, except accepted which carries ids for the server; a 1s lock timeout surfaces as an RPC error
+- [Phase 101]: A stored http_401 younger than 15 minutes is replaced only by another http_401 (driver_position_result)
+- [Phase 101]: Only http_4xx of a failed position send is a refusal; a delivery without a code keeps the last error
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -562,8 +564,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T23:09:23.858Z
-Stopped at: Completed 101-01-PLAN.md
+Last session: 2026-12-22T23:17:13.297Z
+Stopped at: Completed 101-02-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -775,6 +777,7 @@ Resume file: None
 | Phase 100 P42 | 8 min | 2 tasks | 9 files |
 | Phase 100 P27 | 6min | 3 tasks | 2 files |
 | Phase 101 P01 | 3 min | 2 tasks | 2 files |
+| Phase 101 P02 | 6 min | 3 tasks | 3 files |
 
 ## Operator Next Steps
 

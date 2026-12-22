@@ -503,7 +503,7 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: 1/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
+**Plans**: 2/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
 
 Plans:
 **Wave 1**
@@ -512,7 +512,7 @@ Plans:
 - [ ] 101-04-PLAN.md — Exchange log: kind position_push, a row builder that cannot store a coordinate, keep-list for GNet's answer, bounded writer; the two pinned assertions updated
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 101-02-PLAN.md — Migration 123, part 2: outcome function driver_position_result (first delivery, first refusal, a 15-minute renewal pause that no other failure code erases) and the rolled-back smoke 123 (thirty-six steps)
+- [x] 101-02-PLAN.md — Migration 123, part 2: outcome function driver_position_result (first delivery, first refusal, a 15-minute renewal pause that no other failure code erases) and the rolled-back smoke 123 (thirty-six steps)
 - [ ] 101-10-PLAN.md — Owner-run script scripts/gnet-position-check.sh: typed confirmation, one sign-in, one fixed public position, read-back, named verdicts; tested against a fake curl only
 - [ ] 101-13-PLAN.md — Sender, second part (split from 101-03): the one-per-second account slot that fails closed towards GNet, every answer of GNet without a retry, and no send after a 4-second wait
 
@@ -671,7 +671,7 @@ Plans:
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
-| 101. Driver GPS to GNet | v6.0 | 1/14 | In Progress|  |
+| 101. Driver GPS to GNet | v6.0 | 2/14 | In Progress|  |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
 ## Backlog
