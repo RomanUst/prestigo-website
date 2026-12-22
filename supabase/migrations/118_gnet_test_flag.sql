@@ -8,8 +8,9 @@
 --
 -- Schema FILE only - applied LIVE by the orchestrator through the Supabase MCP (plan 100-26), with the rolled-back smoke
 -- of plan 100-02 run right after. Applied after 116 and 117. "118" is a working number, checked again at apply time.
--- Additive for the deployed code: new columns with constant defaults, new functions and new triggers. 104-117 are not
--- edited.
+-- Additive for the deployed code: new columns with constant defaults, new functions and new triggers, and two live
+-- functions re-created verbatim plus one clause each (sections 7 and 8). 104-117 and the files of those two functions
+-- (084, 089) are not edited.
 --
 -- What this file adds:
 --   1. drivers.is_test                              the "Test driver" mark
@@ -19,6 +20,7 @@
 --   4. public.gnet_partner_test_preview(uuid)       read-only counts for the confirm step of the switch
 --   5. public.gnet_partner_set_test(...)            the sender switch: one locked decision
 --   6. public.driver_assignments_test_rule()        trigger of the same name: test trip and test driver go together
+--   7. public.stats_trips()                         084 plus one clause: the statistics leave test reservations out
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
@@ -263,3 +265,61 @@ CREATE TRIGGER driver_assignments_test_rule
   ON public.driver_assignments
   FOR EACH ROW
   EXECUTE FUNCTION public.driver_assignments_test_rule();
+
+-- == 7. stats_trips: no test reservation in the statistics ============================================================
+-- D-06. The 084 definition verbatim plus exactly one clause, b.is_test = false, after the status list.
+-- stats_conversion, stats_customers and stats_b2b read their trips only from this function, and the one other branch of
+-- stats_conversion, abandoned checkouts, can never match a partner booking (it needs an unpaid online booking). One
+-- clause here therefore covers all three statistics sub-tabs. The direct queries of the main statistics route have
+-- their own filter (plan 100-08).
+CREATE OR REPLACE FUNCTION public.stats_trips()
+RETURNS TABLE (
+  booking_id     uuid,
+  person_key     text,
+  user_id        uuid,
+  booking_source text,
+  lead_channel   text,
+  created_at     timestamptz,
+  pickup_date    text,
+  amount_eur     integer,
+  anonymised     boolean,
+  client_name    text,
+  client_email   text
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT
+    b.id,
+    CASE
+      WHEN b.anonymised_at IS NOT NULL THEN NULL
+      ELSE COALESCE(bi.identity_id::text, 'e:' || public.identity_normalize_email(b.client_email))
+    END,
+    b.user_id,
+    b.booking_source,
+    b.lead_channel,
+    b.created_at,
+    b.pickup_date,
+    COALESCE(
+      b.amount_eur,
+      CASE
+        WHEN b.trip_type = 'round_trip'
+         AND (b.outbound_amount_czk IS NOT NULL OR b.return_amount_czk IS NOT NULL)
+        THEN round((COALESCE(b.outbound_amount_czk, 0) + COALESCE(b.return_amount_czk, 0)) * 0.04)::integer
+        ELSE round(b.amount_czk * 0.04)::integer
+      END
+    ),
+    b.anonymised_at IS NOT NULL,
+    btrim(b.client_first_name || ' ' || b.client_last_name),
+    b.client_email
+  FROM public.bookings b
+  LEFT JOIN public.booking_identity bi ON bi.booking_id = b.id
+  WHERE b.leg IS DISTINCT FROM 'return'
+    AND b.status IN ('confirmed', 'assigned', 'en_route', 'on_location', 'on_board', 'completed')
+    AND b.is_test = false;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.stats_trips() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.stats_trips() TO service_role;
