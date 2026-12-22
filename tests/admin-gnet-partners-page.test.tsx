@@ -289,7 +289,7 @@ describe('Test sender mark (Phase 100, D-12)', () => {
 })
 
 describe('GNet shell (Task 2)', () => {
-  it('GnetTabs renders the labelled nav with both route links, aria-current on the active one', () => {
+  it('GnetTabs renders the labelled nav with the route links, aria-current on the active one', () => {
     nav.pathname = '/admin/gnet/partners'
     const { rerender } = render(<GnetTabs />)
     const navEl = screen.getByRole('navigation', { name: 'GNet sections' })
@@ -297,6 +297,10 @@ describe('GNet shell (Task 2)', () => {
     const vehicles = within(navEl).getByRole('link', { name: 'Vehicle types' })
     expect(partners.getAttribute('href')).toBe('/admin/gnet/partners')
     expect(vehicles.getAttribute('href')).toBe('/admin/gnet/vehicle-types')
+    expect(within(navEl).getByRole('link', { name: 'Exchange log' }).getAttribute('href')).toBe(
+      '/admin/gnet/exchange-log',
+    )
+    expect(within(navEl).getAllByRole('link')).toHaveLength(3)
     expect(partners.getAttribute('aria-current')).toBe('page')
     expect(vehicles.getAttribute('aria-current')).toBeNull()
 
@@ -322,7 +326,7 @@ describe('GNet shell (Task 2)', () => {
     )
     expect(screen.getByRole('heading', { level: 1, name: 'GNet' })).toBeInTheDocument()
     expect(
-      screen.getByText('Partner accounts and vehicle types for reservations that arrive from GNet.'),
+      screen.getByText('Partner accounts, vehicle types and the exchange log for reservations that arrive from GNet.'),
     ).toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: 'GNet sections' })).toBeInTheDocument()
     expect(screen.getByTestId('child')).toBeInTheDocument()
