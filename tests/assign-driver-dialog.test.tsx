@@ -264,6 +264,12 @@ describe('AssignDriverDialog - loading, errors and submit', () => {
       'driver_phone_missing',
       'This driver has no phone number. Add it on the driver card before assigning a partner trip.',
     ],
+    ['test_driver_required', 'This is a test booking. Choose a driver marked Test driver.'],
+    ['test_driver_not_allowed', 'This driver is a test driver and cannot take a real booking.'],
+    [
+      'test_driver_rule',
+      'A TEST booking takes only a test driver, and a real booking never does. Reload the page and choose again.',
+    ],
     ['something_else', 'Could not save. Check your connection and try again.'],
   ])('a 422 %s shows its sentence and re-enables the buttons', async (code, text) => {
     const user = userEvent.setup()
@@ -447,5 +453,102 @@ describe('AssignDriverDialog - change vehicle', () => {
     await user.selectOptions(screen.getByLabelText('Vehicle', { selector: 'select' }), 'v-e2')
     await user.click(primary('Save vehicle'))
     await screen.findByText('This vehicle is switched off. Choose another.')
+  })
+})
+
+// Phase 100 plan 28 (S8, D-09, T13): the dialog offers only the drivers the server accepts.
+describe('AssignDriverDialog - the Test driver rule', () => {
+  const TESTER = driver('d-tina', 'Tina', { is_test: true, default_vehicle_id: 'v-e1' })
+  const TESTER_2 = driver('d-tom', 'Tom', { is_test: true })
+  const REAL = driver('d-rita', 'Rita', { is_test: false })
+  const MIXED = [ANNA, TESTER, REAL, TESTER_2]
+  const HINT = 'Test booking: only drivers marked Test driver are listed.'
+  const NONE_LINE = 'No driver is marked Test driver.'
+
+  function optionValues() {
+    return Array.from(driverSelect().options)
+      .map((o) => o.value)
+      .filter(Boolean)
+  }
+
+  it('T13: a test booking lists the test drivers only, with the hint', () => {
+    setup({ bookingIsTest: true, drivers: MIXED })
+    expect(optionValues()).toEqual(['d-tina', 'd-tom'])
+    expect(screen.getByText(HINT)).toBeTruthy()
+    expect(screen.queryByText(NONE_LINE)).toBeNull()
+    expect(driverSelect().disabled).toBe(false)
+  })
+
+  it('T13: any other booking lists no test driver and shows no hint', () => {
+    setup({ drivers: MIXED })
+    // a driver row without the field (before migration 118) counts as not a test driver
+    expect(optionValues()).toEqual(['d-anna', 'd-rita'])
+    expect(screen.queryByText(HINT)).toBeNull()
+    expect(screen.queryByText(NONE_LINE)).toBeNull()
+  })
+
+  it('a test booking can be assigned to a test driver', async () => {
+    const user = userEvent.setup()
+    const { onSaved } = setup({ bookingIsTest: true, drivers: MIXED })
+    await user.selectOptions(driverSelect(), 'd-tina')
+    await user.click(primary('Assign driver'))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(lastBody()).toEqual({ driver_id: 'd-tina', vehicle_id: 'v-e1' })
+  })
+
+  it('empty state: no test driver disables the select, links to Drivers and keeps the primary disabled', () => {
+    setup({ bookingIsTest: true, drivers: DRIVERS })
+    const select = driverSelect()
+    expect(select.disabled).toBe(true)
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['No test driver'])
+    expect(select.options[0].disabled).toBe(true)
+    expect(screen.getByText(NONE_LINE)).toBeTruthy()
+    const link = screen.getByRole('link', { name: 'Open Drivers' })
+    expect(link.getAttribute('href')).toBe('/admin/drivers')
+    expect(link.style.minHeight).toBe('44px')
+    expect(primary('Assign driver').disabled).toBe(true)
+  })
+
+  it('change driver: the current driver is left out of the test drivers', () => {
+    setup({
+      mode: 'change_driver',
+      bookingIsTest: true,
+      drivers: MIXED,
+      current: { driverId: 'd-tina', driverName: 'Tina', vehicleId: null, vehicle: null },
+    })
+    expect(optionValues()).toEqual(['d-tom'])
+  })
+
+  it('change driver: when the only test driver already has the trip, nobody is offered and no false line shows', () => {
+    setup({
+      mode: 'change_driver',
+      bookingIsTest: true,
+      drivers: [ANNA, TESTER],
+      current: { driverId: 'd-tina', driverName: 'Tina', vehicleId: null, vehicle: null },
+    })
+    expect(driverSelect().disabled).toBe(true)
+    expect(within(driverSelect()).getByText('No test driver')).toBeTruthy()
+    expect(screen.queryByText(NONE_LINE)).toBeNull()
+    expect(primary('Change driver').disabled).toBe(true)
+  })
+
+  it('loading: a test booking says nothing about missing test drivers yet', () => {
+    setup({ bookingIsTest: true, drivers: [], loading: true })
+    expect(within(driverSelect()).getByText('Loading...')).toBeTruthy()
+    expect(screen.queryByText(NONE_LINE)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open Drivers' })).toBeNull()
+  })
+
+  it('change vehicle: no driver list, so no hint and no empty state', () => {
+    setup({
+      mode: 'change_vehicle',
+      bookingIsTest: true,
+      drivers: DRIVERS,
+      current: { driverId: 'd-anna', driverName: 'Anna', vehicleId: 'v-e1', vehicle: E1 },
+    })
+    expect(screen.getByText('Anna')).toBeTruthy()
+    expect(screen.queryByText(HINT)).toBeNull()
+    expect(screen.queryByText(NONE_LINE)).toBeNull()
+    expect(primary('Save vehicle').disabled).toBe(false)
   })
 })
