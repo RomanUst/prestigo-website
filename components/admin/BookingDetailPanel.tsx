@@ -7,6 +7,7 @@ import { GnetPushBlock } from './gnet/GnetPushBlock'
 import { GnetPartnerChangesBlock, hasPartnerChangeContent } from './gnet/GnetPartnerChangesBlock'
 import { GnetDeclineDialog } from './gnet/GnetDeclineDialog'
 import { GnetEvidenceSection } from './gnet/GnetEvidenceSection'
+import AdminSectionBoundary from './AdminSectionBoundary'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -812,7 +813,10 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
       {/* Phase 100 (D-26): everything GNet asks to see, closed until the office opens it; partner reservations only. */}
       {booking.booking_source === 'gnet' && (
         <div style={{ marginTop: '16px' }} onClick={(e) => e.stopPropagation()}>
-          <GnetEvidenceSection booking={booking} />
+          {/* A render fault stays in the section. The key drops a loaded answer when the booking changes. */}
+          <AdminSectionBoundary resetKey={booking.id}>
+            <GnetEvidenceSection key={booking.id} booking={booking} />
+          </AdminSectionBoundary>
         </div>
       )}
 
