@@ -1,6 +1,7 @@
 'use client'
 import React, { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
+import { GnetTestBadge } from './gnet/GnetTestBadge'
 
 // Phase 90 plan 05 (D-02): the right-hand sheet that shows one booking while the view stays visible and
 // clickable on the left. Layering: above the sidebar (40-60) and its rail tooltip (70), below Modal (100).
@@ -10,11 +11,13 @@ import { X } from 'lucide-react'
 
 interface BookingSidePanelProps {
   reference: string
+  /** Phase 100 (D-12): the booking is a test reservation, so the header says TEST. */
+  isTest?: boolean
   onClose: () => void
   children: React.ReactNode
 }
 
-export function BookingSidePanel({ reference, onClose, children }: BookingSidePanelProps) {
+export function BookingSidePanel({ reference, isTest = false, onClose, children }: BookingSidePanelProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null)
 
   // Opening moves focus to the close button; the provider returns it to the opener on close.
@@ -72,20 +75,25 @@ export function BookingSidePanel({ reference, onClose, children }: BookingSidePa
           zIndex: 1,
         }}
       >
-        <h2
-          style={{
-            margin: 0,
-            fontFamily: 'var(--admin-font-heading)',
-            fontSize: 'var(--admin-fs-heading)',
-            fontWeight: 'var(--admin-fw-heading)',
-            color: 'var(--admin-text)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Booking {reference}
-        </h2>
+        {/* The chip sits beside the heading, not inside it: the heading and the panel label stay "Booking {reference}". */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+          <h2
+            style={{
+              margin: 0,
+              minWidth: 0,
+              fontFamily: 'var(--admin-font-heading)',
+              fontSize: 'var(--admin-fs-heading)',
+              fontWeight: 'var(--admin-fw-heading)',
+              color: 'var(--admin-text)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Booking {reference}
+          </h2>
+          <GnetTestBadge booking={{ is_test: isTest }} testId="booking-panel-test" style={{ marginLeft: 0, flexShrink: 0 }} />
+        </div>
         <button
           ref={closeButtonRef}
           type="button"

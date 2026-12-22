@@ -4,6 +4,7 @@ import { BookingSidePanel } from './BookingSidePanel'
 import { BookingDetailPanel } from './BookingDetailPanel'
 import { useBookingMoves, type BookingMovesApi } from './useBookingMoves'
 import type { AdminBooking } from './bookingTypes'
+import { isTestBooking } from '@/lib/gnet-test-flag'
 
 // Phase 90 plan 05 (RESEARCH Pattern 1, step B): one host above the list, the board and the calendar.
 // It holds the single selected booking, ONE useBookingMoves instance (so each money dialog is mounted
@@ -151,7 +152,7 @@ export function BookingPanelProvider({ children }: { children: React.ReactNode }
       {/* Confirm no-show and cancel dialogs (Phase 87 / 89): mounted once for the whole page */}
       {moves.dialogs}
       {selected && (
-        <BookingSidePanel reference={selected.booking_reference} onClose={closePanel}>
+        <BookingSidePanel reference={selected.booking_reference} isTest={isTestBooking(selected)} onClose={closePanel}>
           <BookingDetailPanel
             key={selected.id}
             booking={selected}
