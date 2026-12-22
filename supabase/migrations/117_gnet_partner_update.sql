@@ -164,9 +164,9 @@ AS $$
                'old', left(p_before ->> k.field, 1000),
                'new', left(p_after ->> k.field, 1000),
                'driver_visible', k.field = ANY (ARRAY[
-                 'pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'passengers', 'flight_number',
-                 'origin_address', 'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'passenger_names',
-                 'name_sign'
+                 'pickup_date', 'pickup_time', 'pickup_tz', 'trip_type', 'hours', 'booked_minutes', 'passengers',
+                 'flight_number', 'origin_address', 'destination_address', 'pickup_parts', 'dropoff_parts', 'stops',
+                 'passenger_names', 'name_sign'
                ])
              )
              ORDER BY array_position(ARRAY[

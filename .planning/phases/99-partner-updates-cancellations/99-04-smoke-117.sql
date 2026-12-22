@@ -42,8 +42,8 @@
 --                          field
 --   refused_repeat_new_value
 --                          the same fields with another asked value: a second event and a second set of rows
---   tz_change              H, a request that differs only in p_snapshot.pickup_tz: updated with the single change
---                          pickup_tz and no price job
+--   tz_change              H with an accepted assignment, a request that differs only in p_snapshot.pickup_tz: updated
+--                          with the single change pickup_tz, driver visible, the driver is told and no price job (D-12)
 --   offered_no_notice      K (confirmed, an assignment only offered): a time change answers driver_notice false and the
 --                          event row says the same (D-12)
 --   no_vehicle_class_change
@@ -749,17 +749,22 @@ BEGIN
   END IF;
   r := r || 'moved_inside_hour ';
 
-  -- Step 19a: tz_change (H as step 17 left it, only the pickup zone of the snapshot differs).
+  -- Step 19a: tz_change (H as step 17 left it, now with an accepted driver; only the pickup zone of the snapshot differs).
+  PERFORM public.advance_booking_status(bkH, 'confirmed', 'assigned', 'admin', actor, 'smoke_test',
+            jsonb_build_object('driver_id', drv1));
+  INSERT INTO public.driver_assignments (booking_id, driver_id, status)
+    VALUES (bkH, drv1, 'accepted');
   j := public.gnet_apply_update(bkH, h_flat, content, snap || jsonb_build_object('pickup_tz', 'Europe/London'), false);
   SELECT count(*) INTO n FROM public.booking_edit_audit_log
    WHERE booking_id = bkH AND field = 'pickup_tz' AND old_value = 'Europe/Prague' AND new_value = 'Europe/London'
      AND source = 'gnet_partner';
   SELECT count(*) INTO n2 FROM public.gnet_partner_events
-   WHERE id = (j ->> 'event_id')::uuid AND outcome = 'applied' AND fields = ARRAY['pickup_tz'] AND driver_notice IS FALSE
+   WHERE id = (j ->> 'event_id')::uuid AND outcome = 'applied' AND fields = ARRAY['pickup_tz'] AND driver_notice IS TRUE
      AND price_check IS FALSE;
   IF j ->> 'status' IS DISTINCT FROM 'updated' OR jsonb_array_length(j -> 'changes') IS DISTINCT FROM 1
      OR (j -> 'changes' -> 0 ->> 'field') IS DISTINCT FROM 'pickup_tz'
-     OR (j -> 'changes' -> 0 ->> 'driver_visible') IS DISTINCT FROM 'false'
+     OR (j -> 'changes' -> 0 ->> 'driver_visible') IS DISTINCT FROM 'true'
+     OR (j ->> 'driver_notice') IS DISTINCT FROM 'true'
      OR jsonb_typeof(j -> 'price_job') IS DISTINCT FROM 'null' OR jsonb_typeof(j -> 'price_key') IS DISTINCT FROM 'null'
      OR n <> 1 OR n2 <> 1 THEN
     RAISE EXCEPTION 'SMOKE_FAIL_117 tz_change % history=% events=%', j, n, n2;

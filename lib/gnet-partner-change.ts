@@ -306,13 +306,16 @@ export type ChangeField = (typeof CHANGE_FIELDS)[number]
 export const NOTE_FIELD_PREFIX = 'note:'
 
 /**
- * D-12: the only changes a driver is told about. Luggage and vehicle class are not in D-12; notes reach the driver only
+ * D-12: the only changes a driver is told about. The pickup zone is in it because a change of zone moves the pickup even
+ * when the clock time stays; he is told "Pickup time", never the zone (99-CONTEXT D-12, owner choice 17 of
+ * 99-OWNER-ACTIONS.md). Luggage and vehicle class are not in D-12; notes reach the driver only
  * when the office switches them on (D-10, D-12); phone and email never trigger or travel in a notice (D-14). Migration
  * 117 mirrors this list and tests/migration-117.test.ts keeps them equal.
  */
 export const DRIVER_VISIBLE_CHANGE_FIELDS: ReadonlyArray<ChangeField> = [
   'pickup_date',
   'pickup_time',
+  'pickup_tz',
   'trip_type',
   'hours',
   'booked_minutes',
@@ -395,6 +398,7 @@ export function officeFieldLabel(field: string): string {
 const DRIVER_FIELD_LABELS: Partial<Record<ChangeField, string>> = {
   pickup_date: 'Date',
   pickup_time: 'Pickup time',
+  pickup_tz: 'Pickup time',
   trip_type: 'Trip type',
   hours: 'Duration',
   booked_minutes: 'Duration',
