@@ -6,6 +6,7 @@ import GoogleAnalytics from '@/components/GoogleAnalytics'
 import AnalyticsPageView from '@/components/AnalyticsPageView'
 import Clarity from '@/components/Clarity'
 import MetaPixel from '@/components/MetaPixel'
+import OpenAiAdsPixel from '@/components/OpenAiAdsPixel'
 import CookieBanner from '@/components/CookieBanner'
 import EngagementTracker from '@/components/EngagementTracker'
 
@@ -87,6 +88,7 @@ export default async function SiteChrome({
           <AnalyticsPageView />
           <Clarity />
           <MetaPixel />
+          <OpenAiAdsPixel />
           <CookieBanner />
           <EngagementTracker />
         </NextIntlClientProvider>

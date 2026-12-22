@@ -212,6 +212,27 @@ export default function Footer() {
                 />
               </a>
             </li>
+            <li className="flex items-center">
+              <a
+                href="https://connect.grdd.net/gnet/prestigo"
+                target="_blank"
+                rel="noopener"
+                className="inline-flex items-center min-h-[64px]"
+              >
+                {/* Member badge served by GNet (host allowed in middleware CSP img-src). Dark logo on a
+                    transparent PNG, so it sits on a light plate to stay readable on the navy footer. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="https://image.grdd.dev/cdn-cgi/image/w=450,f=auto/logos/PNGs/GNet-Connect.png"
+                  width={180}
+                  height={41}
+                  alt="GNet Connect member"
+                  loading="lazy"
+                  className="bg-white rounded-sm"
+                  style={{ border: 0, height: 44, width: 'auto', padding: '8px 10px' }}
+                />
+              </a>
+            </li>
           </ul>
         </div>
 

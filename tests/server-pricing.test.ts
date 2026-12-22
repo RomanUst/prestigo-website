@@ -85,7 +85,7 @@ describe('lib/server-pricing', () => {
 
   // ----- Tests 3-5: applyGlobals coefficient + airport + minFare ------
   describe('applyGlobals', () => {
-    it('Test 3: night precedence — isNight=true isHoliday=true uses nightCoefficient (1.3), not holidayCoefficient (1.2)', () => {
+    it('Test 3: a holiday night stacks holidayCoefficient (1.2) and nightCoefficient (1.3)', () => {
       const base = makeBreakdownMap({ business: 100 })
       const result = applyGlobals(
         base,
@@ -95,9 +95,9 @@ describe('lib/server-pricing', () => {
         true,
         FIXTURE_RATES.minFare,
       )
-      // 100 * 1.3 = 130 (night), NOT 100 * 1.2 = 120 (holiday)
-      expect(result.business.base).toBe(130)
-      expect(result.business.total).toBe(130)
+      // 100 * 1.2 * 1.3 = 156
+      expect(result.business.base).toBe(156)
+      expect(result.business.total).toBe(156)
     })
 
     it('Test 4: airport fee added AFTER coefficient multiplication', () => {
@@ -127,6 +127,31 @@ describe('lib/server-pricing', () => {
       // 10 * 1.0 = 10, clamped to minFare.business = 30
       expect(result.business.base).toBe(30)
       expect(result.business.total).toBe(30)
+    })
+
+    it('holiday: the minimum fare is multiplied by the holiday coefficient', () => {
+      // Real case PRG-20261220-E3A725: 35 EUR per-km price, minimum 76, coefficient 2 → 152 (not 76).
+      const globals = { ...FIXTURE_RATES.globals, holidayCoefficient: 2 }
+      const result = applyGlobals(makeBreakdownMap({ business_van: 35 }), globals, false, false, true, { business_van: 76 })
+      expect(result.business_van.base).toBe(152)
+      expect(result.business_van.total).toBe(152)
+    })
+
+    it('holiday: a price above the multiplied minimum is only multiplied once', () => {
+      const globals = { ...FIXTURE_RATES.globals, holidayCoefficient: 2 }
+      const result = applyGlobals(makeBreakdownMap({ business_van: 300 }), globals, false, false, true, { business_van: 76 })
+      expect(result.business_van.base).toBe(600)
+    })
+
+    it('night multiplies the minimum fare, and stacks with holiday on it', () => {
+      // Live values: minimum 76, holiday 2, night 1.15.
+      const globals = { ...FIXTURE_RATES.globals, holidayCoefficient: 2, nightCoefficient: 1.15 }
+      const night = applyGlobals(makeBreakdownMap({ business_van: 35 }), globals, false, true, false, { business_van: 76 })
+      const nightHoliday = applyGlobals(makeBreakdownMap({ business_van: 35 }), globals, false, true, true, { business_van: 76 })
+      // 76 * 1.15 = 87.4 → 87
+      expect(night.business_van.base).toBe(87)
+      // 76 * 2 * 1.15 = 174.8 → 175
+      expect(nightHoliday.business_van.base).toBe(175)
     })
 
     it('no coefficient, no airport, above minFare → unchanged', () => {
@@ -175,8 +200,8 @@ describe('lib/server-pricing', () => {
         false,
         FIXTURE_RATES,
       )
-      // base 25 * 1.3 = 32.5 → round 33; above minFare 30 → 33
-      expect(total).toBe(33)
+      // base 25 * 1.3 = 32.5 → round 33; night minimum = minFare 30 * 1.3 = 39 → 39
+      expect(total).toBe(39)
     })
 
     it('10km business first_class airport daytime → adds airportFee', () => {
@@ -216,9 +241,9 @@ describe('lib/server-pricing', () => {
         FIXTURE_RATES,
       )
       // Day: base=25 clamped to minFare 30 → discounted Math.round(30*0.9)=27
-      // Night: base=25*1.3=33 (above minFare) → discounted Math.round(33*0.9)=30
+      // Night: base=25*1.3=33, night minimum 30*1.3=39 → discounted Math.round(39*0.9)=35
       expect(dayTotal).toBe(27)
-      expect(nightTotal).toBe(30)
+      expect(nightTotal).toBe(35)
       expect(nightTotal).toBeGreaterThan(dayTotal)
     })
 
@@ -262,8 +287,8 @@ describe('lib/server-pricing', () => {
         false,
         FIXTURE_RATES,
       )
-      // 25 * 1.2 = 30 (tied to minFare); discounted Math.round(30*0.9)=27
-      expect(holidayTotal).toBe(27)
+      // 25 * 1.2 = 30; holiday minimum = minFare 30 * 1.2 = 36 → 36; discounted Math.round(36*0.9)=32
+      expect(holidayTotal).toBe(32)
     })
   })
 

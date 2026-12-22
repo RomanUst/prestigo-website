@@ -604,6 +604,31 @@ describe('POST /api/gnet/farmin NEW intake: replay (RECV-01)', () => {
     expect(mockRpc.mock.calls[0][0]).toBe('gnet_intake_new')
   })
 
+  it.each([
+    ['blank', ''],
+    ['spaces only', '   '],
+    ['null', null],
+    ['not an address', 'n/a'],
+    ['a header injection attempt', 'a@b.com\r\nBcc: x@y.com'],
+  ])('passenger email (%s) is dropped, the reservation is still accepted with the placeholder address', async (_name, email) => {
+    serveReplay()
+    rpcCreated()
+    const passengers = [{ ...validBookingPayload.passengers[0], email }]
+    const res = await POST(makeReq({ ...validBookingPayload, passengers }, authed))
+    expect((await res.json()).success).toBe(true)
+    const booking = (mockRpc.mock.calls[0][1] as Record<string, unknown>).p_booking as Record<string, unknown>
+    expect(booking.client_email).toBe('noreply@gnet.local')
+  })
+
+  it('passenger email: a valid address is kept, trimmed', async () => {
+    serveReplay()
+    rpcCreated()
+    const passengers = [{ ...validBookingPayload.passengers[0], email: ' guest@example.com ' }]
+    await POST(makeReq({ ...validBookingPayload, passengers }, authed))
+    const booking = (mockRpc.mock.calls[0][1] as Record<string, unknown>).p_booking as Record<string, unknown>
+    expect(booking.client_email).toBe('guest@example.com')
+  })
+
   it('rpc args: pickup stored as sent, no price or distance keys, transaction id byte for byte', async () => {
     serveReplay()
     rpcCreated()

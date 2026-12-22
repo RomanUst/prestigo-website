@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Copy } from 'lucide-react'
 import { BadgeShell, StatusBadge } from '@/components/admin/StatusBadge'
 import {
@@ -11,6 +11,7 @@ import {
 import { TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { isUpgrade, vehicleLabel, type FleetVehicleRow } from '@/lib/fleet'
 import { canNotifyDriver, NOT_TEST_DRIVER_LABEL, NOT_TEST_DRIVER_TEXT } from '@/lib/gnet-test-flag'
+import { useVisiblePoll } from '@/components/admin/useVisiblePoll'
 
 interface Assignment {
   id: string
@@ -184,8 +185,65 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, bookingIsTes
     return () => { cancelled = true }
   }, [bookingId])
 
+  // The driver answers the offer and moves the trip on from their own screen, so the shown assignment is refreshed
+  // in the background: every 30 s while the tab is visible, and at once when the booking's status changes. Only the
+  // shown data is replaced. The operator's own work is never touched: while the assign dialog is open (the Phase 98
+  // form of "a reassignment in progress") nothing is refreshed, and a failed refresh keeps what is on screen.
+  const modeRef = useRef(mode)
+  const dialogOpenRef = useRef(dialog.open)
+  useEffect(() => {
+    modeRef.current = mode
+    dialogOpenRef.current = dialog.open
+  })
+  const refreshSeqRef = useRef(0)
+  const refreshStoppedRef = useRef(false) // a 401: the session ended, stop asking until remount
+  const refreshAssignment = useCallback(async () => {
+    if (refreshStoppedRef.current) return
+    if (modeRef.current === 'loading' || dialogOpenRef.current) return
+    const seq = ++refreshSeqRef.current
+    try {
+      const res = await fetch(`/api/admin/bookings/${bookingId}/assignment`)
+      if (res.status === 401) {
+        refreshStoppedRef.current = true
+        return
+      }
+      if (!res.ok) return
+      const data = await res.json()
+      if (seq !== refreshSeqRef.current) return
+      // The operator opened the assign dialog while this request was on its way: their result wins.
+      if (dialogOpenRef.current) return
+      const next: Assignment | null = data.assignment ?? null
+      setAssignment(next)
+      setMode(prev => {
+        if (prev === 'assigned' && !next) return 'no-assignment'
+        if (prev === 'no-assignment' && next) return 'assigned'
+        return prev
+      })
+    } catch {
+      // keep what is shown; the next tick tries again
+    }
+  }, [bookingId])
+  // A newer booking id invalidates anything still in flight for the previous one.
+  useEffect(() => {
+    return () => {
+      refreshSeqRef.current++
+    }
+  }, [bookingId])
+
+  const isTerminal = TERMINAL_BOOKING_STATUSES.has(bookingStatus as BookingStatus)
+  useVisiblePoll(() => void refreshAssignment(), { enabled: !isTerminal })
+
+  // The list around the panel noticed a new booking status (driver en route, on location, ...): the trip-progress
+  // badge follows it without waiting for the next tick.
+  const lastStatusRef = useRef(bookingStatus)
+  useEffect(() => {
+    if (lastStatusRef.current === bookingStatus) return
+    lastStatusRef.current = bookingStatus
+    if (!isTerminal) void refreshAssignment()
+  }, [bookingStatus, isTerminal, refreshAssignment])
+
   // D-01 + D-02: hide entirely for terminal statuses (completed, cancelled, no_show: D-09) — guard placed AFTER hooks
-  if (TERMINAL_BOOKING_STATUSES.has(bookingStatus as BookingStatus)) {
+  if (isTerminal) {
     return null
   }
 

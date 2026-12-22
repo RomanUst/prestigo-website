@@ -212,9 +212,9 @@ export default async function TripScreenForToken({
 
   if (viewState === 'completed') {
     return cash ? (
-      <TripCompleted variant="reopened" token={parsedToken.data} cash={cash} />
+      <TripCompleted variant="reopened" token={parsedToken.data} cash={cash} {...(backHref ? { backHref } : {})} />
     ) : (
-      <TripCompleted variant="reopened" />
+      <TripCompleted variant="reopened" {...(backHref ? { backHref } : {})} />
     )
   }
 

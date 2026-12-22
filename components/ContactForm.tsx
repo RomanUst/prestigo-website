@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { BUSINESS_PHONE_DISPLAY } from '@/lib/contact-channels'
 import { Link } from '@/i18n/routing'
+import { trackOpenAiEvent } from '@/components/OpenAiAdsPixel'
 
 // Values posted to /api/contact and used as the GA4 `service` param stay the
 // English identifier (matches CorporateForm's trips-value pattern) — only the
@@ -101,6 +102,7 @@ export default function ContactForm() {
         value: 0,
       })
 
+      trackOpenAiEvent('lead_created', { type: 'customer_action' })
       setState('success')
       setForm({ name: '', email: '', phone: '', service: '', message: '', website: '' })
       setFormStartFired(false)

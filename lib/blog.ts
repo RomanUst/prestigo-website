@@ -88,9 +88,9 @@ export const JSX_POSTS: BlogPost[] = [
   {
     slug: "prague-airport-to-city-center",
     title:
-      "Prague Airport to City Centre 2026 — By Passenger Type (Full Guide)",
+      "Prague Airport to City Centre 2027 — By Passenger Type (Full Guide)",
     description:
-      "Prague Airport (PRG) to city centre in 2026: every option with real fares after the 1 Jan 2026 PID hike, neighbourhood-by-neighbourhood routing, and late-night protocols.",
+      "Prague Airport (PRG) to city centre in 2027: every option with real fares after the 1 Jan 2026 PID hike, neighbourhood-by-neighbourhood routing, and late-night protocols.",
     date: "2026-04-09",
     coverImage: "/hero-airport-transfer.webp",
     category: "Airport Transfer",

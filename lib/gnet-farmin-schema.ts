@@ -35,12 +35,21 @@ export const GnetLocationSchema = z
 // sends (the stripped data is otherwise unrecoverable); bounds are generous because the mapper clamps to the database
 // limits, and an overlong phone must not fail the whole reservation (RESEARCH Pitfall 2).
 export const NO_CRLF = /^[^\r\n]*$/
+// GNet sends the passenger email blank (or not an address at all) when the partner has none, e.g. the fleet
+// "Test Reservation" form. That is no reason to refuse the trip: the value is dropped and the booking gets the
+// placeholder address. Anything that survives is a valid one-line address, so SEC-09 still holds.
+const StrictEmail = z.string().email().max(200).regex(NO_CRLF)
+const PassengerEmail = z.preprocess((value) => {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return StrictEmail.safeParse(trimmed).success ? trimmed : undefined
+}, z.string().optional())
 export const GnetPassengerSchema = z
   .object({
     firstName:   z.string().max(100).regex(NO_CRLF).optional(),
     middleName:  z.string().max(100).regex(NO_CRLF).optional(),
     lastName:    z.string().max(100).regex(NO_CRLF).optional(),
-    email:       z.string().email().max(200).regex(NO_CRLF).optional(),
+    email:       PassengerEmail,
     phoneNumber: z.string().max(200).regex(NO_CRLF).optional(),
     phones: z
       .array(

@@ -31,6 +31,8 @@ export function outboxEventLabel(eventType: string): string {
       return 'Custom tour alert'
     case 'alert.contact_inquiry':
       return 'Contact form to Chatwoot'
+    case 'alert.change_request':
+      return 'Change request to Chatwoot'
     case 'gnet.price':
       return 'GNet price'
     case 'gnet.push':

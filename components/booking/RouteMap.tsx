@@ -27,6 +27,38 @@ function ensureMapsLibraryLoaded(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// resolveRouteEndpoints — coordinates for a route whose endpoint is known by address only.
+// Manual and partner bookings are stored without coordinates; Directions takes an address as well and
+// answers with the two end points. Uses the Directions API this map already calls (no new API, no new key).
+// Resolves null when there is no route; rejects when the Maps library cannot load.
+// ---------------------------------------------------------------------------
+export type RouteEndpoint = { lat: number; lng: number } | string
+
+export async function resolveRouteEndpoints(
+  origin: RouteEndpoint,
+  destination: RouteEndpoint,
+): Promise<{ origin: { lat: number; lng: number }; destination: { lat: number; lng: number } } | null> {
+  await ensureMapsLibraryLoaded()
+  try {
+    const result = await new google.maps.DirectionsService().route({
+      origin,
+      destination,
+      travelMode: google.maps.TravelMode.DRIVING,
+    })
+    const legs = result.routes[0]?.legs ?? []
+    const start = legs[0]?.start_location
+    const end = legs[legs.length - 1]?.end_location
+    if (!start || !end) return null
+    return {
+      origin: { lat: start.lat(), lng: start.lng() },
+      destination: { lat: end.lat(), lng: end.lng() },
+    }
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Greyscale map styles — minimal tile style, hide POI + transit labels
 // ---------------------------------------------------------------------------
 const GREYSCALE_STYLES: google.maps.MapTypeStyle[] = [

@@ -18,6 +18,7 @@ import { FeeCaseBadge, CashChip, hasPendingFeeCase } from './FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
 import { useBookingPanel, useBookingEvents } from './BookingPanelProvider'
+import { useVisiblePoll } from './useVisiblePoll'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import type { BookingStatus } from '@/lib/booking-status'
 import {
@@ -248,12 +249,23 @@ export default function BookingsTable({
 
   // Phase 90 plan 05: bookings open in the shared side panel (D-02/D-03). The provider owns the moves, their
   // dialogs and the panel; every row change (a move, a panel save) reaches this list as a 'patched' event.
-  const { openBooking, selected, syncRows, moves, setReferenceSearchHandler } = useBookingPanel()
+  const { openBooking, selected, syncRows, moves, setReferenceSearchHandler, pausePolling } = useBookingPanel()
+
+  // Only the newest list request may write state: a background refresh must never overwrite a newer filter or page.
+  const fetchSeqRef = useRef(0)
+  const fetchInFlightRef = useRef(false)
+  const fetchSilentRef = useRef(false)
+  // Set by a 401 on a background refresh (the session ended): the list stops asking until it remounts.
+  const pollStoppedRef = useRef(false)
+  const silentRefreshRef = useRef<() => void>(() => {})
 
   useBookingEvents(useCallback((e) => {
     // 'stale' is ignored on purpose: a 409 keeps the row as it is and the list does not reload by itself.
     if (e.type === 'patched') {
       setBookings(prev => prev.map(b => b.id === e.id ? { ...b, ...e.patch } : b))
+      // A request that left before this change was saved may carry the old row. Replace it with one that starts
+      // now, so it cannot undo the patch.
+      if (fetchInFlightRef.current) silentRefreshRef.current()
     }
   }, []))
 
@@ -286,8 +298,15 @@ export default function BookingsTable({
     syncRows(bookings)
   }, [bookings, syncRows])
 
-  const fetchBookings = useCallback(async () => {
-    setLoading(true)
+  // `silent` is the background refresh: the rows stay on screen while it runs (no loading state, no scroll jump) and
+  // a failure keeps them as they are; the next tick tries again.
+  const fetchBookings = useCallback(async (background = false) => {
+    // A background refresh that replaces a visible load still in flight takes over its loading and error state.
+    const silent = background && !(fetchInFlightRef.current && !fetchSilentRef.current)
+    const seq = ++fetchSeqRef.current
+    fetchInFlightRef.current = true
+    fetchSilentRef.current = silent
+    if (!silent) setLoading(true)
     try {
       const params = new URLSearchParams()
       params.set('page', String(page))
@@ -310,26 +329,47 @@ export default function BookingsTable({
       }
 
       const res = await fetch(`/api/admin/bookings?${params.toString()}`)
+      if (seq !== fetchSeqRef.current) return
       if (!res.ok) {
+        if (res.status === 401) pollStoppedRef.current = true
+        if (silent) return
         console.error('Failed to load bookings', res.status)
         setFetchFailed(true)
         return
       }
       const data = await res.json()
+      if (seq !== fetchSeqRef.current) return
       setFetchFailed(false)
       setBookings(data.bookings ?? [])
       setTotal(data.total ?? 0)
     } catch (err) {
+      if (seq !== fetchSeqRef.current || silent) return
       console.error('fetchBookings error', err)
       setFetchFailed(true)
     } finally {
-      setLoading(false)
+      if (seq === fetchSeqRef.current) {
+        fetchInFlightRef.current = false
+        setLoading(false)
+      }
     }
   }, [page, tripType, statusFilter, testFilter, debouncedSearch, startDate, endDate, horizon, horizonDays])
 
   useEffect(() => {
     fetchBookings()
   }, [fetchBookings])
+
+  const silentRefresh = useCallback(() => {
+    if (pollStoppedRef.current) return
+    void fetchBookings(true)
+  }, [fetchBookings])
+  useEffect(() => {
+    silentRefreshRef.current = silentRefresh
+  }, [silentRefresh])
+
+  // Statuses change outside this page (the driver accepts or moves the trip on, a partner update, another operator),
+  // so the list refreshes itself every 30 s while the tab is visible. It waits while a dialog is open or the panel
+  // holds unsaved input, and catches up as soon as that ends.
+  useVisiblePoll(silentRefresh, { paused: pausePolling })
 
   const handleFilterChange = useCallback((setter: (v: string) => void) => (v: string) => {
     setter(v)

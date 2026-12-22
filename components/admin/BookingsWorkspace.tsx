@@ -353,7 +353,8 @@ export default function BookingsWorkspace({
       </div>
 
       {/* One provider for all three tabs: the side panel and the money dialogs are mounted once. */}
-      <BookingPanelProvider>
+      {/* While the New Booking form is open nothing behind it refreshes: the operator is typing a booking in. */}
+      <BookingPanelProvider paused={showNewBooking}>
         <div
           role="tablist"
           aria-label="Bookings view"
