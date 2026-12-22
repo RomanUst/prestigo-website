@@ -11,6 +11,7 @@ import { formatVehicleLabel } from '@/lib/email'
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'
 import { dropoffText, firstNameOf, plateLabel, pragueDayLabel, tourDropoffText } from '@/lib/driver-cabinet/format'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
+import { isTestBooking } from '@/lib/gnet-test-flag'
 
 // Minimal structural type of the service client: the tests pass an in-memory stand-in.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -21,7 +22,7 @@ type ServiceClient = { from: (table: string) => any }
  * the recorded select strings against the forbidden-column list.
  */
 export const RIDE_SELECT =
-  'id, status, created_at, booking_id, vehicle_id, fleet_vehicles(plate), bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk, trip_type, tour_title)'
+  'id, status, created_at, booking_id, vehicle_id, fleet_vehicles(plate), bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk, trip_type, tour_title, is_test)'
 
 export type RideBadge = 'en_route' | 'on_location' | 'on_board' | 'completed' | 'cancelled' | 'no_show'
 
@@ -39,6 +40,8 @@ export interface RideRowView {
   bookingStatus: string
   /** The driver's own fee when it is a positive integer, else null. Lists never print it; only monthFeeTotal sums it. */
   feeCzk: number | null
+  /** A test trip (Phase 100 D-10): the row carries the TEST mark. Missing means not test. */
+  isTest?: boolean
 }
 
 export interface DayGroup {
@@ -65,6 +68,7 @@ interface RideBooking {
   driver_price_czk: number | null
   trip_type?: string | null
   tour_title?: string | null
+  is_test?: boolean | null
 }
 
 interface RideRow {
@@ -164,6 +168,7 @@ function toEntry(row: RideRow, booking: RideBooking): Entry {
       accessibleName: parts.join(', '),
       bookingStatus: booking.status,
       feeCzk: typeof fee === 'number' && Number.isInteger(fee) && fee > 0 ? fee : null,
+      isTest: isTestBooking(booking),
     },
   }
 }
