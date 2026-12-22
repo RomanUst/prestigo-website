@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-19-PLAN.md
-last_updated: "2026-12-22T16:36:22.486Z"
+stopped_at: Completed 100-28-PLAN.md
+last_updated: "2026-12-22T16:42:53.074Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 950deb09f53c87f700aa18416a5f99b1e7043b5b
+state_head: e1eceff6027bcbb991a70f0f97f739c8ff47c5ec
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 121
+  completed_plans: 122
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 26 of 29
+Plan: 27 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -337,6 +337,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-18: a test calendar block carries the month-item aria-label of the UI contract; blocks that are not test stay without an aria-label. UI choices 5 and 6 are provisional (owner review).
 - [Phase 100]: 100-24: the Exchange log tab is read only, searches the whole transaction id on submit, drops the answer of a replaced load; the GNet section subtitle now names the log
 - [Phase 100]: 100-19: booking view note uses the TEST chip sentence; the Test sender chip follows the partner flag, the note follows the booking flag
+- [Phase 100]: 100-28: pickers offer only drivers that fit the Test driver rule (UI choice 10, provisional); the A-06 mismatch is read from every loaded driver, switched-off ones too
+- [Phase 100]: 100-28: BookingDetailPanel and DriverPickerDialog pass the booking test flag to DriverAssignmentSection (without it a test booking could not be assigned)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -528,8 +530,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T16:36:22.288Z
-Stopped at: Completed 100-19-PLAN.md
+Last session: 2026-12-22T16:42:52.881Z
+Stopped at: Completed 100-28-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -723,6 +725,7 @@ Resume file: None
 | Phase 100 P18 | 5 min | 3 tasks | 7 files |
 | Phase 100 P24 | 6 min | 2 tasks | 7 files |
 | Phase 100 P19 | 3min | 2 tasks | 5 files |
+| Phase 100 P28 | 4 min | 2 tasks | 7 files |
 
 ## Operator Next Steps
 
