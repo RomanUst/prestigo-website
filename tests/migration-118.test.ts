@@ -2,10 +2,12 @@
 import { describe, it, expect } from 'vitest'
 import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
 
-// Phase 100, plan 100-01: comment-stripped text contract of migration 118 (the GNet test flag).
+// Phase 100, plans 100-01 and 100-02: comment-stripped text contract of migration 118 (the GNet test flag).
 // A reservation of a test sender is stamped in its own intake transaction (D-01, D-02, A-10), the office switch marks the
 // existing ones (D-03), the evidence hold exists and is on (D-16), and the database refuses a real driver on a test trip
 // and a test driver on a real one (D-08, D-09).
+// The two live functions that must respect the flag are re-created, each verbatim plus one clause: stats_trips (D-06)
+// and admin_search_bookings (D-13).
 // Nothing here touches a database; the live proof is the rolled-back smoke of plan 100-02 (run by plan 100-26).
 
 // A missing file yields '' so every assertion fails on its expectation instead of crashing the suite.
@@ -68,6 +70,10 @@ const preview = fn('gnet_partner_test_preview')
 const setTest = fn('gnet_partner_set_test')
 const rule = fn('driver_assignments_test_rule')
 
+const m084 = tryLoad('084_booking_statuses_status_log.sql')
+const stats = bodyIn(m118, 'stats_trips')
+const STATS_CLAUSE = '\n    AND b.is_test = false'
+
 describe('118: scope of the file', () => {
   it('exists and is not trivially small', () => {
     expect(m118.length).toBeGreaterThan(3000)
@@ -83,13 +89,14 @@ describe('118: scope of the file', () => {
     expect(m118).not.toMatch(/GRANT [^;]* TO (PUBLIC|anon|authenticated)/)
   })
 
-  it('creates exactly the functions of plan 100-01', () => {
+  it('creates exactly the functions of plans 100-01 and 100-02', () => {
     const names = [...m118.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
     expect(names.sort()).toEqual([
       'driver_assignments_test_rule',
       'gnet_partner_set_test',
       'gnet_partner_test_preview',
       'gnet_stamp_test_booking',
+      'stats_trips',
     ])
   })
 
@@ -343,5 +350,38 @@ describe('118 driver_assignments_test_rule: both directions (D-08, D-09)', () =>
   it('re-creates neither calendar trigger', () => {
     const triggers = [...flat.matchAll(/CREATE TRIGGER (\w+)/g)].map((m) => m[1])
     expect(triggers.sort()).toEqual(['driver_assignments_test_rule', 'gnet_bookings_stamp_test'])
+  })
+})
+
+describe('118 stats_trips: no test reservation in the statistics (D-06)', () => {
+  it('is the 084 definition verbatim plus exactly one clause', () => {
+    const before = bodyIn(m084, 'stats_trips')
+    expect(before).not.toBe('')
+    expect(stats.split(STATS_CLAUSE)).toHaveLength(2)
+    expect(stats.replace(STATS_CLAUSE, '')).toBe(before)
+  })
+
+  it('puts the clause after the status list', () => {
+    const at = positions(norm(stats), ["b.status IN ('confirmed'", "'completed')", 'AND b.is_test = false;'])
+    expect(at.every((p) => p >= 0)).toBe(true)
+  })
+
+  it('keeps LANGUAGE sql, STABLE, SECURITY DEFINER and the empty search_path', () => {
+    expect(norm(stats)).toContain("LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''")
+  })
+
+  it('revokes the public roles and grants service_role again, after the definition', () => {
+    expectHardened('stats_trips', 'stats_trips()')
+    expectServiceRoleOnly('stats_trips()')
+    expect(flat.indexOf('GRANT EXECUTE ON FUNCTION public.stats_trips() TO service_role;')).toBeGreaterThan(
+      flat.indexOf('CREATE OR REPLACE FUNCTION public.stats_trips('),
+    )
+  })
+
+  it('does not re-create the three statistics RPCs that read it', () => {
+    expect(m118).not.toBe('')
+    for (const name of ['stats_conversion', 'stats_customers', 'stats_b2b']) {
+      expect(m118, name).not.toContain(`FUNCTION public.${name}(`)
+    }
   })
 })
