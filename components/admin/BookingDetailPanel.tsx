@@ -6,6 +6,7 @@ import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock
 import { GnetPushBlock } from './gnet/GnetPushBlock'
 import { GnetPartnerChangesBlock, hasPartnerChangeContent } from './gnet/GnetPartnerChangesBlock'
 import { GnetDeclineDialog } from './gnet/GnetDeclineDialog'
+import { GnetEvidenceSection } from './gnet/GnetEvidenceSection'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -807,6 +808,13 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
       <div style={{ marginTop: '16px' }} onClick={(e) => e.stopPropagation()}>
         <BookingChangeHistory bookingId={booking.id} refreshKey={historyBump} />
       </div>
+
+      {/* Phase 100 (D-26): everything GNet asks to see, closed until the office opens it; partner reservations only. */}
+      {booking.booking_source === 'gnet' && (
+        <div style={{ marginTop: '16px' }} onClick={(e) => e.stopPropagation()}>
+          <GnetEvidenceSection booking={booking} />
+        </div>
+      )}
 
       {/* Phase 97 (D-01): a pending partner reservation is declined, with a reason the partner reads, in place of Cancel
           (D-17: not once the exchange with the partner is closed) */}
