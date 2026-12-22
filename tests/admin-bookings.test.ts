@@ -621,20 +621,30 @@ describe('GET /api/admin/bookings — the test filter', () => {
     expect(Object.keys(rpcArgs(0))).not.toContain('p_test')
   })
 
+  // SWR-04: the second answer is not filtered by the database. The route filters the page itself by the stored flag
+  // and says so, because the total and the paging still count every booking.
+  const MIXED = [{ id: 'real-1', is_test: false }, { id: 'test-1', is_test: true }, { id: 'real-2' }]
+  const fallBack = (code: string) => {
+    supabaseServiceStub.rpc
+      .mockResolvedValueOnce(notFound(code))
+      .mockResolvedValueOnce({ data: [{ rows: MIXED, total_count: 7 }], error: null })
+  }
+  const ids = (json: { bookings: Array<{ id: string }> }) => json.bookings.map((b) => b.id)
+
   it.each(['PGRST202', '42883'])(
-    'calls once more without p_test and answers 200 when the database has no p_test yet (%s)',
+    'calls once more without p_test, hides the test rows itself and says so (%s)',
     async (code) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      supabaseServiceStub.rpc
-        .mockResolvedValueOnce(notFound(code))
-        .mockResolvedValueOnce({ data: [{ rows: [{ id: 'b1' }], total_count: 7 }], error: null })
+      fallBack(code)
 
       const res = await get(`${BASE}&test=hide`)
 
       expect(res.status).toBe(200)
       const json = await res.json()
+      // A row without the field counts as not test.
+      expect(ids(json)).toEqual(['real-1', 'real-2'])
+      expect(json.testFilterFallback).toBe(true)
       expect(json.total).toBe(7)
-      expect(json.bookings).toHaveLength(1)
       expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(2)
       expect(supabaseServiceStub.rpc.mock.calls[1][0]).toBe('admin_search_bookings')
       expect(rpcArgs(0)).toStrictEqual({ ...BASE_ARGS, p_test: 'hide' })
@@ -644,6 +654,41 @@ describe('GET /api/admin/bookings — the test filter', () => {
       warn.mockRestore()
     },
   )
+
+  it.each(['PGRST202', '42883'])('"Only test" never shows a real booking in the fallback (%s)', async (code) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fallBack(code)
+
+    const res = await get(`${BASE}&test=only`)
+
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(ids(json)).toEqual(['test-1'])
+    expect(json.testFilterFallback).toBe(true)
+    expect(json.total).toBe(7)
+    warn.mockRestore()
+  })
+
+  it.each(['hide', 'only'])('returns the database rows and no fallback key when test=%s works', async (value) => {
+    supabaseServiceStub.rpc.mockResolvedValue({ data: [{ rows: MIXED, total_count: 3 }], error: null })
+
+    const res = await get(`${BASE}&test=${value}`)
+
+    const json = await res.json()
+    expect(ids(json)).toEqual(['real-1', 'test-1', 'real-2'])
+    expect(Object.keys(json)).not.toContain('testFilterFallback')
+  })
+
+  it('leaves the rows alone and adds no key without a test filter', async () => {
+    supabaseServiceStub.rpc.mockResolvedValue({ data: [{ rows: MIXED, total_count: 3 }], error: null })
+
+    const res = await get(BASE)
+
+    const json = await res.json()
+    expect(ids(json)).toEqual(['real-1', 'test-1', 'real-2'])
+    expect(Object.keys(json)).not.toContain('testFilterFallback')
+    expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(1)
+  })
 
   it('retries at most once: a second failure is a 500', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -655,6 +700,22 @@ describe('GET /api/admin/bookings — the test filter', () => {
     expect(res.status).toBe(500)
     expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(2)
     warn.mockRestore()
+    error.mockRestore()
+  })
+
+  // SIN-11: the log of a failed RPC carries the code of the database answer, never its message.
+  it.each([
+    [{ code: '57014', message: 'canceling statement for jane@example.com' }, '57014'],
+    [{ code: '', message: 'fetch failed for jane@example.com' }, 'unknown'],
+    [{ message: 'fetch failed for jane@example.com' }, 'unknown'],
+  ])('logs only the code of a failed RPC (%#)', async (dbError, logged) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    supabaseServiceStub.rpc.mockResolvedValue({ data: null, error: dbError })
+
+    const res = await get('page=0')
+
+    expect(res.status).toBe(500)
+    expect(error.mock.calls).toEqual([[`[admin/bookings.GET] RPC failed: code=${logged}`]])
     error.mockRestore()
   })
 
