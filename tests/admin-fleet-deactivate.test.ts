@@ -64,6 +64,10 @@ function install() {
     if (table === 'drivers') {
       return { select: () => ({ in: async () => ({ data: driverRows, error: null }) }) }
     }
+    if (table === 'bookings') {
+      // the separate bookings.is_test read of the send-time rule (100-11): the released trips are real
+      return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { is_test: false }, error: null }) }) }) }
+    }
     throw new Error(`unexpected table ${table}`)
   })
 }
