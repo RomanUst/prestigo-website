@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -65,19 +65,32 @@ function listing(overrides: Record<string, unknown> = {}) {
 type Answer = { status?: number; body?: unknown; raw?: string; exit?: number }
 type Call = { args: string[]; config: string; env: string; url: string }
 
+// Written once: macOS checks every new executable on its first run, which costs about a second each time.
+let binDir: string
 let root: string
 let logDir: string
 let workDir: string
 let homeDir: string
+
+// Each run starts bash and node; a busy machine must not turn that into a time-out.
+vi.setConfig({ testTimeout: 30_000 })
+
+beforeAll(() => {
+  binDir = mkdtempSync(join(tmpdir(), 'gnet-purge-bin-'))
+  writeFileSync(join(binDir, 'curl'), FAKE_CURL)
+  chmodSync(join(binDir, 'curl'), 0o755)
+})
+
+afterAll(() => {
+  rmSync(binDir, { recursive: true, force: true })
+})
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'gnet-purge-test-'))
   logDir = join(root, 'log')
   workDir = join(root, 'work')
   homeDir = join(root, 'home')
-  for (const d of [join(root, 'bin'), logDir, workDir, homeDir]) mkdirSync(d)
-  writeFileSync(join(root, 'bin/curl'), FAKE_CURL)
-  chmodSync(join(root, 'bin/curl'), 0o755)
+  for (const d of [logDir, workDir, homeDir]) mkdirSync(d)
 })
 
 afterEach(() => {
@@ -107,7 +120,7 @@ function calls(): Call[] {
 function run(args: string[], input = `${KEY}\n`, extraEnv: Record<string, string> = {}) {
   const env = {
     NODE_ENV: 'test' as const,
-    PATH: [join(root, 'bin'), dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
+    PATH: [binDir, dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
     HOME: homeDir,
     TMPDIR: workDir,
     FAKE_DIR: logDir,
