@@ -17,6 +17,7 @@ import {
   newFarmInTrace,
   outboundExchangeKind,
   redactCredentials,
+  redactText,
   scrubUnlinkedBody,
   NOT_STORED_MARKER,
   REDACTED_MARKER,
@@ -270,6 +271,119 @@ describe('buildOutboundRow', () => {
 
   it('does not throw on a start time that is not a date', () => {
     expect(() => outbound({ attempt: attempt({ startedAt: new Date('nonsense') }) })).not.toThrow()
+  })
+})
+
+// == An answer of GNet in every form (SWR-03) ========================================================================
+// Every credential value below is invented.
+
+const answered = (responseText: string) => outbound({ attempt: attempt({ responseText }) }).response_body
+
+describe('buildOutboundRow: a long, wrapped or non-JSON answer keeps no credential', () => {
+  it('parses a long JSON answer and filters a key deep inside', () => {
+    const long = { error: 'x'.repeat(10000), debug: { server: { password: 'inv3nted-pw' } } }
+    expect(answered(JSON.stringify(long))).toEqual({
+      error: long.error,
+      debug: { server: { password: REDACTED_MARKER } },
+    })
+  })
+
+  it('unwraps a JSON text that holds JSON and filters the inner object', () => {
+    const inner = JSON.stringify({ token: 'inv3nted-token', password: 'inv3nted-pw', note: 'kept' })
+    expect(answered(JSON.stringify(inner))).toEqual({
+      token: REDACTED_MARKER,
+      password: REDACTED_MARKER,
+      note: 'kept',
+    })
+  })
+
+  it('redacts a JSON text that holds a plain text', () => {
+    expect(answered(JSON.stringify('login failed, password=inv3nted-pw'))).toBe(
+      `login failed, password=${REDACTED_MARKER}`,
+    )
+  })
+
+  it('keeps a JSON text without a credential as it was', () => {
+    expect(answered('"OK"')).toBe('OK')
+  })
+
+  it('redacts an HTML error page as text and leaves the rest unchanged', () => {
+    const page = [
+      '<html><body><h1>Request Error</h1>',
+      '<pre>password=inv3nted-pw',
+      '"token":"inv3nted-token"',
+      'Authorization: Basic aW52ZW50ZWQ6c2VjcmV0',
+      'sent Bearer inv3nted.cred3ntial-value </pre></body></html>',
+    ].join('\n')
+    expect(answered(page)).toBe(
+      [
+        '<html><body><h1>Request Error</h1>',
+        `<pre>password=${REDACTED_MARKER}`,
+        `"token":"${REDACTED_MARKER}"`,
+        `Authorization: Basic ${REDACTED_MARKER}`,
+        `sent Bearer ${REDACTED_MARKER} </pre></body></html>`,
+      ].join('\n'),
+    )
+  })
+
+  it('redacts a cut JSON text', () => {
+    const cut = '{"error":"x","debug":{"password":"inv3nted-pw","headers":{"token":"inv3nted-tok'
+    expect(answered(cut)).toBe(
+      `{"error":"x","debug":{"password":"${REDACTED_MARKER}","headers":{"token":"${REDACTED_MARKER}`,
+    )
+  })
+
+  it('redacts a cut JSON text that was encoded twice', () => {
+    const cut = JSON.stringify(JSON.stringify({ password: 'inv3nted pw', keep: 1 })).slice(0, -1)
+    expect(answered(cut)).not.toContain('inv3nted')
+    expect(answered(cut)).toContain(REDACTED_MARKER)
+    expect(answered(cut)).toContain('keep')
+  })
+
+  it('stores an answer above the body cap as the marker', () => {
+    expect(answered('a'.repeat(70000))).toEqual({ truncated: true, bytes: 70002 })
+  })
+})
+
+describe('redactText: the credentials of a text', () => {
+  it.each(['', 'Reservation not found', 'passengers: 3', 'We need a basic sedan', 'password is wrong'])(
+    'gives "%s" back unchanged',
+    (text) => {
+      expect(redactText(text)).toBe(text)
+    },
+  )
+
+  it.each([
+    ['password=inv3nted-pw', `password=${REDACTED_MARKER}`],
+    ['PASSWD : inv3nted-pw', `PASSWD : ${REDACTED_MARKER}`],
+    ['{"token":"inv3nted","keep":1}', `{"token":"${REDACTED_MARKER}","keep":1}`],
+    ["pw='inv3nted with spaces' next", `pw='${REDACTED_MARKER}' next`],
+    ['{\\"password\\":\\"inv3nted pw\\"}', `{\\"password\\":\\"${REDACTED_MARKER}\\"}`],
+    ['"secret":"inv3nted \\" still the secret","a":1', `"secret":"${REDACTED_MARKER}","a":1`],
+    ['"Authorization":"Basic aW52ZW50ZWQ6c2VjcmV0"', `"Authorization":"${REDACTED_MARKER}"`],
+    ['Authorization: Basic aW52ZW50ZWQ6c2VjcmV0', `Authorization: Basic ${REDACTED_MARKER}`],
+    ['authorization=inv3nted', `authorization=${REDACTED_MARKER}`],
+    ['access_token=inv3nted&page=2', `access_token=${REDACTED_MARKER}&page=2`],
+    ['X-API-KEY: inv3nted', `X-API-KEY: ${REDACTED_MARKER}`],
+    ['GNET_PW=inv3nted; GNET_UID=1', `GNET_PW=${REDACTED_MARKER}; GNET_UID=1`],
+    [
+      'pwd: a1x; secret=b2x&api_key=c3x, api key = d4x',
+      `pwd: ${REDACTED_MARKER}; secret=${REDACTED_MARKER}&api_key=${REDACTED_MARKER}, api key = ${REDACTED_MARKER}`,
+    ],
+    [
+      'Bearer abcdefghijkl in the middle token=inv3nted',
+      `Bearer ${REDACTED_MARKER} in the middle token=${REDACTED_MARKER}`,
+    ],
+    ['token=inv3nted and Basic abcdefghijkl', `token=${REDACTED_MARKER} and Basic ${REDACTED_MARKER}`],
+  ])('cleans %s', (text, cleaned) => {
+    expect(redactText(text)).toBe(cleaned)
+  })
+
+  it('does not throw and does not stall on a long hostile text', () => {
+    for (const unit of ['\\', ' ', 'pw', 'token ', 'password="', 'Bearer ', '"\\']) {
+      const text = `token:${unit.repeat(Math.ceil(64000 / unit.length))}`
+      expect(() => redactText(text)).not.toThrow()
+    }
   })
 })
 

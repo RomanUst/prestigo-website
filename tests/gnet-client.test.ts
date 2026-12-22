@@ -25,6 +25,7 @@ process.env.GNET_API_URL = 'https://api.test.grdd.net'
 process.env.GNET_GRIDDID = 'prestigo-test'
 
 import { pushGnetStatus, gnetBaseFee, GNET_HTTP_TIMEOUT_MS, GnetClientError, type GnetStatus } from '@/lib/gnet-client'
+import { EXCHANGE_BODY_MAX_BYTES } from '@/lib/gnet-exchange-log'
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -482,14 +483,80 @@ describe('pushGnetStatus: onAttempt, one report per HTTP attempt', () => {
     expect(attempts[0].startedAt.getTime()).toBeGreaterThanOrEqual(before)
   })
 
-  it('cuts the answer text to 4000 characters', async () => {
+  it('gives a long answer to the observer whole, so it can still be parsed', async () => {
     mockGetGnetToken.mockResolvedValue('tok-1')
-    mockFetch.mockResolvedValue(new Response('a'.repeat(9000), { status: 200 }))
+    const answer = JSON.stringify({ error: 'x'.repeat(10000) })
+    mockFetch.mockResolvedValue(new Response(answer, { status: 200 }))
     const { attempts, onAttempt } = observer()
 
     await pushGnetStatus('RES', 'CANCEL', null, { onAttempt })
 
-    expect(attempts[0].responseText).toBe('a'.repeat(4000))
+    expect(attempts[0].responseText).toBe(answer)
+  })
+
+  it('cuts an answer longer than the body cap of the log at the cap', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(new Response('a'.repeat(EXCHANGE_BODY_MAX_BYTES + 5000), { status: 200 }))
+    const { attempts, onAttempt } = observer()
+
+    await pushGnetStatus('RES', 'CANCEL', null, { onAttempt })
+
+    expect(attempts[0].responseText).toBe('a'.repeat(EXCHANGE_BODY_MAX_BYTES))
+  })
+
+  it('takes the token out also when the answer writes it in another letter case', async () => {
+    mockGetGnetToken.mockResolvedValue(GUID_TOKEN)
+    mockFetch.mockResolvedValue(new Response(`a ${GUID_TOKEN.toUpperCase()} b ${GUID_TOKEN} c`, { status: 200 }))
+    const { attempts, onAttempt } = observer()
+
+    await pushGnetStatus('RES', 'CANCEL', null, { onAttempt })
+
+    expect(attempts[0].responseText).toBe('a [redacted] b [redacted] c')
+  })
+
+  it('takes out a token that holds pattern characters', async () => {
+    mockGetGnetToken.mockResolvedValue('a+b(c)*d.e?f1')
+    mockFetch.mockResolvedValue(new Response('got a+b(c)*d.e?f1 and abcde', { status: 200 }))
+    const { attempts, onAttempt } = observer()
+
+    await pushGnetStatus('RES', 'CANCEL', null, { onAttempt })
+
+    expect(attempts[0].responseText).toBe('got [redacted] and abcde')
+  })
+
+  it('the error detail of a rejected push carries no credential value', async () => {
+    // Every value here is invented.
+    const answer = [
+      'password=inv3nted-pw',
+      '"token":"inv3nted-token"',
+      'Authorization: Basic aW52ZW50ZWQ6c2VjcmV0',
+      'Bearer inv3nted.cred3ntial-value',
+      `session ${GUID_TOKEN.toUpperCase()} over`,
+    ].join('\n')
+    mockGetGnetToken.mockResolvedValue(GUID_TOKEN)
+    mockFetch.mockResolvedValue(new Response(answer, { status: 422 }))
+
+    const err = await pushGnetStatus('RES', 'CANCEL', null).catch((e: unknown) => e)
+
+    const message = (err as GnetClientError).message
+    expect(message).toContain(
+      'GNet returned 422: password=[redacted] "token":"[redacted]" Authorization: Basic [redacted] ' +
+        'Bearer [redacted] session [redacted] over [token: guid;',
+    )
+    expect(message).not.toMatch(/inv3nted|aW52ZW50/)
+    expect(message.toLowerCase()).not.toContain(GUID_TOKEN)
+  })
+
+  it('the error detail is cut to 300 characters after the cleaning', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(
+      new Response(`password=${'q'.repeat(400)} ${'z'.repeat(500)}`, { status: 422 }),
+    )
+
+    const err = await pushGnetStatus('RES', 'CANCEL', null).catch((e: unknown) => e)
+
+    const detail = `password=[redacted] ${'z'.repeat(500)}`.slice(0, 300)
+    expect((err as GnetClientError).message).toContain(`GNet returned 422: ${detail} [`)
   })
 
   it('a 401 and a successful retry give two reports', async () => {
@@ -594,8 +661,10 @@ describe('pushGnetStatus: onAttempt, one report per HTTP attempt', () => {
     mockGetGnetToken.mockResolvedValueOnce(GUID_TOKEN).mockResolvedValueOnce(GUID_TOKEN)
     mockFetch
       .mockResolvedValueOnce(new Response(`token ${GUID_TOKEN} expired`, { status: 401 }))
-      // the echoed token straddles the 4000 character cut
-      .mockResolvedValueOnce(new Response(`${'a'.repeat(3990)}${GUID_TOKEN} tail`, { status: 200 }))
+      // the echoed token straddles the cut at the body cap
+      .mockResolvedValueOnce(
+        new Response(`${'a'.repeat(EXCHANGE_BODY_MAX_BYTES - 10)}${GUID_TOKEN} tail`, { status: 200 }),
+      )
     const { attempts, onAttempt } = observer()
 
     await pushGnetStatus('RES', 'CANCEL', null, { onAttempt })
