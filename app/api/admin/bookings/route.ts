@@ -25,6 +25,7 @@ import { attachGnetInfo } from '@/lib/gnet-booking-info'
 import { attachReservationContent } from '@/lib/reservation-content'
 import { attachTripVehicles } from '@/lib/fleet-vehicle'
 import { LANDING_OFFSETS, pickupFromLanding } from '@/lib/airport-pickup'
+import { parseTestFilter } from '@/lib/gnet-test-flag'
 
 // The status change itself (VALID_TRANSITIONS check, write, side effects) lives in
 // lib/booking-status-service.ts (Phase 87 D-01). VALID_TRANSITIONS is the canonical
@@ -233,6 +234,10 @@ export async function GET(request: Request) {
   const rawHorizon = searchParams.get('horizon')
   const horizon = rawHorizon && KNOWN_HORIZONS.has(rawHorizon) ? rawHorizon : null
 
+  // Phase 100 (D-13, A-01): test reservations are listed by default. Only the exact words 'hide' and 'only' travel to
+  // the database as p_test; anything else is the default and adds no argument.
+  const testFilter = parseTestFilter(searchParams.get('test'))
+
   // Horizon → date-range + sort resolution (D-01: server-computed Prague
   // "today", never client-derived). D-07: an explicit manual startDate/endDate
   // takes session precedence over horizon — the horizon branch runs ONLY when
@@ -297,18 +302,30 @@ export async function GET(request: Request) {
   // We still cap the search string length defensively.
   const boundedSearch = search ? search.trim().slice(0, 100) : null
 
-  const { data, error: dbError } = await supabase
-    .rpc('admin_search_bookings', {
-      p_query:      boundedSearch,
-      p_start_date: resolvedStartDate,
-      p_end_date:   resolvedEndDate,
-      p_trip_type:  tripType ?? null,
-      p_status:     statusFilter,
-      p_sort:       sort,
-      p_offset:     page * limit,
-      p_limit:      limit,
-      p_hide_cancelled: hideCancelled,
-    })
+  const searchArgs = {
+    p_query:      boundedSearch,
+    p_start_date: resolvedStartDate,
+    p_end_date:   resolvedEndDate,
+    p_trip_type:  tripType ?? null,
+    p_status:     statusFilter,
+    p_sort:       sort,
+    p_offset:     page * limit,
+    p_limit:      limit,
+    p_hide_cancelled: hideCancelled,
+  }
+
+  let { data, error: dbError } = await supabase.rpc(
+    'admin_search_bookings',
+    testFilter ? { ...searchArgs, p_test: testFilter } : searchArgs,
+  )
+
+  // p_test comes with migration 118. The KPI cards send test=hide on every load, so while the database answers
+  // "function not found" (PostgREST PGRST202, Postgres 42883) the call is made once more without it. That second
+  // answer is UNFILTERED, which is what this page showed before the flag existed.
+  if (testFilter && (dbError?.code === 'PGRST202' || dbError?.code === '42883')) {
+    console.warn(`[admin/bookings] p_test unavailable code=${dbError.code}`)
+    ;({ data, error: dbError } = await supabase.rpc('admin_search_bookings', searchArgs))
+  }
 
   if (dbError) {
     console.error('[admin/bookings.GET] RPC failed:', dbError.message)
