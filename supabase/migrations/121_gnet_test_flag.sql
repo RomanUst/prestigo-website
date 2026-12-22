@@ -94,8 +94,13 @@ CREATE TRIGGER gnet_bookings_stamp_test
 -- definer function may call that internal helper. with_real_driver lists the reservations whose current driver is not a
 -- test driver, as reference, status and pickup date only: no name, phone or address. The list holds at most 200 entries;
 -- with_real_driver_count is the full number.
+-- Every count is over bookings of source gnet, the only ones the switch marks (plan 100-31, IN-05).
+-- reservations_to_restore is what the restore of section 5b would un-mark and with_test_driver_count how many of those
+-- would block it: the same candidate rule as there. Its "no other test sender" condition keeps the number meaningful
+-- while this sender is still on: it shows what a restore would do once the sender is off.
 -- Answer: {status: 'ok', is_service_record, is_test, reservations_total, reservations_to_mark, with_real_driver_count,
--- with_real_driver: [{reference, status, pickup_date}]} or {status: 'not_found'}.
+-- with_real_driver: [{reference, status, pickup_date}], reservations_to_restore, with_test_driver_count} or
+-- {status: 'not_found'}.
 CREATE OR REPLACE FUNCTION public.gnet_partner_test_preview(p_partner_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -110,6 +115,8 @@ DECLARE
   v_to_mark integer := 0;
   v_real    integer := 0;
   v_list    jsonb := '[]'::jsonb;
+  v_to_restore       integer := 0;
+  v_with_test_driver integer := 0;
 BEGIN
   SELECT p.account_number, p.is_test INTO v_account, v_is_test
     FROM public.gnet_partners p
@@ -121,7 +128,8 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE b.is_test = false)
     INTO v_total, v_to_mark
     FROM public.bookings b
-   WHERE b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id);
+   WHERE b.booking_source = 'gnet'
+     AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id);
 
   SELECT count(*),
          COALESCE(
@@ -138,9 +146,37 @@ BEGIN
         FROM public.bookings b
        CROSS JOIN LATERAL public.gnet_current_assignment(b.id) c
         JOIN public.drivers d ON d.id = c.driver_id
-       WHERE b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+       WHERE b.booking_source = 'gnet'
+         AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
          AND d.is_test = false
     ) h;
+
+  SELECT count(*) INTO v_to_restore
+    FROM public.bookings b
+   WHERE b.is_test = true
+     AND b.booking_source = 'gnet'
+     AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+     AND NOT EXISTS (SELECT 1
+                       FROM public.gnet_bookings o
+                       JOIN public.gnet_partners q ON q.id = o.partner_id
+                      WHERE o.booking_id = b.id
+                        AND o.partner_id <> p_partner_id
+                        AND q.is_test = true);
+
+  SELECT count(*) INTO v_with_test_driver
+    FROM public.bookings b
+   CROSS JOIN LATERAL public.gnet_current_assignment(b.id) c
+    JOIN public.drivers d ON d.id = c.driver_id
+   WHERE b.is_test = true
+     AND b.booking_source = 'gnet'
+     AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+     AND NOT EXISTS (SELECT 1
+                       FROM public.gnet_bookings o
+                       JOIN public.gnet_partners q ON q.id = o.partner_id
+                      WHERE o.booking_id = b.id
+                        AND o.partner_id <> p_partner_id
+                        AND q.is_test = true)
+     AND d.is_test = true;
 
   RETURN jsonb_build_object(
     'status', 'ok',
@@ -149,7 +185,9 @@ BEGIN
     'reservations_total', v_total,
     'reservations_to_mark', v_to_mark,
     'with_real_driver_count', v_real,
-    'with_real_driver', v_list
+    'with_real_driver', v_list,
+    'reservations_to_restore', v_to_restore,
+    'with_test_driver_count', v_with_test_driver
   );
 END;
 $$;
@@ -166,8 +204,13 @@ GRANT EXECUTE ON FUNCTION public.gnet_partner_test_preview(uuid) TO service_role
 -- booking in a calendar-active status, so its office event is removed. The status list is the one of the live
 -- notify_booking_gcal_sync (migration 084). OFF writes the partner row only and affects future reservations: a
 -- reservation never goes from test back to real here.
+-- ON locks the bookings it is going to mark in id order before it updates them: the order the vehicle switch-off and the
+-- purge use, so two office actions on the same trips cannot deadlock. A booking of another source is never marked,
+-- because the purge could never list it. test_total is the number of test reservations of the sender after the call, so
+-- a repeated switch says how many reservations are test instead of a bare marked 0.
 -- p_actor is the operator's auth user id, taken from the session by the admin route.
--- Answer: {status: 'on' | 'off', marked} or {status: 'service_record' | 'not_found' | 'invalid', marked: 0}.
+-- Answer: {status: 'on', marked, test_total} | {status: 'off', marked: 0} |
+-- {status: 'service_record' | 'not_found' | 'invalid', marked: 0}.
 CREATE OR REPLACE FUNCTION public.gnet_partner_set_test(
   p_partner_id uuid,
   p_is_test boolean,
@@ -182,6 +225,7 @@ DECLARE
   active constant text[] := ARRAY['confirmed','assigned','en_route','on_location','on_board','completed','no_show'];
   v_account text;
   v_marked  integer := 0;
+  v_test_total integer := 0;
   r         record;
 BEGIN
   IF p_is_test IS NULL OR p_actor IS NULL THEN
@@ -209,10 +253,19 @@ BEGIN
     RETURN jsonb_build_object('status', 'off', 'marked', 0);
   END IF;
 
+  PERFORM b.id
+     FROM public.bookings b
+    WHERE b.is_test = false
+      AND b.booking_source = 'gnet'
+      AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+    ORDER BY b.id
+      FOR UPDATE;
+
   FOR r IN
     UPDATE public.bookings b
        SET is_test = true
      WHERE b.is_test = false
+       AND b.booking_source = 'gnet'
        AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
     RETURNING b.id, b.status
   LOOP
@@ -222,7 +275,13 @@ BEGIN
     END IF;
   END LOOP;
 
-  RETURN jsonb_build_object('status', 'on', 'marked', v_marked);
+  SELECT count(*) INTO v_test_total
+    FROM public.bookings b
+   WHERE b.is_test = true
+     AND b.booking_source = 'gnet'
+     AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id);
+
+  RETURN jsonb_build_object('status', 'on', 'marked', v_marked, 'test_total', v_test_total);
 END;
 $$;
 
