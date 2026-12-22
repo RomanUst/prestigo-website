@@ -15,6 +15,9 @@
 -- window between this apply and the code deploy the old route reads a refused or unchanged answer as an unknown answer and
 -- answers 503, so GNet retries.
 --
+-- p_snapshot may carry one key next to the 110 list: pickup_in_past (boolean; a missing key means false). It is not part
+-- of the stored trip: only gnet_apply_update reads it, after the refusal rule, and answers past.
+--
 -- The price job of an UPDATE is queued here, in the transaction of the write (integration_outbox), and no longer by the
 -- route: a request that committed and whose answer was lost still leaves its job. The route only publishes the key this
 -- function answers; a repeated UPDATE gets the key of the job that is still open and publishes it again.
@@ -240,6 +243,8 @@ REVOKE EXECUTE ON FUNCTION public.gnet_update_write(uuid, jsonb, jsonb, jsonb) F
 -- error rolls the whole UPDATE back, the route answers 503 and GNet retries the whole request. Nothing is planned for
 -- GNet here (D-08, D-09).
 -- Answers: {status: closed} | {status: unchanged, booking_reference, booking_status, price_key} |
+--   {status: past, booking_reference, booking_status} (p_snapshot.pickup_in_past is true and the trip is still open to
+--   the partner; nothing is written) |
 --   {status: refused, reason, booking_reference, booking_status, event_id, changes} |
 --   {status: updated, booking_reference, booking_status, event_id, changes,
 --    assignment: {assignment_id, driver_id, assignment_status} | null, driver_notice,
@@ -372,6 +377,15 @@ BEGIN
       'event_id', v_event_id,
       'changes', v_changes
     );
+  END IF;
+
+  -- WR-01. The route computes pickup_in_past on the wall clock of the pickup location and sends it next to raw_payload. It
+  -- is read only here, after the refusal rule: a trip that is closed to the partner was already answered above (D-06,
+  -- D-07). Only the JSON true counts, and the comparison is jsonb with jsonb, so no value of the key can raise. Declared
+  -- consequence of this order: an identical resend on a still-open booking whose pickup has passed in the meantime is
+  -- answered past and not unchanged (nothing is diffed here), which is what the route answers today.
+  IF p_snapshot -> 'pickup_in_past' = 'true'::jsonb THEN
+    RETURN jsonb_build_object('status', 'past', 'booking_reference', v_ref, 'booking_status', v_status);
   END IF;
 
   -- Applied. A change of time or route keeps the assignment and the status (D-08); note text new to the booking arrives

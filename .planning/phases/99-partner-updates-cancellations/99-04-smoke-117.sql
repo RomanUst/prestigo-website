@@ -36,6 +36,8 @@
 --   price_write_locked     F (confirmed, no agreed price): the price write answers locked and the amounts stay
 --   price_write_delivered  I (CONFIRMED delivered) and J (pending, CONFIRMED delivered): the price write answers locked
 --                          and the amounts stay
+--   past                   D (pending) sent with pickup_in_past true answers past and nothing is written; B (confirmed,
+--                          inside the hour) sent with it and a changed field answers refused, not past (D-06, D-07)
 --   closed                 E (cancelled): answered closed, nothing written
 --   release_class          F (assigned, business_van vehicle) asked for first_class: back to confirmed through the status
 --                          writer, assignment declined and released, history and event rows (D-09)
@@ -533,6 +535,29 @@ BEGIN
     RAISE EXCEPTION 'SMOKE_FAIL_117 price_write_applied % rows=% state=%', s2, n, s;
   END IF;
   r := r || 'price_write_applied ';
+
+  -- Step 13e: past. Part one: D is pending, the request changes a field and says its pickup has passed.
+  st_before := pg_temp.smoke_state(bkD);
+  SELECT count(*) INTO n FROM public.gnet_partner_events WHERE booking_id = bkD;
+  SELECT count(*) INTO n2 FROM public.booking_edit_audit_log WHERE booking_id = bkD;
+  j := public.gnet_apply_update(bkD, d_flat || jsonb_build_object('luggage', 5), content,
+         d_snap || jsonb_build_object('pickup_in_past', true), true);
+  IF j ->> 'status' IS DISTINCT FROM 'past' OR j ->> 'booking_reference' IS DISTINCT FROM 'PRG-SMK04D'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'pending'
+     OR pg_temp.smoke_state(bkD) IS DISTINCT FROM st_before
+     OR n IS DISTINCT FROM (SELECT count(*) FROM public.gnet_partner_events WHERE booking_id = bkD)
+     OR n2 IS DISTINCT FROM (SELECT count(*) FROM public.booking_edit_audit_log WHERE booking_id = bkD) THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 past pending %', j;
+  END IF;
+  -- Part two: B is confirmed and inside the hour, so the refusal rule answers first.
+  st_before := pg_temp.smoke_state(bkB);
+  j := public.gnet_apply_update(bkB, near_b || jsonb_build_object('luggage', 6), content,
+         snap || jsonb_build_object('pickup_in_past', true), true);
+  IF j ->> 'status' IS DISTINCT FROM 'refused' OR j ->> 'reason' IS DISTINCT FROM 'too_close'
+     OR pg_temp.smoke_state(bkB) IS DISTINCT FROM st_before THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 past refused first %', j;
+  END IF;
+  r := r || 'past ';
 
   -- Step 14: closed.
   j := public.gnet_apply_update(bkE, far_b || jsonb_build_object('pickup_time', '14:00'), content, snap, true);
