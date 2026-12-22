@@ -74,8 +74,9 @@ const m084 = tryLoad('084_booking_statuses_status_log.sql')
 const stats = bodyIn(m121, 'stats_trips')
 const STATS_CLAUSE = '\n    AND b.is_test = false'
 
-// 089 is written with $function$ delimiters; 121 uses $$ so both text helpers can read it.
-const m089 = tryLoad('089_admin_search_bookings_hide_cancelled.sql').replace(/\$function\$/g, () => '$$')
+// The base is the LIVE definition, migration 120 (089 plus the pickup-time order inside a day). It is written with
+// $function$ delimiters; 121 uses $$ so both text helpers can read it.
+const m120 = tryLoad('120_admin_search_bookings_pickup_time_sort.sql').replace(/\$function\$/g, () => '$$')
 const search = bodyIn(m121, 'admin_search_bookings')
 const SEARCH_ARGUMENT = ',\n  p_test text DEFAULT NULL'
 const SEARCH_CLAUSE = [
@@ -416,20 +417,34 @@ describe('121 admin_search_bookings: the test filter of the admin list (D-13, A-
     expect(at.every((p) => p >= 0)).toBe(true)
   })
 
-  it('takes the nine arguments of 089 with their defaults, then p_test text DEFAULT NULL', () => {
-    const before = args(bodyIn(m089, 'admin_search_bookings'))
+  it('takes the nine arguments of 120 with their defaults, then p_test text DEFAULT NULL', () => {
+    const before = args(bodyIn(m120, 'admin_search_bookings'))
     expect(before).toHaveLength(9)
     expect(args(search)).toEqual([...before, 'p_test text DEFAULT NULL'])
     // every argument has a default: a call that names eight or nine of them still resolves
     for (const argument of args(search)) expect(argument).toContain(' DEFAULT ')
   })
 
-  it('is the 089 body verbatim plus one clause, delimiter normalised', () => {
-    const before = bodyIn(m089, 'admin_search_bookings')
+  it('is the 120 body verbatim plus one clause, delimiter normalised', () => {
+    const before = bodyIn(m120, 'admin_search_bookings')
     expect(before).toContain('AS $$')
     expect(search.split(SEARCH_ARGUMENT)).toHaveLength(2)
     expect(search.split(SEARCH_CLAUSE)).toHaveLength(2)
     expect(search.replace(SEARCH_ARGUMENT, '').replace(SEARCH_CLAUSE, '')).toBe(before)
+  })
+
+  it('keeps the pickup-time order of migration 120 where the page is cut and where it is returned', () => {
+    const order = (from: string) =>
+      [
+        `CASE WHEN p_sort = 'pickup_asc' THEN ${from}pickup_date END ASC,`,
+        `CASE WHEN p_sort = 'pickup_asc' THEN ${from}pickup_time END ASC,`,
+        `CASE WHEN p_sort = 'pickup_desc' THEN ${from}pickup_date END DESC,`,
+        `CASE WHEN p_sort = 'pickup_desc' THEN ${from}pickup_time END DESC,`,
+        `${from}created_at DESC`,
+      ].join(' ')
+    expect(body).toContain(`ORDER BY ${order('')} OFFSET p_offset`)
+    expect(body).toContain(`jsonb_agg(to_jsonb(paged.*) ORDER BY ${order('paged.')} )`)
+    expect(m121.split('\n').filter((line) => line.includes('pickup_time'))).toHaveLength(4)
   })
 
   it('filters beside the hide-cancelled group, in the one WHERE that counts and pages', () => {
@@ -453,7 +468,7 @@ describe('121 admin_search_bookings: the test filter of the admin list (D-13, A-
     expect(body).toContain('RETURNS TABLE(rows jsonb, total_count bigint)')
   })
 
-  it('stays SECURITY DEFINER with the search_path of 089, the one exception to the empty one', () => {
+  it('stays SECURITY DEFINER with the search_path of 120, the one exception to the empty one', () => {
     expect(body).toContain('SECURITY DEFINER')
     expect(body).toContain("SET search_path TO 'public', 'pg_temp'")
   })
