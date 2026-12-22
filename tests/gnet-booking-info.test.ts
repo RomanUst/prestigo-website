@@ -36,10 +36,12 @@ import {
 import { gnetDisplay, type AdminBooking } from '@/components/admin/bookingTypes'
 import type { PartnerEventRow } from '@/lib/gnet-partner-change'
 
+type DbError = { code?: string; message: string }
+
 function wireQuery(
-  result: { data: unknown; error: { message: string } | null },
-  ledger: { data: unknown; error: { message: string } | null } = { data: [], error: null },
-  events: { data: unknown; error: { message: string } | null } = { data: [], error: null },
+  result: { data: unknown; error: DbError | null },
+  ledger: { data: unknown; error: DbError | null } = { data: [], error: null },
+  events: { data: unknown; error: DbError | null } = { data: [], error: null },
 ) {
   inMock.mockResolvedValue(result)
   selectMock.mockReturnValue({ in: inMock })
@@ -576,7 +578,9 @@ describe('attachGnetInfo: the push summary (Phase 97)', () => {
 
 // == Phase 99: the partner change summary ============================================================================
 
-function eventRow(over: Partial<PartnerEventRow> & { id: string }): PartnerEventRow & { booking_id: string } {
+function eventRow(
+  over: Partial<PartnerEventRow> & { id: string; booking_id?: string },
+): PartnerEventRow & { booking_id: string } {
   return {
     booking_id: 'g1',
     kind: 'update',

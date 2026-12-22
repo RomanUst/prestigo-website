@@ -55,6 +55,7 @@ interface GnetRow {
   closed_total_eur?: number | string | null
   agreed_amount_eur?: number | string | null
   reference_amount_eur?: number | string | null
+  reference_calc_state?: string | null
   partner:
     | { id: string; name: string; account_number: string | null; review_state: 'to_review' | 'reviewed' }
     | Array<{ id: string; name: string; account_number: string | null; review_state: 'to_review' | 'reviewed' }>
@@ -65,16 +66,31 @@ interface GnetRow {
 const GNET_INFO_SELECT =
   'booking_id, requested_vehicle_type, mapped_vehicle_class, mapping_exact, price_calc_state, ' +
   'exchange_closed_at, exchange_closed_code, declined_at, decline_reason_code, decline_comment, ' +
-  'closed_total_eur, agreed_amount_eur, reference_amount_eur, ' +
+  'closed_total_eur, agreed_amount_eur, reference_amount_eur, reference_calc_state, ' +
   'partner:gnet_partners(id, name, account_number, review_state)'
+
+/**
+ * The only part of a failure that reaches the log: the database error code, 'unknown' without one. Database error text
+ * can carry partner data or schema detail, so it is never printed; a thrown error is logged as 'exception'.
+ */
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null | undefined)?.code
+  return typeof code === 'string' && code !== '' ? code : 'unknown'
+}
 
 /**
  * Adds `gnet` to every booking_source 'gnet' row with one query for the whole list. Site and manual rows are returned
  * untouched. Display enrichment must never break the list: on any failure the rows come back unchanged and the log
- * carries the error message only.
+ * carries a step name and a code only.
  */
 export async function attachGnetInfo<
-  T extends { id: string; booking_source?: string | null; status?: string | null; amount_eur?: number | string | null },
+  T extends {
+    id: string
+    booking_source?: string | null
+    status?: string | null
+    amount_eur?: number | string | null
+    driver_id?: string | null
+  },
 >(
   rows: T[],
 ): Promise<Array<T & { gnet?: AdminBookingGnet }>> {
@@ -86,12 +102,12 @@ export async function attachGnetInfo<
     const supabase = createSupabaseServiceClient()
     const res = await supabase.from('gnet_bookings').select(GNET_INFO_SELECT).in('booking_id', ids)
     if (res.error) {
-      console.error(`[gnet-booking-info] read failed: ${res.error.message}`)
+      console.error(`[gnet-booking-info] read failed code=${errorCode(res.error)}`)
       return rows
     }
     data = (res.data as unknown as GnetRow[] | null) ?? []
-  } catch (err) {
-    console.error(`[gnet-booking-info] read failed: ${err instanceof Error ? err.message : 'unknown'}`)
+  } catch {
+    console.error('[gnet-booking-info] read failed code=exception')
     return rows
   }
 
@@ -138,7 +154,12 @@ export async function attachGnetInfo<
       partner_changes:
         eventsByBooking === null
           ? null
-          : summarizePartnerChanges(eventsByBooking.get(r.booking_id) ?? [], r.reference_amount_eur ?? null),
+          : summarizePartnerChanges(eventsByBooking.get(r.booking_id) ?? [], {
+              referenceAmountEur: r.reference_amount_eur ?? null,
+              referenceState: r.reference_calc_state ?? null,
+              bookingStatus: own?.status ?? null,
+              bookingDriverId: own?.driver_id ?? null,
+            }),
     })
   }
 
@@ -300,7 +321,8 @@ export async function loadGnetPushSummary(bookingId: string): Promise<GnetPushSu
       supabase.from('bookings').select('status, amount_eur').eq('id', bookingId).maybeSingle(),
     ])
     if (ledger.error || gnet.error || booking.error || !gnet.data || !booking.data) {
-      console.error(`[gnet-booking-info] push summary read failed booking=${bookingId}`)
+      const code = errorCode(ledger.error ?? gnet.error ?? booking.error)
+      console.error(`[gnet-booking-info] push summary read failed booking=${bookingId} code=${code}`)
       return null
     }
     return summarizeGnetPush({
@@ -308,19 +330,19 @@ export async function loadGnetPushSummary(bookingId: string): Promise<GnetPushSu
       gnet: gnet.data as unknown as GnetPushStateColumns,
       booking: booking.data as unknown as { status: string; amount_eur: number | string | null },
     })
-  } catch (err) {
-    console.error(`[gnet-booking-info] push summary failed: ${err instanceof Error ? err.message : 'unknown'}`)
+  } catch {
+    console.error(`[gnet-booking-info] push summary failed booking=${bookingId} code=exception`)
     return null
   }
 }
 
-/** The ledger rows of many bookings in one query, grouped by booking. Null on any failure (logged by message only). */
+/** The ledger rows of many bookings in one query, grouped by booking. Null on any failure (logged by code only). */
 async function readLedgerRows(bookingIds: string[]): Promise<Map<string, GnetLedgerSummaryRow[]> | null> {
   try {
     const supabase = createSupabaseServiceClient()
     const res = await supabase.from('gnet_status_pushes').select(LEDGER_COLUMNS).in('booking_id', bookingIds)
     if (res.error) {
-      console.error(`[gnet-booking-info] push ledger read failed: ${res.error.message}`)
+      console.error(`[gnet-booking-info] push ledger read failed code=${errorCode(res.error)}`)
       return null
     }
     const grouped = new Map<string, GnetLedgerSummaryRow[]>()
@@ -330,8 +352,8 @@ async function readLedgerRows(bookingIds: string[]): Promise<Map<string, GnetLed
       grouped.set(row.booking_id, list)
     }
     return grouped
-  } catch (err) {
-    console.error(`[gnet-booking-info] push ledger read failed: ${err instanceof Error ? err.message : 'unknown'}`)
+  } catch {
+    console.error('[gnet-booking-info] push ledger read failed code=exception')
     return null
   }
 }
@@ -341,14 +363,15 @@ async function readLedgerRows(bookingIds: string[]): Promise<Map<string, GnetLed
 // Explicit columns: field names and flags only. The table holds no values, and nothing here reads raw_payload.
 const PARTNER_EVENT_COLUMNS =
   'id, booking_id, kind, outcome, reason_code, fields, driver_notice, assignment_removed, price_check, ' +
-  'pickup_moved_inside_hour, created_at, reviewed_at, driver_seen_at, ' +
+  'pickup_moved_inside_hour, created_at, reviewed_at, driver_seen_at, driver_id, ' +
   'assignment:driver_assignments(status, released_at)'
 // What can still put a mark on a booking: not reviewed, a partner cancel (kept for good, D-17), or a change the driver
 // was told about and has not seen (D-13 outlives "Reviewed").
+// Declared: it still loads unseen driver events of finished bookings (the mark is hidden); a status condition can narrow it.
 const PARTNER_EVENT_FILTER =
   'reviewed_at.is.null,outcome.eq.cancelled,and(driver_notice.is.true,driver_seen_at.is.null)'
 
-/** The partner events of many bookings in one query, grouped by booking. Null on any failure (logged by message only). */
+/** The partner events of many bookings in one query, grouped by booking. Null on any failure (logged by code only). */
 async function readPartnerEvents(bookingIds: string[]): Promise<Map<string, PartnerEventRow[]> | null> {
   try {
     const supabase = createSupabaseServiceClient()
@@ -359,7 +382,7 @@ async function readPartnerEvents(bookingIds: string[]): Promise<Map<string, Part
       .or(PARTNER_EVENT_FILTER)
       .order('created_at', { ascending: false })
     if (res.error) {
-      console.error(`[gnet-booking-info] partner events read failed: ${res.error.message}`)
+      console.error(`[gnet-booking-info] partner events read failed code=${errorCode(res.error)}`)
       return null
     }
     const grouped = new Map<string, PartnerEventRow[]>()
@@ -369,8 +392,8 @@ async function readPartnerEvents(bookingIds: string[]): Promise<Map<string, Part
       grouped.set(row.booking_id, list)
     }
     return grouped
-  } catch (err) {
-    console.error(`[gnet-booking-info] partner events read failed: ${err instanceof Error ? err.message : 'unknown'}`)
+  } catch {
+    console.error('[gnet-booking-info] partner events read failed code=exception')
     return null
   }
 }
@@ -380,20 +403,37 @@ async function readPartnerEvents(bookingIds: string[]): Promise<Map<string, Part
  * failure or when the booking is not a GNet booking: a summary is display data and never breaks an answer.
  */
 export async function loadPartnerChangeSummary(bookingId: string): Promise<GnetPartnerChangeSummary | null> {
-  const failed = (): null => {
-    console.error(`[gnet-booking-info] partner summary read failed booking=${bookingId}`)
+  const failed = (code: string): null => {
+    console.error(`[gnet-booking-info] partner summary read failed booking=${bookingId} code=${code}`)
     return null
   }
   try {
     const supabase = createSupabaseServiceClient()
-    const [events, gnet] = await Promise.all([
+    const [events, gnet, booking] = await Promise.all([
       readPartnerEvents([bookingId]),
-      supabase.from('gnet_bookings').select('reference_amount_eur').eq('booking_id', bookingId).maybeSingle(),
+      supabase
+        .from('gnet_bookings')
+        .select('reference_amount_eur, reference_calc_state')
+        .eq('booking_id', bookingId)
+        .maybeSingle(),
+      supabase.from('bookings').select('status, driver_id').eq('id', bookingId).maybeSingle(),
     ])
-    if (events === null || gnet.error || !gnet.data) return failed()
-    const { reference_amount_eur } = gnet.data as unknown as { reference_amount_eur: number | string | null }
-    return summarizePartnerChanges(events.get(bookingId) ?? [], reference_amount_eur)
+    // A failed events read has logged its own code already.
+    if (events === null || gnet.error || booking.error || !gnet.data || !booking.data) {
+      return failed(errorCode(gnet.error ?? booking.error))
+    }
+    const reference = gnet.data as unknown as {
+      reference_amount_eur: number | string | null
+      reference_calc_state: string | null
+    }
+    const trip = booking.data as unknown as { status: string | null; driver_id: string | null }
+    return summarizePartnerChanges(events.get(bookingId) ?? [], {
+      referenceAmountEur: reference.reference_amount_eur,
+      referenceState: reference.reference_calc_state,
+      bookingStatus: trip.status,
+      bookingDriverId: trip.driver_id,
+    })
   } catch {
-    return failed()
+    return failed('exception')
   }
 }

@@ -8,6 +8,7 @@
 // public.gnet_apply_cancel (migration 116) and public.gnet_apply_update v2 (migration 117). Any other shape is null and
 // the route answers 503, so GNet retries.
 
+import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { DISPLAY_NOTE_SCOPES, noteCaption, type DisplayNoteScope } from '@/lib/reservation-display'
 
 // ─── Refusals (D-01, D-02, D-05, D-06) ──────────────────────────────────────────────────────────
@@ -437,6 +438,8 @@ export interface PartnerEventRow {
   created_at: string
   reviewed_at: string | null
   driver_seen_at: string | null
+  /** The driver the event was written for. */
+  driver_id: string | null
   /** The embedded driver_assignments row: PostgREST answers an object, a one-element array or null. */
   assignment: PartnerEventAssignment | PartnerEventAssignment[] | null
 }
@@ -459,7 +462,28 @@ export interface GnetPartnerChangeSummary {
   changedAt: string | null
   driverNotSeenAt: string | null
   cancelledByPartnerAt: string | null
-  priceCheck: { referenceAmountEur: number | null } | null
+  /**
+   * An unreviewed change asks the office to check the price. `state` is the reference run and `at` the newest such
+   * change; both are optional so rows and fixtures without them keep compiling.
+   */
+  priceCheck: { referenceAmountEur: number | null; state?: ReferenceCalcState | null; at?: string } | null
+}
+
+const REFERENCE_CALC_STATES = ['pending', 'done', 'failed'] as const
+
+/** gnet_bookings.reference_calc_state: the run that computes the reference figure. */
+export type ReferenceCalcState = (typeof REFERENCE_CALC_STATES)[number]
+
+/** What the summary needs to know about the booking itself. */
+export interface PartnerSummaryContext {
+  /** gnet_bookings.reference_amount_eur (a numeric column may arrive as a string). */
+  referenceAmountEur: unknown
+  /** gnet_bookings.reference_calc_state. */
+  referenceState?: unknown
+  /** bookings.status. */
+  bookingStatus?: string | null
+  /** bookings.driver_id. */
+  bookingDriverId?: string | null
 }
 
 function time(iso: string): number {
@@ -480,19 +504,31 @@ function positiveAmount(v: unknown): number | null {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
+function referenceState(v: unknown): ReferenceCalcState | null {
+  return (REFERENCE_CALC_STATES as ReadonlyArray<unknown>).includes(v) ? (v as ReferenceCalcState) : null
+}
+
 /**
  * What the office sees for one booking. "Reviewed" clears the changed, refused and price marks; the driver's "Seen" is a
  * separate state (D-13), and "Cancelled by partner" stays for good (D-17).
+ *
+ * The driver mark is shown only while the driver who was told can still press Seen: the trip is open and he is still the
+ * booking's driver (lib/driver-trip-step.ts accepts no other press). That is why it needs the booking's status and
+ * driver; without a driver there is no mark.
  */
 export function summarizePartnerChanges(
   rows: ReadonlyArray<PartnerEventRow>,
-  referenceAmountEur: unknown,
+  context: PartnerSummaryContext,
 ): GnetPartnerChangeSummary {
+  const { referenceAmountEur, bookingStatus, bookingDriverId } = context
+  const tripClosed = (TERMINAL_BOOKING_STATUSES as ReadonlySet<string>).has(bookingStatus ?? '')
+  const markedDriverId = !tripClosed && bookingDriverId ? bookingDriverId : null
   const newestFirst = [...rows].sort((a, b) => time(b.created_at) - time(a.created_at))
   const unreviewed = newestFirst.filter(r => !r.reviewed_at)
   const newestAt = (list: PartnerEventRow[], match: (r: PartnerEventRow) => boolean): string | null =>
     list.find(match)?.created_at ?? null
   const applied = (r: PartnerEventRow): boolean => r.kind === 'update' && r.outcome === 'applied'
+  const priceEvent = unreviewed.find(r => applied(r) && r.price_check)
 
   return {
     unreviewed: unreviewed.map(r => ({
@@ -509,13 +545,26 @@ export function summarizePartnerChanges(
     cancelRefusedAt: newestAt(unreviewed, r => r.kind === 'cancel' && r.outcome === 'refused'),
     updateRefusedAt: newestAt(unreviewed, r => r.kind === 'update' && r.outcome === 'refused'),
     changedAt: newestAt(unreviewed, applied),
-    driverNotSeenAt: newestAt(
-      newestFirst,
-      r => applied(r) && r.driver_notice && !r.driver_seen_at && !r.assignment_removed && hasLiveAssignment(r),
-    ),
+    driverNotSeenAt:
+      markedDriverId === null
+        ? null
+        : newestAt(
+            newestFirst,
+            r =>
+              applied(r) &&
+              r.driver_notice &&
+              r.driver_id === markedDriverId &&
+              !r.driver_seen_at &&
+              !r.assignment_removed &&
+              hasLiveAssignment(r),
+          ),
     cancelledByPartnerAt: newestAt(newestFirst, r => r.kind === 'cancel' && r.outcome === 'cancelled'),
-    priceCheck: unreviewed.some(r => applied(r) && r.price_check)
-      ? { referenceAmountEur: positiveAmount(referenceAmountEur) }
+    priceCheck: priceEvent
+      ? {
+          referenceAmountEur: positiveAmount(referenceAmountEur),
+          state: referenceState(context.referenceState),
+          at: priceEvent.created_at,
+        }
       : null,
   }
 }
@@ -574,4 +623,22 @@ const REFERENCE_AMOUNT_FORMAT = new Intl.NumberFormat('en-GB', {
 /** Whole euros. The figure always comes from the database; no price is typed into source. */
 export function formatReferenceAmount(amount: number): string {
   return REFERENCE_AMOUNT_FORMAT.format(amount)
+}
+
+/** How long a reference run may take before the line stops saying it is on its way. */
+const REFERENCE_WAIT_MS = 10 * 60 * 1000
+
+/**
+ * The reference figure of a price check (D-18): the figure when there is one; "being calculated" only while its run is
+ * pending and the change is younger than 10 minutes (a run skipped on a closed booking stays pending); else the office
+ * checks the price by hand.
+ */
+export function referenceFigureText(
+  priceCheck: NonNullable<GnetPartnerChangeSummary['priceCheck']>,
+  nowMs: number,
+): string {
+  const { referenceAmountEur, state, at } = priceCheck
+  if (referenceAmountEur !== null) return formatReferenceAmount(referenceAmountEur)
+  const onItsWay = state === 'pending' && at !== undefined && nowMs - time(at) < REFERENCE_WAIT_MS
+  return onItsWay ? 'being calculated' : 'not available, check the price by hand'
 }
