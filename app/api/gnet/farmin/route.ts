@@ -27,6 +27,8 @@ import {
   type PartnerCancelOutcome,
   type PartnerUpdateOutcome,
 } from '@/lib/gnet-partner-change'
+import { newFarmInTrace, type FarmInTrace } from '@/lib/gnet-exchange-log'
+import { recordInboundExchange } from '@/lib/gnet-exchange-writer'
 import type { VehicleClass } from '@/types/booking'
 
 export const runtime = 'nodejs'
@@ -212,7 +214,35 @@ export function GET(req: Request): Response {
   return Response.json({ success: true }, { status: 200 })
 }
 
+/**
+ * Phase 100 (D-19, D-21): every authenticated request is recorded once, with the answer it got. The writer module does
+ * the write after the answer; nothing from it reaches GNet. A request refused by the size guard or by Basic Auth is
+ * never recorded.
+ */
+function recordExchange(trace: FarmInTrace, res: Response | null): void {
+  if (!trace.authenticated) return
+  try {
+    recordInboundExchange(trace, res)
+  } catch {
+    console.error('[gnet-farmin] exchange record failed code=exception')
+  }
+}
+
 export async function POST(req: Request): Promise<Response> {
+  const trace = newFarmInTrace()
+  let res: Response
+  try {
+    res = await handleFarmIn(req, trace)
+  } catch (err) {
+    recordExchange(trace, null)
+    throw err
+  }
+  recordExchange(trace, res)
+  return res
+}
+
+/** The webhook itself. `trace` only collects facts for the exchange record; no answer depends on it. */
+async function handleFarmIn(req: Request, trace: FarmInTrace): Promise<Response> {
   const startedAt = Date.now()
 
   // 1. Body-size guard
@@ -223,6 +253,7 @@ export async function POST(req: Request): Promise<Response> {
   if (!verifyBasicAuth(req.headers.get('authorization'))) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 })
   }
+  trace.authenticated = true
 
   // 3. Parse JSON
   let raw: unknown
@@ -233,6 +264,7 @@ export async function POST(req: Request): Promise<Response> {
   } catch {
     return businessFailure('Invalid JSON payload')
   }
+  trace.requestBody = raw
 
   // 4. Zod validation
   const parsed = GnetPayloadSchema.safeParse(raw)
@@ -241,6 +273,11 @@ export async function POST(req: Request): Promise<Response> {
     console.error('[gnet-farmin] zod validation failed', parsed.error.issues.map((i) => i.path.join('.')))
     return businessFailure('Invalid payload schema')
   }
+  // The exchange record names the request the way the branches below read it: CANCEL first, then QUOTE, then UPDATE.
+  const action = parsed.data.affiliateReservation?.action?.toUpperCase()
+  const isQuote = parsed.data.reservationType?.toUpperCase() === 'QUOTE'
+  trace.kind = action === 'CANCEL' ? 'cancel' : isQuote ? 'quote' : action === 'UPDATE' ? 'update' : 'new'
+  trace.transactionId = parsed.data.transactionId
 
   // 5. griddID verification — only when present in payload.
   // GRDD's verifyFleet flow omits griddID; Basic Auth already proves the
@@ -256,7 +293,6 @@ export async function POST(req: Request): Promise<Response> {
   // the database did; an error or an unknown answer is 503, so GNet retries. The same call writes the status through the
   // one status writer and closes the exchange, so nothing more is sent to GNet. The office calendar event is removed by
   // the DB trigger that follows the status change (D-14).
-  const action = parsed.data.affiliateReservation?.action?.toUpperCase()
   if (action === 'CANCEL') {
     const supabase = createSupabaseServiceClient()
     // The lookup waits on the intake's advisory lock, so a CANCEL racing the NEW that is still committing
@@ -268,6 +304,7 @@ export async function POST(req: Request): Promise<Response> {
       return businessFailure('No matching reservation')
     }
     const bookingId = found.bookingId
+    trace.bookingId = bookingId
 
     // The log carries a code only, never database or partner text.
     const failed = (code: string): Response => {
@@ -308,7 +345,6 @@ export async function POST(req: Request): Promise<Response> {
 
   // 5c. What kind of request is this? A QUOTE is priced and never stored, an UPDATE changes a stored
   // reservation, everything else is a NEW. Only QUOTE talks to Google, and only inside its time budget (RECV-02).
-  const isQuote  = parsed.data.reservationType?.toUpperCase() === 'QUOTE'
   const isUpdate = !isQuote && action === 'UPDATE'
   const isNew    = !isQuote && !isUpdate
   const transactionId = parsed.data.transactionId
@@ -326,6 +362,7 @@ export async function POST(req: Request): Promise<Response> {
     ])
     if (!replay.ok) return infraFailure('Internal error (lookup)')
     if (replay.hit) {
+      trace.bookingId = replay.hit.bookingId
       // WR-03: a reservation we hold as cancelled or finished is not "booked"; say so instead of success.
       if (isClosedBookingStatus(replay.hit.status)) return businessFailure('Reservation is cancelled or already finished')
       return intakeSuccess(replay.hit.bookingReference, transactionId)
@@ -454,6 +491,7 @@ export async function POST(req: Request): Promise<Response> {
   // rejected call or an answer parseUpdateAnswer does not know is refused with 503 so GNet retries the whole UPDATE
   // (T-96-20, T-96-68). The log carries the error code only, never database or partner text (T-96-21, T-96-69).
   const applyUpdate = async (stored: StoredGnet): Promise<Response> => {
+    trace.bookingId = stored.booking_id
     const failed = (code: string): Response => {
       console.error(`[gnet-farmin] update failed code=${code}`)
       return infraFailure('Internal error (update)')
@@ -572,6 +610,7 @@ export async function POST(req: Request): Promise<Response> {
 
   if (intake.status === 'res_no_conflict') return businessFailure('This reservation number is already in use')
   if (intake.status === 'error') return infraFailure('Internal error (intake)')
+  trace.bookingId = intake.bookingId
   if (intake.status === 'duplicate') {
     if (!isUpdate) {
       if (isClosedBookingStatus(intake.bookingStatus)) return businessFailure('Reservation is cancelled or already finished')
