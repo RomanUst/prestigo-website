@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-14-PLAN.md
-last_updated: "2026-12-22T23:44:09.633Z"
+stopped_at: Completed 101-05-PLAN.md
+last_updated: "2026-12-22T23:53:33.999Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 4d5562609e6046f28dba918f08c93783c677b235
+state_head: 3847c97df8cdf3119ea94b3ebdff56e488ddd2eb
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 154
-  completed_plans: 144
+  completed_plans: 145
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 101 (Driver GPS to GNet) — EXECUTING
-Plan: 7 of 14
+Plan: 8 of 14
 Status: Ready to execute
 Last activity: 2026-12-23 — Phase 101 execution started
 
@@ -381,6 +381,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-04: of GNet's answer to a driver position the log keeps only a status word and an error text with decimal numbers masked (200 chars); a position row has no coordinate input and needs no erased-booking read (provisional)
 - [Phase 101]: 101-14: a delivery is recorded with http_401 only when GNet answered 401 and a sign-in was made; a 401 repeat on a token the status push renewed is a plain delivery
 - [Phase 101]: 101-14: relayPosition writes at most one log line (codes and booking id) and an exchange row only for an answer of GNet that is the first of its kind
+- [Phase 101]: 101-05: the position route passes only the status word of the gate to the phone; an unknown gate answer is 500 update_failed
+- [Phase 101]: 101-05: towards the driver the route fails open (limiter 1.5 s, database 2 s answers wait); with the switch off it answers unavailable before any limiter or database call
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -572,8 +574,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T23:44:09.414Z
-Stopped at: Completed 101-14-PLAN.md
+Last session: 2026-12-22T23:53:33.750Z
+Stopped at: Completed 101-05-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -790,6 +792,7 @@ Resume file: None
 | Phase 101 P13 | 6min | 2 tasks | 2 files |
 | Phase 101 P04 | 4 min | 2 tasks | 4 files |
 | Phase 101 P14 | 5min | 2 tasks | 2 files |
+| Phase 101 P05 | 8 min | 2 tasks | 4 files |
 
 ## Operator Next Steps
 
