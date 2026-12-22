@@ -19,6 +19,8 @@ import {
   PARTNER_CHANGE_MARKER_LABELS,
   PARTNER_REFUSAL_REASON_LABELS,
   formatReferenceAmount,
+  referenceFigureText,
+  type PartnerSummaryContext,
   type PartnerEventRow,
 } from '@/lib/gnet-partner-change'
 import { parseOutboxKey } from '@/lib/outbox'
@@ -506,7 +508,16 @@ const eventRow = (over: Partial<PartnerEventRow> = {}): PartnerEventRow => ({
   created_at: '2026-12-21T10:00:00+00:00',
   reviewed_at: null,
   driver_seen_at: null,
+  driver_id: 'drv-a',
   assignment: null,
+  ...over,
+})
+
+/** The booking the summary is read for: an open trip of driver A, unless a case says otherwise. */
+const open = (referenceAmountEur: unknown = null, over: Partial<PartnerSummaryContext> = {}): PartnerSummaryContext => ({
+  referenceAmountEur,
+  bookingStatus: 'assigned',
+  bookingDriverId: 'drv-a',
   ...over,
 })
 
@@ -525,23 +536,23 @@ const EMPTY_SUMMARY = {
 
 describe('summarizePartnerChanges (D-05, D-07, D-13, D-16, D-17, D-18)', () => {
   it('is empty without events', () => {
-    expect(summarizePartnerChanges([], null)).toEqual(EMPTY_SUMMARY)
-    expect(summarizePartnerChanges([], 640)).toEqual(EMPTY_SUMMARY)
+    expect(summarizePartnerChanges([], open())).toEqual(EMPTY_SUMMARY)
+    expect(summarizePartnerChanges([], open(640))).toEqual(EMPTY_SUMMARY)
   })
 
   it('marks a refused cancel until the office has reviewed it (D-05)', () => {
     const row = eventRow({ kind: 'cancel', outcome: 'refused', reason_code: 'too_close', fields: [] })
-    expect(summarizePartnerChanges([row], null).cancelRefusedAt).toBe(row.created_at)
-    expect(summarizePartnerChanges([{ ...row, reviewed_at: REVIEWED }], null)).toEqual(EMPTY_SUMMARY)
+    expect(summarizePartnerChanges([row], open()).cancelRefusedAt).toBe(row.created_at)
+    expect(summarizePartnerChanges([{ ...row, reviewed_at: REVIEWED }], open())).toEqual(EMPTY_SUMMARY)
   })
 
   it('tells a refused update from an applied one (D-07, D-16)', () => {
     const refused = eventRow({ outcome: 'refused', reason_code: 'in_progress', created_at: '2026-12-21T11:00:00+00:00' })
     const applied = eventRow({ created_at: '2026-12-21T12:00:00+00:00' })
-    expect(summarizePartnerChanges([refused], null)).toMatchObject({ updateRefusedAt: refused.created_at, changedAt: null })
-    expect(summarizePartnerChanges([applied], null)).toMatchObject({ changedAt: applied.created_at, updateRefusedAt: null })
+    expect(summarizePartnerChanges([refused], open())).toMatchObject({ updateRefusedAt: refused.created_at, changedAt: null })
+    expect(summarizePartnerChanges([applied], open())).toMatchObject({ changedAt: applied.created_at, updateRefusedAt: null })
     expect(
-      summarizePartnerChanges([{ ...refused, reviewed_at: REVIEWED }, { ...applied, reviewed_at: REVIEWED }], null),
+      summarizePartnerChanges([{ ...refused, reviewed_at: REVIEWED }, { ...applied, reviewed_at: REVIEWED }], open()),
     ).toEqual(EMPTY_SUMMARY)
   })
 
@@ -559,7 +570,7 @@ describe('summarizePartnerChanges (D-05, D-07, D-13, D-16, D-17, D-18)', () => {
       created_at: '2026-12-21T11:00:00+00:00',
     })
     const seen = eventRow({ id: 'reviewed', created_at: '2026-12-21T12:00:00+00:00', reviewed_at: REVIEWED })
-    expect(summarizePartnerChanges([older, seen, newer], null).unreviewed).toEqual([
+    expect(summarizePartnerChanges([older, seen, newer], open()).unreviewed).toEqual([
       {
         id: 'new', kind: 'cancel', outcome: 'refused', reason: 'too_close', fields: [], at: newer.created_at,
         assignmentRemoved: true, priceCheck: true, pickupMovedInsideHour: true,
@@ -574,8 +585,8 @@ describe('summarizePartnerChanges (D-05, D-07, D-13, D-16, D-17, D-18)', () => {
   it('takes the newest time whatever order the rows arrive in', () => {
     const older = eventRow({ created_at: '2026-12-21T09:00:00+00:00' })
     const newer = eventRow({ created_at: '2026-12-21T09:00:00.500000+00:00' })
-    expect(summarizePartnerChanges([older, newer], null).changedAt).toBe(newer.created_at)
-    expect(summarizePartnerChanges([newer, older], null).changedAt).toBe(newer.created_at)
+    expect(summarizePartnerChanges([older, newer], open()).changedAt).toBe(newer.created_at)
+    expect(summarizePartnerChanges([newer, older], open()).changedAt).toBe(newer.created_at)
   })
 
   describe('driver has not seen the change (D-13)', () => {
@@ -583,8 +594,8 @@ describe('summarizePartnerChanges (D-05, D-07, D-13, D-16, D-17, D-18)', () => {
 
     it('is set for a noticed change on a live assignment, object or one-element array', () => {
       const row = unseen()
-      expect(summarizePartnerChanges([row], null).driverNotSeenAt).toBe(row.created_at)
-      expect(summarizePartnerChanges([{ ...row, assignment: [liveAssignment] }], null).driverNotSeenAt).toBe(row.created_at)
+      expect(summarizePartnerChanges([row], open()).driverNotSeenAt).toBe(row.created_at)
+      expect(summarizePartnerChanges([{ ...row, assignment: [liveAssignment] }], open()).driverNotSeenAt).toBe(row.created_at)
     })
 
     it.each<[string, Partial<PartnerEventRow>]>([
@@ -597,12 +608,67 @@ describe('summarizePartnerChanges (D-05, D-07, D-13, D-16, D-17, D-18)', () => {
       ['assignment removed by the change', { assignment_removed: true }],
       ['refused update', { outcome: 'refused', reason_code: 'too_close' }],
     ])('is null when there is a %s', (_label, over) => {
-      expect(summarizePartnerChanges([{ ...unseen(), ...over }], null).driverNotSeenAt).toBeNull()
+      expect(summarizePartnerChanges([{ ...unseen(), ...over }], open()).driverNotSeenAt).toBeNull()
     })
 
     it('stays after the office reviewed the event', () => {
       const row = { ...unseen(), reviewed_at: REVIEWED }
-      expect(summarizePartnerChanges([row], null)).toMatchObject({ driverNotSeenAt: row.created_at, changedAt: null })
+      expect(summarizePartnerChanges([row], open())).toMatchObject({ driverNotSeenAt: row.created_at, changedAt: null })
+    })
+  })
+
+  describe('driver mark: only while the driver who was told can still press Seen (UWR-01, WR-04)', () => {
+    const told = () => eventRow({ driver_notice: true, driver_id: 'drv-a', assignment: liveAssignment })
+    const mark = (rows: PartnerEventRow[], over: Partial<PartnerSummaryContext> = {}) =>
+      summarizePartnerChanges(rows, open(null, over)).driverNotSeenAt
+
+    it('driver A told and replaced by driver B -> no mark', () => {
+      expect(mark([told()], { bookingDriverId: 'drv-b' })).toBeNull()
+    })
+
+    it('told and the trip completed -> no mark', () => {
+      expect(mark([told()], { bookingStatus: 'completed' })).toBeNull()
+    })
+
+    it('told and the trip cancelled by the partner -> no mark and the partner-cancel mark stays', () => {
+      const cancel = eventRow({
+        kind: 'cancel', outcome: 'cancelled', fields: [], assignment: liveAssignment,
+        created_at: '2026-12-21T12:00:00+00:00',
+      })
+      expect(summarizePartnerChanges([told(), cancel], open(null, { bookingStatus: 'cancelled' }))).toMatchObject({
+        driverNotSeenAt: null,
+        cancelledByPartnerAt: cancel.created_at,
+      })
+    })
+
+    it('a driverless pending booking with an accepted assignment -> no mark', () => {
+      expect(mark([told()], { bookingStatus: 'pending', bookingDriverId: null })).toBeNull()
+    })
+
+    it('the told driver still on an open trip -> the mark with the time of the event', () => {
+      const row = told()
+      expect(mark([row])).toBe(row.created_at)
+    })
+
+    it('the same driver assigned again through a newer row while the earlier row stays accepted -> the mark stays (declared)', () => {
+      // The summary sees the assignment row of the event only; the newer row does not reach it.
+      const row = told()
+      expect(mark([row], { bookingStatus: 'assigned', bookingDriverId: 'drv-a' })).toBe(row.created_at)
+    })
+
+    it('is null on a no_show trip, without a driver on the booking given, and for an event without a driver', () => {
+      expect(mark([told()], { bookingStatus: 'no_show' })).toBeNull()
+      expect(mark([told()], { bookingDriverId: undefined })).toBeNull()
+      expect(mark([told()], { bookingDriverId: '' })).toBeNull()
+      expect(mark([{ ...told(), driver_id: null }])).toBeNull()
+    })
+
+    it('counts the event of the current driver when an earlier driver was told later', () => {
+      const current = eventRow({ driver_notice: true, assignment: liveAssignment, created_at: '2026-12-21T09:00:00+00:00' })
+      const other = eventRow({
+        driver_notice: true, driver_id: 'drv-b', assignment: liveAssignment, created_at: '2026-12-21T11:00:00+00:00',
+      })
+      expect(mark([current, other])).toBe(current.created_at)
     })
   })
 
@@ -622,12 +688,35 @@ describe('summarizePartnerChanges (D-05, D-07, D-13, D-16, D-17, D-18)', () => {
       [Number.POSITIVE_INFINITY, null],
       [true, null],
     ])('reads the reference figure %j as %j', (input, expected) => {
-      expect(summarizePartnerChanges([flagged], input).priceCheck).toEqual({ referenceAmountEur: expected })
+      expect(summarizePartnerChanges([flagged], open(input)).priceCheck).toEqual({
+        referenceAmountEur: expected,
+        state: null,
+        at: flagged.created_at,
+      })
+    })
+
+    it.each<[unknown, string | null]>([
+      ['pending', 'pending'],
+      ['done', 'done'],
+      ['failed', 'failed'],
+      ['running', null],
+      ['', null],
+      [null, null],
+      [undefined, null],
+    ])('reads the reference state %j as %j', (input, expected) => {
+      expect(summarizePartnerChanges([flagged], open(null, { referenceState: input })).priceCheck?.state).toBe(expected)
+    })
+
+    it('takes the time of the newest unreviewed flagged change', () => {
+      const older = eventRow({ price_check: true, created_at: '2026-12-21T09:00:00+00:00' })
+      const newer = eventRow({ price_check: true, created_at: '2026-12-21T11:00:00+00:00' })
+      const plain = eventRow({ created_at: '2026-12-21T12:00:00+00:00' })
+      expect(summarizePartnerChanges([older, plain, newer], open()).priceCheck?.at).toBe(newer.created_at)
     })
 
     it('is null without an unreviewed flagged change', () => {
-      expect(summarizePartnerChanges([eventRow()], 640).priceCheck).toBeNull()
-      expect(summarizePartnerChanges([{ ...flagged, reviewed_at: REVIEWED }], 640).priceCheck).toBeNull()
+      expect(summarizePartnerChanges([eventRow()], open(640)).priceCheck).toBeNull()
+      expect(summarizePartnerChanges([{ ...flagged, reviewed_at: REVIEWED }], open(640)).priceCheck).toBeNull()
     })
   })
 
@@ -636,8 +725,8 @@ describe('summarizePartnerChanges (D-05, D-07, D-13, D-16, D-17, D-18)', () => {
     const second = eventRow({
       kind: 'cancel', outcome: 'cancelled', fields: [], created_at: '2026-12-21T10:00:00+00:00', reviewed_at: REVIEWED,
     })
-    expect(summarizePartnerChanges([first, second], null).cancelledByPartnerAt).toBe(second.created_at)
-    expect(summarizePartnerChanges([second], null).unreviewed).toEqual([])
+    expect(summarizePartnerChanges([first, second], open()).cancelledByPartnerAt).toBe(second.created_at)
+    expect(summarizePartnerChanges([second], open()).unreviewed).toEqual([])
   })
 })
 
@@ -650,7 +739,7 @@ describe('partnerChangeMarkers', () => {
         eventRow({ outcome: 'refused', reason_code: 'too_close' }),
         eventRow({ kind: 'cancel', outcome: 'refused', reason_code: 'in_progress', fields: [] }),
       ],
-      640,
+      open(640)
     )
 
   it('returns every kind in the fixed order', () => {
@@ -663,8 +752,8 @@ describe('partnerChangeMarkers', () => {
   })
 
   it('returns only what is set, and nothing without a summary', () => {
-    expect(partnerChangeMarkers(summarizePartnerChanges([eventRow()], null))).toEqual(['partner_changed'])
-    expect(partnerChangeMarkers(summarizePartnerChanges([], null))).toEqual([])
+    expect(partnerChangeMarkers(summarizePartnerChanges([eventRow()], open()))).toEqual(['partner_changed'])
+    expect(partnerChangeMarkers(summarizePartnerChanges([], open()))).toEqual([])
     expect(partnerChangeMarkers(null)).toEqual([])
     expect(partnerChangeMarkers(undefined)).toEqual([])
   })
@@ -683,6 +772,37 @@ describe('partnerChangeMarkers', () => {
       too_close: 'pickup less than 1 hour away',
       in_progress: 'driver on the way or trip in progress',
     })
+  })
+})
+
+describe('referenceFigureText (UWR-05)', () => {
+  const AT = '2026-12-21T10:00:00+00:00'
+  const after = (ms: number) => Date.parse(AT) + ms
+  const TEN_MINUTES = 10 * 60 * 1000
+  const NOT_AVAILABLE = 'not available, check the price by hand'
+
+  it('prints the figure whenever there is one', () => {
+    expect(referenceFigureText({ referenceAmountEur: 640, state: 'failed', at: AT }, after(TEN_MINUTES * 6))).toBe(
+      formatReferenceAmount(640),
+    )
+  })
+
+  it('says it is being calculated only while the run is pending and younger than 10 minutes', () => {
+    const pending = { referenceAmountEur: null, state: 'pending' as const, at: AT }
+    expect(referenceFigureText(pending, after(0))).toBe('being calculated')
+    expect(referenceFigureText(pending, after(TEN_MINUTES - 1))).toBe('being calculated')
+    expect(referenceFigureText(pending, after(TEN_MINUTES))).toBe(NOT_AVAILABLE)
+  })
+
+  it.each([
+    ['the run failed', { referenceAmountEur: null, state: 'failed' as const, at: AT }],
+    ['the run is done without a figure', { referenceAmountEur: null, state: 'done' as const, at: AT }],
+    ['there is no state', { referenceAmountEur: null, state: null, at: AT }],
+    ['there is no time', { referenceAmountEur: null, state: 'pending' as const }],
+    ['the time cannot be read', { referenceAmountEur: null, state: 'pending' as const, at: 'soon' }],
+    ['neither state nor time is known', { referenceAmountEur: null }],
+  ])('says it is not available when %s', (_name, priceCheck) => {
+    expect(referenceFigureText(priceCheck, after(1000))).toBe(NOT_AVAILABLE)
   })
 })
 
