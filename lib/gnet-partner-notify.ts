@@ -6,13 +6,14 @@
 // partner or database text.
 //
 // Plan 99-16 (CR-01): when every step of a notice went through, its gnet_partner_events row is stamped notified_at. A
-// step with nothing to do (no accepted driver, no address, no MANAGER_EMAIL, a duplicate the email log suppressed) went
-// through; a step that threw, could not read what it needed or had its e-mail refused by the sender did not. An
-// unstamped event is sent again by lib/gnet-partner-notice-catchup.ts when GNet repeats the request.
+// step with nothing to do (no accepted driver, no address, no MANAGER_EMAIL, a duplicate of an e-mail that was accepted)
+// went through; a step that threw, could not read what it needed, had its e-mail refused by the sender or was suppressed
+// without an accepted e-mail on record did not (lib/partner-notice-email.ts). An unstamped event is sent again by
+// lib/gnet-partner-notice-catchup.ts when GNet repeats the request.
 
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
-import { logEmail } from '@/lib/email-log'
+import { sendPartnerNoticeEmail } from '@/lib/partner-notice-email'
 import {
   sendDriverCancelledEmail,
   sendDriverPartnerChangeEmail,
@@ -41,7 +42,7 @@ interface DriverContact {
 
 /**
  * One notice step. A failure is logged by label and id and never stops the other steps. False when the step threw or
- * answered false (an e-mail the sender did not accept).
+ * answered false (an e-mail that is not on record as accepted).
  */
 async function attempt(label: string, id: string, run: () => Promise<unknown>): Promise<boolean> {
   try {
@@ -82,13 +83,15 @@ async function readTripUrl(supabase: ServiceClient, assignmentId: string): Promi
 /**
  * The office mail, at most once per 10 minutes per booking and email type. Without MANAGER_EMAIL there is nothing to
  * deduplicate and nobody to send to: the sender logs that the alert was not sent. False only when the mail was not
- * accepted.
+ * accepted, now or by the earlier call the email log remembers.
  */
 async function alertOffice(bookingId: string, emailType: string, alert: GnetPartnerChangeAlert): Promise<boolean> {
   const manager = process.env.MANAGER_EMAIL
-  if (manager && !(await logEmail({ bookingId, emailType, recipient: manager }))) return true
-  const sent = await sendGnetPartnerChangeAlert(alert)
-  return manager ? sent : true
+  if (!manager) {
+    await sendGnetPartnerChangeAlert(alert)
+    return true
+  }
+  return sendPartnerNoticeEmail({ bookingId, emailType, recipient: manager }, () => sendGnetPartnerChangeAlert(alert))
 }
 
 /** Every notice of the event went through: record it, so no repeat of the request sends it again. */
@@ -145,16 +148,16 @@ async function tellDriverOfCancel(bookingId: string, outcome: CancelledOutcome):
     if (!email) return
     const tripUrl = await readTripUrl(supabase, assignment.assignmentId)
     // The same key as the office cancel, so the driver never gets two cancel mails within 10 minutes.
-    const allowed = await logEmail({ bookingId, emailType: 'driver_cancelled', recipient: email })
-    if (!allowed) return
-    return sendDriverCancelledEmail({
-      driverEmail: email,
-      bookingReference: outcome.reference,
-      pickupDate: outcome.pickupDate,
-      pickupTime: outcome.pickupTime,
-      tripUrl,
-      cancelledBy: 'partner',
-    })
+    return sendPartnerNoticeEmail({ bookingId, emailType: 'driver_cancelled', recipient: email }, () =>
+      sendDriverCancelledEmail({
+        driverEmail: email,
+        bookingReference: outcome.reference,
+        pickupDate: outcome.pickupDate,
+        pickupTime: outcome.pickupTime,
+        tripUrl,
+        cancelledBy: 'partner',
+      }),
+    )
   })
   return pushed && mailed
 }
@@ -276,19 +279,21 @@ async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): P
     if (!trip?.pickup_date || !trip.pickup_time) return
     const tripUrl = await readTripUrl(supabase, assignment.assignmentId)
     const stops = await readStopAddresses(bookingId)
-    const allowed = await logEmail({ bookingId, emailType: `driver_partner_change:${outcome.eventId}`, recipient: email })
-    if (!allowed) return
-    return sendDriverPartnerChangeEmail({
-      driverEmail: email,
-      bookingReference: outcome.reference,
-      pickupDate: trip.pickup_date,
-      pickupTime: trip.pickup_time,
-      originAddress: trip.origin_address ?? '',
-      destinationAddress: trip.destination_address,
-      stops,
-      changed: labels,
-      tripUrl,
-    })
+    const { pickup_date: pickupDate, pickup_time: pickupTime } = trip
+    const key = { bookingId, emailType: `driver_partner_change:${outcome.eventId}`, recipient: email }
+    return sendPartnerNoticeEmail(key, () =>
+      sendDriverPartnerChangeEmail({
+        driverEmail: email,
+        bookingReference: outcome.reference,
+        pickupDate,
+        pickupTime,
+        originAddress: trip.origin_address ?? '',
+        destinationAddress: trip.destination_address,
+        stops,
+        changed: labels,
+        tripUrl,
+      }),
+    )
   })
   return pushed && mailed
 }

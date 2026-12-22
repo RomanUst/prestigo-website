@@ -7,6 +7,7 @@
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
 import { logEmail } from '@/lib/email-log'
+import { sendPartnerNoticeEmail } from '@/lib/partner-notice-email'
 import { sendDriverTripRemovedEmail } from '@/lib/email'
 
 /** One trip released by fleet_deactivate_vehicle (migration 113), camelCase. */
@@ -127,19 +128,19 @@ export async function notifyReleasedDrivers(
       const email = emails.get(driverId)
       if (!email) continue
       const mailed = await attempt('email', `booking=${r.bookingId}`, async () => {
-        const allowed = await logEmail({
-          bookingId: r.bookingId,
-          emailType: `fleet_release:${r.assignmentId}`,
-          recipient: email,
-        })
-        if (!allowed) return
-        return sendDriverTripRemovedEmail({
-          driverEmail: email,
-          bookingReference: r.reference,
-          pickupDate: r.pickupDate,
-          pickupTime: r.pickupTime,
-          reason,
-        })
+        const key = { bookingId: r.bookingId, emailType: `fleet_release:${r.assignmentId}`, recipient: email }
+        const send = () =>
+          sendDriverTripRemovedEmail({
+            driverEmail: email,
+            bookingReference: r.reference,
+            pickupDate: r.pickupDate,
+            pickupTime: r.pickupTime,
+            reason,
+          })
+        // A partner notice may be repeated by GNet, so a failed send must not block its retry (CR-01).
+        if (reason === 'partner_class_change') return sendPartnerNoticeEmail(key, send)
+        if (!(await logEmail(key))) return
+        return send()
       })
       if (!mailed) complete = false
     }
