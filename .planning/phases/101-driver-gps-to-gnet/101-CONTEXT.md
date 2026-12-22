@@ -283,3 +283,47 @@ The owner was not consulted. Each item below was decided with the recommended op
 
 *Phase: 101-Driver GPS to GNet*
 *Context gathered: 2026-12-22 (assumptions mode, owner not consulted)*
+
+---
+
+## Orchestrator addendum after research (2026-12-23)
+
+Decisions taken by the orchestrator on the corrections and open points of `101-RESEARCH.md`. The owner was not
+consulted; each item is `(provisional — owner to confirm)`.
+
+- **A-01 (limits D-19):** a 401 from the location service refreshes the token at most once per assignment per
+  15 minutes. GNet's Core login refuses after 10 logins in 15 minutes and the token cache is shared with the status
+  pushes, so a refresh loop here would stop status delivery. A second 401 inside the pause is recorded as refused and
+  nothing is retried.
+- **A-02 (corrects D-16):** a position is refused when EITHER coordinate is 0 (GNet rejects it), not only the 0 / 0
+  point.
+- **A-03 (corrects D-16):** the phone sends the age of the fix in milliseconds, never its own clock time; the server
+  refuses a fix older than 60 seconds. A phone with a wrong clock therefore still works.
+- **A-04 (keeps D-22):** the time on the wire stays the server clock. GNet defines the field as the time recorded on
+  the device; the difference is bounded by A-03 (at most 60 s). Deliberate.
+- **A-05 (settles D-24):** the shared one-per-second slot is built now (one Upstash `SET NX PX 1000`), because the
+  scope of GNet's limit is not documented.
+- **A-06 (phone, adds to D-04):** `watchPosition` goes quiet for a standing car, so the hook takes one fresh fix
+  whenever the last one is older than 20 seconds; the 30-second send then always has a position while the screen is
+  open.
+- **A-07 (adds to D-26 / D-29):** one more fact column, `gps_first_refused_at`, so the "first refused" exchange row
+  is written once per trip without a new table. No coordinate is stored anywhere.
+- **A-08 (cost guard):** one position costs about 7 Upstash commands (about 840 per trip). The route must fail OPEN
+  for the driver's screen (a limiter outage never blocks his steps) and the position limiter uses its own keys, so
+  an exhausted quota cannot be caused by this feature alone going unnoticed: the owner page lists the Upstash plan
+  and current use as a check before switching the feature on.
+- **A-09 (tolerance before the apply):** the new columns are added to NO existing select (`GNET_INFO_SELECT`,
+  `ASSIGNMENT_SELECT`, `TRIP_SELECT`); the dispatch side reads them through a separate tolerant read, as Phase 100
+  did for the test flag.
+- **A-10 (gate):** `gnet_bookings.booking_id` is not unique; the gate refuses unless exactly one GNet row exists for
+  the booking.
+- **A-11 (switch):** the feature switch is an environment value and the feature is on only when it equals `on`.
+- **A-12 (owner check):** the first real call to GNet's location service is the owner-run script
+  `scripts/gnet-position-check.sh <transactionId> [--read-only]` designed in the research (prompts for secrets, one
+  login, one position at a fixed public point for a TEST reservation, one read-back). It is built and tested against
+  a fake curl only.
+- **A-13 (UI copy):** no separate UI contract is written for this small phase; the plans carry the exact sentences
+  for the driver's status line (D-07), the "On my way" notice (D-09), the booking-view line (D-30) and the board
+  marker (D-31), in the existing design tokens, and every sentence is listed as provisional owner copy.
+- **A-14 (GNet questions):** the six questions of the research (numbers 5 to 10) are added to the still-unsent
+  support e-mail in `99-OWNER-ACTIONS.md` by the owner-actions plan.
