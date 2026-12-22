@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
-current_phase: 100
-current_phase_name: Certification Tooling & Evidence
+current_phase: 101
+current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Phase 101 context gathered (assumptions mode, owner not consulted)
-last_updated: "2026-12-22T21:19:45.675Z"
-last_activity: 2026-12-22
-last_activity_desc: Phase 100 execution started
-state_head: b1a25a7505e3a11c8e623bbb6834bffe63d584e2
+stopped_at: Completed 101-01-PLAN.md
+last_updated: "2026-12-22T23:09:24.149Z"
+last_activity: 2026-12-23
+last_activity_desc: Phase 101 execution started
+state_head: 3aa9c8fbea984f0ed051a852e5aa7be613e72dc8
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 140
-  completed_plans: 138
+  total_plans: 154
+  completed_plans: 139
   percent: 13
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 100 — Certification Tooling & Evidence
+**Current focus:** Phase 101 — Driver GPS to GNet
 
 ## Current Position
 
-Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 29 of 29
+Phase: 101 (Driver GPS to GNet) — EXECUTING
+Plan: 2 of 14
 Status: Ready to execute
-Last activity: 2026-12-22 — Phase 100 execution started
+Last activity: 2026-12-23 — Phase 101 execution started
 
 Progress: [█░░░░░░░░░] 13%
 
@@ -369,6 +369,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-42: the list shows 'Test filter unavailable' when the database could not apply the test filter; the admin-only scan walks the import graph from the four driver roots and pins the log table and route names (provisional owner copy)
 - [Phase 100]: 100-42 follow-up: a failed vehicle read is marked trip_vehicle_unread and the GNet evidence says could not read; list, board and push block still read it as no vehicle
 - [Phase 100]: Live apply of 121 and 122 is on hold (100-26 Task 1); the owner answers of 100-27 are provisional and the GNet support e-mail is not sent
+- [Phase 101]: 101-01: the position window has no condition on the ledger row state; once a later code was planned for GNet it stays closed (D-11)
+- [Phase 101]: 101-01: driver_position_report answers only {status, reason}, except accepted which carries ids for the server; a 1s lock timeout surfaces as an RPC error
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -560,9 +562,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T21:19:45.430Z
-Stopped at: Phase 101 context gathered (assumptions mode, owner not consulted)
-Resume file: .planning/phases/101-driver-gps-to-gnet/101-CONTEXT.md
+Last session: 2026-12-22T23:09:23.858Z
+Stopped at: Completed 101-01-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -772,6 +774,7 @@ Resume file: .planning/phases/101-driver-gps-to-gnet/101-CONTEXT.md
 | Phase 100 P39 | 5min | 3 tasks | 4 files |
 | Phase 100 P42 | 8 min | 2 tasks | 9 files |
 | Phase 100 P27 | 6min | 3 tasks | 2 files |
+| Phase 101 P01 | 3 min | 2 tasks | 2 files |
 
 ## Operator Next Steps
 
