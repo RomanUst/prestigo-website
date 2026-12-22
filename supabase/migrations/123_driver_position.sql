@@ -1,9 +1,11 @@
 -- Migration 123: driver_position
--- Phase 101 (plan 101-01; STAT-08) - the driver's position is passed on to GNet while he is on the way to the pickup.
+-- Phase 101 (plans 101-01 and 101-02; STAT-08) - the driver's position is passed on to GNet while he is on the way to
+-- the pickup.
 -- Decisions: D-13 (one database function takes the whole decision: identity, source, window and pacing), D-15 (only the
 -- trip's own current driver), D-17 (at most one accepted position per assignment per 10 seconds), D-26 (no coordinate is
--- stored on our side: the server passes the position to GNet and forgets it), D-34 (one new migration; delivery-fact
--- columns on driver_assignments and the functions; no earlier migration is edited and no function is re-created).
+-- stored on our side: the server passes the position to GNet and forgets it), D-29 (at most two exchange-log rows per
+-- assignment), A-01 (after a 401 no new sign-in for 15 minutes), D-34 (one new migration; delivery-fact columns on
+-- driver_assignments and the functions; no earlier migration is edited and no function is re-created).
 --
 -- Schema FILE only - applied LIVE by plan 101-11, after 116, 117, 121 and 122, with the rolled-back smoke of plan 101-02
 -- run right after. Additive for the deployed code: nine new columns and new functions; no existing object changes.
@@ -11,6 +13,7 @@
 -- What this file adds:
 --   1. public.driver_assignments   nine gps_ columns: timestamps, one counter and two short code texts
 --   2. public.driver_position_report(...)   the gate: may this trip's position be sent now?
+--   3. public.driver_position_result(...)   what became of one send, and whether it was the first of its kind
 --
 -- Why the facts live on the assignment row and not on gnet_bookings: the status push functions lock the gnet_bookings row,
 -- and a position every 30 seconds must neither wait for them nor make them wait. The purge of test reservations already
@@ -201,3 +204,90 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.driver_position_report(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.driver_position_report(uuid, text) TO service_role;
+
+-- == 3. driver_position_result ========================================================================================
+-- Called once per relayed position, after the answer to the phone: what became of the send. It never sees a coordinate
+-- and writes one row, the assignment's own. p_error is a short code of our own module; NULL means a clean delivery.
+-- The answer is {status, first_delivered, first_refused}:
+--   invalid    p_delivered is NULL; nothing is written (the answer is {status} alone)
+--   not_found  no such assignment (both flags false, nothing raised)
+--   recorded   written; first_delivered is true for the first delivery of this assignment only, first_refused for the
+--              first 4xx only. The caller writes an exchange-log row on a true flag, so at most two per assignment (D-29).
+--   * both first stamps are read under the row lock before the write, so two sends that end at the same moment cannot
+--     both be first;
+--   * a text that is not a lower-case code of 1 to 40 characters is stored as unknown, so no text from GNet or from a
+--     database reaches the column; a failure without a code is unknown too;
+--   * only http_4xx of a failed send is a refusal. slot_busy, slot_unavailable, token_wait, late, timeout, network,
+--     token, config, bad_answer and a 5xx are stored as the last error and are not;
+--   * a delivery that needed a new sign-in comes as p_delivered true with the code http_401: the delivery is counted and
+--     the code is stored, so the next 401 inside the pause renews nothing (A-01). It is not a refusal;
+--   * the pause is not erased: while the stored http_401 is younger than 15 minutes only another http_401 replaces the
+--     code and its time (and so moves the pause forward). Without this a slot collision or a time-out a minute later
+--     would set renew_allowed of section 2 back to true.
+CREATE OR REPLACE FUNCTION public.driver_position_result(p_assignment_id uuid, p_delivered boolean, p_error text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+SET lock_timeout = '1s'
+AS $$
+DECLARE
+  v_first_delivered_at timestamptz;
+  v_first_refused_at   timestamptz;
+  v_code               text;
+  v_refused            boolean;
+BEGIN
+  IF p_delivered IS NULL THEN
+    RETURN jsonb_build_object('status', 'invalid');
+  END IF;
+
+  -- NULL stays NULL for a delivery only.
+  IF p_error ~ '^[a-z0-9_]{1,40}$' THEN
+    v_code := p_error;
+  ELSIF p_error IS NOT NULL OR NOT p_delivered THEN
+    v_code := 'unknown';
+  END IF;
+  v_refused := NOT p_delivered AND v_code ~ '^http_4[0-9][0-9]$';
+
+  SELECT a.gps_first_delivered_at, a.gps_first_refused_at
+    INTO v_first_delivered_at, v_first_refused_at
+    FROM public.driver_assignments a
+   WHERE a.id = p_assignment_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'not_found', 'first_delivered', false, 'first_refused', false);
+  END IF;
+
+  UPDATE public.driver_assignments a
+     SET gps_last_delivered_at = CASE WHEN p_delivered THEN now() ELSE a.gps_last_delivered_at END,
+         gps_first_delivered_at = CASE WHEN p_delivered THEN COALESCE(a.gps_first_delivered_at, now())
+                                       ELSE a.gps_first_delivered_at END,
+         gps_delivered_count = a.gps_delivered_count + CASE WHEN p_delivered THEN 1 ELSE 0 END,
+         gps_first_refused_at = CASE WHEN v_refused THEN COALESCE(a.gps_first_refused_at, now())
+                                     ELSE a.gps_first_refused_at END,
+         gps_last_error = CASE
+           WHEN v_code IS NULL THEN a.gps_last_error
+           WHEN v_code <> 'http_401'
+                AND COALESCE(a.gps_last_error = 'http_401' AND a.gps_last_error_at > now() - interval '15 minutes', false)
+             THEN a.gps_last_error
+           ELSE v_code
+         END,
+         gps_last_error_at = CASE
+           WHEN v_code IS NULL THEN a.gps_last_error_at
+           WHEN v_code <> 'http_401'
+                AND COALESCE(a.gps_last_error = 'http_401' AND a.gps_last_error_at > now() - interval '15 minutes', false)
+             THEN a.gps_last_error_at
+           ELSE now()
+         END
+   WHERE a.id = p_assignment_id;
+
+  RETURN jsonb_build_object(
+    'status', 'recorded',
+    'first_delivered', p_delivered AND v_first_delivered_at IS NULL,
+    'first_refused', v_refused AND v_first_refused_at IS NULL
+  );
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.driver_position_result(uuid, boolean, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.driver_position_result(uuid, boolean, text) TO service_role;
