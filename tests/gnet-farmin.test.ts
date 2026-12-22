@@ -2246,19 +2246,29 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
     ['the job of the NEW', NEW_KEY],
     ['a re-price job', REPRICE_KEY],
     ['a reference job', REFERENCE_KEY],
-  ])('unchanged publishes the open price key (%s), with the same success and no notice (CR-01)', async (_label, key) => {
+  ])('unchanged publishes the open price key (%s), with the same success and no new notice (CR-01)', async (_label, key) => {
     serveUpdate({ answer: { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'confirmed', price_key: key } })
     expect(await answerUpdate()).toEqual({ status: 200, body: success })
     expect(mockDispatchAfterResponse.mock.calls).toEqual([[key]])
     expect(mockEnqueueOutbox).not.toHaveBeenCalled()
-    expect(afterCallbacks).toHaveLength(0)
+    await runAfter()
+    expect(mockNotifyPartnerUpdate).not.toHaveBeenCalled()
   })
 
   it('unchanged with no open job publishes nothing', async () => {
     serveUpdate({ answer: { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'confirmed', price_key: null } })
     expect(await answerUpdate()).toEqual({ status: 200, body: success })
     expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
-    expect(afterCallbacks).toHaveLength(0)
+  })
+
+  it('unchanged catches up, after the answer, the notices a lost answer never sent (CR-01)', async () => {
+    serveUpdate({ answer: { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'confirmed', price_key: null } })
+    expect(await answerUpdate()).toEqual({ status: 200, body: success })
+    expect(mockNotifyPending).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(1)
+    await runAfter()
+    expect(mockNotifyPending.mock.calls).toEqual([['b-upd-1']])
+    expect(mockNotifyPartnerUpdate).not.toHaveBeenCalled()
   })
 
   for (const [reason, message] of [
@@ -2277,6 +2287,7 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
         bookingId: 'b-upd-1',
         outcome: expect.objectContaining({ status: 'refused', reason, reference: 'PRG-UPD-1', eventId: 'ev-u-2' }),
       })
+      expect(mockNotifyPending).not.toHaveBeenCalled()
     })
   }
 
@@ -2329,6 +2340,7 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
     expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     expect(mockAdvanceBookingStatus).not.toHaveBeenCalled()
+    expect(mockNotifyPending).not.toHaveBeenCalled()
   })
 
   it('the answer is unchanged when after() throws, and a failing notice is logged by code only', async () => {
@@ -2352,6 +2364,7 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
     expect(source).toContain('parseUpdateAnswer(')
     expect(source).toContain('UPDATE_REFUSED_TEXT[')
     expect(source).toContain('dispatchAfterResponse(outcome.priceKey)')
+    expect(source).toContain('schedulePartnerNoticeCatchup(stored.booking_id)')
     expect(source).not.toContain('enqueueOutboxEvent')
     expect(source).not.toMatch(/^import[^\n]*gnet-partner-notify/m)
   })
@@ -2402,6 +2415,8 @@ describe('POST /api/gnet/farmin UPDATE with a pickup in the past: the database j
       status: 200,
       body: { success: true, reservationId: 'PRG-UPD-1', totalAmount: '', transactionId: 'tx-upd-1' },
     })
+    await runAfter()
+    expect(mockNotifyPending.mock.calls).toEqual([['b-upd-1']])
   })
 
   it('a pickup still ahead is sent as pickup_in_past false', async () => {
