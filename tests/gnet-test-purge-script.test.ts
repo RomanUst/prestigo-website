@@ -261,6 +261,8 @@ describe('listing mode', () => {
 
   it.each<[string, Answer]>([
     ['an HTTP error', { status: 401, body: { message: 'RAW-BODY-MARKER' } }],
+    // a listing removes nothing, so a server error here is not an unknown outcome
+    ['a server error', { status: 500, body: { message: 'RAW-BODY-MARKER' } }],
     ['an answer that is not JSON', { raw: '<html>RAW-BODY-MARKER</html>' }],
     ['an answer of another shape', { body: { hello: 'RAW-BODY-MARKER' } }],
     ['an empty answer', { raw: '' }],
@@ -381,14 +383,30 @@ describe('delete mode', () => {
     expect(r.out).toContain('Nothing was removed.')
   })
 
-  it.each([400, 401, 404, 409, 500])('says nothing was removed after HTTP %i from the delete', (status) => {
+  // A refused request: the API layer answers it, so nothing ran or everything was rolled back.
+  it.each([400, 401, 403, 404, 409, 422])('says nothing was removed after HTTP %i from the delete', (status) => {
     canned('list', { body: listing() })
     canned('delete', { status, body: { code: 'P0001', message: 'RAW-BODY-MARKER' } })
     const r = run([PROJECT_URL, '--delete'], input(PHRASE))
     expect(r.code).toBe(1)
-    expect(r.out).toContain('Nothing was removed.')
+    expect(r.stderr).toContain(`The delete request failed (HTTP ${status}). Nothing was removed.`)
     expect(r.out).not.toContain('RAW-BODY-MARKER')
     expect(calls()).toHaveLength(2)
+  })
+
+  // A gateway that gave up (408) or broke (5xx) does not know what the database did.
+  it.each([408, 500, 502, 503, 504])('says the outcome is not known after HTTP %i from the delete', (status) => {
+    canned('list', { body: listing() })
+    canned('delete', { status, body: { code: 'P0001', message: 'RAW-BODY-MARKER' } })
+    const r = run([PROJECT_URL, '--delete'], input(PHRASE))
+    expect(r.code).toBe(3)
+    const line = r.stderr.split('\n').filter((l) => l.includes('not known'))
+    expect(line).toHaveLength(1)
+    expect(line[0]).toContain(`HTTP ${status}`)
+    expect(line[0]).toContain('without --delete')
+    expect(r.out).not.toContain('Nothing was removed')
+    expect(r.out).not.toContain('RAW-BODY-MARKER')
+    expect(calls()).toHaveLength(2) // never sent a second time
   })
 
   it.each<[string, Answer]>([
