@@ -954,6 +954,43 @@ describe('BookingPanelProvider', () => {
       expect(screen.getByText('Review in GNet partners').closest('a')?.getAttribute('href')).toBe('/admin/gnet/partners')
     })
 
+    // Phase 100 plan 19 (D-12): the chip follows the partner's flag, not the booking's.
+    it('shows the Test sender chip under the account number for a test sender', () => {
+      render(
+        <BookingDetailPanel
+          booking={makeBooking({
+            booking_source: 'gnet',
+            gnet: gnetSnap({ partner: { id: 'p1', name: 'Acme Travel', account_number: 'A-100', review_state: 'to_review', is_service_record: false, is_test: true } }),
+          })}
+          moves={fakeMoves()}
+          onPatched={vi.fn()}
+        />,
+      )
+      const chip = screen.getByTestId('gnet-test-sender-b1')
+      expect(chip.textContent).toBe('Test sender')
+      const follows = Node.DOCUMENT_POSITION_FOLLOWING
+      expect(screen.getByText('A-100').compareDocumentPosition(chip) & follows).toBe(follows)
+      expect(chip.compareDocumentPosition(screen.getByTestId('gnet-new-partner-b1')) & follows).toBe(follows)
+    })
+
+    it.each([
+      ['false', { is_test: false }],
+      ['missing', {}],
+    ])('shows no Test sender chip when the partner flag is %s', (_name, flag) => {
+      render(
+        <BookingDetailPanel
+          booking={makeBooking({
+            booking_source: 'gnet',
+            gnet: gnetSnap({ partner: { id: 'p1', name: 'Acme Travel', account_number: 'A-100', review_state: 'reviewed', is_service_record: false, ...flag } }),
+          })}
+          moves={fakeMoves()}
+          onPatched={vi.fn()}
+        />,
+      )
+      expect(screen.queryByTestId('gnet-test-sender-b1')).toBeNull()
+      expect(screen.queryByText('Test sender')).toBeNull()
+    })
+
     it('omits the Partner row and shows no GNet rows for a site booking', () => {
       render(<BookingDetailPanel booking={makeBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
       expect(screen.queryByTestId('gnet-vehicle-line-b1')).toBeNull()

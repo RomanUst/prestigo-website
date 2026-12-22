@@ -181,6 +181,39 @@ describe('attachGnetInfo', () => {
     expect(select).not.toContain('pickup_tz')
     expect(select).not.toContain('*')
   })
+
+  // Phase 100 plan 19 (D-12, T-100-81). A select naming a column the database does not have yet loses ALL GNet
+  // information: only the partner's flag (live since migration 104) may be added.
+  it('selects the test flag of the partner and nothing that exists only after migration 118', async () => {
+    wireQuery({ data: [], error: null })
+    await attachGnetInfo([{ id: 'g1', booking_source: 'gnet' }])
+    const select = String(selectMock.mock.calls[0][0])
+    expect(select).toContain('partner:gnet_partners(id, name, account_number, review_state, is_test)')
+    expect(select.match(/is_test/g)).toHaveLength(1)
+    expect(select).not.toContain('evidence_hold')
+    expect(select).not.toContain('test_changed')
+  })
+
+  it.each([
+    ['true', { is_test: true }, true],
+    ['false', { is_test: false }, false],
+    ['missing', {}, false],
+    ['null', { is_test: null }, false],
+  ])('maps a partner test flag that is %s to a boolean', async (_name, flag, expected) => {
+    wireQuery({
+      data: [{
+        booking_id: 'g1',
+        requested_vehicle_type: 'SEDAN',
+        mapped_vehicle_class: 'business',
+        mapping_exact: true,
+        price_calc_state: 'done',
+        partner: { id: 'p1', name: 'Acme Travel', account_number: 'A-100', review_state: 'reviewed', ...flag },
+      }],
+      error: null,
+    })
+    const out = await attachGnetInfo([{ id: 'g1', booking_source: 'gnet' }])
+    expect(out[0].gnet?.partner?.is_test).toBe(expected)
+  })
 })
 
 type DisplayInput = Pick<AdminBooking, 'booking_source' | 'vehicle_class' | 'gnet'>
