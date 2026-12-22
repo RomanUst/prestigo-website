@@ -13,6 +13,8 @@ import { pushGnetForTransition } from '@/lib/gnet-push'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
 import { loadCurrentAssignment } from '@/lib/fleet-vehicle'
 import { FLEET_VEHICLE_COLUMNS, isVehicleAllowedForBooking, vehicleShortLabel, type FleetVehicleRow } from '@/lib/fleet'
+import { isTestBooking } from '@/lib/gnet-test-flag'
+import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -48,7 +50,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   const { data: booking, error: bookingError } = await supabase
     .from('bookings')
-    .select('id, status, booking_source, vehicle_class, booking_reference, amount_eur')
+    .select('id, status, booking_source, vehicle_class, booking_reference, amount_eur, is_test')
     .eq('id', bookingId)
     .maybeSingle()
   if (bookingError) return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
@@ -160,6 +162,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const reference = String(booking.booking_reference ?? '')
     after(async () => {
       try {
+        // Phase 100 (D-09): a real driver still on a booking that became test hears nothing about it. The change stays.
+        const bookingIsTest = isTestBooking(booking)
+        if (!(await mayNotifyDriver(supabase, { bookingId, driverId: current.driverId, bookingIsTest }))) {
+          console.log(`[vehicle] notice skipped booking=${bookingId} code=test_booking_real_driver`)
+          return
+        }
         await sendDriverPush(supabase, current.driverId, {
           title: 'Vehicle changed',
           body: `${reference}: ${nv.make} ${nv.model}, ${nv.plate}. Open the trip to check.`,
