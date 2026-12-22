@@ -823,3 +823,80 @@ describe('GnetEvidenceSection: the load time and the reload', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
+
+// == UWR-03, UIN-01, UIN-02: checked lists, the chip colours and the pointer to the exchange ============================
+
+describe('GnetEvidenceSection: a list with one bad element reads as not read (UWR-03)', () => {
+  const EXCHANGE_UNREADABLE = 'Could not read the exchange log.'
+  const EVENTS_UNREADABLE = 'Could not read the partner requests.'
+  const good = () => evidence()
+  const withBad = (part: 'exchanges' | 'partnerEvents' | 'partnerValues', bad: unknown) => ({
+    ...good(),
+    [part]: [...(good()[part] as unknown[]), bad],
+  })
+
+  it.each([
+    ['null', null],
+    ['a row without a direction', { ...exchange({ id: 'x9' }), direction: undefined }],
+    ['a row with an object for a message', { ...exchange({ id: 'x9' }), message: { text: 'x' } }],
+  ])('exchanges with %s', async (_name, bad) => {
+    await openWith(withBad('exchanges', bad))
+    expect(itemText(8)).toContain(EXCHANGE_UNREADABLE)
+    expect(eventRows(6)).toHaveLength(2)
+    expect(eventRows(7)).toHaveLength(2)
+    expect(itemText(7)).not.toContain(POINTER)
+  })
+
+  it.each([
+    ['null', null],
+    ['an event without a fields list', { ...partnerEvent({ id: 'e9' }), fields: undefined }],
+    ['a field name that is not a text', { ...partnerEvent({ id: 'e9' }), fields: [null] }],
+    ['a kind that is not a text', { ...partnerEvent({ id: 'e9' }), kind: 7 }],
+    ['a reason that is not a text', { ...partnerEvent({ id: 'e9', outcome: 'refused' }), reasonText: { a: 1 } }],
+  ])('partner events with %s', async (_name, bad) => {
+    await openWith(withBad('partnerEvents', bad))
+    expect(itemText(6)).toContain(EVENTS_UNREADABLE)
+    expect(itemText(7)).toContain(EVENTS_UNREADABLE)
+    expect(within(item(8)).getByTestId('gnet-exchange-list-b1')).toBeDefined()
+  })
+
+  it.each([
+    ['null', null],
+    ['a row without a time', { field: 'pickup_time', oldValue: 'a', newValue: 'b' }],
+    ['an object for a value', { at: APPLIED_AT, field: 'pickup_time', oldValue: {}, newValue: 'b' }],
+  ])('partner values with %s: the events stay, without values', async (_name, bad) => {
+    await openWith({ ...good(), partnerValues: [bad, ...good().partnerValues!] })
+    expect(eventRows(6)[0]).toEqual(['Applied22 Dec 2026, 14:30:00', 'Pickup time', 'Luggage'])
+    expect(itemText(6)).toContain(VALUES_UNREADABLE)
+    expect(eventRows(7)[1]).toEqual(['Cancelled25 Dec 2026, 11:00:00', 'We answered: cancelled.'])
+  })
+})
+
+describe('GnetEvidenceSection: the chips and the pointer', () => {
+  const chipColour = (n: number, label: string) =>
+    (within(item(n)).getAllByText(label)[0].parentElement as HTMLElement).style.color
+
+  it('a refused change and a refused cancel are danger; a refused exchange stays amber (UIN-01)', async () => {
+    await openWith(evidence({ exchanges: [exchange({ success: false, httpStatus: 409 })] }))
+    expect(chipColour(6, 'Refused')).toBe('var(--status-danger-fg)')
+    expect(chipColour(7, 'Refused')).toBe('var(--status-danger-fg)')
+    expect(chipColour(6, 'Applied')).toBe('var(--status-ok-fg)')
+    expect(chipColour(7, 'Cancelled')).toBe('var(--status-danger-fg)')
+    expect(chipColour(8, 'Refused')).toBe('var(--status-amber-fg)')
+  })
+
+  it('points at the exchange when it holds an inbound cancel (UIN-02)', async () => {
+    await openWith(evidence({ exchanges: [exchange({ kind: 'cancel' })] }))
+    expect(itemText(7)).toContain(POINTER)
+  })
+
+  it.each([
+    ['only status rows', [exchange({ direction: 'out', kind: 'status' })]],
+    ['only other inbound kinds', [exchange(), exchange({ id: 'x2', kind: 'quote' })]],
+    ['only an outbound cancel', [exchange({ direction: 'out', kind: 'cancel' })]],
+  ])('does not point at the exchange with %s (UIN-02)', async (_name, exchanges) => {
+    await openWith(evidence({ exchanges }))
+    expect(eventRows(7)).toHaveLength(2)
+    expect(itemText(7)).not.toContain(POINTER)
+  })
+})

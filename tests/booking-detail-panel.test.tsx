@@ -8,6 +8,18 @@ import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { BookingMovesApi } from '@/components/admin/useBookingMoves'
 
+// The real evidence section, unless a case asks it to throw during render (Phase 100 plan 39, UWR-03).
+const evidenceFault = vi.hoisted(() => ({ on: false }))
+vi.mock('@/components/admin/gnet/GnetEvidenceSection', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/admin/gnet/GnetEvidenceSection')>()
+  return {
+    GnetEvidenceSection: (props: Parameters<typeof actual.GnetEvidenceSection>[0]) => {
+      if (evidenceFault.on) throw new Error('evidence render fault')
+      return <actual.GnetEvidenceSection {...props} />
+    },
+  }
+})
+
 // AddressInput is a next-intl consumer; the trip-edit panel mounts it when edit mode opens.
 vi.mock('@/components/booking/AddressInput', () => ({
   default: () => null,
@@ -1800,5 +1812,37 @@ describe('BookingDetailPanel - GNet evidence section (Phase 100 plan 29)', () =>
     expect(screen.getByTestId('gnet-notes-b1')).toBeDefined()
     expect(screen.getByText('No changes recorded yet.')).toBeDefined()
     expect(screen.getByText('Cancel Booking')).toBeDefined()
+  })
+
+  it('keeps a render fault of the section inside it, and tries again for another booking (UWR-03)', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    evidenceFault.on = true
+    try {
+      const view = renderPanel(gnetBooking())
+      const history = await screen.findByText('No changes recorded yet.')
+
+      const line = screen.getByTestId('admin-section-fault')
+      expect(line.textContent).toBe('This part could not be shown. Reload the page.')
+      expect(line.parentElement?.previousElementSibling?.contains(history)).toBe(true)
+      expect(line.parentElement?.nextElementSibling?.textContent).toBe('Cancel Booking')
+      expect(screen.getByText('Origin')).toBeDefined()
+      expect(screen.getByTestId('gnet-notes-b1')).toBeDefined()
+      expect(log).toHaveBeenCalledWith('[admin/section-boundary] code=render_fault')
+
+      evidenceFault.on = false
+      view.rerender(<BookingDetailPanel booking={gnetBooking({ id: 'b2' })} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.queryByTestId('admin-section-fault')).toBeNull()
+      expect(screen.getByTestId('gnet-evidence-b2')).toBeDefined()
+    } finally {
+      evidenceFault.on = false
+      log.mockRestore()
+    }
+  })
+
+  it('does not carry an opened section over to another booking', () => {
+    const view = renderPanel(gnetBooking())
+    fireEvent.click(screen.getByTestId('gnet-evidence-toggle-b1'))
+    view.rerender(<BookingDetailPanel booking={gnetBooking({ id: 'b2' })} moves={fakeMoves()} onPatched={vi.fn()} />)
+    expect(screen.getByTestId('gnet-evidence-toggle-b2').getAttribute('aria-expanded')).toBe('false')
   })
 })
