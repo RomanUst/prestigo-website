@@ -86,6 +86,36 @@ export const partnerPatchSchema = z
   .strict()
   .refine((o) => Object.keys(o).length > 0, { message: 'At least one field is required' })
 
+// The Test sender switch (Phase 100, D-03) has its own route and body. It is never part of partnerPatchSchema.
+export const partnerTestSwitchSchema = z.object({ is_test: z.boolean() }).strict()
+
+const previewText = z.string().catch('')
+const previewCount = z.number().int().nonnegative().catch(0)
+const previewFlag = z.boolean().catch(false)
+const previewTrip = z
+  .object({ reference: previewText, status: previewText, pickup_date: previewText })
+  .catch({ reference: '', status: '', pickup_date: '' })
+
+/** The 'ok' answer of public.gnet_partner_test_preview (migration 118). Unknown keys are dropped. */
+export const partnerTestPreviewSchema = z.object({
+  is_service_record: previewFlag,
+  is_test: previewFlag,
+  reservations_total: previewCount,
+  reservations_to_mark: previewCount,
+  with_real_driver_count: previewCount,
+  with_real_driver: z.array(previewTrip).catch([]),
+})
+
+/** What GET /api/admin/gnet/partners/[id]/test answers. */
+export interface GnetPartnerTestPreview {
+  isServiceRecord: boolean
+  isTest: boolean
+  reservationsTotal: number
+  reservationsToMark: number
+  withRealDriverCount: number
+  withRealDriver: Array<{ reference: string; status: string; pickupDate: string }>
+}
+
 export const vehicleTypeCreateSchema = z
   .object({
     gnet_type: z.string().regex(GNET_TYPE_RE),
