@@ -17,7 +17,13 @@ import {
   type PartnerEventRow,
   type PartnerRefusalReason,
 } from '@/lib/gnet-partner-change'
-import type { ExchangeDirection, ExchangeRow } from '@/lib/gnet-exchange-log'
+import {
+  bodyView,
+  isErasedExchange,
+  type BodyView,
+  type ExchangeDirection,
+  type ExchangeRow,
+} from '@/lib/gnet-exchange-log'
 
 type Supabase = ReturnType<typeof createSupabaseServiceClient>
 
@@ -253,4 +259,31 @@ export async function loadBookingEvidence(bookingId: string): Promise<BookingEvi
       partnerValues: orNull('partner_values', partnerValues),
     },
   }
+}
+
+// == One exchange with its bodies =====================================================================================
+
+export type ExchangeBodiesResult =
+  | { status: 'ok'; request: BodyView; answer: BodyView }
+  | { status: 'not_found' }
+  | { status: 'failed' }
+
+/**
+ * The only read that returns a body, and it returns one row. The stored values were redacted (and, without a booking,
+ * scrubbed) when they were written; they are passed on as data, untouched.
+ */
+export async function loadExchangeBodies(id: string): Promise<ExchangeBodiesResult> {
+  const { data, error } = await createSupabaseServiceClient()
+    .from('gnet_exchange_log')
+    .select('request_body, response_body, message')
+    .eq('id', id)
+    .maybeSingle()
+  if (error) {
+    console.error(`[admin/gnet-exchange-log:one] read failed id=${id} code=${error.code || 'unknown'}`)
+    return { status: 'failed' }
+  }
+  if (!data) return { status: 'not_found' }
+
+  const erased = isErasedExchange(data)
+  return { status: 'ok', request: bodyView(data.request_body, erased), answer: bodyView(data.response_body, erased) }
 }
