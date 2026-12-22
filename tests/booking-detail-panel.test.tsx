@@ -1701,3 +1701,103 @@ describe('BookingPanelProvider', () => {
     })
   })
 })
+
+// Phase 100 plan 29 (CERT-02, D-26): the evidence section sits in the booking view of a GNet booking only.
+describe('BookingDetailPanel - GNet evidence section (Phase 100 plan 29)', () => {
+  const EVIDENCE_URL = '/api/admin/bookings/b1/gnet-evidence'
+  const EVIDENCE = { logStartsOn: null, exchanges: [], partnerEvents: [], partnerValues: [] }
+
+  beforeEach(() => {
+    stubFetch()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const gnetBooking = (over: Partial<AdminBooking> = {}) =>
+    makeBooking({
+      booking_source: 'gnet',
+      gnet: {
+        requested_vehicle_type: 'SEDAN',
+        mapped_vehicle_class: 'business',
+        mapping_exact: true,
+        price_calc_state: 'done',
+        partner: null,
+      } as unknown as AdminBooking['gnet'],
+      reservation: {
+        passengers: [{ position: 1, firstName: 'Ada', middleName: null, lastName: 'Lovelace', email: null, phones: [] }],
+        nameSign: 'LOVELACE',
+        locationParts: { pickup: null, dropoff: null },
+        notes: [{ scope: 'driver', stopPosition: null, body: 'For the driver', visibleToDriver: true, context: null }],
+      },
+      ...over,
+    })
+
+  const renderPanel = (booking: AdminBooking) =>
+    render(<BookingDetailPanel booking={booking} moves={fakeMoves()} onPatched={vi.fn()} />)
+
+  const urls = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
+  const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+  /** The panel's own stub, with the evidence route answered by `evidence`. */
+  function answerEvidence(evidence: () => Promise<unknown>) {
+    const base = fetch as unknown as (url: string, init?: unknown) => Promise<unknown>
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: unknown) => (url === EVIDENCE_URL ? evidence() : base(url, init))))
+  }
+
+  it('sits directly under the change history and above Cancel Booking', async () => {
+    renderPanel(gnetBooking())
+    const history = await screen.findByText('No changes recorded yet.')
+    const section = screen.getByTestId('gnet-evidence-b1')
+    const wrapper = section.parentElement!
+    expect(wrapper.previousElementSibling?.contains(history)).toBe(true)
+    expect(follows(section, screen.getByText('Cancel Booking'))).toBe(true)
+    expect(wrapper.nextElementSibling?.textContent).toBe('Cancel Booking')
+  })
+
+  it('sits above Decline reservation on a pending reservation', () => {
+    renderPanel(gnetBooking({ status: 'pending' }))
+    expect(follows(screen.getByTestId('gnet-evidence-b1'), screen.getByText('Decline reservation'))).toBe(true)
+  })
+
+  it.each(['online', 'manual'] as const)('renders no evidence element for a %s booking', (source) => {
+    renderPanel(makeBooking({ booking_source: source }))
+    expect(screen.queryByTestId('gnet-evidence-b1')).toBeNull()
+    expect(screen.queryByText('GNet evidence')).toBeNull()
+  })
+
+  it('makes no evidence request when the panel opens', async () => {
+    renderPanel(gnetBooking())
+    await screen.findByText('No changes recorded yet.')
+    expect(screen.getByTestId('gnet-evidence-toggle-b1').getAttribute('aria-expanded')).toBe('false')
+    expect(urls().some((u) => u.includes('gnet-evidence'))).toBe(false)
+  })
+
+  it('adds no status region and no duplicate id inside the full panel (T17)', async () => {
+    answerEvidence(async () => ({ ok: true, json: async () => EVIDENCE }))
+    renderPanel(gnetBooking())
+    await screen.findByText('No changes recorded yet.')
+    const closed = document.querySelectorAll('[role="status"]').length
+    expect(closed).toBeGreaterThan(0)
+    fireEvent.click(screen.getByTestId('gnet-evidence-toggle-b1'))
+    await screen.findByTestId('gnet-evidence-item-8-b1')
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(closed)
+    const ids = [...document.querySelectorAll('[id]')].map((el) => el.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('leaves every other block rendered when the evidence fetch throws', async () => {
+    answerEvidence(() => {
+      throw new Error('offline')
+    })
+    renderPanel(gnetBooking())
+    await screen.findByText('No changes recorded yet.')
+    fireEvent.click(screen.getByTestId('gnet-evidence-toggle-b1'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load the partner requests and the exchange.')
+    expect(screen.getByText('Origin')).toBeDefined()
+    expect(screen.getByTestId('gnet-notes-b1')).toBeDefined()
+    expect(screen.getByText('No changes recorded yet.')).toBeDefined()
+    expect(screen.getByText('Cancel Booking')).toBeDefined()
+  })
+})
