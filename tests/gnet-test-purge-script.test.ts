@@ -428,3 +428,148 @@ describe('delete mode', () => {
     expect(text).toContain('rest/v1/rpc/gnet_test_purge_delete')
   })
 })
+
+describe('hostile answers', () => {
+  const PHRASE = 'DELETE 2 TEST RESERVATIONS'
+  const input = `${KEY}\n${PHRASE}\n`
+  const PURGED = { status: 'purged', count: 2, run_id: '11111111-2222-4333-8444-555555555555' }
+
+  // Only line ends and printable ASCII may reach the terminal.
+  function onlyPrintable(output: string) {
+    const bad = [...output].filter((c) => c !== '\n' && (c.charCodeAt(0) < 0x20 || c.charCodeAt(0) > 0x7e))
+    expect(bad).toEqual([])
+  }
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a count as text', { count: '2' }],
+    ['a count with a shell command', { count: '$(touch marker)' }],
+    ['a negative count', { count: -1 }],
+    ['a fractional count', { count: 2.5 }],
+    ['a huge count', { count: 1e21 }],
+    ['no count', { count: null }],
+    ['a count that is not the number of removable rows', { count: 7 }],
+    ['an upper-case fingerprint', { fingerprint: FINGERPRINT.toUpperCase() }],
+    ['a short fingerprint', { fingerprint: FINGERPRINT.slice(1) }],
+    ['a long fingerprint', { fingerprint: `${FINGERPRINT}0` }],
+    ['a fingerprint with a line end', { fingerprint: `${FINGERPRINT}\n` }],
+    ['a fingerprint with a shell command', { fingerprint: '$(touch marker)' }],
+    ['a numeric fingerprint', { fingerprint: 5 }],
+    ['no fingerprint', { fingerprint: null }],
+    ['an ok status that still lists blocked rows', { blocked: [{ reference: 'PRG-PAID-0001', reason: 'money_trace' }] }],
+  ])('refuses before the prompt on %s', (_name, override) => {
+    canned('list', { body: listing(override) })
+    canned('delete', { body: PURGED })
+    const r = run([PROJECT_URL, '--delete'], input)
+    expect(r.code).toBe(1)
+    expect(calls()).toHaveLength(1)
+    expect(r.out).not.toContain('TEST RESERVATIONS')
+    expect(r.out).toContain('Nothing was removed.')
+    expect(readdirSync(workDir)).toEqual([])
+  })
+
+  const NASTY = [
+    '$(touch marker)',
+    '`touch marker`',
+    '\'; touch marker; \'',
+    '"; touch marker; "',
+    '| touch marker',
+    'X\nNothing was removed.',
+    '\u001b[2J\u001b]0;title\u0007',
+    '\u009b31m \u202e \r',
+    '${KEY} %s %n \\c',
+  ]
+
+  it('prints hostile text as inert characters, runs nothing and still sends a valid body', () => {
+    const rows = NASTY.map((v) => row(v, { partner: v, status: v, pickup_date: v, created_on: v }))
+    canned('list', {
+      body: listing({ removable: rows, kept_as_evidence: rows, count: rows.length, detail: NASTY.join(''), reason: NASTY[0] }),
+    })
+    canned('delete', { body: { status: 'purged', count: NASTY[0], run_id: NASTY.join('') } })
+    const r = run([PROJECT_URL, '--delete'], `${KEY}\nDELETE ${rows.length} TEST RESERVATIONS\n`)
+    expect(r.code).toBe(0)
+    expect(readdirSync(workDir)).toEqual([])
+    onlyPrintable(r.out)
+    expect(r.out).toContain('\\u001b')
+    expect(r.out).toContain('X\\u000aNothing was removed.')
+    expect(r.out).not.toContain(KEY)
+    const made = calls()
+    expect(made).toHaveLength(2)
+    const body = JSON.parse(made[1].args[made[1].args.indexOf('--data') + 1])
+    expect(body).toMatchObject({ p_expected_count: rows.length, p_fingerprint: FINGERPRINT })
+  })
+
+  it('prints hostile text of a blocked listing and of a blocked delete as inert characters', () => {
+    canned('list', {
+      body: listing({
+        status: 'blocked',
+        reason: NASTY[6],
+        detail: NASTY[0],
+        blocked: NASTY.map((v) => ({ reference: v, reason: v })),
+      }),
+    })
+    const first = run([PROJECT_URL])
+    expect(first.code).toBe(1)
+    onlyPrintable(first.out)
+    canned('list', { body: listing() })
+    canned('delete', { body: { status: 'blocked', reason: NASTY[0], detail: NASTY[6] } })
+    const second = run([PROJECT_URL, '--delete'], input)
+    expect(second.code).toBe(1)
+    onlyPrintable(second.out)
+    expect(readdirSync(workDir)).toEqual([])
+  })
+
+  it('leaves no file behind and never makes more than the two purge calls', () => {
+    canned('list', { body: listing() })
+    canned('delete', { body: PURGED })
+    const r = run([PROJECT_URL, '--delete'], `${KEY}\n${PHRASE}\n${PHRASE}\n${PHRASE}\n`)
+    expect(r.code).toBe(0)
+    expect(readdirSync(workDir)).toEqual([])
+    expect(readdirSync(homeDir)).toEqual([])
+    const made = calls()
+    expect(made).toHaveLength(2)
+    for (const call of made) {
+      expect(call.url.startsWith(`${PROJECT_URL}/rest/v1/rpc/gnet_test_purge_`)).toBe(true)
+      expect(call.args.filter((a) => /^https?:/.test(a))).toHaveLength(1)
+    }
+  })
+})
+
+describe('what the script and the application can reach', () => {
+  it('names only the two purge functions, no other REST path and no SQL of its own', () => {
+    expect([...new Set(text.match(/rpc\/[a-z_]+/g))].sort()).toEqual(['rpc/gnet_test_purge_delete', 'rpc/gnet_test_purge_list'])
+    expect([...new Set(text.match(/\/rest\/v1\/[A-Za-z0-9_/]*/g))].sort()).toEqual([
+      '/rest/v1/rpc/gnet_test_purge_delete',
+      '/rest/v1/rpc/gnet_test_purge_list',
+    ])
+    expect(text).not.toMatch(/\bdelete\s+from\b/i)
+    expect(text).not.toMatch(/\bupdate\b[^\n]*\bset\b/i)
+    expect(text).not.toMatch(/\binsert\s+into\b|\btruncate\b/i)
+    expect(text).not.toContain('mktemp')
+    // one place that calls curl, used by the two calls
+    expect(text.match(/curl -q/g)).toHaveLength(1)
+    expect(text.match(/^send "/gm)).toHaveLength(2)
+    expect(text).not.toMatch(/\beval\b/)
+  })
+
+  // The delete is granted to the service role, which every route holds: "only the owner's script calls it" has to be
+  // a test. This also guards the plans that come after this one (D-15, D-16).
+  function filesNaming(folder: string, word: RegExp): string[] {
+    const names = readdirSync(join(process.cwd(), folder), { recursive: true, encoding: 'utf8' })
+    const files = names
+      .filter((name) => !name.split('/').includes('node_modules'))
+      .map((name) => join(folder, name))
+      .filter((path) => statSync(join(process.cwd(), path)).isFile())
+    expect(files.length).toBeGreaterThan(0)
+    return files.filter((path) => word.test(readFileSync(join(process.cwd(), path), 'utf8')))
+  }
+
+  it.each(['app', 'lib', 'components'])('nothing under %s/ names the purge functions or the hold column', (folder) => {
+    const offenders = filesNaming(folder, /gnet_test_purge_|evidence_hold/)
+    expect(offenders, `these files must not name the purge functions or the hold column: ${offenders.join(', ')}`).toEqual([])
+  })
+
+  it('under scripts/ only gnet-test-purge.sh names the purge functions', () => {
+    const offenders = filesNaming('scripts', /gnet_test_purge_/).filter((path) => path !== 'scripts/gnet-test-purge.sh')
+    expect(offenders, `only scripts/gnet-test-purge.sh may name the purge functions: ${offenders.join(', ')}`).toEqual([])
+  })
+})
