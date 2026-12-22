@@ -439,3 +439,214 @@ describe('pushGnetStatus: timeout', () => {
     expect((err as GnetClientError).message).not.toContain('api.test.grdd.net')
   })
 })
+
+// ── Phase 100: the attempt observer (D-19, D-20, D-21, A-02) ─────────────────
+
+type Attempt = Parameters<NonNullable<NonNullable<Parameters<typeof pushGnetStatus>[3]>['onAttempt']>>[0]
+
+const ATTEMPT_KEYS = ['body', 'httpStatus', 'ok', 'responseText', 'startedAt']
+const GUID_TOKEN = '3f2a9c1e-7b4d-4e8a-9f10-2c5d8e7a1b34'
+
+function observer() {
+  const attempts: Attempt[] = []
+  return { attempts, onAttempt: (attempt: Attempt) => { attempts.push(attempt) } }
+}
+
+const sentBody = (call: number): Record<string, unknown> =>
+  JSON.parse((mockFetch.mock.calls[call] as [string, RequestInit])[1].body as string)
+
+/** A 2xx or error answer whose body read fails, as when the signal aborts it. */
+function unreadable(status: number): Response {
+  const res = new Response('x', { status })
+  vi.spyOn(res, 'text').mockRejectedValue(new Error('aborted'))
+  return res
+}
+
+describe('pushGnetStatus: onAttempt, one report per HTTP attempt', () => {
+  it('a delivered push gives one report with the sent body and the answer', async () => {
+    mockGetGnetToken.mockResolvedValue(GUID_TOKEN)
+    mockFetch.mockResolvedValue(new Response('{"success":true}', { status: 200 }))
+    const { attempts, onAttempt } = observer()
+    const before = Date.now()
+
+    await pushGnetStatus('8531', 'ASSIGNED', '88.84', {
+      transactionId: 'tx-1',
+      chauffeur: { firstName: 'Jan', phoneNumber: '+420000000000' },
+      onAttempt,
+    })
+
+    expect(attempts).toHaveLength(1)
+    expect(Object.keys(attempts[0]).sort()).toEqual(ATTEMPT_KEYS)
+    expect(attempts[0]).toMatchObject({ httpStatus: 200, ok: true, responseText: '{"success":true}' })
+    expect(attempts[0].body).toEqual(sentBody(0))
+    expect(attempts[0].startedAt).toBeInstanceOf(Date)
+    expect(attempts[0].startedAt.getTime()).toBeGreaterThanOrEqual(before)
+  })
+
+  it('cuts the answer text to 4000 characters', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(new Response('a'.repeat(9000), { status: 200 }))
+    const { attempts, onAttempt } = observer()
+
+    await pushGnetStatus('RES', 'CANCEL', null, { onAttempt })
+
+    expect(attempts[0].responseText).toBe('a'.repeat(4000))
+  })
+
+  it('a 401 and a successful retry give two reports', async () => {
+    mockGetGnetToken.mockResolvedValueOnce('stale-tok').mockResolvedValueOnce('fresh-tok')
+    mockFetch
+      .mockResolvedValueOnce(new Response('Unauthorized', { status: 401 }))
+      .mockResolvedValueOnce(new Response('"OK"', { status: 200 }))
+    const { attempts, onAttempt } = observer()
+
+    await pushGnetStatus('RES', 'COMPLETE', '50.00', { onAttempt })
+
+    expect(attempts.map((a) => [a.httpStatus, a.ok, a.responseText])).toEqual([
+      [401, false, 'Unauthorized'],
+      [200, true, '"OK"'],
+    ])
+  })
+
+  it('a double 401 gives two reports and the same error as before', async () => {
+    mockGetGnetToken.mockResolvedValueOnce('tok-a').mockResolvedValueOnce('tok-b')
+    mockFetch.mockImplementation(async () => new Response('Unauthorized', { status: 401 }))
+    const { attempts, onAttempt } = observer()
+
+    await expect(pushGnetStatus('RES', 'CANCEL', null, { onAttempt })).rejects.toMatchObject({
+      code: 'AUTH_FAILED',
+      status: 401,
+    })
+    expect(attempts.map((a) => a.httpStatus)).toEqual([401, 401])
+  })
+
+  it('401, then 400 with a non-GUID token, then success: three calls, three reports', async () => {
+    mockGetGnetToken
+      .mockResolvedValueOnce('stale-tok')
+      .mockResolvedValueOnce('InvalidToken')
+      .mockResolvedValueOnce(GUID_TOKEN)
+    mockFetch
+      .mockResolvedValueOnce(new Response('Unauthorized', { status: 401 }))
+      .mockResolvedValueOnce(new Response('bad token', { status: 400 }))
+      .mockResolvedValueOnce(new Response('"OK"', { status: 200 }))
+    const { attempts, onAttempt } = observer()
+
+    await pushGnetStatus('RES', 'CONFIRMED', '10.00', { onAttempt })
+
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    expect(attempts.map((a) => a.httpStatus)).toEqual([401, 400, 200])
+    attempts.forEach((attempt, i) => expect(attempt.body).toEqual(sentBody(i)))
+  })
+
+  it('a network failure gives one report without a status, then throws as before', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockRejectedValue(new Error('ECONNREFUSED'))
+    const { attempts, onAttempt } = observer()
+
+    await expect(pushGnetStatus('RES', 'CANCEL', null, { onAttempt })).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+      message: 'GNet status push fetch failed',
+    })
+    expect(attempts).toHaveLength(1)
+    expect(attempts[0]).toMatchObject({ httpStatus: null, ok: false, responseText: null })
+    expect(attempts[0].body).toEqual(sentBody(0))
+  })
+
+  it('an observer that throws changes nothing about the result', async () => {
+    const onAttempt = vi.fn(() => { throw new Error('observer broke') })
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValueOnce(new Response('"OK"', { status: 200 }))
+    await expect(pushGnetStatus('RES', 'CANCEL', null, { onAttempt })).resolves.toBeUndefined()
+
+    mockFetch.mockResolvedValueOnce(new Response('Reservation not found', { status: 422 }))
+    await expect(pushGnetStatus('RES', 'CANCEL', null, { onAttempt })).rejects.toThrow(
+      'GNet returned 422: Reservation not found',
+    )
+
+    mockFetch.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    await expect(pushGnetStatus('RES', 'CANCEL', null, { onAttempt })).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+    expect(onAttempt).toHaveBeenCalledTimes(3)
+  })
+
+  it('an answer body that cannot be read on a 2xx: still delivered, the text is empty', async () => {
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    mockFetch.mockResolvedValue(unreadable(200))
+    const { attempts, onAttempt } = observer()
+
+    await expect(pushGnetStatus('RES', 'CANCEL', null, { onAttempt })).resolves.toBeUndefined()
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(attempts).toEqual([expect.objectContaining({ httpStatus: 200, ok: true, responseText: '' })])
+  })
+
+  it('a non-2xx keeps the error detail it has today, from the one shared read of the body', async () => {
+    const answer = `  Reservation\n\n not   found ${'z'.repeat(500)}`
+    mockGetGnetToken.mockResolvedValue('tok-1')
+    const res = new Response(answer, { status: 422 })
+    const read = vi.spyOn(res, 'text')
+    mockFetch.mockResolvedValue(res)
+    const { attempts, onAttempt } = observer()
+
+    const err = await pushGnetStatus('RES', 'CANCEL', null, { onAttempt }).catch((e: unknown) => e)
+
+    const detail = answer.replace(/\s+/g, ' ').trim().slice(0, 300)
+    expect((err as GnetClientError).message).toContain(`GNet returned 422: ${detail} [`)
+    expect(attempts[0].responseText).toBe(answer)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('no report contains the token, also when GNet writes it back in its answer', async () => {
+    mockGetGnetToken.mockResolvedValueOnce(GUID_TOKEN).mockResolvedValueOnce(GUID_TOKEN)
+    mockFetch
+      .mockResolvedValueOnce(new Response(`token ${GUID_TOKEN} expired`, { status: 401 }))
+      // the echoed token straddles the 4000 character cut
+      .mockResolvedValueOnce(new Response(`${'a'.repeat(3990)}${GUID_TOKEN} tail`, { status: 200 }))
+    const { attempts, onAttempt } = observer()
+
+    await pushGnetStatus('RES', 'CANCEL', null, { onAttempt })
+
+    expect(attempts).toHaveLength(2)
+    expect(attempts[0].responseText).toBe('token [redacted] expired')
+    for (const attempt of attempts) {
+      expect(JSON.stringify(attempt)).not.toContain(GUID_TOKEN)
+      expect(JSON.stringify(attempt)).not.toContain(GUID_TOKEN.slice(0, 10))
+    }
+  })
+
+  it('keeps the words of an answer when getToken2 gave a message instead of a token', async () => {
+    mockGetGnetToken.mockResolvedValueOnce('InvalidToken').mockResolvedValueOnce(GUID_TOKEN)
+    mockFetch
+      .mockResolvedValueOnce(new Response('InvalidToken', { status: 400 }))
+      .mockResolvedValueOnce(new Response('"OK"', { status: 200 }))
+    const { attempts, onAttempt } = observer()
+
+    await pushGnetStatus('RES', 'CANCEL', null, { onAttempt })
+
+    expect(attempts[0].responseText).toBe('InvalidToken')
+  })
+
+  it('the JSON sent to GNet is the same with and without an observer', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'))
+      mockGetGnetToken.mockResolvedValue('tok-1')
+      mockFetch.mockImplementation(async () => new Response('"OK"', { status: 200 }))
+      const details = {
+        transactionId: 'tx-1',
+        providerResNo: 'PRG-1',
+        chauffeur: { firstName: 'Jan' },
+        vehicle: { plateNo: '1AB2345' },
+        providerNote: 'Note',
+      }
+
+      await pushGnetStatus('8531', 'ASSIGNED', '88.84', details)
+      await pushGnetStatus('8531', 'ASSIGNED', '88.84', { ...details, onAttempt: () => {} })
+
+      const [first, second] = mockFetch.mock.calls as Array<[string, RequestInit]>
+      expect(second[1].body).toBe(first[1].body)
+      expect(second[0]).toBe(first[0])
+      expect(second[1].body as string).not.toContain('onAttempt')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
