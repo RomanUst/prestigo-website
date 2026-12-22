@@ -668,3 +668,158 @@ describe('GnetEvidenceSection: one request', () => {
     expect(screen.getByTestId('gnet-evidence-b1').querySelector('input, select, textarea')).toBeNull()
   })
 })
+
+// == UWR-02 and UIN-03: items 6 to 8 are dated, and a reload keeps what is on screen ===================================
+
+describe('GnetEvidenceSection: the load time and the reload', () => {
+  const loadedAt = (time: string) =>
+    `Partner changes, partner cancel and the exchange were loaded at ${time}. The fields above follow the booking.`
+  const reloadFailed = (time: string) => `Could not reload. The answer below is from ${time}.`
+  // 13:30 and 13:45 UTC on 22 December are 14:30 and 14:45 in Prague.
+  const FIRST = '22 Dec 2026, 14:30:00'
+  const SECOND = '22 Dec 2026, 14:45:00'
+  const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+  const reloadButton = () => screen.getByRole('button', { name: 'Reload evidence' }) as HTMLButtonElement
+
+  // Only the clock is faked, so that waitFor and the promises run as usual.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-22T13:30:00Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** The next request stays open until the case answers it. */
+  function holdAnswer() {
+    const held = { resolve: (_: unknown) => {}, reject: (_: unknown) => {} }
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          held.resolve = resolve
+          held.reject = reject
+        }),
+    )
+    return held
+  }
+  const ok = (body: unknown) => ({ ok: true, json: async () => body })
+
+  it('dates the answer between the live fields and items 6 to 8, only once there is one', async () => {
+    const first = holdAnswer()
+    render(<GnetEvidenceSection booking={booking()} />)
+    open()
+    expect(screen.queryByText(/were loaded at/)).toBeNull()
+
+    await act(async () => first.resolve(ok(evidence())))
+    const line = screen.getByText(loadedAt(FIRST))
+    expect(follows(item(5), line)).toBe(true)
+    expect(follows(line, item(6))).toBe(true)
+  })
+
+  it('keeps the previous answer and an opened JSON box while a reload runs', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url === EVIDENCE_URL
+        ? ok(evidence())
+        : ok({ request: { state: 'json', value: { transactionId: 'T-1' } }, answer: { state: 'none' } }),
+    )
+    render(<GnetEvidenceSection booking={booking()} />)
+    open()
+    await loaded()
+    const entry = screen.getByTestId('gnet-exchange-x1')
+    fireEvent.click(within(entry).getAllByRole('button', { name: /^Show JSON/ })[0])
+    const box = await within(entry).findByRole('group', { name: /^JSON:/ })
+    const ids = () => [...document.querySelectorAll('[id]')].map((el) => el.id)
+    const idsBefore = ids()
+    const statusBefore = document.querySelectorAll('[role="status"]').length
+    const calls = fetchMock.mock.calls.length
+
+    vi.setSystemTime(new Date('2026-12-22T13:45:00Z'))
+    const second = holdAnswer()
+    expect(reloadButton().disabled).toBe(false)
+    fireEvent.click(reloadButton())
+
+    expect(reloadButton().disabled).toBe(true)
+    fireEvent.click(reloadButton())
+    expect(fetchMock).toHaveBeenCalledTimes(calls + 1)
+    expect(screen.queryByText('Loading...')).toBeNull()
+    expect(box.isConnected).toBe(true)
+    expect(eventRows(6)).toHaveLength(2)
+    expect(screen.getByText(loadedAt(FIRST))).toBeDefined()
+
+    await act(async () => second.resolve(ok(evidence({ partnerEvents: [] }))))
+    expect(itemText(6)).toContain('The partner has not sent a change for this reservation.')
+    expect(screen.getByText(loadedAt(SECOND))).toBeDefined()
+    expect(screen.queryByText(loadedAt(FIRST))).toBeNull()
+    expect(reloadButton().disabled).toBe(false)
+    expect(box.isConnected).toBe(true)
+    // T17: a reload adds no status region and no id.
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(statusBefore)
+    expect(ids()).toEqual(idsBefore)
+  })
+
+  it('keeps the previous answer with its time when a reload fails', async () => {
+    await openWith()
+    vi.setSystemTime(new Date('2026-12-22T13:45:00Z'))
+    fetchMock.mockImplementationOnce(respond({ error: 'DB read failed' }, false))
+    await act(async () => void fireEvent.click(reloadButton()))
+
+    expect(screen.getByText(reloadFailed(FIRST))).toBeDefined()
+    expect(screen.getByText(loadedAt(FIRST))).toBeDefined()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(eventRows(6)).toHaveLength(2)
+    expect(reloadButton().disabled).toBe(false)
+
+    await act(async () => void fireEvent.click(reloadButton()))
+    expect(screen.queryByText(/^Could not reload/)).toBeNull()
+    expect(screen.getByText(loadedAt(SECOND))).toBeDefined()
+  })
+
+  it('a first load that fails has the error block and no time', async () => {
+    fetchMock.mockImplementation(respond({}, false))
+    render(<GnetEvidenceSection booking={booking()} />)
+    open()
+    await screen.findByRole('alert')
+    expect(screen.queryByText(/were loaded at/)).toBeNull()
+    expect(screen.queryByText(/^Could not reload/)).toBeNull()
+
+    // With no answer yet, asking again shows the three loading lines.
+    fetchMock.mockImplementation(() => new Promise(() => {}))
+    open()
+    open()
+    for (const n of [6, 7, 8]) expect(itemText(n)).toContain('Loading...')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows the earlier answer, not the loading lines, when it is opened again', async () => {
+    await openWith()
+    open()
+    vi.setSystemTime(new Date('2026-12-22T13:45:00Z'))
+    const again = holdAnswer()
+    open()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('Loading...')).toBeNull()
+    expect(screen.getByText(loadedAt(FIRST))).toBeDefined()
+
+    await act(async () => again.resolve(ok(evidence())))
+    expect(screen.getByText(loadedAt(SECOND))).toBeDefined()
+  })
+
+  it('a change of the booking moves items 1 to 5 only, and sends nothing', async () => {
+    fetchMock.mockImplementation(respond(evidence()))
+    const view = render(<GnetEvidenceSection booking={booking()} />)
+    open()
+    await loaded()
+    const lower = () => [6, 7, 8].map(itemText)
+    const before = lower()
+
+    vi.setSystemTime(new Date('2026-12-22T13:45:00Z'))
+    view.rerender(<GnetEvidenceSection booking={booking({ status: 'cancelled', pickup_time: '11:00:00' })} />)
+
+    expect(itemText(1)).toContain('2026-12-30 · 11:00:00')
+    expect(lower()).toEqual(before)
+    expect(screen.getByText(loadedAt(FIRST))).toBeDefined()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
