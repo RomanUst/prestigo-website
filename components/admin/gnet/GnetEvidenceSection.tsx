@@ -52,6 +52,9 @@ const NO_NOTES = 'The partner sent no notes.'
 const CHANGED_HELPER =
   'The partner has changed this reservation since the first request. Earlier values are under Partner changes below.'
 const RELOAD = 'Reload evidence'
+const loadedAtLine = (time: string) =>
+  `Partner changes, partner cancel and the exchange were loaded at ${time}. The fields above follow the booking.`
+const reloadFailedLine = (time: string) => `Could not reload. The answer below is from ${time}.`
 const LOAD_ERROR = 'Could not load the partner requests and the exchange.'
 const FIELDS_ABOVE = 'The fields above come from the booking.'
 const TRY_AGAIN = 'Try again'
@@ -379,7 +382,9 @@ function PartnerCancel({ data }: { data: BookingEvidence }) {
   )
 }
 
-type EvidenceState = { status: 'loading' } | { status: 'error' } | { status: 'loaded'; data: BookingEvidence }
+/** The last good answer of the request and the moment it arrived. It stays on screen while a new one loads. */
+type Answer = { data: BookingEvidence; loadedAt: string }
+type EvidenceState = { answer: Answer | null; running: boolean; failed: boolean }
 
 /** A part that is not a list reads as "could not be read", so a wrong answer never breaks the booking view. */
 function toEvidence(body: unknown): BookingEvidence {
@@ -404,28 +409,32 @@ const textButton: React.CSSProperties = {
   textDecoration: 'underline',
   cursor: 'pointer',
 }
+const disabledButton: React.CSSProperties = { color: 'var(--admin-text-muted)', cursor: 'default' }
 
 export function GnetEvidenceSection({ booking }: { booking: AdminBooking }) {
   const id = booking.id
   const [open, setOpen] = useState(false)
-  const [evidence, setEvidence] = useState<EvidenceState>({ status: 'loading' })
+  const [{ answer, running, failed }, setEvidence] = useState<EvidenceState>({ answer: null, running: false, failed: false })
   // A second press before the answer must not send a second request.
   const inFlight = useRef(false)
   const buttonId = `gnet-evidence-button-${id}`
   const bodyId = `gnet-evidence-body-${id}`
-  const data = evidence.status === 'loaded' ? evidence.data : null
+  // Items 6 to 8 do not follow the list poll (no refetch on every change): they are dated, and the office reloads.
+  const data = answer?.data ?? null
+  const loadedAt = answer ? formatExchangeTime(answer.loadedAt) : null
   const changed = data?.partnerEvents?.some((e) => e.kind === 'update' && e.outcome === 'applied') ?? false
 
   async function load() {
     if (inFlight.current) return
     inFlight.current = true
-    setEvidence({ status: 'loading' })
+    setEvidence((previous) => ({ answer: previous.answer, running: true, failed: false }))
     try {
       const res = await fetch(`/api/admin/bookings/${id}/gnet-evidence`)
       if (!res.ok) throw new Error('gnet_evidence_fetch_failed')
-      setEvidence({ status: 'loaded', data: toEvidence(await res.json()) })
+      const next = { data: toEvidence(await res.json()), loadedAt: new Date().toISOString() }
+      setEvidence({ answer: next, running: false, failed: false })
     } catch {
-      setEvidence({ status: 'error' })
+      setEvidence((previous) => ({ answer: previous.answer, running: false, failed: true }))
     } finally {
       inFlight.current = false
     }
@@ -476,14 +485,16 @@ export function GnetEvidenceSection({ booking }: { booking: AdminBooking }) {
         <div id={bodyId} role="region" aria-labelledby={buttonId} style={{ display: 'flex', flexDirection: 'column' }}>
           <button
             type="button"
+            disabled={running}
             onClick={(e) => {
               e.stopPropagation()
               void load()
             }}
-            style={{ ...textButton, alignSelf: 'flex-end' }}
+            style={{ ...textButton, alignSelf: 'flex-end', ...(running ? disabledButton : null) }}
           >
             {RELOAD}
           </button>
+          {failed && loadedAt && <p style={{ ...mutedLabel, textAlign: 'right' }}>{reloadFailedLine(loadedAt)}</p>}
           <Item n={1} id={id}>
             <p style={{ ...textStyle, fontVariantNumeric: 'tabular-nums' }}>
               {`${booking.pickup_date} · ${booking.pickup_time}`}
@@ -503,13 +514,20 @@ export function GnetEvidenceSection({ booking }: { booking: AdminBooking }) {
           <Item n={5} id={id}>
             <Notes booking={booking} />
           </Item>
-          {evidence.status === 'loading' &&
+          {/* After item 5, where "the fields above" is true and a picture of items 6 to 8 carries its date. */}
+          {loadedAt && (
+            <p style={{ ...mutedLabel, borderTop: '1px solid var(--admin-border)', padding: '16px 0' }}>
+              {loadedAtLine(loadedAt)}
+            </p>
+          )}
+          {!answer &&
+            running &&
             ([6, 7, 8] as const).map((n) => (
               <Item key={n} n={n} id={id}>
                 <p style={mutedText}>{LOADING}</p>
               </Item>
             ))}
-          {evidence.status === 'error' && (
+          {!answer && !running && failed && (
             <div
               role="alert"
               style={{ ...column, alignItems: 'flex-start', borderTop: '1px solid var(--admin-border)', padding: '16px 0' }}
