@@ -10,15 +10,25 @@
 
 import { after } from 'next/server'
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { buildInboundRow, type ExchangeLogInsert, type FarmInTrace } from '@/lib/gnet-exchange-log'
+import {
+  buildInboundRow,
+  buildOutboundRow,
+  type ExchangeAttempt,
+  type ExchangeLogInsert,
+  type FarmInTrace,
+} from '@/lib/gnet-exchange-log'
+
+/** A push waits this long for its rows and no longer. */
+const OUTBOUND_WRITE_BUDGET_MS = 2_000
 
 function writeFailed(code: string): void {
   console.error(`[gnet/exchange-log] write failed code=${code}`)
 }
 
-async function insertRow(row: ExchangeLogInsert): Promise<void> {
-  const { error } = await createSupabaseServiceClient().from('gnet_exchange_log').insert(row)
-  if (error) writeFailed(error.code ?? 'unknown')
+/** The database error code of a refused insert, or null when stored. Throws when the call itself fails. */
+async function insertRows(rows: ExchangeLogInsert | ExchangeLogInsert[]): Promise<string | null> {
+  const { error } = await createSupabaseServiceClient().from('gnet_exchange_log').insert(rows)
+  return error ? (error.code ?? 'unknown') : null
 }
 
 /** Our answer as it was sent. A body that is not JSON is no body; a body that cannot be read at all throws. */
@@ -41,7 +51,8 @@ export function recordInboundExchange(trace: FarmInTrace, res: Response | null):
     after(async () => {
       try {
         const answer = copy ? { status: copy.status, body: await readAnswerBody(copy) } : null
-        await insertRow(buildInboundRow(trace, answer))
+        const failed = await insertRows(buildInboundRow(trace, answer))
+        if (failed !== null) writeFailed(failed)
       } catch {
         writeFailed('exception')
       }
@@ -49,5 +60,37 @@ export function recordInboundExchange(trace: FarmInTrace, res: Response | null):
   } catch {
     // No request scope, or an answer that cannot be copied: the exchange goes on without its row.
     writeFailed('schedule')
+  }
+}
+
+/**
+ * One row per HTTP attempt of one status or price push: what we sent and what GNet answered (D-19). The drain awaits
+ * this, so it always settles within OUTBOUND_WRITE_BUDGET_MS and never rejects (D-21). No after() here: the drain
+ * already runs outside the partner's request.
+ */
+export async function recordOutboundExchanges(input: {
+  bookingId: string
+  transactionId: string | null
+  /** The kind and the push code of the ledger row. */
+  kind: 'status' | 'update'
+  code: string
+  attempts: readonly ExchangeAttempt[]
+}): Promise<void> {
+  const { attempts, ...push } = input
+  if (attempts.length === 0) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const rows = attempts.map((attempt) => buildOutboundRow({ ...push, attempt }))
+    // Both sides resolve to a code or null, so a push logs one line at most, also when the insert fails late.
+    const write = insertRows(rows).catch(() => 'exception')
+    const budget = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), OUTBOUND_WRITE_BUDGET_MS)
+    })
+    const failed = await Promise.race([write, budget])
+    if (failed !== null) writeFailed(failed)
+  } catch {
+    writeFailed('exception')
+  } finally {
+    clearTimeout(timer)
   }
 }
