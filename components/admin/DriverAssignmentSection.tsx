@@ -361,6 +361,8 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, bookingIsTes
       vehicles={vehicles}
       loading={driversLoading || vehiclesLoading}
       driversUnavailable={!driversLoading && testDriverById === null}
+      // Replaces the list only: the assignment and what the operator chose in the dialog stay as they are.
+      onStale={() => void loadDrivers()}
       onClose={() => setDialog((d) => ({ ...d, open: false }))}
       onSaved={handleSaved}
     />

@@ -54,6 +54,8 @@ export interface AssignDriverDialogProps {
   loading?: boolean
   /** The read of the drivers failed, so an empty `drivers` says nothing about who exists or who is marked. */
   driversUnavailable?: boolean
+  /** The server refused by the Test driver rule, so the list on screen is old: read the drivers again (UIN-05). */
+  onStale?: () => void
   onClose: () => void
   /** Called after the server accepted the change; `newStatus` is the booking status an assign reports. */
   onSaved: (newStatus?: string) => void
@@ -198,6 +200,7 @@ function DialogBody({
   vehicles,
   loading = false,
   driversUnavailable = false,
+  onStale,
   onClose,
   onSaved,
   pending,
@@ -308,6 +311,7 @@ function DialogBody({
         code = undefined
       }
       setError(assignRefusalMessage(code))
+      if (code === 'test_driver_required' || code === 'test_driver_not_allowed') onStale?.()
     } catch {
       setError(GENERIC_ERROR)
     }
@@ -386,7 +390,8 @@ function DialogBody({
             <label htmlFor={driverSelectId} style={labelStyle}>Driver</label>
             <select
               id={driverSelectId}
-              value={driverId}
+              // A driver who is no longer offered leaves the selection; the browser must not show another in his place.
+              value={driver ? driverId : ''}
               disabled={loading || pending || noTestDriver || listNotLoaded}
               aria-describedby={driverDescribedBy || undefined}
               onChange={(e) => {
