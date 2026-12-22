@@ -15,6 +15,8 @@ import { createSupabaseServiceClient } from '@/lib/supabase'
 import { logEmail } from '@/lib/email-log'
 import { sendDriverAcceptedEmail } from '@/lib/email'
 import { isTripLinkValid } from '@/lib/trip-token'
+import { isTestBooking } from '@/lib/gnet-test-flag'
+import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 
 export type DriverAcceptedOutcome = 'sent' | 'skipped' | 'send_failed'
 
@@ -33,6 +35,8 @@ type BookingRow = {
   landing_date?: string | null
   landing_time?: string | null
   pickup_offset_min?: number | null
+  // Phase 100 (D-09): the test flag of the booking. The driver's flag is never part of this join.
+  is_test?: boolean | null
 }
 
 type DriverRow = { name: string; email: string | null }
@@ -42,8 +46,9 @@ function one<T>(value: T | T[] | null | undefined): T | null {
   return value ?? null
 }
 
-function skip(assignmentId: string, code: string): DriverAcceptedOutcome {
-  console.log(`[driver-accept] assignment=${assignmentId} outcome=${code}`)
+function skip(assignmentId: string, code: string, bookingId?: string): DriverAcceptedOutcome {
+  const booking = bookingId ? ` booking=${bookingId}` : ''
+  console.log(`[driver-accept] assignment=${assignmentId}${booking} outcome=${code}`)
   return 'skipped'
 }
 
@@ -53,7 +58,7 @@ export async function sendDriverAcceptedTripEmail(assignmentId: string): Promise
   const { data, error } = await supabase
     .from('driver_assignments')
     .select(
-      'id, driver_id, status, trip_token, bookings!inner(id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, vehicle_class, driver_price_czk, status, driver_id, landing_date, landing_time, pickup_offset_min), drivers(name, email)',
+      'id, driver_id, status, trip_token, bookings!inner(id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, vehicle_class, driver_price_czk, status, driver_id, landing_date, landing_time, pickup_offset_min, is_test), drivers(name, email)',
     )
     .eq('id', assignmentId)
     .single()
@@ -89,6 +94,13 @@ export async function sendDriverAcceptedTripEmail(assignmentId: string): Promise
     .eq('id', 1)
     .single()
   if (config?.notification_flags?.driver_assigned === false) return skip(assignmentId, 'flag_off')
+
+  // Phase 100 (D-09): a real driver on a booking that became test gets no e-mail. Asked before logEmail, so nothing is
+  // recorded for a notice that was never sent.
+  const bookingIsTest = isTestBooking(booking)
+  if (!(await mayNotifyDriver(supabase, { bookingId: booking.id, driverId: data.driver_id, bookingIsTest }))) {
+    return skip(assignmentId, 'test_booking_real_driver', booking.id)
+  }
 
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim().replace(/\/+$/, '')
   const tripUrl = `${siteUrl}/driver/trip/${data.trip_token}`
