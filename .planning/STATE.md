@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-13-PLAN.md
-last_updated: "2026-12-22T23:33:20.110Z"
+stopped_at: Completed 101-04-PLAN.md
+last_updated: "2026-12-22T23:38:30.908Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 50ae23005bad1e6f22e88f13c3e003cd7374a265
+state_head: d9e45a4480622b83239522148c02d0b78ade6d36
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 154
-  completed_plans: 142
+  completed_plans: 143
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 101 (Driver GPS to GNet) — EXECUTING
-Plan: 5 of 14
+Plan: 6 of 14
 Status: Ready to execute
 Last activity: 2026-12-23 — Phase 101 execution started
 
@@ -378,6 +378,7 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-13: one account-wide slot per second (SET NX PX 1000) before every position; unreadable slot sends nothing
 - [Phase 101]: 101-13: the first request to GNet is not started more than 4 s after the position arrived; nothing is retried
 - [Phase 101]: 101-13: sendPosition writes no log line; its result field unauthorized is true only when GNet answered 401
+- [Phase 101]: 101-04: of GNet's answer to a driver position the log keeps only a status word and an error text with decimal numbers masked (200 chars); a position row has no coordinate input and needs no erased-booking read (provisional)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -569,8 +570,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T23:33:19.857Z
-Stopped at: Completed 101-13-PLAN.md
+Last session: 2026-12-22T23:38:30.668Z
+Stopped at: Completed 101-04-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -785,6 +786,7 @@ Resume file: None
 | Phase 101 P02 | 6 min | 3 tasks | 3 files |
 | Phase 101 P03 | 8 min | 3 tasks | 5 files |
 | Phase 101 P13 | 6min | 2 tasks | 2 files |
+| Phase 101 P04 | 4 min | 2 tasks | 4 files |
 
 ## Operator Next Steps
 
