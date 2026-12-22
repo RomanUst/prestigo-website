@@ -36,7 +36,7 @@ import { formatExchangeTime } from '@/components/admin/gnet/pushTime'
 
 const API = '/api/admin/gnet/exchange-log'
 const HELPER =
-  'Every request GNet sent us and every status we sent to GNet, newest first. A request that did not become a booking is kept without passenger details.'
+  'Every request GNet sent us and every status we sent to GNet, newest first. A request that did not become a booking is kept without passenger details, addresses and notes.'
 const LOAD_ERROR = 'Could not load the exchange log. Refresh to retry.'
 
 function row(over: Partial<ExchangeLogRow> & { id: string }): ExchangeLogRow {
@@ -334,6 +334,58 @@ describe('GnetExchangeLogPanel: search by transaction id (T27)', () => {
     press('Search')
     await loaded()
     expect(urls()).toEqual([API, `${API}?tx=TX-1`, API])
+  })
+})
+
+describe('GnetExchangeLogPanel: the empty state of each filter combination (UWR-06)', () => {
+  const NO_EXCHANGE = 'No exchange with this transaction ID'
+
+  it.each([
+    {
+      name: 'no filter',
+      search: false,
+      unlinked: false,
+      heading: 'No exchanges recorded yet',
+      body: 'Every request from GNet and every status we send appears here from now on.',
+    },
+    {
+      name: 'the checkbox alone',
+      search: false,
+      unlinked: true,
+      heading: 'No requests without a booking',
+      body: 'Refused reservations, quotes and invalid requests appear here.',
+    },
+    {
+      name: 'a search alone',
+      search: true,
+      unlinked: false,
+      heading: NO_EXCHANGE,
+      body: 'The match is exact. Check the ID or clear the search.',
+    },
+    {
+      name: 'a search and the checkbox',
+      search: true,
+      unlinked: true,
+      heading: 'No request without a booking has this transaction ID',
+      body: 'The match is exact. Untick "Only requests without a booking" to see an exchange that became a booking.',
+    },
+  ])('$name says what the empty table means', async ({ search, unlinked, heading, body }) => {
+    await renderLog([])
+    if (unlinked) {
+      fetchMock.mockResolvedValueOnce(page([]))
+      fireEvent.click(unlinkedBox())
+      await loaded()
+    }
+    if (search) {
+      type('TX-42')
+      fetchMock.mockResolvedValueOnce(page([]))
+      press('Search')
+      await loaded()
+    }
+    expect(screen.getByText(heading)).toBeInTheDocument()
+    expect(screen.getByText(body)).toBeInTheDocument()
+    // With both filters on the exchange may exist: the checkbox hides it, so the tab must not deny it.
+    expect(screen.queryAllByText(NO_EXCHANGE)).toHaveLength(heading === NO_EXCHANGE ? 1 : 0)
   })
 })
 
