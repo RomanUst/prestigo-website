@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within, fireEvent, act } from '@testing-library/react'
 import type { GnetPartnerRow } from '@/lib/gnet-admin-schemas'
@@ -235,6 +237,47 @@ describe('GnetPartnersPanel list (Task 1)', () => {
     const some = screen.getByTestId('gnet-partner-row-some')
     expect(within(none).getByTestId('gnet-partner-contact-none').textContent).toBe('-')
     expect(within(some).getByTestId('gnet-partner-contact-some').textContent).toBe('a@b.cz')
+  })
+})
+
+describe('Test sender mark (Phase 100, D-12)', () => {
+  it.each(['app/api/admin/gnet/partners/route.ts', 'app/api/admin/gnet/partners/[id]/route.ts'])(
+    '%s selects is_test and neither the hold nor the switch trace',
+    (file) => {
+      const source = readFileSync(join(process.cwd(), file), 'utf8')
+      const literal = source.match(/const PARTNER_COLUMNS =\s*'([^']+)'/)?.[1] ?? ''
+      const columns = literal.split(',').map((c) => c.trim())
+      expect(columns).toContain('is_test')
+      expect(columns.filter((c) => /hold|test_changed/.test(c))).toEqual([])
+    },
+  )
+
+  it('shows the chip after the name of a test sender only, beside Service record when both apply', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        partners: [
+          partner({ id: 'bot', name: 'Robot Co', is_test: true }),
+          partner({ id: 'real', name: 'Real Co', account_number: 'ACC-2', is_test: false }),
+          partner({ id: 'old', name: 'No field', account_number: 'ACC-3' }),
+          partner({ id: 'svc', name: 'Service', account_number: null, is_test: true }),
+        ],
+      }),
+    )
+    render(<GnetPartnersPanel />)
+    const bot = await screen.findByTestId('gnet-partner-row-bot')
+    const chip = within(bot).getByTestId('gnet-partner-test-bot')
+    expect(chip).toHaveTextContent('Test sender')
+    const name = within(bot).getByText('Robot Co')
+    expect(name.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // the Status column is unchanged
+    expect(within(bot).getByText('Reviewed')).toBeInTheDocument()
+
+    expect(screen.queryByTestId('gnet-partner-test-real')).toBeNull()
+    expect(screen.queryByTestId('gnet-partner-test-old')).toBeNull()
+
+    const svc = screen.getByTestId('gnet-partner-row-svc')
+    expect(within(svc).getByText('Service record')).toBeInTheDocument()
+    expect(within(svc).getByTestId('gnet-partner-test-svc')).toHaveTextContent('Test sender')
   })
 })
 
