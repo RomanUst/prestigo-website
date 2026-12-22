@@ -10,6 +10,7 @@ import {
   bodyView,
   buildInboundRow,
   buildOutboundRow,
+  buildPositionRow,
   capBody,
   exchangeKindLabel,
   exchangeResult,
@@ -35,6 +36,7 @@ import {
   isTimeValue,
   type ExchangeAttempt,
   type FarmInTrace,
+  type PositionExchangeInput,
 } from '@/lib/gnet-exchange-log'
 import { GnetPayloadSchema } from '@/lib/gnet-farmin-schema'
 
@@ -81,7 +83,7 @@ const tooLarge = (bytes: number) => ({ [TOO_LARGE_MARKER_KEY]: true, bytes })
 describe('kinds and labels', () => {
   it('names the inbound and the outbound kinds', () => {
     expect(INBOUND_EXCHANGE_KINDS).toEqual(['new', 'update', 'cancel', 'quote', 'invalid'])
-    expect(OUTBOUND_EXCHANGE_KINDS).toEqual(['status_push', 'status_update'])
+    expect(OUTBOUND_EXCHANGE_KINDS).toEqual(['status_push', 'status_update', 'position_push'])
   })
 
   it.each([...INBOUND_EXCHANGE_KINDS, ...OUTBOUND_EXCHANGE_KINDS])(
@@ -101,11 +103,13 @@ describe('kinds and labels', () => {
       invalid: 'Invalid request',
       status_push: 'Status',
       status_update: 'Details update',
+      position_push: 'Driver position',
     })
   })
 
   it('shows a kind without a label as stored, with _ read as a space', () => {
     expect(exchangeKindLabel('status_push')).toBe('Status')
+    expect(exchangeKindLabel('position_push')).toBe('Driver position')
     expect(exchangeKindLabel('some_new_kind')).toBe('some new kind')
     expect(exchangeKindLabel('constructor')).toBe('constructor')
   })
@@ -1305,5 +1309,61 @@ describe.each([
     expect(out).not.toContain('\\u0000')
     expect(out).not.toMatch(/\\ud[89a-f]/i)
     expect(out).toContain('"message"')
+  })
+})
+
+// == A driver position (Phase 101, D-26, D-27, D-29) =================================================================
+
+function positionInput(over: Partial<PositionExchangeInput> = {}): PositionExchangeInput {
+  return {
+    bookingId: 'b-1',
+    transactionId: 'tx-1',
+    locationDateTime: '2026-12-22T09:15:30Z',
+    startedAt: RECEIVED,
+    httpStatus: 200,
+    ok: true,
+    answerText: '{"status":"OK"}',
+    ...over,
+  }
+}
+
+describe('buildPositionRow: one call to the location service, without the position', () => {
+  it('builds the row of one send', () => {
+    expect(buildPositionRow(positionInput())).toEqual({
+      booking_id: 'b-1',
+      transaction_id: 'tx-1',
+      direction: 'out',
+      kind: 'position_push',
+      http_status: 200,
+      success: true,
+      message: 'POSITION OK',
+      request_body: {
+        transactionId: 'tx-1',
+        latitude: REDACTED_MARKER,
+        longitude: REDACTED_MARKER,
+        locationDateTime: '2026-12-22T09:15:30Z',
+      },
+      response_body: { status: 'OK' },
+      created_at: '2026-12-22T09:15:30.123Z',
+    })
+  })
+
+  it('has no way to take a coordinate: extra properties of the input reach no column', () => {
+    const extra = { lat: 50.712345, lng: 14.798765, latitude: 50.723456, longitude: 14.787654 }
+    const text = JSON.stringify(buildPositionRow({ ...positionInput(), ...extra }))
+    for (const value of Object.values(extra)) expect(text).not.toContain(String(value))
+  })
+
+  it.each([
+    [true, 200, 'POSITION OK'],
+    [false, 403, 'POSITION Failed'],
+    [false, null, 'POSITION No answer'],
+  ])('ok %s with status %s reads %s', (ok, httpStatus, message) => {
+    const row = buildPositionRow(positionInput({ ok, httpStatus, answerText: null }))
+    expect(row).toMatchObject({ success: ok, http_status: httpStatus, message, response_body: null })
+  })
+
+  it('does not throw on a start time that is not a date', () => {
+    expect(() => buildPositionRow(positionInput({ startedAt: new Date('nonsense') }))).not.toThrow()
   })
 })

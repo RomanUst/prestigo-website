@@ -22,14 +22,16 @@ vi.mock('next/server', () => ({
 
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: mockCreateClient }))
 
-import { recordInboundExchange, recordOutboundExchanges } from '@/lib/gnet-exchange-writer'
+import { recordInboundExchange, recordOutboundExchanges, recordPositionExchange } from '@/lib/gnet-exchange-writer'
 import {
   TOO_LARGE_MARKER_KEY,
   buildInboundRow,
   buildOutboundRow,
+  buildPositionRow,
   newFarmInTrace,
   type ExchangeAttempt,
   type FarmInTrace,
+  type PositionExchangeInput,
 } from '@/lib/gnet-exchange-log'
 
 const RECEIVED_AT = new Date('2026-12-22T10:00:00.123Z')
@@ -713,5 +715,30 @@ describe('our own credential values never reach a stored body (plan 100-36, SIN-
     vi.stubEnv('GNET_PW', 'abcd1234')
     const row = await record(trace({ requestBody: { reference: 'abcd1234' } }), Response.json(answerBody))
     expect(row.request_body).toEqual({ reference: '[redacted]' })
+  })
+})
+
+// == A driver position (Phase 101, D-29) =============================================================================
+
+function positionInput(over: Partial<PositionExchangeInput> = {}): PositionExchangeInput {
+  return {
+    bookingId: BOOKING_ID,
+    transactionId: 'tx-001',
+    locationDateTime: '2026-12-22T10:00:00Z',
+    startedAt: RECEIVED_AT,
+    httpStatus: 200,
+    ok: true,
+    answerText: '{"status":"OK"}',
+    ...over,
+  }
+}
+
+describe('recordPositionExchange: one masked row', () => {
+  it('resolves to nothing and inserts exactly the row of buildPositionRow, with the service client', async () => {
+    await expect(recordPositionExchange(positionInput())).resolves.toBeUndefined()
+
+    expect(mockCreateClient).toHaveBeenCalledTimes(1)
+    expect(insertedRow()).toEqual(buildPositionRow(positionInput()))
+    expect(logged).toEqual([])
   })
 })
