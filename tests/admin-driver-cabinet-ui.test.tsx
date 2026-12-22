@@ -466,3 +466,104 @@ describe('DriverAssignmentSection cabinet hint (D-18)', () => {
     expect(screen.getByText('No cabinet: gets the email with Accept and Decline buttons.')).toBeTruthy()
   })
 })
+
+describe('DriverForm Test driver switch (S7)', () => {
+  const HELPER =
+    'A test driver can take only TEST reservations and gets their notices on his own phone and mailbox. Real drivers are never put on a TEST reservation.'
+
+  async function renderForm(driver: Driver | null, onSaved = vi.fn(), onClose = vi.fn()) {
+    const user = userEvent.setup()
+    render(<DriverForm driver={driver} onSaved={onSaved} onClose={onClose} />)
+    await waitFor(() => expect((screen.getByLabelText('Default vehicle') as HTMLSelectElement).disabled).toBe(false))
+    return { user, onSaved, onClose }
+  }
+
+  const theSwitch = () => screen.getByRole('switch', { name: 'Test driver' }) as HTMLInputElement
+
+  it('is a labelled native switch after Default vehicle, with the helper, in a 44px row', async () => {
+    routeFetch(FLEET)
+    await renderForm(makeDriver())
+    const toggle = theSwitch()
+    expect(toggle.id).toBe('driver-is-test')
+    expect(toggle.type).toBe('checkbox')
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(toggle.getAttribute('aria-describedby')).toBe('driver-is-test-help')
+    expect(document.getElementById('driver-is-test-help')?.textContent).toBe(HELPER)
+    expect((toggle.parentElement as HTMLElement).style.minHeight).toBe('44px')
+    const select = screen.getByLabelText('Default vehicle')
+    expect(select.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('a driver without the field renders the switch off; a test driver renders it on', async () => {
+    routeFetch(FLEET)
+    const first = render(<DriverForm driver={makeDriver()} onSaved={vi.fn()} onClose={vi.fn()} />)
+    expect(theSwitch().checked).toBe(false)
+    first.unmount()
+    render(<DriverForm driver={makeDriver({ is_test: true })} onSaved={vi.fn()} onClose={vi.fn()} />)
+    expect(theSwitch().checked).toBe(true)
+    expect(theSwitch().getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('sends no is_test key when the switch is unchanged, also after switching it twice', async () => {
+    routeFetch(FLEET, { status: 200, body: { data: [makeDriver()] } })
+    const { user, onSaved } = await renderForm(makeDriver())
+    await user.click(theSwitch())
+    await user.click(theSwitch())
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(lastBody()).not.toHaveProperty('is_test')
+  })
+
+  it('sends is_test true when switched on and false when switched off, only on save', async () => {
+    routeFetch(FLEET, { status: 200, body: { data: [makeDriver({ is_test: true })] } })
+    const on = await renderForm(makeDriver())
+    await on.user.click(theSwitch())
+    expect(fetchMock.mock.calls.filter((c) => c[1] !== undefined)).toHaveLength(0)
+    await on.user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(on.onSaved).toHaveBeenCalled())
+    expect((lastBody() as Record<string, unknown>).is_test).toBe(true)
+  })
+
+  it('switching a test driver off sends is_test false', async () => {
+    routeFetch(FLEET, { status: 200, body: { data: [makeDriver()] } })
+    const { user, onSaved } = await renderForm(makeDriver({ is_test: true }))
+    await user.click(theSwitch())
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect((lastBody() as Record<string, unknown>).is_test).toBe(false)
+  })
+
+  it('create: a new driver switched on is sent with is_test true', async () => {
+    routeFetch(FLEET, { status: 201, body: { data: [makeDriver({ is_test: true })] } })
+    const { user, onSaved } = await renderForm(null)
+    await user.type(screen.getByLabelText('Name'), 'Ana Novak')
+    await user.type(screen.getByLabelText('Email'), 'ana@example.com')
+    await user.click(theSwitch())
+    await user.click(screen.getByRole('button', { name: 'Add Driver' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect((lastBody() as Record<string, unknown>).is_test).toBe(true)
+  })
+
+  it.each([
+    ['driver_has_real_trips', false, 'This driver has trips that are not test. Finish or reassign them first.'],
+    ['driver_has_test_trips', true, 'This driver is on TEST reservations. Reassign them first.'],
+  ])('a 422 %s shows its sentence under the switch and returns it to the stored state', async (code, stored, sentence) => {
+    routeFetch(FLEET, { status: 422, body: { error: code, message: 'server words' } })
+    const { user, onSaved, onClose } = await renderForm(makeDriver({ is_test: stored }))
+    await user.click(theSwitch())
+    expect(theSwitch().checked).toBe(!stored)
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(sentence)
+    expect(alert.id).toBe('driver-is-test-error')
+    expect(theSwitch().getAttribute('aria-describedby')).toBe('driver-is-test-help driver-is-test-error')
+    expect(theSwitch().checked).toBe(stored)
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.queryByText(code)).toBeNull()
+
+    // pressing the switch again clears the refusal
+    await user.click(theSwitch())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
