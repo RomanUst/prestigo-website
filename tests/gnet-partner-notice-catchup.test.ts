@@ -765,3 +765,41 @@ describe('a rebuilt outcome sends what the first answer would have sent (real no
     for (const secret of ['old@example.com', 'new@example.com', '420111', '999888777']) expect(sent).not.toContain(secret)
   })
 })
+
+// ── Plan 100-15: the catch-up applies the test-driver rule too, and a skipped notice is not sent again (D-09) ───────
+
+describe('Phase 100 (D-09): the catch-up of a test reservation', () => {
+  const testBooking = { ...BOOKING, is_test: true }
+  const driver = (isTest: boolean) => [{ id: 'd-1', email: 'driver@example.com', name: 'Jan', is_test: isTest }]
+
+  let logSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(async () => {
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await handToRealNotices()
+  })
+  afterEach(() => {
+    logSpy.mockRestore()
+  })
+
+  it('a real driver gets nothing; the event is stamped, so a second repeat of the request sends nothing', async () => {
+    const { tables } = serve({ booking: testBooking, drivers: driver(false) })
+    await notifyPendingPartnerEvents('b-1')
+    expect(mockPush).not.toHaveBeenCalled()
+    expect(mockDriverEmail).not.toHaveBeenCalled()
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+    expect(tables.gnet_partner_events[0].notified_at).toEqual(expect.any(String))
+
+    await notifyPendingPartnerEvents('b-1')
+    expect(mockNotifyCancel).toHaveBeenCalledTimes(1)
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+    expect(mockPush).not.toHaveBeenCalled()
+  })
+
+  it('the test driver gets the re-sent push and e-mail (D-08)', async () => {
+    const { tables } = serve({ booking: testBooking, drivers: driver(true) })
+    await notifyPendingPartnerEvents('b-1')
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockDriverEmail).toHaveBeenCalledTimes(1)
+    expect(tables.gnet_partner_events[0].notified_at).toEqual(expect.any(String))
+  })
+})

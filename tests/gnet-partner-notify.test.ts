@@ -75,6 +75,10 @@ interface World {
   releaseEmail?: string | null
   releaseReadError?: boolean
   stampError?: 'answer' | 'throw'
+  /** Phase 100: bookings.is_test and drivers.is_test, each read by its own one-column select. */
+  bookingIsTest?: boolean
+  driverIsTest?: boolean
+  flagError?: 'bookings' | 'drivers'
 }
 
 const BOOKING = {
@@ -108,7 +112,7 @@ function serve(world: World = {}) {
       inserts.push({ table, rows })
       return { error: null }
     },
-    select: () => ({
+    select: (columns: string) => ({
       in: async (_column: string, ids: string[]) => {
         if (world.releaseReadError) return { data: null, error: { code: 'XX004', message: 'secret row text' } }
         const email = world.releaseEmail === undefined ? 'driver@example.com' : world.releaseEmail
@@ -116,6 +120,10 @@ function serve(world: World = {}) {
       },
       eq: (column: string, value: string) => ({
         maybeSingle: async () => {
+          if (columns === 'is_test') {
+            if (world.flagError === table) return { data: null, error: { code: 'XX005', message: 'secret row text' } }
+            return { data: { is_test: (table === 'bookings' ? world.bookingIsTest : world.driverIsTest) === true }, error: null }
+          }
           reads.push({ table, column, value })
           if (table === 'bookings') {
             if (world.bookingError) return { data: null, error: { code: 'XX003', message: 'secret row text' } }
@@ -1229,5 +1237,81 @@ describe('a failed send does not block its own retry inside 10 minutes (CR-01)',
     expect(logged).toContain('code=thrown')
     expect(logged).not.toContain('secret')
     expect(logged).not.toContain('office@example.com')
+  })
+})
+
+// ── Plan 100-15: a real driver hears nothing about a test reservation (D-09); the test driver still does (D-08) ─────
+
+describe('Phase 100 (D-09): the partner notices of a test reservation', () => {
+  interface Notice {
+    name: string
+    run: () => Promise<{ complete: boolean }>
+    eventId: string
+    email: () => ReturnType<typeof vi.fn>
+  }
+  const notices: Notice[] = [
+    {
+      name: 'partner CANCEL',
+      run: () => notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() }),
+      eventId: 'ev-1',
+      email: () => mockDriverEmail,
+    },
+    {
+      name: 'partner UPDATE',
+      run: () => notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() }),
+      eventId: 'ev-u-1',
+      email: () => mockChangeEmail,
+    },
+    {
+      name: 'removed driver',
+      run: () => notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() }),
+      eventId: 'ev-u-1',
+      email: () => mockRemovedEmail,
+    },
+  ]
+  const driverMailLogs = () =>
+    mockLogEmail.mock.calls.filter((c) => /^(driver_|fleet_release)/.test(String(c[0].emailType)))
+
+  let logSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    logSpy.mockRestore()
+  })
+
+  describe.each(notices)('$name', ({ run, eventId, email }) => {
+    it('test reservation, real driver: no push, no e-mail, no log row; the office is told and the event stamped', async () => {
+      const { stamps } = serve({ bookingIsTest: true })
+      await expect(run()).resolves.toEqual({ complete: true })
+      expect(mockPush).not.toHaveBeenCalled()
+      expect(email()).not.toHaveBeenCalled()
+      expect(driverMailLogs()).toEqual([])
+      expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+      expect(stamps).toEqual([stampOf(eventId)])
+    })
+
+    it('the skip leaves one log line with the booking id and a code only', async () => {
+      serve({ bookingIsTest: true })
+      await run()
+      expect(logSpy.mock.calls).toHaveLength(1)
+      expect(logSpy.mock.calls[0]).toHaveLength(1)
+      expect(logSpy.mock.calls[0][0]).toMatch(/^\[[a-z-]+\] [a-z ]+ skipped booking=b-1 code=test_booking_real_driver$/)
+    })
+
+    it.each<[string, World]>([
+      ['test reservation, test driver (D-08)', { bookingIsTest: true, driverIsTest: true }],
+      ['real reservation, real driver', {}],
+      ['the booking flag cannot be read', { bookingIsTest: true, flagError: 'bookings' }],
+      ['the driver flag cannot be read', { bookingIsTest: true, flagError: 'drivers' }],
+    ])('%s: push and e-mail are sent', async (_case, world) => {
+      const { stamps } = serve(world)
+      await expect(run()).resolves.toEqual({ complete: true })
+      expect(mockPush).toHaveBeenCalledTimes(1)
+      expect(email()).toHaveBeenCalledTimes(1)
+      expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+      expect(stamps).toEqual([stampOf(eventId)])
+      expect(JSON.stringify(errSpy.mock.calls)).not.toContain('secret')
+    })
   })
 })
