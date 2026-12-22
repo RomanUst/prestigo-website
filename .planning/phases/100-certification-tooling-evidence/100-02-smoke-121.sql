@@ -7,8 +7,9 @@
 -- Success looks like an error whose message starts with: SMOKE_OK_121
 -- No real personal data: Smoke / Test / +999000000000 / example.invalid only. Throwaway GNet bookings are made through
 -- gnet_intake_new (transaction ids SMOKE-100-02-A..E, accounts SMOKE-100-02 and SMOKE-100-02-N).
--- It switches throwaway senders only. The one real row it asks about is the service record, which the switch refuses;
--- that call locks the row until the block ends, so an intake without an account number waits for that moment.
+-- It switches and restores throwaway senders only. The one real row it asks about is the service record, which the
+-- switch and the restore refuse; the call locks the row until the block ends, so an intake without an account number
+-- waits for that moment.
 -- What it proves (one token per rule):
 --   stamp_off_partner      a reservation of a sender that is not flagged is not test
 --   switch_marks_existing  switching the sender on answers marked 1, marks the reservation and records who switched
@@ -28,12 +29,22 @@
 --                          the deployed code still resolve
 --   search_sort_time       the re-created function kept the pickup-time order of migration 120 inside one day: earliest
 --                          first for pickup_asc, latest first for pickup_desc, in the whole list and in a page of one
+--   switch_repeat_truthful  switching on a sender that is on already answers marked 0 and test_total equal to the number
+--                          of its test reservations
 --   restore_refused_while_on  the restore answers still_test while the sender is on and writes nothing
+--   restore_service_record  the restore refuses the service record and its row stays as it was
+--   restore_test_driver_blocks  the preview counts what a restore would do; while a test driver has the current
+--                          assignment of one reservation the whole restore is refused and no trace is written
+--   restore_marks_real     after that driver is released every reservation of the sender is real again and counted in
+--                          the statistics, the partner row names the restorer, and a second call restores 0
 --   triggers_present      sanity only: without the two triggers stamp_at_intake and assign_guard_both_ways fail first
 --   grants                 anon and authenticated execute none of the seven functions; service_role executes the five
 --                          that the application calls
 -- Not proven here: the race of a reservation arriving while its sender is switched needs two sessions. The row locks
--- are pinned by tests/migration-121.test.ts.
+-- are pinned by tests/migration-121.test.ts. Two more things are pinned by that text test only: the source filter of the
+-- switch (a booking of another source that has a GNet row cannot be built cheaply here) and the calendar call the
+-- restore queues (the queue count of calendar_queued is already fragile once per run). The same is true of the rule that
+-- leaves out a reservation another test sender also holds.
 DO $$
 DECLARE
   r          text := '';
@@ -311,7 +322,19 @@ BEGIN
   -- The restore steps stand here because no step above may depend on a reservation they un-mark. Every restore call
   -- uses the second actor (restorer), so the trace of a restore can be told from the trace of a switch (actor).
 
-  -- Step 13: restore_refused_while_on. The sender is on (step 8), so nothing is given back and nothing is written.
+  -- Step 13: switch_repeat_truthful. The sender is on (step 8) and nothing is left to mark. Its test reservations are
+  -- A, B, C and E; D belongs to the other sender.
+  SELECT count(*) INTO n FROM public.bookings bo
+   WHERE bo.is_test = true
+     AND bo.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = pid);
+  j := public.gnet_partner_set_test(pid, true, actor);
+  IF j ->> 'status' IS DISTINCT FROM 'on' OR (j ->> 'marked')::integer IS DISTINCT FROM 0
+     OR n IS DISTINCT FROM 4 OR (j ->> 'test_total')::integer IS DISTINCT FROM n THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 switch_repeat_truthful % counted=%', j, n;
+  END IF;
+  r := r || 'switch_repeat_truthful ';
+
+  -- Step 14: restore_refused_while_on. The sender is on, so nothing is given back and nothing is written.
   j := public.gnet_partner_restore_real(pid, restorer);
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id = bkA AND bo.is_test = true;
   SELECT count(*) INTO n2 FROM public.gnet_partners p
@@ -322,7 +345,71 @@ BEGIN
   END IF;
   r := r || 'restore_refused_while_on ';
 
-  -- Step 14: triggers_present (sanity only, see the header).
+  -- Step 15: restore_service_record. The row is locked since step 6 and must stay as it is.
+  SELECT to_jsonb(p) INTO before_row FROM public.gnet_partners p WHERE p.id = svc;
+  j := public.gnet_partner_restore_real(svc, restorer);
+  SELECT to_jsonb(p) INTO after_row FROM public.gnet_partners p WHERE p.id = svc;
+  IF j ->> 'status' IS DISTINCT FROM 'service_record' OR (j ->> 'restored')::integer IS DISTINCT FROM 0
+     OR after_row IS DISTINCT FROM before_row THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_service_record %', j;
+  END IF;
+  r := r || 'restore_service_record ';
+
+  -- Step 16: restore_test_driver_blocks. The sender goes off (first actor, as every switch here). A still has the
+  -- current assignment to the test driver (step 9, asgTest), so the whole restore is refused and nothing is written.
+  -- The preview announces it: four reservations to restore, one of them with a test driver.
+  j := public.gnet_partner_set_test(pid, false, actor);
+  IF j ->> 'status' IS DISTINCT FROM 'off' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_test_driver_blocks switch answer %', j;
+  END IF;
+  j := public.gnet_partner_test_preview(pid);
+  IF (j ->> 'reservations_to_restore')::integer IS DISTINCT FROM 4
+     OR (j ->> 'with_test_driver_count')::integer IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_test_driver_blocks preview %', j;
+  END IF;
+  j := public.gnet_partner_restore_real(pid, restorer);
+  SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bkA, bkB, bkC, bkE) AND bo.is_test = true;
+  SELECT count(*) INTO n2 FROM public.gnet_partners p WHERE p.id = pid AND p.test_changed_by = actor;
+  IF j ->> 'status' IS DISTINCT FROM 'test_driver_assigned' OR (j ->> 'restored')::integer IS DISTINCT FROM 0
+     OR COALESCE((j ->> 'with_test_driver')::integer, 0) < 1 OR n <> 4 OR n2 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_test_driver_blocks % still_test=% trace_actor=%', j, n, n2;
+  END IF;
+  r := r || 'restore_test_driver_blocks ';
+
+  -- Step 17: restore_marks_real. The test driver is released the way the application releases a driver, then the same
+  -- call succeeds. C keeps its real driver (A-06), which does not block. The partner row must change from actor to
+  -- restorer, so a restore that writes no trace fails here.
+  UPDATE public.driver_assignments SET status = 'declined', released_at = now() WHERE id = asgTest;
+  SELECT count(*) INTO n FROM public.bookings bo
+   WHERE bo.is_test = true
+     AND bo.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = pid);
+  SELECT count(*) INTO n2 FROM public.gnet_partners p WHERE p.id = pid AND p.test_changed_by = restorer;
+  IF n IS DISTINCT FROM 4 OR n2 <> 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_marks_real setup test=% trace_restorer=%', n, n2;
+  END IF;
+  j := public.gnet_partner_restore_real(pid, restorer);
+  IF j ->> 'status' IS DISTINCT FROM 'restored' OR (j ->> 'restored')::integer IS DISTINCT FROM n THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_marks_real % counted=%', j, n;
+  END IF;
+  SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bkA, bkB, bkC, bkE) AND bo.is_test = false;
+  SELECT count(*) INTO n2 FROM public.gnet_partners p
+   WHERE p.id = pid AND p.is_test = false AND p.test_changed_by = restorer;
+  SELECT count(*) INTO n3 FROM public.stats_trips() t WHERE t.booking_id IN (bkA, bkE);
+  IF n <> 4 OR n2 <> 1 OR n3 <> 2 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_marks_real real=% trace_restorer=% counted_again=%', n, n2, n3;
+  END IF;
+  j := public.gnet_partner_test_preview(pid);
+  IF (j ->> 'reservations_to_restore')::integer IS DISTINCT FROM 0
+     OR (j ->> 'with_test_driver_count')::integer IS DISTINCT FROM 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_marks_real preview after %', j;
+  END IF;
+  j := public.gnet_partner_restore_real(pid, restorer);
+  IF j ->> 'status' IS DISTINCT FROM 'restored' OR (j ->> 'restored')::integer IS DISTINCT FROM 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_marks_real second call %', j;
+  END IF;
+  r := r || 'restore_marks_real ';
+
+  -- Step 18: triggers_present (sanity only, see the header).
   SELECT pg_get_triggerdef(t.oid) INTO tg
     FROM pg_trigger t
    WHERE t.tgrelid = 'public.gnet_bookings'::regclass AND t.tgname = 'gnet_bookings_stamp_test';
@@ -340,7 +427,7 @@ BEGIN
   END IF;
   r := r || 'triggers_present ';
 
-  -- Step 15: grants.
+  -- Step 19: grants.
   FOREACH s IN ARRAY ARRAY[
     'public.gnet_stamp_test_booking()',
     'public.gnet_partner_test_preview(uuid)',
@@ -367,6 +454,6 @@ BEGIN
   END LOOP;
   r := r || 'grants ';
 
-  -- Step 16: roll everything back.
+  -- Step 20: roll everything back.
   RAISE EXCEPTION 'SMOKE_OK_121 %', r;
 END $$;
