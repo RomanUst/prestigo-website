@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadMigration } from './helpers/latest-migration'
+import { latestFunctionDefinition, loadMigration } from './helpers/latest-migration'
 
 // Phase 101, plan 101-01: comment-stripped text contract of migration 123 (driver position to GNet, STAT-08).
 // The file adds nine delivery-fact columns to the driver's assignment (D-26, A-07: no coordinate is kept anywhere) and
@@ -223,5 +223,141 @@ describe('123: driver_position_report, the spine', () => {
     const tables = [...report.matchAll(/(?<!DISTINCT )\b(?:FROM|JOIN|UPDATE)\s+([^\s(;]+)/g)].map((m) => m[1])
     expect(tables.length).toBeGreaterThan(0)
     expect(tables.filter((t) => !t.startsWith('public.'))).toEqual([])
+  })
+})
+
+// -- the window (plan 101-01, task 2) ---------------------------------------------------------------------------------
+
+describe('123: the window of driver_position_report (D-10, D-11, A-10)', () => {
+  it('checks in the order: identity, source, one open GNet row, status, nothing later, phone state, EN_ROUTE, pacing', () => {
+    expectInOrder(report, [
+      "'bad_kind'",
+      "'not_driver'",
+      "'not_gnet'",
+      "'exchange_closed'",
+      "'outside_window'",
+      "'later_planned'",
+      "'noted'",
+      "'en_route_pending'",
+      "'paced'",
+      "'accepted'",
+    ])
+  })
+
+  it('answers closed for a booking that did not come from GNet (D-33)', () => {
+    expect(report).toContain(
+      "IF v_source IS DISTINCT FROM 'gnet' THEN RETURN jsonb_build_object('status', 'closed', 'reason', 'not_gnet');",
+    )
+  })
+
+  it('wants exactly one GNet row with the exchange open, read in one aggregate', () => {
+    expectInOrder(report, [
+      'SELECT count(*), min(g.transaction_id), bool_or(g.exchange_closed_at IS NOT NULL) INTO v_rows, v_tx, v_closed ' +
+        'FROM public.gnet_bookings g WHERE g.booking_id = v_booking;',
+      'IF v_rows <> 1 OR v_closed THEN ' +
+        "RETURN jsonb_build_object('status', 'closed', 'reason', 'exchange_closed');",
+    ])
+  })
+
+  it('wants the booking to be en_route or on_location', () => {
+    expect(report).toContain(
+      "IF v_status IS NULL OR v_status NOT IN ('en_route', 'on_location') THEN " +
+        "RETURN jsonb_build_object('status', 'closed', 'reason', 'outside_window');",
+    )
+  })
+
+  it('closes on any later status code, with no state condition (D-11)', () => {
+    const check =
+      "IF EXISTS ( SELECT 1 FROM public.gnet_status_pushes s WHERE s.booking_id = v_booking AND s.kind = 'status' " +
+      "AND s.code NOT IN ('CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION') ) THEN " +
+      "RETURN jsonb_build_object('status', 'closed', 'reason', 'later_planned');"
+    expect(report).toContain(check)
+    expect(check).not.toContain('state')
+  })
+
+  it('waits until EN_ROUTE is delivered', () => {
+    expect(report).toContain(
+      "IF NOT EXISTS ( SELECT 1 FROM public.gnet_status_pushes s WHERE s.booking_id = v_booking AND s.kind = 'status' " +
+        "AND s.code = 'EN_ROUTE' AND s.state = 'delivered' ) THEN " +
+        "RETURN jsonb_build_object('status', 'wait', 'reason', 'en_route_pending');",
+    )
+  })
+
+  it('notes a phone state only when it changes, and never as a position (D-28)', () => {
+    const noted =
+      "IF p_kind <> 'position' THEN UPDATE public.driver_assignments a " +
+      'SET gps_phone_state = p_kind, gps_phone_state_at = now() ' +
+      'WHERE a.id = v_assignment AND a.gps_phone_state IS DISTINCT FROM p_kind; ' +
+      "RETURN jsonb_build_object('status', 'noted'); END IF;"
+    expect(report).toContain(noted)
+    expect(noted).not.toContain('gps_last_received_at')
+    expectInOrder(report, ["'later_planned'", noted, "'en_route_pending'"])
+  })
+
+  it('records sharing with the accepted position, with a new time only on a change', () => {
+    expect(report).toContain(
+      "SET gps_last_received_at = now(), gps_phone_state = 'sharing', " +
+        "gps_phone_state_at = CASE WHEN a.gps_phone_state IS DISTINCT FROM 'sharing' THEN now() " +
+        'ELSE a.gps_phone_state_at END WHERE a.id = v_assignment',
+    )
+  })
+
+  it('takes the transaction id of the accepted answer from the one GNet row', () => {
+    expect(report.match(/\bv_tx\b/g)).toHaveLength(3)
+    expectInOrder(report, ['INTO v_rows, v_tx, v_closed', "'transaction_id', v_tx"])
+  })
+
+  it('reads four tables and writes one, without FOR UPDATE, INSERT or DELETE (D-23)', () => {
+    const read = [...report.matchAll(/(?<!DISTINCT )\b(?:FROM|JOIN)\s+([^\s(;]+)/g)].map((m) => m[1])
+    expect([...new Set(read)].sort()).toEqual([
+      'public.bookings',
+      'public.driver_assignments',
+      'public.gnet_bookings',
+      'public.gnet_status_pushes',
+    ])
+    const written = [...report.matchAll(/\bUPDATE\s+([^\s(;]+)/g)].map((m) => m[1])
+    expect(written).toEqual(['public.driver_assignments', 'public.driver_assignments'])
+    expect(report).not.toMatch(/\bFOR\s+(NO\s+KEY\s+)?(UPDATE|SHARE)\b/i)
+    expect(report).not.toMatch(/\bINSERT\b/i)
+    expect(report).not.toMatch(/\bDELETE\b/i)
+  })
+
+  it('treats a test reservation like a real one (D-32)', () => {
+    expect(report).not.toBe('')
+    expect(report).not.toMatch(/is_test/i)
+  })
+})
+
+describe('123: guards around the new file', () => {
+  const functionNames = [...flat.matchAll(/CREATE (?:OR REPLACE )?FUNCTION (?:public\.)?(\w+)\s*\(/gi)].map((m) => m[1])
+
+  it('creates only functions that no earlier migration created (D-34)', () => {
+    const earlier = readdirSync(join(process.cwd(), 'supabase', 'migrations'))
+      .filter((f) => f.endsWith('.sql') && f.localeCompare(FILE) < 0)
+    expect(functionNames).toContain('driver_position_report')
+    expect(earlier).toContain('122_gnet_purge_exchange_log.sql')
+    const recreated = earlier.flatMap((file) => {
+      const sql = loadMigration(file)
+      return functionNames
+        .filter((name) => new RegExp(`CREATE\\s+(?:OR\\s+REPLACE\\s+)?FUNCTION\\s+(?:public\\.)?${name}\\s*\\(`, 'i').test(sql))
+        .map((name) => `${name} in ${file}`)
+    })
+    expect(recreated).toEqual([])
+  })
+
+  it('holds the latest definition of the gate', () => {
+    expect(latestFunctionDefinition('driver_position_report').file).toBe(FILE)
+  })
+
+  // A-09: the new columns are in no existing select, so deployed code keeps working before the file is applied.
+  it.each([
+    ['GNET_INFO_SELECT', 'lib/gnet-booking-info.ts', 'exchange_closed_at'],
+    ['ASSIGNMENT_SELECT', 'lib/fleet-vehicle.ts', 'released_at'],
+    ['TRIP_SELECT', 'app/(internal)/driver/trip/[token]/TripScreenForToken.tsx', 'bookings!inner'],
+  ])('%s of %s asks for no gps_ column', (constant, file, known) => {
+    const source = readFileSync(join(process.cwd(), file), 'utf8')
+    const value = new RegExp(`const ${constant} =([\\s\\S]*?)\\n(?=\\n|\\S)`).exec(source)?.[1] ?? ''
+    expect(value).toContain(known)
+    expect(value).not.toContain('gps_')
   })
 })
