@@ -14,6 +14,10 @@
 # the fingerprint of that very list, so the database refuses when the set has changed in the meantime. Delete mode is
 # not used before GNet's sign-off (Phase 102).
 #
+# Delete mode must be run from a terminal: the key and the phrase cannot be piped in.
+# Test-only switch of tests/gnet-test-purge-script.test.ts: GNET_TEST_PURGE_PIPED_INPUT=only-in-the-test-harness lets
+# delete mode read a pipe, and only for a host that starts with not-a-real-project- (a project reference has no hyphen).
+#
 # It asks for the service role key of the project, typed hidden. The key reaches curl through a config on its standard
 # input, so it is never in a command line, a process list, the shell history, a file or the output. The address must be
 # https://<project>.supabase.co.
@@ -59,6 +63,15 @@ URL_RE='^https://[a-z0-9-]+\.supabase\.co$'
 if ! [[ "$BASE_URL" =~ $URL_RE ]]; then
   echo "Refusing: the address must be https://<project>.supabase.co and nothing else." >&2
   usage
+fi
+
+# A delete is confirmed by a person: without a terminal there is nobody to type the phrase. The one exception is the
+# test-only switch, and its second condition reads the address validated above, so a real project never passes by it.
+if [ "$MODE" = "delete" ] && [ ! -t 0 ]; then
+  if [ "${GNET_TEST_PURGE_PIPED_INPUT:-}" != "only-in-the-test-harness" ] ||
+    [[ "$BASE_URL" != https://not-a-real-project-* ]]; then
+    fail "Delete mode must be run from a terminal."
+  fi
 fi
 
 command -v curl >/dev/null 2>&1 || fail "curl is required."
