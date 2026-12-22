@@ -293,7 +293,7 @@ describe('parseUpdateAnswer (gnet_apply_update v2)', () => {
 })
 
 const ALL_FIELDS = [
-  'pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'vehicle_class', 'requested_vehicle_type',
+  'pickup_date', 'pickup_time', 'pickup_tz', 'trip_type', 'hours', 'booked_minutes', 'vehicle_class', 'requested_vehicle_type',
   'passengers', 'luggage', 'flight_number', 'origin_address', 'destination_address', 'pickup_parts', 'dropoff_parts',
   'stops', 'route_points', 'passenger_names', 'passenger_contacts', 'name_sign',
 ]
@@ -304,7 +304,7 @@ const DRIVER_FIELDS = [
 ]
 
 describe('changed-field vocabulary (CHG-01)', () => {
-  it('lists the 19 snapshot fields of migration 117 in their fixed order', () => {
+  it('lists the 20 snapshot fields of migration 117 in their fixed order', () => {
     expect(CHANGE_FIELDS).toEqual(ALL_FIELDS)
     expect(NOTE_FIELD_PREFIX).toBe('note:')
   })
@@ -313,7 +313,7 @@ describe('changed-field vocabulary (CHG-01)', () => {
     expect(DRIVER_VISIBLE_CHANGE_FIELDS).toEqual(DRIVER_FIELDS)
     expect(DRIVER_VISIBLE_CHANGE_FIELDS).toHaveLength(14)
     for (const field of DRIVER_VISIBLE_CHANGE_FIELDS) expect(CHANGE_FIELDS).toContain(field)
-    for (const field of ['luggage', 'vehicle_class', 'passenger_contacts', 'route_points', 'requested_vehicle_type']) {
+    for (const field of ['pickup_tz', 'luggage', 'vehicle_class', 'passenger_contacts', 'route_points', 'requested_vehicle_type']) {
       expect(DRIVER_VISIBLE_CHANGE_FIELDS).not.toContain(field)
     }
   })
@@ -322,7 +322,7 @@ describe('changed-field vocabulary (CHG-01)', () => {
     for (const field of DRIVER_FIELDS) expect(isDriverVisibleField(field)).toBe(true)
     for (const field of [
       'luggage', 'vehicle_class', 'passenger_contacts', 'route_points', 'note:driver', 'note:stop:2',
-      'requested_vehicle_type', 'partner_cancel', 'something_else', '', 'constructor',
+      'requested_vehicle_type', 'pickup_tz', 'partner_cancel', 'something_else', '', 'constructor',
     ]) {
       expect(isDriverVisibleField(field)).toBe(false)
     }
@@ -346,7 +346,7 @@ describe('driverFieldLabels (D-12, D-13)', () => {
   it('yields nothing for office-only, note and unknown names (T-99-07)', () => {
     expect(
       driverFieldLabels([
-        'vehicle_class', 'requested_vehicle_type', 'luggage', 'route_points', 'passenger_contacts', 'note:driver',
+        'pickup_tz', 'vehicle_class', 'requested_vehicle_type', 'luggage', 'route_points', 'passenger_contacts', 'note:driver',
         'note:stop:1', 'partner_cancel', 'constructor', 'Call +420 000',
       ]),
     ).toEqual([])
@@ -358,6 +358,7 @@ describe('officeFieldLabel (D-15)', () => {
   it.each([
     ['pickup_date', 'Pickup date'],
     ['pickup_time', 'Pickup time'],
+    ['pickup_tz', 'Pickup time zone'],
     ['trip_type', 'Trip type'],
     ['hours', 'Hours'],
     ['booked_minutes', 'Booked minutes'],

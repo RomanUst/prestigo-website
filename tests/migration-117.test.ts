@@ -106,7 +106,7 @@ describe('117 gnet_change_snapshot: the stored trip as field texts', () => {
   })
 
   it('names every CHANGE_FIELDS entry as a quoted key', () => {
-    expect(CHANGE_FIELDS.length).toBe(19)
+    expect(CHANGE_FIELDS.length).toBe(20)
     for (const field of CHANGE_FIELDS) expect(snapshot, field).toContain(`'${field}', `)
   })
 
@@ -125,6 +125,10 @@ describe('117 gnet_change_snapshot: the stored trip as field texts', () => {
       expect(snapshot, col).toContain(`'${col}', NULLIF(b.${col}::text, '')`)
     }
     expect(snapshot).toContain("'requested_vehicle_type', NULLIF(g.requested_vehicle_type, '')")
+  })
+
+  it('reads the pickup zone from the partner row, so a change of zone alone is recorded (IN-01)', () => {
+    expect(snapshot).toContain("'pickup_time', NULLIF(b.pickup_time::text, ''), 'pickup_tz', NULLIF(g.pickup_tz, ''),")
   })
 
   it('reads the route points from the stored payload: pickup, drop-off, then the stops in array order', () => {
@@ -184,7 +188,7 @@ describe('117 gnet_change_diff: only what differs, in a fixed order', () => {
     expect(diff).toContain("'[]'::jsonb")
   })
 
-  it('orders by the 19 CHANGE_FIELDS names, then by key', () => {
+  it('orders by the 20 CHANGE_FIELDS names, then by key', () => {
     expect(diff).toMatch(/ORDER BY array_position\(ARRAY\[[^\]]*\], k\.field\), k\.field/)
     const order = arrays.find((a) => a.length === CHANGE_FIELDS.length)
     expect(order).toEqual([...CHANGE_FIELDS])
@@ -435,6 +439,108 @@ describe('117 refused UPDATE: dry run, nothing applied, the request stored (D-06
   })
 })
 
+describe('117 a repeated refused UPDATE is one event (WR-06)', () => {
+  it('reads the newest refused update event of the booking once the asked fields are known', () => {
+    expect(positions(refused, [
+      'IF jsonb_array_length(v_changes) = 0 THEN',
+      'v_fields := ARRAY(',
+      'SELECT e.id, e.reason_code, e.fields, e.reviewed_at, e.created_at ' +
+        'INTO v_last_id, v_last_reason, v_last_fields, v_last_reviewed_at, v_last_created_at ' +
+        'FROM public.gnet_partner_events e ' +
+        "WHERE e.booking_id = p_booking_id AND e.kind = 'update' AND e.outcome = 'refused' " +
+        'ORDER BY e.created_at DESC, e.id DESC LIMIT 1;',
+    ])).not.toContain(-1)
+  })
+
+  it('reuses it only for the same reason and fields, unreviewed and younger than 10 minutes', () => {
+    expect(refused).toContain(
+      'IF v_last_id IS NOT NULL AND v_last_reason = v_reason AND v_last_fields = v_fields ' +
+        "AND v_last_reviewed_at IS NULL AND v_last_created_at > now() - interval '10 minutes' AND NOT EXISTS (",
+    )
+  })
+
+  // Another asked value is another request: the office enters a refused change by hand from these values (D-07).
+  it('compares every asked value with the history rows of that event, found by the shared instant', () => {
+    expect(refused).toContain(
+      'AND NOT EXISTS ( SELECT 1 FROM jsonb_array_elements(v_changes) AS c(e) WHERE NOT EXISTS ( ' +
+        'SELECT 1 FROM public.booking_edit_audit_log h ' +
+        "WHERE h.booking_id = p_booking_id AND h.source = 'gnet_partner' " +
+        "AND h.field = 'partner_request:' || (c.e ->> 'field') AND h.changed_at = v_last_created_at " +
+        "AND h.new_value IS NOT DISTINCT FROM (c.e ->> 'new') ) ) THEN v_event_id := v_last_id; ELSE ",
+    )
+  })
+
+  it('writes neither rows nor an event for a reused one, and answers with its id and the current changes', () => {
+    expect(positions(refused, [
+      'THEN v_event_id := v_last_id; ELSE ',
+      'INSERT INTO public.booking_edit_audit_log',
+      'INSERT INTO public.gnet_partner_events',
+      'RETURNING id INTO v_event_id; END IF; RETURN jsonb_build_object(',
+      "'event_id', v_event_id, 'changes', v_changes",
+    ])).not.toContain(-1)
+    expect(refused.match(/INSERT INTO/g)).toHaveLength(2)
+  })
+})
+
+// The reuse rule above and the notice catch-up find the history rows of an event by changed_at = the event's created_at.
+// The rolled-back smoke cannot prove it (one transaction has one now()), so the text is the proof.
+describe('117 an event and its history rows carry the same instant', () => {
+  /** The comma-separated parts of an SQL list, not splitting inside brackets or quotes. */
+  const topLevel = (list: string) => {
+    const parts: string[] = []
+    let depth = 0
+    let quote = false
+    let current = ''
+    for (const ch of list) {
+      if (ch === "'") quote = !quote
+      if (!quote) {
+        if (ch === '(') depth++
+        if (ch === ')') depth--
+        if (ch === ',' && depth === 0) {
+          parts.push(current.trim())
+          current = ''
+          continue
+        }
+      }
+      current += ch
+    }
+    return [...parts, current.trim()]
+  }
+  const inserts = (table: string) => [
+    ...update.matchAll(new RegExp(`INSERT INTO public\\.${table} \\(([^)]*)\\) (.*?);`, 'g')),
+  ]
+
+  it('names changed_at in every history insert and passes now() for it', () => {
+    const rows = inserts('booking_edit_audit_log')
+    expect(rows).toHaveLength(3)
+    expect(update.match(/INSERT INTO public\.booking_edit_audit_log/g)).toHaveLength(rows.length)
+    for (const [statement, columns, rest] of rows) {
+      const names = topLevel(columns)
+      const values = topLevel(
+        rest.startsWith('VALUES (')
+          ? rest.slice('VALUES ('.length, rest.lastIndexOf(')'))
+          : rest.slice('SELECT '.length, rest.indexOf(' FROM ')),
+      )
+      expect(values, statement).toHaveLength(names.length)
+      expect(values[names.indexOf('changed_at')], statement).toBe('now()')
+    }
+  })
+
+  it('names no created_at in an event insert, so the column default now() applies', () => {
+    const rows = inserts('gnet_partner_events')
+    expect(rows).toHaveLength(2)
+    expect(update.match(/INSERT INTO public\.gnet_partner_events/g)).toHaveLength(rows.length)
+    for (const [statement, columns] of rows) expect(columns, statement).not.toContain('created_at')
+    expect(norm(tryLoad('116_gnet_partner_changes.sql'))).toContain('created_at timestamptz NOT NULL DEFAULT now(),')
+  })
+
+  it('reads the clock once in the whole file, for the second of the price key; every other instant is now()', () => {
+    expect(m117.match(/clock_timestamp\(\)/g)).toHaveLength(1)
+    expect(update).toContain('v_price_sec := floor(extract(epoch FROM clock_timestamp()))::bigint;')
+    expect(update).not.toMatch(/statement_timestamp|transaction_timestamp|timeofday|current_timestamp/i)
+  })
+})
+
 describe('117 D-09: a class the assigned vehicle no longer satisfies releases driver and vehicle', () => {
   const start = applied.indexOf("'vehicle_class' = ANY (v_fields)")
   const release = start < 0 ? '' : applied.slice(start, applied.indexOf('v_driver_notice :='))
@@ -527,12 +633,6 @@ describe('117 the price of an UPDATE: locked once confirmed, its job queued in t
     expect(update.match(/'status', 'unchanged'/g)).toHaveLength(2)
   })
 
-  it('uses the clock once, for the second of the price key; every other instant is now()', () => {
-    expect(m117.match(/clock_timestamp\(\)/g)).toHaveLength(1)
-    expect(update).toContain('v_price_sec := floor(extract(epoch FROM clock_timestamp()))::bigint;')
-    expect(update).not.toMatch(/statement_timestamp|transaction_timestamp|timeofday|current_timestamp/i)
-  })
-
   it('takes the price-relevant and check-relevant field lists of the plan', () => {
     expect(lists).toContainEqual(PRICE_FIELDS)
     expect(lists).toContainEqual(CHECK_FIELDS)
@@ -605,12 +705,21 @@ describe('117 the price of an UPDATE: locked once confirmed, its job queued in t
 })
 
 describe('117 a pickup moved inside the last hour is flagged (applied, the stored trip was open)', () => {
-  it('judges the new pickup as a confirmed trip in its new zone', () => {
+  it('judges the new pickup as a confirmed trip in its new zone, also when only the zone changed', () => {
     expect(applied).toContain(
-      "IF v_fields && ARRAY['pickup_date', 'pickup_time'] THEN v_moved_inside_hour := COALESCE(public.gnet_partner_refusal(" +
+      "IF v_fields && ARRAY['pickup_date', 'pickup_time', 'pickup_tz'] THEN v_moved_inside_hour := COALESCE(public.gnet_partner_refusal(" +
         "'confirmed', v_after ->> 'pickup_date', v_after ->> 'pickup_time', p_snapshot ->> 'pickup_tz', now()) = 'too_close', false);",
     )
     expect(applied).toContain("'pickup_moved_inside_hour', v_moved_inside_hour")
+  })
+
+  it('keeps the pickup zone out of the price-relevant field lists', () => {
+    expect(PRICE_FIELDS).not.toContain('pickup_tz')
+    const priceLists = [...applied.matchAll(/v_fields && ARRAY\[([^\]]*)\]/g)]
+      .map((m) => quoted(m[1]))
+      .filter((list) => list.includes('vehicle_class'))
+    expect(priceLists).toHaveLength(2)
+    for (const list of priceLists) expect(list).not.toContain('pickup_tz')
   })
 })
 
