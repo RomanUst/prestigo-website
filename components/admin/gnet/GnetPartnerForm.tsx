@@ -501,6 +501,8 @@ function TestSenderStep({
           reservationsToMark: json.reservationsToMark,
           withRealDriverCount: typeof json.withRealDriverCount === 'number' ? json.withRealDriverCount : 0,
           withRealDriver: Array.isArray(json.withRealDriver) ? json.withRealDriver : [],
+          reservationsToRestore: typeof json.reservationsToRestore === 'number' ? json.reservationsToRestore : 0,
+          withTestDriverCount: typeof json.withTestDriverCount === 'number' ? json.withTestDriverCount : 0,
         })
       } catch {
         if (!cancelled) setCountError(true)

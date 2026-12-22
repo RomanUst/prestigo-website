@@ -90,6 +90,10 @@ export const partnerPatchSchema = z
 
 // The Test sender switch (Phase 100, D-03) has its own route and body. It is never part of partnerPatchSchema.
 export const partnerTestSwitchSchema = z.object({ is_test: z.boolean() }).strict()
+// WR-02: the same route gives a wrongly marked sender its reservations back as real. Only `true` means anything.
+export const partnerTestRestoreSchema = z.object({ restore: z.literal(true) }).strict()
+// Both bodies are strict, so a body with the keys of both is neither.
+export const partnerTestActionSchema = z.union([partnerTestSwitchSchema, partnerTestRestoreSchema])
 
 const previewText = z.string().catch('')
 const previewCount = z.number().int().nonnegative().catch(0)
@@ -106,6 +110,8 @@ export const partnerTestPreviewSchema = z.object({
   reservations_to_mark: previewCount,
   with_real_driver_count: previewCount,
   with_real_driver: z.array(previewTrip).catch([]),
+  reservations_to_restore: previewCount,
+  with_test_driver_count: previewCount,
 })
 
 /** What GET /api/admin/gnet/partners/[id]/test answers. */
@@ -116,6 +122,10 @@ export interface GnetPartnerTestPreview {
   reservationsToMark: number
   withRealDriverCount: number
   withRealDriver: Array<{ reference: string; status: string; pickupDate: string }>
+  /** How many reservations a restore would give back as real. */
+  reservationsToRestore: number
+  /** How many of those have a test driver assigned; a restore is refused while this is above 0. */
+  withTestDriverCount: number
 }
 
 export const vehicleTypeCreateSchema = z

@@ -1,11 +1,15 @@
 // The Test sender switch of one GNet partner (Phase 100, plan 100-16; D-03, T-100-70 to T-100-74).
 // GET previews what turning it on would do: counts, and the reservations whose driver is not a test driver (reference,
-// status and pickup date only). POST sets the flag. Turning it on also marks the partner's existing reservations, which
-// cannot be undone here, so the switch has its own route and is never part of the generic partner save.
+// status and pickup date only). It also answers what a restore would give back and how much of that would block it.
+// POST { is_test } sets the flag. Turning it on also marks the partner's existing reservations; turning it off un-marks
+// nothing. The way back is the explicit POST { restore: true } of this route (WR-02), which the database refuses while
+// the sender is still on or while a test driver is assigned to one of those reservations. The generic partner save
+// takes neither body.
 //
-// Both halves go through the functions of migration 121 (gnet_partner_test_preview, gnet_partner_set_test), so they need
-// that migration to be applied. The operator id comes only from the admin session, and the body takes no other key than
-// `is_test`. CSRF (Origin) is enforced for /api/admin by middleware.
+// All three go through the functions of migration 121 (gnet_partner_test_preview, gnet_partner_set_test,
+// gnet_partner_restore_real), so they need that migration to be applied; before that a call fails and changes nothing.
+// The operator id comes only from the admin session, and each body takes no other key than its own. CSRF (Origin) is
+// enforced for /api/admin by middleware.
 
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -13,8 +17,8 @@ import { getAdminUser } from '@/lib/supabase/server'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { enforceMaxBody } from '@/lib/request-guards'
 import {
+  partnerTestActionSchema,
   partnerTestPreviewSchema,
-  partnerTestSwitchSchema,
   type GnetPartnerTestPreview,
 } from '@/lib/gnet-admin-schemas'
 
@@ -36,6 +40,12 @@ async function guard(): Promise<{ userId: string | null } | NextResponse> {
   if (error === '401') return reply({ error: 'Unauthorized' }, 401)
   if (error === '403') return reply({ error: 'Forbidden' }, 403)
   return { userId: user?.id ?? null }
+}
+
+/** A count of a function answer; anything else is 0. */
+function countOf(data: unknown, key: string): number {
+  const value = (data as Record<string, unknown> | null)?.[key]
+  return typeof value === 'number' ? value : 0
 }
 
 /** The status word of a function answer; anything else is treated as unknown. */
@@ -80,6 +90,8 @@ export async function GET(_request: Request, { params }: Context) {
       status: t.status,
       pickupDate: t.pickup_date,
     })),
+    reservationsToRestore: raw.reservations_to_restore,
+    withTestDriverCount: raw.with_test_driver_count,
   }
   return reply(preview)
 }
@@ -103,8 +115,10 @@ export async function POST(request: Request, { params }: Context) {
   } catch {
     return reply({ error: 'Invalid JSON' }, 400)
   }
-  const parsed = partnerTestSwitchSchema.safeParse(body)
+  const parsed = partnerTestActionSchema.safeParse(body)
   if (!parsed.success) return reply({ error: 'Invalid payload', details: parsed.error.flatten() }, 422)
+
+  if ('restore' in parsed.data) return restore(id.data, auth.userId)
 
   const supabase = createSupabaseServiceClient()
   const { data, error } = await supabase.rpc('gnet_partner_set_test', {
@@ -119,12 +133,33 @@ export async function POST(request: Request, { params }: Context) {
 
   const status = statusOf(data)
   if (status === 'on' || status === 'off') {
-    const marked = (data as { marked?: unknown }).marked
-    return reply({ status, marked: typeof marked === 'number' ? marked : 0 })
+    // testTotal: how many reservations of the sender are test after the call. A repeat marks 0 and says so truthfully.
+    return reply({ status, marked: countOf(data, 'marked'), testTotal: countOf(data, 'test_total') })
   }
   if (status === 'service_record') return reply({ error: 'service_record' }, 422)
   if (status === 'not_found') return reply({ error: 'Partner not found' }, 404)
 
   console.error(`${TAG}.POST] unexpected answer partner=${id.data}`)
   return reply({ error: 'DB update failed' }, 500)
+}
+
+/** WR-02: the reservations of a sender that is switched off become real again. Guard and checks are done by POST. */
+async function restore(partnerId: string, actor: string | null): Promise<NextResponse> {
+  const supabase = createSupabaseServiceClient()
+  const { data, error } = await supabase.rpc('gnet_partner_restore_real', { p_partner_id: partnerId, p_actor: actor })
+  const failed = (code: string) => {
+    console.error(`${TAG}.POST] restore failed partner=${partnerId} code=${code}`)
+    return reply({ error: 'DB update failed' }, 500)
+  }
+  if (error) return failed(error.code || 'unknown')
+
+  const status = statusOf(data)
+  if (status === 'restored') return reply({ status, restored: countOf(data, 'restored') })
+  if (status === 'still_test') return reply({ error: 'still_test' }, 409)
+  if (status === 'test_driver_assigned') {
+    return reply({ error: 'test_driver_assigned', withTestDriver: countOf(data, 'with_test_driver') }, 409)
+  }
+  if (status === 'service_record') return reply({ error: 'service_record' }, 422)
+  if (status === 'not_found') return reply({ error: 'Partner not found' }, 404)
+  return failed('unexpected_answer')
 }
