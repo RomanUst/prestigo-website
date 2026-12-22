@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-22-PLAN.md
-last_updated: "2026-12-22T15:01:00.772Z"
+stopped_at: Completed 100-05-PLAN.md
+last_updated: "2026-12-22T15:12:23.548Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 125a38847b4a67d94d3d77d5537736ac54c208e1
+state_head: 823813602c5263792523984b5fd0f805427c5cd4
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 109
+  completed_plans: 110
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 14 of 29
+Plan: 15 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -319,6 +319,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-20: driver cabinet TEST mark words come from lib/gnet-test-flag.ts; driver emails and pushes get no new word (provisional, UI choice 11)
 - [Phase 100]: 100-22: admin reads of the exchange log never put partner text in a filter string; a transaction id is only the argument of eq, the one filter string is built from a pattern-checked cursor, and no list selects a body
 - [Phase 100]: 100-22: evidence parts read on their own, null means could not be read; partnerValues match partnerEvents by the identical at string; logStartsOn is the Prague day
+- [Phase 100]: 100-05: the purge delete locks the gnet_bookings rows of released senders before the bookings, and any scan status other than ok removes nothing
+- [Phase 100]: 100-05: the smoke of 119 runs erasure_anonymise_person itself on a throwaway request and calls the delete only after proving the listing holds its own rows
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -510,8 +512,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T15:01:00.462Z
-Stopped at: Completed 100-22-PLAN.md
+Last session: 2026-12-22T15:12:23.222Z
+Stopped at: Completed 100-05-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -693,6 +695,7 @@ Resume file: None
 | Phase 100 P16 | 7 min | 3 tasks | 8 files |
 | Phase 100 P20 | 3 min | 3 tasks | 9 files |
 | Phase 100 P22 | 5 min | 3 tasks | 6 files |
+| Phase 100 P05 | 7min | 3 tasks | 3 files |
 
 ## Operator Next Steps
 
