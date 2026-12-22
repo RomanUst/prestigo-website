@@ -592,6 +592,20 @@ describe('notifyPartnerUpdate: the assigned driver (D-08, D-11, D-12)', () => {
     expect(reads).toContainEqual({ table: 'bookings', column: 'id', value: 'b-1' })
   })
 
+  it('a change of the pickup zone alone: "Pickup time changed", with the trip as stored and no zone anywhere', async () => {
+    const outcome = updatedOutcome({ changes: [change('pickup_tz', 'Europe/Prague', 'Europe/London', true)] })
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome })
+    expect(mockPush).toHaveBeenCalledWith(
+      expect.anything(),
+      'd-1',
+      expect.objectContaining({ body: 'PRG-U-1: Pickup time changed. Open the trip.' }),
+    )
+    expect(mockChangeEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ changed: ['Pickup time'], pickupDate: '2099-05-10', pickupTime: '15:00' }),
+    )
+    expect(JSON.stringify([mockPush.mock.calls.map((c) => c[2]), mockChangeEmail.mock.calls])).not.toMatch(/Europe|zone/i)
+  })
+
   it('the "Trip changed" email carries date, time, pickup, drop-off, stops, the labels and the trip link', async () => {
     mockLoadStops.mockResolvedValue(
       new Map([['b-1', [stop(1, 'Teplice'), stop(2, null, { line: null, landmark: 'Castle', city: 'Pirna' })]]]),

@@ -389,7 +389,7 @@ const ALL_FIELDS = [
 ]
 
 const DRIVER_FIELDS = [
-  'pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'passengers', 'flight_number', 'origin_address',
+  'pickup_date', 'pickup_time', 'pickup_tz', 'trip_type', 'hours', 'booked_minutes', 'passengers', 'flight_number', 'origin_address',
   'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'passenger_names', 'name_sign',
 ]
 
@@ -399,11 +399,11 @@ describe('changed-field vocabulary (CHG-01)', () => {
     expect(NOTE_FIELD_PREFIX).toBe('note:')
   })
 
-  it('lets the driver hear about exactly the 14 fields of D-12', () => {
+  it('lets the driver hear about exactly the 14 fields of D-12 and the pickup zone, which moves the pickup', () => {
     expect(DRIVER_VISIBLE_CHANGE_FIELDS).toEqual(DRIVER_FIELDS)
-    expect(DRIVER_VISIBLE_CHANGE_FIELDS).toHaveLength(14)
+    expect(DRIVER_VISIBLE_CHANGE_FIELDS).toHaveLength(15)
     for (const field of DRIVER_VISIBLE_CHANGE_FIELDS) expect(CHANGE_FIELDS).toContain(field)
-    for (const field of ['pickup_tz', 'luggage', 'vehicle_class', 'passenger_contacts', 'route_points', 'requested_vehicle_type']) {
+    for (const field of ['luggage', 'vehicle_class', 'passenger_contacts', 'route_points', 'requested_vehicle_type']) {
       expect(DRIVER_VISIBLE_CHANGE_FIELDS).not.toContain(field)
     }
   })
@@ -412,7 +412,7 @@ describe('changed-field vocabulary (CHG-01)', () => {
     for (const field of DRIVER_FIELDS) expect(isDriverVisibleField(field)).toBe(true)
     for (const field of [
       'luggage', 'vehicle_class', 'passenger_contacts', 'route_points', 'note:driver', 'note:stop:2',
-      'requested_vehicle_type', 'pickup_tz', 'partner_cancel', 'something_else', '', 'constructor',
+      'requested_vehicle_type', 'partner_cancel', 'something_else', '', 'constructor',
     ]) {
       expect(isDriverVisibleField(field)).toBe(false)
     }
@@ -426,6 +426,11 @@ describe('driverFieldLabels (D-12, D-13)', () => {
     ).toEqual(['Pickup time', 'Duration', 'Pickup address'])
   })
 
+  it('tells a change of the pickup zone as a time change, with no zone word, once next to a time change', () => {
+    expect(driverFieldLabels(['pickup_tz'])).toEqual(['Pickup time'])
+    expect(driverFieldLabels(['pickup_time', 'pickup_tz'])).toEqual(['Pickup time'])
+  })
+
   it('has a driver word for every driver-visible field', () => {
     expect(driverFieldLabels(ALL_FIELDS)).toEqual([
       'Date', 'Pickup time', 'Trip type', 'Duration', 'Number of passengers', 'Flight', 'Pickup address',
@@ -436,7 +441,7 @@ describe('driverFieldLabels (D-12, D-13)', () => {
   it('yields nothing for office-only, note and unknown names (T-99-07)', () => {
     expect(
       driverFieldLabels([
-        'pickup_tz', 'vehicle_class', 'requested_vehicle_type', 'luggage', 'route_points', 'passenger_contacts', 'note:driver',
+        'vehicle_class', 'requested_vehicle_type', 'luggage', 'route_points', 'passenger_contacts', 'note:driver',
         'note:stop:1', 'partner_cancel', 'constructor', 'Call +420 000',
       ]),
     ).toEqual([])

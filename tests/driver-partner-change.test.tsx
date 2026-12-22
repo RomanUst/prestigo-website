@@ -136,6 +136,11 @@ describe('loadUnseenPartnerChange', () => {
     })
   })
 
+  it('shows a change of the pickup zone alone as a time change', async () => {
+    const db = eventsDb({ data: [{ fields: ['pickup_tz'], created_at: AT }] })
+    expect(await loadUnseenPartnerChange(db.client, ASSIGNMENT)).toEqual({ labels: ['Pickup time'], at: AT })
+  })
+
   it('takes the newest time whatever the row order', async () => {
     const db = eventsDb({
       data: [

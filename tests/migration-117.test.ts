@@ -205,6 +205,11 @@ describe('117 gnet_change_diff: only what differs, in a fixed order', () => {
     expect(visible).toHaveLength(DRIVER_VISIBLE_CHANGE_FIELDS.length)
     expect(new Set(visible)).toEqual(new Set(DRIVER_VISIBLE_CHANGE_FIELDS))
   })
+
+  it('counts the pickup zone as driver visible, so a change of zone alone tells the driver (owner choice 17)', () => {
+    const literal = diff.match(/'driver_visible', k\.field = ANY \(ARRAY\[([^\]]*)\]\)/)?.[1] ?? ''
+    expect(quoted(literal)).toContain('pickup_tz')
+  })
 })
 
 describe('117 gnet_update_write: the 110 writes, without a price or status decision', () => {
