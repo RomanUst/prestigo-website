@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Completed 99-13-PLAN.md (99-11 still open)
-last_updated: "2026-12-22T01:18:27.656Z"
+stopped_at: Completed 99-18-PLAN.md (99-11 still open)
+last_updated: "2026-12-22T01:23:25.828Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase 99 execution started
-state_head: 14a69611c115460dba30aa8780cbe46bb7242c8c
+state_head: c1cdebf66042cdda431b4c1f01ad2e8888e66e83
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 97
-  completed_plans: 89
+  completed_plans: 90
   percent: 13
 ---
 
@@ -283,6 +283,8 @@ Recent decisions affecting current work:
 - [Phase 99]: 99-12: support_email=later and reminder_decision=follow_up are provisional, set by the orchestrator and awaiting owner confirmation; the email has not been sent
 - [Phase 99]: 99-13: Reviewed clears only the listed partner events (owner choice 7, provisional); route change is plan 99-17, so 116 must not be applied before it
 - [Phase 99]: 99-13: a repeated refused CANCEL writes one event per 10 minutes while unreviewed (narrows owner choice 8, provisional)
+- [Phase 99]: 99-18: "Seen" sends the block time (at); the server stamps only unseen applied partner updates created at or before it (owner choice 3, provisional)
+- [Phase 99]: 99-18: partner class-change "Trip removed" e-mail has its own sentence; partner cancel and class-change driver e-mails drop "(Prague)", other callers keep it (owner choices 5 and 6, provisional)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -474,8 +476,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T01:18:27.501Z
-Stopped at: Completed 99-13-PLAN.md (99-11 still open)
+Last session: 2026-12-22T01:23:25.666Z
+Stopped at: Completed 99-18-PLAN.md (99-11 still open)
 Resume file: None
 
 ## Performance Metrics
@@ -637,6 +639,7 @@ Resume file: None
 | Phase 99 P10 | 5min | 2 tasks | 5 files |
 | Phase 99 P12 | 2min | 3 tasks | 1 files |
 | Phase 99 P13 | 4min | 3 tasks | 3 files |
+| Phase 99 P18 | 4 min | 2 tasks | 11 files |
 
 ## Operator Next Steps
 
