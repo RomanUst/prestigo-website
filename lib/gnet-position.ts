@@ -7,6 +7,16 @@
  * (A-04: GNet defines the field as the device's time; the difference is bounded by the 60 second age limit of the
  * fix). GNet's optional fields (status, chauffeur name, phone, ids of the other kind) are deliberately not sent (D-21).
  *
+ * The account slot (D-24, A-05). GNet allows one call per second and does not say whether it counts per reservation,
+ * per login or per company, so ONE slot for the whole account is taken before anything else: a single plain command
+ * (SET NX PX 1000), not the rate limiter, whose script is billed as several. It fails CLOSED towards GNet: a taken slot
+ * is slot_busy; an error, an answer that is not ok or not a clear OK, an answer slower than one second or no Upstash at
+ * all is slot_unavailable. In both cases the token is not read and nothing goes to GNet, and the position is dropped,
+ * not delayed. An Upstash outage therefore pauses positions; the driver was answered before the send started and the
+ * status push takes another route.
+ *
+ * Upstash cost of one relayed position: one limiter check in the route, one slot, one cache read.
+ *
  * The token (A-15). GNet's login refuses after 10 sign-ins in 15 minutes, counts successful ones, and the status push
  * depends on the same login and the same cached token. So this file reads the shared token from the cache only, and it
  * signs in ONLY after it has taken one account-wide guard (SET NX, 900 seconds). Every answer but a clear OK means
@@ -24,8 +34,9 @@
  * followed by a repeat. At most one repeat and one sign-in per call. Whatever happens after a 401 - a failed renewal,
  * a failed repeat, the deadline - the result is http_401: the refusal is known and it is what the database must store.
  *
- * The order of a send: the address (https only), the cached token, (no token: guard, sign-in), one POST, and after a
- * 401 with permission: the cache again, (same or no token: guard, forced sign-in), one repeat.
+ * The order of a send: the address (https only, no request), the account slot, the cached token, (no token: guard,
+ * sign-in), one POST, and after a 401 with permission: the cache again, (same or no token: guard, forced sign-in), one
+ * repeat.
  *
  * The whole send ends within 8 seconds and starts no request of its own after that. A request already inside the token
  * module cannot be recalled, which is why the guard is taken first.
@@ -39,6 +50,11 @@ const DEFAULT_LOCATION_URL = 'https://location.grdd.net/api/GGPS.svc'
 const REQUEST_TIMEOUT_MS = 3_000
 /** The whole send, the token and a sign-in included. */
 const SEND_DEADLINE_MS = 8_000
+const SLOT_KEY = 'prestigo:gnet:position:slot'
+/** How long one position holds the account's slot. */
+const SLOT_MS = 1_000
+/** A slot that takes longer to ask for than it lasts is worthless. */
+const SLOT_TIMEOUT_MS = 1_000
 const LOGIN_GUARD_KEY = 'prestigo:gnet:position:login'
 const LOGIN_GUARD_SECONDS = 900
 const LOGIN_GUARD_TIMEOUT_MS = 1_000
@@ -62,6 +78,8 @@ export type PositionFailureCode =
   | 'token' // the sign-in this call made failed
   | 'token_wait' // no cached token and no permission to sign in now
   | 'timeout'
+  | 'slot_busy' // another position holds the account's slot of this second
+  | 'slot_unavailable' // the slot could not be read: nothing is sent
 
 interface PositionSendFacts {
   /** When this send started. */
@@ -129,29 +147,38 @@ function saysOk(text: string): boolean {
 }
 
 /**
+ * One SET NX. 'taken' only when Upstash answered a clear OK, 'held' when it answered that the key is already there,
+ * 'unknown' for everything else: no Upstash configured, an error, an answer too late.
+ */
+async function setIfAbsent(key: string, expiry: ['EX' | 'PX', number], timeoutMs: number): Promise<'taken' | 'held' | 'unknown'> {
+  const url = process.env.UPSTASH_REDIS_REST_URL
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN
+  if (!url || !token) return 'unknown'
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(['SET', key, '1', 'NX', ...expiry]),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!res.ok) return 'unknown'
+    const data = (await res.json()) as { result?: unknown } | null
+    if (data?.result === 'OK') return 'taken'
+    return data?.result === null ? 'held' : 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/**
  * The account-wide permission for one sign-in in 15 minutes: true only when Upstash answered a clear OK. It is never
  * released.
  */
 async function takeSignInGuard(state: SendState): Promise<boolean> {
   if (state.expired || state.guardAsked) return false
   state.guardAsked = true
-  const url = process.env.UPSTASH_REDIS_REST_URL
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN
-  if (!url || !token) return false
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(['SET', LOGIN_GUARD_KEY, '1', 'NX', 'EX', LOGIN_GUARD_SECONDS]),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(LOGIN_GUARD_TIMEOUT_MS),
-    })
-    if (!res.ok) return false
-    const data = (await res.json()) as { result?: unknown } | null
-    return data?.result === 'OK'
-  } catch {
-    return false
-  }
+  return (await setIfAbsent(LOGIN_GUARD_KEY, ['EX', LOGIN_GUARD_SECONDS], LOGIN_GUARD_TIMEOUT_MS)) === 'taken'
 }
 
 /** One POST, no retry. Never throws. */
@@ -199,6 +226,8 @@ async function tokenForRepeat(state: SendState, refusedToken: string): Promise<s
 async function deliver(state: SendState, input: PositionSendInput): Promise<PositionSendResult> {
   const url = saveUrl()
   if (!url) return failed(state, 'config')
+  const slot = await setIfAbsent(SLOT_KEY, ['PX', SLOT_MS], SLOT_TIMEOUT_MS)
+  if (slot !== 'taken') return failed(state, slot === 'held' ? 'slot_busy' : 'slot_unavailable')
   let token = await readCachedGnetToken()
   if (!token) {
     if (!(await takeSignInGuard(state))) return failed(state, 'token_wait')
