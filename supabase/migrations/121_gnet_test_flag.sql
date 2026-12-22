@@ -1,4 +1,4 @@
--- Migration 118: gnet_test_flag
+-- Migration 121: gnet_test_flag
 -- Phase 100 (plans 100-01 and 100-02; CERT-01) - the database side of the test flag: a reservation of a test sender is
 -- stamped at intake, the office switch marks the existing ones, and a real driver cannot be put on a test trip.
 -- Decisions: D-01 (the stored truth is bookings.is_test), D-02 (the source is the sender, stamped in the intake
@@ -7,10 +7,11 @@
 -- A-10 (two new migrations; the stamp is a trigger).
 --
 -- Schema FILE only - applied LIVE by the orchestrator through the Supabase MCP (plan 100-26), with the rolled-back smoke
--- of plan 100-02 run right after. Applied after 116 and 117. "118" is a working number, checked again at apply time.
+-- of plan 100-02 run right after. Applied after 116, 117 and the live 120.
+-- "121" is a working number, checked again at apply time.
 -- Additive for the deployed code: new columns with constant defaults, new functions and new triggers, and two live
--- functions re-created verbatim plus one clause each (sections 7 and 8). 104-117 and the files of those two functions
--- (084, 089) are not edited.
+-- functions re-created verbatim plus one clause each (sections 7 and 8). 104-117, 120 and the files of those two
+-- functions (084, 089) are not edited.
 --
 -- What this file adds:
 --   1. drivers.is_test                              the "Test driver" mark

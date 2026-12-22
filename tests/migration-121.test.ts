@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
 
-// Phase 100, plans 100-01 and 100-02: comment-stripped text contract of migration 118 (the GNet test flag).
+// Phase 100, plans 100-01 and 100-02: comment-stripped text contract of migration 121 (the GNet test flag).
 // A reservation of a test sender is stamped in its own intake transaction (D-01, D-02, A-10), the office switch marks the
 // existing ones (D-03), the evidence hold exists and is on (D-16), and the database refuses a real driver on a test trip
 // and a test driver on a real one (D-08, D-09).
@@ -39,9 +39,9 @@ function positions(text: string, parts: string[]): number[] {
   })
 }
 
-const m118 = tryLoad('118_gnet_test_flag.sql')
-const flat = norm(m118)
-const fn = (name: string) => norm(bodyIn(m118, name))
+const m121 = tryLoad('121_gnet_test_flag.sql')
+const flat = norm(m121)
+const fn = (name: string) => norm(bodyIn(m121, name))
 
 /** SECURITY DEFINER, empty search_path, and the REVOKE with the full argument list after the definition. */
 function expectHardened(name: string, signature: string) {
@@ -71,12 +71,12 @@ const setTest = fn('gnet_partner_set_test')
 const rule = fn('driver_assignments_test_rule')
 
 const m084 = tryLoad('084_booking_statuses_status_log.sql')
-const stats = bodyIn(m118, 'stats_trips')
+const stats = bodyIn(m121, 'stats_trips')
 const STATS_CLAUSE = '\n    AND b.is_test = false'
 
-// 089 is written with $function$ delimiters; 118 uses $$ so both text helpers can read it.
+// 089 is written with $function$ delimiters; 121 uses $$ so both text helpers can read it.
 const m089 = tryLoad('089_admin_search_bookings_hide_cancelled.sql').replace(/\$function\$/g, () => '$$')
-const search = bodyIn(m118, 'admin_search_bookings')
+const search = bodyIn(m121, 'admin_search_bookings')
 const SEARCH_ARGUMENT = ',\n  p_test text DEFAULT NULL'
 const SEARCH_CLAUSE = [
   '',
@@ -88,23 +88,23 @@ const SEARCH_CLAUSE = [
 const NINE = '(text, text, text, text, text, text, integer, integer, boolean)'
 const TEN = '(text, text, text, text, text, text, integer, integer, boolean, text)'
 
-describe('118: scope of the file', () => {
+describe('121: scope of the file', () => {
   it('exists and is not trivially small', () => {
-    expect(m118.length).toBeGreaterThan(3000)
+    expect(m121.length).toBeGreaterThan(3000)
   })
 
   it('uses TEXT + CHECK, never an ENUM type', () => {
-    expect(m118).not.toBe('')
-    expect(m118).not.toMatch(/CREATE\s+TYPE/i)
+    expect(m121).not.toBe('')
+    expect(m121).not.toMatch(/CREATE\s+TYPE/i)
   })
 
   it('grants nothing to the public roles', () => {
-    expect(m118).not.toBe('')
-    expect(m118).not.toMatch(/GRANT [^;]* TO (PUBLIC|anon|authenticated)/)
+    expect(m121).not.toBe('')
+    expect(m121).not.toMatch(/GRANT [^;]* TO (PUBLIC|anon|authenticated)/)
   })
 
   it('creates exactly the functions of plans 100-01 and 100-02', () => {
-    const names = [...m118.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
+    const names = [...m121.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
     expect(names.sort()).toEqual([
       'admin_search_bookings',
       'driver_assignments_test_rule',
@@ -116,8 +116,8 @@ describe('118: scope of the file', () => {
   })
 
   it('does not name the intake function outside comments (A-10)', () => {
-    expect(m118).not.toBe('')
-    expect(m118).not.toContain('gnet_intake_new')
+    expect(m121).not.toBe('')
+    expect(m121).not.toContain('gnet_intake_new')
   })
 
   it('drops nothing but the new triggers and the nine-argument admin_search_bookings', () => {
@@ -132,8 +132,8 @@ describe('118: scope of the file', () => {
   })
 
   it('is additive: no column change, no row removal', () => {
-    expect(m118).not.toBe('')
-    expect(m118).not.toMatch(/ALTER\s+COLUMN|DELETE\s+FROM|TRUNCATE/i)
+    expect(m121).not.toBe('')
+    expect(m121).not.toMatch(/ALTER\s+COLUMN|DELETE\s+FROM|TRUNCATE/i)
   })
 
   it('every UPDATE of bookings sets is_test to true, never to false (D-03)', () => {
@@ -146,7 +146,7 @@ describe('118: scope of the file', () => {
   })
 })
 
-describe('118 sections 1 and 2: columns (D-08, D-16)', () => {
+describe('121 sections 1 and 2: columns (D-08, D-16)', () => {
   it('adds drivers.is_test, off by default', () => {
     expect(flat).toContain('ALTER TABLE public.drivers ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false;')
   })
@@ -163,7 +163,7 @@ describe('118 sections 1 and 2: columns (D-08, D-16)', () => {
   })
 })
 
-describe('118 gnet_stamp_test_booking: the intake stamp (D-02, A-10)', () => {
+describe('121 gnet_stamp_test_booking: the intake stamp (D-02, A-10)', () => {
   it('is a hardened trigger function with no grant', () => {
     expect(stamp).toContain('RETURNS trigger')
     expectHardened('gnet_stamp_test_booking', 'gnet_stamp_test_booking()')
@@ -191,7 +191,7 @@ describe('118 gnet_stamp_test_booking: the intake stamp (D-02, A-10)', () => {
   })
 })
 
-describe('118 gnet_partner_test_preview: what the confirm step shows (D-03)', () => {
+describe('121 gnet_partner_test_preview: what the confirm step shows (D-03)', () => {
   it('is a hardened jsonb function for service_role only', () => {
     expect(preview).toContain('public.gnet_partner_test_preview(p_partner_id uuid) RETURNS jsonb')
     expect(preview).toContain('STABLE')
@@ -251,7 +251,7 @@ describe('118 gnet_partner_test_preview: what the confirm step shows (D-03)', ()
   })
 })
 
-describe('118 gnet_partner_set_test: the sender switch (D-03, D-07)', () => {
+describe('121 gnet_partner_set_test: the sender switch (D-03, D-07)', () => {
   it('is a hardened jsonb function for service_role only', () => {
     expect(setTest).toContain(
       'public.gnet_partner_set_test( p_partner_id uuid, p_is_test boolean, p_actor uuid ) RETURNS jsonb',
@@ -323,7 +323,7 @@ describe('118 gnet_partner_set_test: the sender switch (D-03, D-07)', () => {
   })
 })
 
-describe('118 driver_assignments_test_rule: both directions (D-08, D-09)', () => {
+describe('121 driver_assignments_test_rule: both directions (D-08, D-09)', () => {
   it('is a hardened trigger function with no grant', () => {
     expect(rule).toContain('public.driver_assignments_test_rule() RETURNS trigger')
     expectHardened('driver_assignments_test_rule', 'driver_assignments_test_rule()')
@@ -369,7 +369,7 @@ describe('118 driver_assignments_test_rule: both directions (D-08, D-09)', () =>
   })
 })
 
-describe('118 stats_trips: no test reservation in the statistics (D-06)', () => {
+describe('121 stats_trips: no test reservation in the statistics (D-06)', () => {
   it('is the 084 definition verbatim plus exactly one clause', () => {
     const before = bodyIn(m084, 'stats_trips')
     expect(before).not.toBe('')
@@ -395,14 +395,14 @@ describe('118 stats_trips: no test reservation in the statistics (D-06)', () => 
   })
 
   it('does not re-create the three statistics RPCs that read it', () => {
-    expect(m118).not.toBe('')
+    expect(m121).not.toBe('')
     for (const name of ['stats_conversion', 'stats_customers', 'stats_b2b']) {
-      expect(m118, name).not.toContain(`FUNCTION public.${name}(`)
+      expect(m121, name).not.toContain(`FUNCTION public.${name}(`)
     }
   })
 })
 
-describe('118 admin_search_bookings: the test filter of the admin list (D-13, A-01)', () => {
+describe('121 admin_search_bookings: the test filter of the admin list (D-13, A-01)', () => {
   const body = norm(search)
   /** The lines between the opening and closing parenthesis of the argument list. */
   const args = (definition: string) =>
@@ -468,9 +468,9 @@ describe('118 admin_search_bookings: the test filter of the admin list (D-13, A-
   })
 
   it('is the last function of the file and uses the $$ delimiter', () => {
-    const names = [...m118.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
+    const names = [...m121.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
     expect(names.at(-1)).toBe('admin_search_bookings')
-    expect(m118).not.toContain('$function$')
+    expect(m121).not.toContain('$function$')
     expect(norm(latestFunctionBody('admin_search_bookings'))).toBe(body)
   })
 })

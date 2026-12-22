@@ -1,4 +1,4 @@
--- Migration 119: gnet_purge_exchange_log
+-- Migration 122: gnet_purge_exchange_log
 -- Phase 100 (plans 100-03, 100-04 and 100-05; CERT-01 and CERT-02) - the database side of the exchange log's limits, of
 -- GDPR erasure reaching it and of the purge of test reservations.
 -- Decisions: D-14 (a purge matches only a test reservation of a test sender and stops on any trace of money), D-15
@@ -7,10 +7,10 @@
 -- (erasure blanks the bodies and the message of an erased booking's log rows), A-04, A-09 and A-12.
 --
 -- Schema FILE only - applied LIVE by the orchestrator through the Supabase MCP (plan 100-26), with the rolled-back smoke
--- of plan 100-05 run right after. It is applied after 116, 117 and 118. "119" is a working number, checked again at
+-- of plan 100-05 run right after. It is applied after 116, 117 and 121. "122" is a working number, checked again at
 -- apply time.
 -- Additive for the deployed code: the log table is still empty, so its constraints and index are instant; the run
--- table and the purge functions are new and the deployed code calls none of them. 104-118 are not edited.
+-- table and the purge functions are new and the deployed code calls none of them. 104-117 and 120 are not edited.
 --
 -- What this file adds:
 --   1. gnet_exchange_log_request_body_size_check and gnet_exchange_log_response_body_size_check, and the index
@@ -482,7 +482,7 @@ REVOKE ALL ON public.gnet_test_purge_runs FROM anon, authenticated;
 --   3. it has a gnet_bookings row;
 --   4. the sender of that row is a test sender now;
 --   5. the sender's evidence hold is off.
--- The hold is per sender and on by default (migration 118), and nothing in Phase 100 turns it off: a reservation that
+-- The hold is per sender and on by default (migration 121), and nothing in Phase 100 turns it off: a reservation that
 -- passes parts 1 to 4 under a held sender, the gnettest reservations among them, is listed as kept as evidence and can
 -- never be removable in this phase (D-16). gnet_bookings.booking_id is not unique, so a booking with a second row is
 -- judged by all of them: a row of a sender that is not a test sender takes it out, and a held sender keeps it.

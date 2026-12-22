@@ -1,10 +1,10 @@
--- Rolled-back smoke of migration 119 (Phase 100, plan 100-05).
--- Run by the orchestrator through the Supabase MCP AFTER 116, 117, 118 and 119 are applied (plan 100-26).
+-- Rolled-back smoke of migration 122 (Phase 100, plan 100-05).
+-- Run by the orchestrator through the Supabase MCP AFTER 116, 117, 121 and 122 are applied (plan 100-26).
 -- Leaves nothing behind: the block ends in RAISE EXCEPTION, which rolls back every row it wrote (partners, bookings,
 -- gnet_bookings, drivers, the rows that depend on them, the erasure request, the run record), the helper tables and
 -- every queued pg_net call, calendar calls included.
--- Any failed check raises SMOKE_FAIL_119 <token> instead of SMOKE_OK_119.
--- Success looks like an error whose message starts with: SMOKE_OK_119
+-- Any failed check raises SMOKE_FAIL_122 <token> instead of SMOKE_OK_122.
+-- Success looks like an error whose message starts with: SMOKE_OK_122
 -- No real personal data: Smoke / Test / +999000000000 / example.invalid only. Throwaway GNet bookings are made through
 -- gnet_intake_new (transaction ids SMOKE-100-05-A..D, accounts SMOKE-100-05-T, -H and -R). It names no real reference
 -- and it never calls the delete on a row it did not create: it stops first.
@@ -89,7 +89,7 @@ BEGIN
   j := public.gnet_intake_new('SMOKE-100-05-A', 'SMOKE-RES-100-05-A', ref_t1, bk, '{}'::jsonb,
          'SMOKE-100-05-T', 'Smoke Account T', 'REQ-100-05', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
   IF j ->> 'status' IS DISTINCT FROM 'created' OR (j ->> 'partner_created')::boolean IS NOT TRUE THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 setup T1 %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 setup T1 %', j;
   END IF;
   bk_t1 := (j ->> 'booking_id')::uuid;
   pid_t := (j ->> 'partner_id')::uuid;
@@ -100,7 +100,7 @@ BEGIN
   j := public.gnet_intake_new('SMOKE-100-05-C', 'SMOKE-RES-100-05-C', ref_h1, bk, '{}'::jsonb,
          'SMOKE-100-05-H', 'Smoke Account H', 'REQ-100-05', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
   IF j ->> 'status' IS DISTINCT FROM 'created' OR (j ->> 'partner_created')::boolean IS NOT TRUE THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 setup H1 %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 setup H1 %', j;
   END IF;
   bk_h1 := (j ->> 'booking_id')::uuid;
   pid_h := (j ->> 'partner_id')::uuid;
@@ -108,7 +108,7 @@ BEGIN
   j := public.gnet_intake_new('SMOKE-100-05-D', 'SMOKE-RES-100-05-D', ref_r1, bk, '{}'::jsonb,
          'SMOKE-100-05-R', 'Smoke Account R', 'REQ-100-05', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
   IF j ->> 'status' IS DISTINCT FROM 'created' OR (j ->> 'partner_created')::boolean IS NOT TRUE THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 setup R1 %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 setup R1 %', j;
   END IF;
   bk_r1 := (j ->> 'booking_id')::uuid;
   pid_r := (j ->> 'partner_id')::uuid;
@@ -125,7 +125,7 @@ BEGIN
       OR (p.id = pid_h AND p.is_test = true AND p.evidence_hold = true)
       OR (p.id = pid_r AND p.is_test = false);
   IF n <> 3 OR n2 <> 1 OR n3 <> 3 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 setup test_bookings=% real=% senders=%', n, n2, n3;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 setup test_bookings=% real=% senders=%', n, n2, n3;
   END IF;
 
   -- Exchange rows of T1 and R1: one linked by booking id only, one by transaction id only.
@@ -150,21 +150,21 @@ BEGIN
   BEGIN
     INSERT INTO public.gnet_exchange_log (transaction_id, direction, kind, request_body)
       VALUES ('SMOKE-100-05-SIZE', 'in', 'new', jsonb_build_object('x', repeat('a', 131072)));
-    RAISE EXCEPTION 'SMOKE_FAIL_119 log_size_check large request body accepted';
+    RAISE EXCEPTION 'SMOKE_FAIL_122 log_size_check large request body accepted';
   EXCEPTION WHEN check_violation THEN
     IF SQLERRM NOT LIKE '%gnet_exchange_log_request_body_size_check%' THEN RAISE; END IF;
   END;
   BEGIN
     INSERT INTO public.gnet_exchange_log (transaction_id, direction, kind, response_body)
       VALUES ('SMOKE-100-05-SIZE', 'in', 'new', jsonb_build_object('x', repeat('a', 131072)));
-    RAISE EXCEPTION 'SMOKE_FAIL_119 log_size_check large response body accepted';
+    RAISE EXCEPTION 'SMOKE_FAIL_122 log_size_check large response body accepted';
   EXCEPTION WHEN check_violation THEN
     IF SQLERRM NOT LIKE '%gnet_exchange_log_response_body_size_check%' THEN RAISE; END IF;
   END;
   INSERT INTO public.gnet_exchange_log (transaction_id, direction, kind, request_body, response_body)
     VALUES ('SMOKE-100-05-SIZE', 'in', 'new', '{"x":"a"}', '{"x":"a"}');
   SELECT count(*) INTO n FROM public.gnet_exchange_log x WHERE x.transaction_id = 'SMOKE-100-05-SIZE';
-  IF n <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 log_size_check small rows=%', n; END IF;
+  IF n <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_122 log_size_check small rows=%', n; END IF;
   r := r || 'log_size_check ';
 
   -- Step 2: erasure_scrubs_log. The erasure function itself runs, on a throwaway request that names T1 and no e-mail,
@@ -177,7 +177,7 @@ BEGIN
   j := public.erasure_anonymise_person(era);
   IF (j ->> 'bookings_anonymised')::integer IS DISTINCT FROM 1
      OR (j ->> 'exchange_log_scrubbed')::integer IS DISTINCT FROM 2 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 erasure_scrubs_log answer %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 erasure_scrubs_log answer %', j;
   END IF;
   SELECT count(*) INTO n FROM public.gnet_exchange_log x
    WHERE x.id IN (xl_t1, xl_t1tx) AND x.request_body IS NULL AND x.response_body IS NULL AND x.message IS NULL;
@@ -185,13 +185,13 @@ BEGIN
    WHERE x.id IN (xl_r1, xl_r1tx)
      AND x.request_body IS NOT NULL AND x.response_body IS NOT NULL AND x.message IS NOT NULL;
   IF n <> 2 OR n2 <> 2 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 erasure_scrubs_log blank=% other_kept=%', n, n2;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 erasure_scrubs_log blank=% other_kept=%', n, n2;
   END IF;
   SELECT pg_get_functiondef('public.erasure_anonymise_person(uuid)'::regprocedure) INTO s;
   IF s NOT LIKE '%UPDATE public.gnet_exchange_log x%'
      OR s NOT LIKE '%SET request_body = NULL, response_body = NULL, message = NULL%'
      OR s NOT LIKE '%exchange_log_scrubbed%' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 erasure_scrubs_log definition text';
+    RAISE EXCEPTION 'SMOKE_FAIL_122 erasure_scrubs_log definition text';
   END IF;
   -- An unfinished request would block the purge (referenced_elsewhere); a completed one does not.
   UPDATE public.erasure_requests e SET status = 'completed', completed_at = now() WHERE e.id = era;
@@ -249,12 +249,12 @@ BEGIN
   FOREACH s IN ARRAY by_id LOOP
     EXECUTE format('SELECT count(*) FROM public.%I x WHERE x.booking_id = $1', s) INTO n USING bk_t1;
     EXECUTE format('SELECT count(*) FROM public.%I x WHERE x.booking_id = $1', s) INTO n2 USING bk_r1;
-    IF n < 1 OR n2 < 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 setup % t1=% r1=%', s, n, n2; END IF;
+    IF n < 1 OR n2 < 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_122 setup % t1=% r1=%', s, n, n2; END IF;
     r1_rows := r1_rows || jsonb_build_object(s, n2);
   END LOOP;
   SELECT count(*) INTO n FROM public.integration_outbox o WHERE o.aggregate_type = 'booking' AND o.aggregate_id = bk_t1;
   SELECT count(*) INTO n2 FROM public.integration_outbox o WHERE o.aggregate_type = 'booking' AND o.aggregate_id = bk_r1;
-  IF n < 1 OR n2 < 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 setup integration_outbox t1=% r1=%', n, n2; END IF;
+  IF n < 1 OR n2 < 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_122 setup integration_outbox t1=% r1=%', n, n2; END IF;
   r1_rows := r1_rows || jsonb_build_object('integration_outbox', n2);
 
   -- Step 3: purge_only_smoke_rows. Before ANY call of the delete: also on a database where a hold was released later,
@@ -265,10 +265,10 @@ BEGIN
   SELECT count(*) INTO n2 FROM jsonb_array_elements(listing -> 'blocked') AS e(entry)
    WHERE ((e.entry ->> 'reference') IN (ref_t1, ref_t2, ref_h1, ref_r1)) IS NOT TRUE;
   IF n <> 0 OR n2 <> 0 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_only_smoke_rows other removable=% other blocked=%', n, n2;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_only_smoke_rows other removable=% other blocked=%', n, n2;
   END IF;
   IF listing ->> 'status' IS DISTINCT FROM 'ok' OR (listing ->> 'count')::integer IS DISTINCT FROM 2 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_only_smoke_rows status=% reason=% detail=% count=%',
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_only_smoke_rows status=% reason=% detail=% count=%',
       listing ->> 'status', listing ->> 'reason', listing ->> 'detail', listing ->> 'count';
   END IF;
   r := r || 'purge_only_smoke_rows ';
@@ -278,12 +278,12 @@ BEGIN
    WHERE e.entry ->> 'reference' = ref_h1;
   SELECT count(*) INTO n2 FROM jsonb_array_elements(listing -> 'removable') AS e(entry)
    WHERE e.entry ->> 'reference' = ref_h1;
-  IF n <> 1 OR n2 <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 purge_hold_keeps kept=% removable=%', n, n2; END IF;
+  IF n <> 1 OR n2 <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_122 purge_hold_keeps kept=% removable=%', n, n2; END IF;
   r := r || 'purge_hold_keeps ';
 
   -- Step 5: purge_real_untouched_list.
   IF position(ref_r1 IN listing::text) > 0 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_real_untouched_list a real reservation is listed';
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_real_untouched_list a real reservation is listed';
   END IF;
   r := r || 'purge_real_untouched_list ';
 
@@ -291,7 +291,7 @@ BEGIN
   IF position('Smoke' IN listing::text) > 0 OR position('999000000' IN listing::text) > 0
      OR position('example.invalid' IN listing::text) > 0 OR position('"id":' IN listing::text) > 0
      OR listing ? 'ids' OR listing ? 'partner_ids' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_list_no_pii personal data or ids in the listing';
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_list_no_pii personal data or ids in the listing';
   END IF;
   r := r || 'purge_list_no_pii ';
 
@@ -299,7 +299,7 @@ BEGIN
   j := public.gnet_test_purge_delete((listing ->> 'count')::integer + 1, listing ->> 'fingerprint', purger);
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id = bk_t1;
   IF j ->> 'status' IS DISTINCT FROM 'mismatch' OR n <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_wrong_count % t1=%', j, n;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_wrong_count % t1=%', j, n;
   END IF;
   r := r || 'purge_wrong_count ';
 
@@ -307,7 +307,7 @@ BEGIN
   j := public.gnet_test_purge_delete((listing ->> 'count')::integer, md5('smoke-100-05'), purger);
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id = bk_t1;
   IF j ->> 'status' IS DISTINCT FROM 'mismatch' OR n <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_wrong_fingerprint % t1=%', j, n;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_wrong_fingerprint % t1=%', j, n;
   END IF;
   r := r || 'purge_wrong_fingerprint ';
 
@@ -315,12 +315,12 @@ BEGIN
   UPDATE public.bookings bo SET captured_amount_minor = 1 WHERE bo.id = bk_t2;
   j := public.gnet_test_purge_list();
   IF j ->> 'status' IS DISTINCT FROM 'blocked' OR j ->> 'reason' IS DISTINCT FROM 'money_trace' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_money_stops listing status=% reason=%', j ->> 'status', j ->> 'reason';
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_money_stops listing status=% reason=%', j ->> 'status', j ->> 'reason';
   END IF;
   j := public.gnet_test_purge_delete((j ->> 'count')::integer, j ->> 'fingerprint', purger);
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bk_t1, bk_t2);
   IF j ->> 'status' IS DISTINCT FROM 'blocked' OR j ->> 'reason' IS DISTINCT FROM 'money_trace' OR n <> 2 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_money_stops % left=%', j, n;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_money_stops % left=%', j, n;
   END IF;
   UPDATE public.bookings bo SET captured_amount_minor = 0 WHERE bo.id = bk_t2;
   r := r || 'purge_money_stops ';
@@ -330,13 +330,13 @@ BEGIN
   j := public.gnet_test_purge_list();
   IF j ->> 'status' IS DISTINCT FROM 'blocked' OR j ->> 'reason' IS DISTINCT FROM 'unknown_booking_column'
      OR j ->> 'detail' IS DISTINCT FROM 'smoke_100_05_col.booking_id' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_unknown_column listing status=% reason=% detail=%',
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_unknown_column listing status=% reason=% detail=%',
       j ->> 'status', j ->> 'reason', j ->> 'detail';
   END IF;
   j := public.gnet_test_purge_delete((listing ->> 'count')::integer, listing ->> 'fingerprint', purger);
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bk_t1, bk_t2);
   IF j ->> 'status' IS DISTINCT FROM 'blocked' OR n <> 2 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_unknown_column % left=%', j, n;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_unknown_column % left=%', j, n;
   END IF;
   DROP TABLE public.smoke_100_05_col;
   r := r || 'purge_unknown_column ';
@@ -353,7 +353,7 @@ BEGIN
   n2 := jsonb_array_length(listing -> 'blocked');
   IF n <> 0 OR n2 <> 0 OR listing ->> 'status' IS DISTINCT FROM 'ok'
      OR (listing ->> 'count')::integer IS DISTINCT FROM 2 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_only_smoke_rows_again other removable=% blocked=% status=% count=%',
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_only_smoke_rows_again other removable=% blocked=% status=% count=%',
       n, n2, listing ->> 'status', listing ->> 'count';
   END IF;
   r := r || 'purge_only_smoke_rows_again ';
@@ -365,17 +365,17 @@ BEGIN
   SELECT count(*) INTO n FROM unnest(real_ids) AS x(id)
    WHERE NOT EXISTS (SELECT 1 FROM public.bookings bo WHERE bo.id = x.id);
   IF NOT bk_r1 = ANY (real_ids) OR n <> 0 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_real_ids_kept missing=%', n;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_real_ids_kept missing=%', n;
   END IF;
   r := r || 'purge_real_ids_kept ';
 
   -- Step 13: purge_deletes_all.
   IF j ->> 'status' IS DISTINCT FROM 'purged' OR (j ->> 'count')::integer IS DISTINCT FROM 2 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_deletes_all answer %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_deletes_all answer %', j;
   END IF;
   FOREACH s IN ARRAY by_id LOOP
     EXECUTE format('SELECT count(*) FROM public.%I x WHERE x.booking_id = ANY ($1)', s) INTO n USING ARRAY[bk_t1, bk_t2];
-    IF n <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 purge_deletes_all % rows=%', s, n; END IF;
+    IF n <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_122 purge_deletes_all % rows=%', s, n; END IF;
   END LOOP;
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bk_t1, bk_t2);
   SELECT count(*) INTO n2 FROM public.integration_outbox o
@@ -384,28 +384,28 @@ BEGIN
   SELECT count(*) INTO n3 FROM public.gnet_exchange_log x
    WHERE x.id IN (xl_t1, xl_t1tx) OR x.transaction_id IN ('SMOKE-100-05-A', 'SMOKE-100-05-B');
   IF n <> 0 OR n2 <> 0 OR n3 <> 0 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_deletes_all bookings=% outbox=% log_rows=%', n, n2, n3;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_deletes_all bookings=% outbox=% log_rows=%', n, n2, n3;
   END IF;
   r := r || 'purge_deletes_all ';
 
   -- Step 14: purge_others_kept.
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bk_h1, bk_r1);
   SELECT count(*) INTO n2 FROM public.gnet_bookings g WHERE g.booking_id IN (bk_h1, bk_r1);
-  IF n <> 2 OR n2 <> 2 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 purge_others_kept bookings=% gnet=%', n, n2; END IF;
+  IF n <> 2 OR n2 <> 2 THEN RAISE EXCEPTION 'SMOKE_FAIL_122 purge_others_kept bookings=% gnet=%', n, n2; END IF;
   FOREACH s IN ARRAY by_id LOOP
     EXECUTE format('SELECT count(*) FROM public.%I x WHERE x.booking_id = $1', s) INTO n USING bk_r1;
     IF n IS DISTINCT FROM (r1_rows ->> s)::integer THEN
-      RAISE EXCEPTION 'SMOKE_FAIL_119 purge_others_kept % rows=% before=%', s, n, r1_rows ->> s;
+      RAISE EXCEPTION 'SMOKE_FAIL_122 purge_others_kept % rows=% before=%', s, n, r1_rows ->> s;
     END IF;
   END LOOP;
   SELECT count(*) INTO n FROM public.integration_outbox o WHERE o.aggregate_type = 'booking' AND o.aggregate_id = bk_r1;
   SELECT count(*) INTO n2 FROM public.gnet_exchange_log x WHERE x.id IN (xl_r1, xl_r1tx);
   SELECT count(*) INTO n3 FROM public.gnet_partners p WHERE p.id IN (pid_t, pid_h, pid_r);
   IF n IS DISTINCT FROM (r1_rows ->> 'integration_outbox')::integer OR n2 <> 2 OR n3 <> 3 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_others_kept outbox=% log_rows=% senders=%', n, n2, n3;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_others_kept outbox=% log_rows=% senders=%', n, n2, n3;
   END IF;
   SELECT count(*) INTO n FROM public.contact_identities c WHERE c.id = ident;
-  IF n <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 purge_others_kept identity=%', n; END IF;
+  IF n <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_122 purge_others_kept identity=%', n; END IF;
   r := r || 'purge_others_kept ';
 
   -- Step 15: purge_run_record.
@@ -418,11 +418,11 @@ BEGIN
      OR run ->> 'fingerprint' IS DISTINCT FROM listing ->> 'fingerprint'
      OR run ->> 'actor' IS DISTINCT FROM purger
      OR run -> 'partner_ids' IS DISTINCT FROM jsonb_build_array(pid_t) THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_run_record written=% run=%', n - runs, run;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_run_record written=% run=%', n - runs, run;
   END IF;
   IF position('Smoke' IN run::text) > 0 OR position('999000000' IN run::text) > 0
      OR position('example.invalid' IN run::text) > 0 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_run_record personal data in the record';
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_run_record personal data in the record';
   END IF;
   r := r || 'purge_run_record ';
 
@@ -430,7 +430,7 @@ BEGIN
   j := public.gnet_test_purge_delete((listing ->> 'count')::integer, listing ->> 'fingerprint', purger);
   SELECT count(*) INTO n FROM public.gnet_test_purge_runs;
   IF (j ->> 'status' IN ('mismatch', 'nothing')) IS NOT TRUE OR n IS DISTINCT FROM runs + 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_again_nothing % written=%', j, n - runs;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_again_nothing % written=%', j, n - runs;
   END IF;
   r := r || 'purge_again_nothing ';
 
@@ -441,12 +441,12 @@ BEGIN
   j := public.gnet_test_purge_list();
   IF j ->> 'status' IS DISTINCT FROM 'blocked' OR j ->> 'reason' IS DISTINCT FROM 'unknown_dependent'
      OR j ->> 'detail' IS DISTINCT FROM 'smoke_100_05_dep' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_unknown_dependent listing status=% reason=% detail=%',
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_unknown_dependent listing status=% reason=% detail=%',
       j ->> 'status', j ->> 'reason', j ->> 'detail';
   END IF;
   j := public.gnet_test_purge_delete(0, md5(''), purger);
   IF j ->> 'status' IS DISTINCT FROM 'blocked' OR j ->> 'reason' IS DISTINCT FROM 'unknown_dependent' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_unknown_dependent delete %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 purge_unknown_dependent delete %', j;
   END IF;
   r := r || 'purge_unknown_dependent ';
 
@@ -455,7 +455,7 @@ BEGIN
    WHERE NOT t.tgisinternal AND (t.tgtype::integer & 8) <> 0
      AND t.tgrelid IN ('public.bookings'::regclass, 'public.gnet_bookings'::regclass,
                        'public.driver_assignments'::regclass);
-  IF n <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 triggers_absent delete_triggers=%', n; END IF;
+  IF n <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_122 triggers_absent delete_triggers=%', n; END IF;
   r := r || 'triggers_absent ';
 
   -- Step 19: rls.
@@ -465,7 +465,7 @@ BEGIN
   IF n <> 1 OR n2 <> 0
      OR has_table_privilege('anon', 'public.gnet_test_purge_runs', 'SELECT, INSERT, UPDATE, DELETE')
      OR has_table_privilege('authenticated', 'public.gnet_test_purge_runs', 'SELECT, INSERT, UPDATE, DELETE') THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 rls enabled=% policies=%', n, n2;
+    RAISE EXCEPTION 'SMOKE_FAIL_122 rls enabled=% policies=%', n, n2;
   END IF;
   r := r || 'rls ';
 
@@ -477,7 +477,7 @@ BEGIN
     'public.erasure_anonymise_person(uuid)'
   ] LOOP
     IF has_function_privilege('anon', s, 'EXECUTE') OR has_function_privilege('authenticated', s, 'EXECUTE') THEN
-      RAISE EXCEPTION 'SMOKE_FAIL_119 grants public role can execute %', s;
+      RAISE EXCEPTION 'SMOKE_FAIL_122 grants public role can execute %', s;
     END IF;
   END LOOP;
   FOREACH s IN ARRAY ARRAY[
@@ -486,14 +486,14 @@ BEGIN
     'public.erasure_anonymise_person(uuid)'
   ] LOOP
     IF NOT has_function_privilege('service_role', s, 'EXECUTE') THEN
-      RAISE EXCEPTION 'SMOKE_FAIL_119 grants service_role cannot execute %', s;
+      RAISE EXCEPTION 'SMOKE_FAIL_122 grants service_role cannot execute %', s;
     END IF;
   END LOOP;
   IF has_function_privilege('service_role', 'public.gnet_test_purge_scan()', 'EXECUTE') THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_119 grants service_role can execute the internal scan';
+    RAISE EXCEPTION 'SMOKE_FAIL_122 grants service_role can execute the internal scan';
   END IF;
   r := r || 'grants ';
 
   -- Roll everything back.
-  RAISE EXCEPTION 'SMOKE_OK_119 %', r;
+  RAISE EXCEPTION 'SMOKE_OK_122 %', r;
 END $$;

@@ -1,10 +1,10 @@
--- Rolled-back smoke of migration 118 (Phase 100, plan 100-02).
--- Run by the orchestrator through the Supabase MCP AFTER 116, 117 and 118 are applied (plan 100-26).
+-- Rolled-back smoke of migration 121 (Phase 100, plan 100-02).
+-- Run by the orchestrator through the Supabase MCP AFTER 116, 117 and 121 are applied (plan 100-26).
 -- Leaves nothing behind: the block ends in RAISE EXCEPTION, which rolls back every row it wrote (partners, bookings,
 -- gnet_bookings, drivers, driver_assignments, status log, outbox rows) and every queued pg_net call, calendar calls
 -- included.
--- Any failed check raises SMOKE_FAIL_118 <token> instead of SMOKE_OK_118.
--- Success looks like an error whose message starts with: SMOKE_OK_118
+-- Any failed check raises SMOKE_FAIL_121 <token> instead of SMOKE_OK_121.
+-- Success looks like an error whose message starts with: SMOKE_OK_121
 -- No real personal data: Smoke / Test / +999000000000 / example.invalid only. Throwaway GNet bookings are made through
 -- gnet_intake_new (transaction ids SMOKE-100-02-A..E, accounts SMOKE-100-02 and SMOKE-100-02-N).
 -- It switches throwaway senders only. The one real row it asks about is the service record, which the switch refuses;
@@ -30,7 +30,7 @@
 --   grants                 anon and authenticated execute none of the six functions; service_role executes the four that
 --                          the application calls
 -- Not proven here: the race of a reservation arriving while its sender is switched needs two sessions. The row locks
--- are pinned by tests/migration-118.test.ts.
+-- are pinned by tests/migration-121.test.ts.
 DO $$
 DECLARE
   r          text := '';
@@ -70,31 +70,31 @@ BEGIN
   bkA := (j ->> 'booking_id')::uuid;
   pid := (j ->> 'partner_id')::uuid;
   IF j ->> 'status' IS DISTINCT FROM 'created' OR (j ->> 'partner_created')::boolean IS NOT TRUE THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 stamp_off_partner setup %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 stamp_off_partner setup %', j;
   END IF;
   SELECT count(*) INTO n FROM public.gnet_partners p WHERE p.id = pid AND p.is_test = false;
   SELECT count(*) INTO n2 FROM public.bookings bo WHERE bo.id = bkA AND bo.is_test = false;
   IF n <> 1 OR n2 <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 stamp_off_partner partner_off=% booking_off=%', n, n2;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 stamp_off_partner partner_off=% booking_off=%', n, n2;
   END IF;
   r := r || 'stamp_off_partner ';
 
   -- Step 2: switch_marks_existing (test_changed_at is sanity only: one now()).
   j := public.gnet_partner_set_test(pid, true, actor);
   IF j ->> 'status' IS DISTINCT FROM 'on' OR (j ->> 'marked')::integer IS DISTINCT FROM 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 switch_marks_existing answer %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 switch_marks_existing answer %', j;
   END IF;
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id = bkA AND bo.is_test = true;
   SELECT count(*) INTO n2 FROM public.gnet_partners p
    WHERE p.id = pid AND p.is_test = true AND p.test_changed_by = actor AND p.test_changed_at IS NOT NULL;
   IF n <> 1 OR n2 <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 switch_marks_existing booking=% partner=%', n, n2;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 switch_marks_existing booking=% partner=%', n, n2;
   END IF;
   r := r || 'switch_marks_existing ';
 
   -- Step 3: hold_default.
   SELECT p.evidence_hold INTO ok FROM public.gnet_partners p WHERE p.id = pid;
-  IF ok IS NOT TRUE THEN RAISE EXCEPTION 'SMOKE_FAIL_118 hold_default %', ok; END IF;
+  IF ok IS NOT TRUE THEN RAISE EXCEPTION 'SMOKE_FAIL_121 hold_default %', ok; END IF;
   r := r || 'hold_default ';
 
   -- Step 4: stamp_at_intake. B arrives for the same account.
@@ -103,14 +103,14 @@ BEGIN
   bkB := (j ->> 'booking_id')::uuid;
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id = bkB AND bo.is_test = true;
   IF j ->> 'status' IS DISTINCT FROM 'created' OR (j ->> 'partner_id')::uuid IS DISTINCT FROM pid OR n <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 stamp_at_intake % stamped=%', j, n;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 stamp_at_intake % stamped=%', j, n;
   END IF;
   r := r || 'stamp_at_intake ';
 
   -- Step 5: switch_off_keeps.
   j := public.gnet_partner_set_test(pid, false, actor);
   IF j ->> 'status' IS DISTINCT FROM 'off' OR (j ->> 'marked')::integer IS DISTINCT FROM 0 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 switch_off_keeps answer %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 switch_off_keeps answer %', j;
   END IF;
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bkA, bkB) AND bo.is_test = true;
   SELECT count(*) INTO n2 FROM public.gnet_partners p WHERE p.id = pid AND p.is_test = false;
@@ -119,7 +119,7 @@ BEGIN
   bkC := (j ->> 'booking_id')::uuid;
   SELECT count(*) INTO n3 FROM public.bookings bo WHERE bo.id = bkC AND bo.is_test = false;
   IF n <> 2 OR n2 <> 1 OR n3 <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 switch_off_keeps still_test=% partner_off=% new_not_test=%', n, n2, n3;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 switch_off_keeps still_test=% partner_off=% new_not_test=%', n, n2, n3;
   END IF;
   r := r || 'switch_off_keeps ';
 
@@ -129,7 +129,7 @@ BEGIN
   SELECT to_jsonb(p) INTO after_row FROM public.gnet_partners p WHERE p.id = svc;
   IF svc IS NULL OR j ->> 'status' IS DISTINCT FROM 'service_record' OR (j ->> 'marked')::integer IS DISTINCT FROM 0
      OR (after_row ->> 'is_test')::boolean IS DISTINCT FROM false OR after_row IS DISTINCT FROM before_row THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 service_record_refused % is_test=%', j, after_row ->> 'is_test';
+    RAISE EXCEPTION 'SMOKE_FAIL_121 service_record_refused % is_test=%', j, after_row ->> 'is_test';
   END IF;
   r := r || 'service_record_refused ';
 
@@ -143,7 +143,7 @@ BEGIN
   -- Step 7: preview_counts, with the sender on again (that ON marks C).
   j := public.gnet_partner_set_test(pid, true, actor);
   IF j ->> 'status' IS DISTINCT FROM 'on' OR (j ->> 'marked')::integer IS DISTINCT FROM 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 preview_counts switch answer %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 preview_counts switch answer %', j;
   END IF;
   j := public.gnet_partner_test_preview(pid);
   IF j ->> 'status' IS DISTINCT FROM 'ok'
@@ -153,11 +153,11 @@ BEGIN
      OR (j ->> 'reservations_to_mark')::integer IS DISTINCT FROM 0
      OR (j ->> 'with_real_driver_count')::integer IS DISTINCT FROM 1
      OR (j -> 'with_real_driver' -> 0 ->> 'reference') IS DISTINCT FROM 'PRG-SMK102C' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 preview_counts %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 preview_counts %', j;
   END IF;
   IF position('Smoke' IN j::text) > 0 OR position('999000000' IN j::text) > 0
      OR position('example.invalid' IN j::text) > 0 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 preview_counts personal data in the answer';
+    RAISE EXCEPTION 'SMOKE_FAIL_121 preview_counts personal data in the answer';
   END IF;
   r := r || 'preview_counts ';
 
@@ -168,7 +168,7 @@ BEGIN
   bkE := (j ->> 'booking_id')::uuid;
   j := public.advance_booking_status(bkE, 'pending', 'confirmed', 'admin', actor::text, 'smoke_test', '{}'::jsonb);
   IF (j ->> 'applied')::boolean IS NOT TRUE THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 calendar_queued setup %', j ->> 'current_status';
+    RAISE EXCEPTION 'SMOKE_FAIL_121 calendar_queued setup %', j ->> 'current_status';
   END IF;
   queue_on := to_regclass('net.http_request_queue') IS NOT NULL AND to_regclass('vault.decrypted_secrets') IS NOT NULL;
   IF queue_on THEN
@@ -182,12 +182,12 @@ BEGIN
   j := public.gnet_partner_set_test(pid, true, actor);
   SELECT count(*) INTO n3 FROM public.bookings bo WHERE bo.id = bkE AND bo.is_test = true;
   IF (j ->> 'marked')::integer IS DISTINCT FROM 1 OR n3 <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 calendar_queued switch % marked_rows=%', j, n3;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 calendar_queued switch % marked_rows=%', j, n3;
   END IF;
   IF queue_on THEN
     EXECUTE 'SELECT count(*) FROM net.http_request_queue' INTO n2;
     IF n2 IS DISTINCT FROM n + 1 THEN
-      RAISE EXCEPTION 'SMOKE_FAIL_118 calendar_queued before=% after=%', n, n2;
+      RAISE EXCEPTION 'SMOKE_FAIL_121 calendar_queued before=% after=%', n, n2;
     END IF;
     r := r || 'calendar_queued ';
   ELSE
@@ -199,16 +199,16 @@ BEGIN
          'SMOKE-100-02-N', 'Smoke Account Two', 'REQ-100-02', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
   bkD := (j ->> 'booking_id')::uuid;
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id = bkD AND bo.is_test = false;
-  IF n <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_118 assign_guard_both_ways setup %', j; END IF;
+  IF n <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_121 assign_guard_both_ways setup %', j; END IF;
   BEGIN
     INSERT INTO public.driver_assignments (booking_id, driver_id) VALUES (bkA, drvReal);
-    RAISE EXCEPTION 'SMOKE_FAIL_118 assign_guard_both_ways real driver accepted on a test trip';
+    RAISE EXCEPTION 'SMOKE_FAIL_121 assign_guard_both_ways real driver accepted on a test trip';
   EXCEPTION WHEN check_violation THEN
     IF SQLERRM IS DISTINCT FROM 'test_driver_rule' THEN RAISE; END IF;
   END;
   BEGIN
     INSERT INTO public.driver_assignments (booking_id, driver_id) VALUES (bkD, drvTest);
-    RAISE EXCEPTION 'SMOKE_FAIL_118 assign_guard_both_ways test driver accepted on a real trip';
+    RAISE EXCEPTION 'SMOKE_FAIL_121 assign_guard_both_ways test driver accepted on a real trip';
   EXCEPTION WHEN check_violation THEN
     IF SQLERRM IS DISTINCT FROM 'test_driver_rule' THEN RAISE; END IF;
   END;
@@ -216,7 +216,7 @@ BEGIN
   INSERT INTO public.driver_assignments (booking_id, driver_id) VALUES (bkD, drvReal);
   BEGIN
     UPDATE public.driver_assignments SET driver_id = drvReal WHERE id = asgTest;
-    RAISE EXCEPTION 'SMOKE_FAIL_118 assign_guard_both_ways change to a real driver accepted on a test trip';
+    RAISE EXCEPTION 'SMOKE_FAIL_121 assign_guard_both_ways change to a real driver accepted on a test trip';
   EXCEPTION WHEN check_violation THEN
     IF SQLERRM IS DISTINCT FROM 'test_driver_rule' THEN RAISE; END IF;
   END;
@@ -224,7 +224,7 @@ BEGIN
   SELECT count(*) INTO n2 FROM public.driver_assignments a WHERE a.booking_id = bkD AND a.driver_id = drvReal;
   SELECT count(*) INTO n3 FROM public.driver_assignments a WHERE a.booking_id IN (bkA, bkD);
   IF n <> 1 OR n2 <> 1 OR n3 <> 2 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 assign_guard_both_ways test_pair=% real_pair=% rows=%', n, n2, n3;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 assign_guard_both_ways test_pair=% real_pair=% rows=%', n, n2, n3;
   END IF;
   r := r || 'assign_guard_both_ways ';
 
@@ -235,42 +235,42 @@ BEGIN
   SELECT count(*) INTO n2 FROM public.stats_trips() t WHERE t.booking_id IN (bkA, bkE);
   SELECT count(*) INTO n3 FROM public.stats_trips() t WHERE t.booking_id = bkD;
   IF n <> 3 OR n2 <> 0 OR n3 <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 stats_excludes confirmed=% test_counted=% real_counted=%', n, n2, n3;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 stats_excludes confirmed=% test_counted=% real_counted=%', n, n2, n3;
   END IF;
   r := r || 'stats_excludes ';
 
   -- Step 11: search_filter. A is test, D is not.
   IF to_regprocedure(
        'public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean)') IS NOT NULL THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 search_filter the nine-argument form is still there';
+    RAISE EXCEPTION 'SMOKE_FAIL_121 search_filter the nine-argument form is still there';
   END IF;
   FOREACH s IN ARRAY ARRAY[NULL, 'only', 'another'] LOOP
     SELECT q.total_count, q.rows INTO total, j
       FROM public.admin_search_bookings(p_query => 'PRG-SMK102A', p_test => s) q;
     IF total IS DISTINCT FROM 1 OR (j -> 0 ->> 'id') IS DISTINCT FROM bkA::text THEN
-      RAISE EXCEPTION 'SMOKE_FAIL_118 search_filter test reservation p_test=% total=%', s, total;
+      RAISE EXCEPTION 'SMOKE_FAIL_121 search_filter test reservation p_test=% total=%', s, total;
     END IF;
   END LOOP;
   SELECT q.total_count, q.rows INTO total, j
     FROM public.admin_search_bookings(p_query => 'PRG-SMK102A', p_test => 'hide') q;
   IF total IS DISTINCT FROM 0 OR jsonb_array_length(j) <> 0 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 search_filter hide kept the test reservation total=%', total;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 search_filter hide kept the test reservation total=%', total;
   END IF;
   SELECT q.total_count INTO total FROM public.admin_search_bookings(p_query => 'PRG-SMK102D', p_test => 'hide') q;
-  IF total IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_118 search_filter real hide total=%', total; END IF;
+  IF total IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_121 search_filter real hide total=%', total; END IF;
   SELECT q.total_count INTO total FROM public.admin_search_bookings(p_query => 'PRG-SMK102D', p_test => 'only') q;
-  IF total IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_118 search_filter real only total=%', total; END IF;
+  IF total IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_121 search_filter real only total=%', total; END IF;
   -- The nine old arguments by name (the list route), then the eight of the dispatch route.
   SELECT q.total_count INTO total
     FROM public.admin_search_bookings(
       p_query => 'PRG-SMK102A', p_start_date => NULL, p_end_date => NULL, p_trip_type => NULL, p_status => NULL,
       p_sort => 'created_desc', p_offset => 0, p_limit => 20, p_hide_cancelled => false) q;
-  IF total IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_118 search_filter nine names total=%', total; END IF;
+  IF total IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_121 search_filter nine names total=%', total; END IF;
   SELECT q.total_count INTO total
     FROM public.admin_search_bookings(
       p_query => 'PRG-SMK102A', p_start_date => NULL, p_end_date => NULL, p_trip_type => NULL, p_status => NULL,
       p_sort => 'pickup_asc', p_offset => 0, p_limit => 20) q;
-  IF total IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_118 search_filter eight names total=%', total; END IF;
+  IF total IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_121 search_filter eight names total=%', total; END IF;
   r := r || 'search_filter ';
 
   -- Step 12: triggers_present (sanity only, see the header).
@@ -279,7 +279,7 @@ BEGIN
    WHERE t.tgrelid = 'public.gnet_bookings'::regclass AND t.tgname = 'gnet_bookings_stamp_test';
   IF tg IS NULL OR tg NOT LIKE '%AFTER INSERT ON public.gnet_bookings%'
      OR tg NOT LIKE '%gnet_stamp_test_booking()%' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 triggers_present stamp %', tg;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 triggers_present stamp %', tg;
   END IF;
   SELECT pg_get_triggerdef(t.oid) INTO tg
     FROM pg_trigger t
@@ -287,7 +287,7 @@ BEGIN
   IF tg IS NULL OR tg NOT LIKE '%BEFORE INSERT OR UPDATE OF %' OR tg NOT LIKE '%driver_id%'
      OR tg NOT LIKE '%booking_id%' OR tg NOT LIKE '%ON public.driver_assignments%'
      OR tg NOT LIKE '%driver_assignments_test_rule()%' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_118 triggers_present assignment %', tg;
+    RAISE EXCEPTION 'SMOKE_FAIL_121 triggers_present assignment %', tg;
   END IF;
   r := r || 'triggers_present ';
 
@@ -301,7 +301,7 @@ BEGIN
     'public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean, text)'
   ] LOOP
     IF has_function_privilege('anon', s, 'EXECUTE') OR has_function_privilege('authenticated', s, 'EXECUTE') THEN
-      RAISE EXCEPTION 'SMOKE_FAIL_118 grants public role can execute %', s;
+      RAISE EXCEPTION 'SMOKE_FAIL_121 grants public role can execute %', s;
     END IF;
   END LOOP;
   FOREACH s IN ARRAY ARRAY[
@@ -311,11 +311,11 @@ BEGIN
     'public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean, text)'
   ] LOOP
     IF NOT has_function_privilege('service_role', s, 'EXECUTE') THEN
-      RAISE EXCEPTION 'SMOKE_FAIL_118 grants service_role cannot execute %', s;
+      RAISE EXCEPTION 'SMOKE_FAIL_121 grants service_role cannot execute %', s;
     END IF;
   END LOOP;
   r := r || 'grants ';
 
   -- Step 14: roll everything back.
-  RAISE EXCEPTION 'SMOKE_OK_118 %', r;
+  RAISE EXCEPTION 'SMOKE_OK_121 %', r;
 END $$;

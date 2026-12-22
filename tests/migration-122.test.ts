@@ -4,11 +4,11 @@ import { join } from 'path'
 import { describe, it, expect } from 'vitest'
 import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
 
-// Phase 100, plan 100-03: text contract of migration 119 (the exchange log: size caps, time index, erasure).
+// Phase 100, plan 100-03: text contract of migration 122 (the exchange log: size caps, time index, erasure).
 // Plan 100-04 adds the purge scan and its listing; plan 100-05 adds the delete to the same file (the last block here).
 // Nothing here touches a database; the live proof is the rolled-back smoke of plan 100-05.
 
-const FILE = '119_gnet_purge_exchange_log.sql'
+const FILE = '122_gnet_purge_exchange_log.sql'
 
 // A missing file yields '' so every assertion fails on its expectation instead of crashing the suite.
 function tryLoad(name: string): string {
@@ -38,8 +38,8 @@ function bodyIn(sql: string, name: string): string {
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim()
 
-const m119 = tryLoad(FILE)
-const flat = norm(m119)
+const m122 = tryLoad(FILE)
+const flat = norm(m122)
 const raw = tryRaw(FILE)
 // The header is the leading comment block, joined into one line so a sentence may wrap.
 const header = norm(
@@ -50,18 +50,18 @@ const header = norm(
     .join(' '),
 )
 
-describe('119: header', () => {
+describe('122: header', () => {
   it('names the migration, its plans, requirements and decisions', () => {
-    expect(header).toContain('Migration 119: gnet_purge_exchange_log')
+    expect(header).toContain('Migration 122: gnet_purge_exchange_log')
     expect(header).toContain('plans 100-03, 100-04 and 100-05')
     expect(header).toContain('CERT-01 and CERT-02')
     expect(header).toContain('Decisions:')
     for (const id of ['D-14', 'D-15', 'D-16', 'D-17', 'D-20', 'D-23', 'D-24']) expect(header, id).toContain(id)
   })
 
-  it('says it is a schema file only, applied after 116, 117 and 118', () => {
+  it('says it is a schema file only, applied after 116, 117 and 121', () => {
     expect(header).toContain('Schema FILE only')
-    expect(header).toContain('applied after 116, 117 and 118')
+    expect(header).toContain('applied after 116, 117 and 121')
   })
 
   it('numbers what the file adds and states the rules', () => {
@@ -72,26 +72,26 @@ describe('119: header', () => {
   })
 })
 
-describe('119: scope of the file', () => {
+describe('122: scope of the file', () => {
   it('exists and is not trivially small', () => {
-    expect(m119.length).toBeGreaterThan(500)
+    expect(m122.length).toBeGreaterThan(500)
   })
 
   it('uses TEXT + CHECK, never an ENUM type', () => {
-    expect(m119).not.toMatch(/CREATE\s+TYPE/i)
+    expect(m122).not.toMatch(/CREATE\s+TYPE/i)
   })
 
   it('grants nothing to the public roles', () => {
-    expect(m119).not.toMatch(/GRANT [^;]* TO (PUBLIC|anon|authenticated)/)
+    expect(m122).not.toMatch(/GRANT [^;]* TO (PUBLIC|anon|authenticated)/)
   })
 
   it('has no DROP statement at all', () => {
-    expect(m119).not.toMatch(/^\s*DROP\b/im)
-    expect(m119).not.toMatch(/\bDROP\s+(TABLE|COLUMN|FUNCTION|TRIGGER|CONSTRAINT|INDEX|POLICY|TYPE|VIEW|SCHEMA)\b/i)
+    expect(m122).not.toMatch(/^\s*DROP\b/im)
+    expect(m122).not.toMatch(/\bDROP\s+(TABLE|COLUMN|FUNCTION|TRIGGER|CONSTRAINT|INDEX|POLICY|TYPE|VIEW|SCHEMA)\b/i)
   })
 
   it('creates exactly the functions of this file', () => {
-    const names = [...m119.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
+    const names = [...m122.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
     expect(names.sort()).toEqual([
       'erasure_anonymise_person',
       'gnet_test_purge_delete',
@@ -101,7 +101,7 @@ describe('119: scope of the file', () => {
   })
 })
 
-describe('119 gnet_exchange_log: size caps and time index (D-20)', () => {
+describe('122 gnet_exchange_log: size caps and time index (D-20)', () => {
   for (const column of ['request_body', 'response_body']) {
     const name = `gnet_exchange_log_${column}_size_check`
 
@@ -125,14 +125,14 @@ describe('119 gnet_exchange_log: size caps and time index (D-20)', () => {
   })
 
   it('leaves the deny-all policies of migration 107 alone', () => {
-    expect(m119).not.toMatch(/CREATE POLICY/i)
-    expect(m119).not.toMatch(/DROP POLICY/i)
-    expect(m119).not.toMatch(/ROW LEVEL SECURITY[^;]*gnet_exchange_log|gnet_exchange_log[^;]*ROW LEVEL SECURITY/i)
+    expect(m122).not.toMatch(/CREATE POLICY/i)
+    expect(m122).not.toMatch(/DROP POLICY/i)
+    expect(m122).not.toMatch(/ROW LEVEL SECURITY[^;]*gnet_exchange_log|gnet_exchange_log[^;]*ROW LEVEL SECURITY/i)
   })
 })
 
-describe('119 erasure_anonymise_person reaches the exchange log (D-24)', () => {
-  const body119 = bodyIn(m119, 'erasure_anonymise_person')
+describe('122 erasure_anonymise_person reaches the exchange log (D-24)', () => {
+  const body122 = bodyIn(m122, 'erasure_anonymise_person')
   const body115 = bodyIn(tryLoad('115_stop_marks.sql'), 'erasure_anonymise_person')
 
   const COUNTER = '  n_xlog    integer := 0;\n'
@@ -157,7 +157,7 @@ describe('119 erasure_anonymise_person reaches the exchange log (D-24)', () => {
 
   it('is the 115 definition verbatim plus exactly three insertions', () => {
     expect(body115).not.toBe('')
-    let reverted = body119
+    let reverted = body122
     for (const piece of ADDED) {
       expect(reverted, piece).toContain(piece)
       reverted = reverted.replace(piece, '')
@@ -166,30 +166,30 @@ describe('119 erasure_anonymise_person reaches the exchange log (D-24)', () => {
   })
 
   it('is the latest definition of the function', () => {
-    expect(body119).not.toBe('')
-    expect(latestFunctionBody('erasure_anonymise_person')).toBe(body119)
+    expect(body122).not.toBe('')
+    expect(latestFunctionBody('erasure_anonymise_person')).toBe(body122)
   })
 
   it('declares the counter beside the other counters', () => {
-    expect(norm(body119)).toContain('n_gnet integer := 0; n_xlog integer := 0;')
+    expect(norm(body122)).toContain('n_gnet integer := 0; n_xlog integer := 0;')
   })
 
   it('blanks the log rows by booking id and by transaction id, right after the stored payload', () => {
-    expect(norm(body119)).toContain(norm(STATEMENT))
-    expect(norm(body119)).toContain(`GET DIAGNOSTICS n_gnet = ROW_COUNT; ${norm(STATEMENT)}`)
+    expect(norm(body122)).toContain(norm(STATEMENT))
+    expect(norm(body122)).toContain(`GET DIAGNOSTICS n_gnet = ROW_COUNT; ${norm(STATEMENT)}`)
   })
 
   it('sets the two bodies and the message and nothing else: time, direction, kind and status stay', () => {
     const set = norm(STATEMENT).split(' SET ')[1].split(' WHERE ')[0]
     expect(set.split(', ').map((a) => a.split(' = ')[0])).toEqual(['request_body', 'response_body', 'message'])
-    expect(norm(body119).match(/UPDATE public\.gnet_exchange_log/g)).toHaveLength(1)
-    expect(body119).not.toContain('DELETE FROM public.gnet_exchange_log')
+    expect(norm(body122).match(/UPDATE public\.gnet_exchange_log/g)).toHaveLength(1)
+    expect(body122).not.toContain('DELETE FROM public.gnet_exchange_log')
   })
 
   it('reports the count as exchange_log_scrubbed, in the object it returns and records', () => {
-    const at = body119.indexOf(REPORT)
-    expect(at).toBeGreaterThan(body119.indexOf('v_counts := jsonb_build_object('))
-    expect(at).toBeLessThan(body119.indexOf('UPDATE public.erasure_requests e'))
+    const at = body122.indexOf(REPORT)
+    expect(at).toBeGreaterThan(body122.indexOf('v_counts := jsonb_build_object('))
+    expect(at).toBeLessThan(body122.indexOf('UPDATE public.erasure_requests e'))
   })
 
   it('keeps the first counter statement of 115 verbatim', () => {
@@ -197,25 +197,25 @@ describe('119 erasure_anonymise_person reaches the exchange log (D-24)', () => {
     expect(start).toBeGreaterThan(0)
     const first = body115.slice(start, body115.indexOf(');', start) + 2)
     expect(first).toContain("'identity_deleted', n_ident")
-    expect(body119).toContain(first)
+    expect(body122).toContain(first)
   })
 
   it('stays SECURITY DEFINER and service_role only after re-creation', () => {
-    expect(body119).toContain('SECURITY DEFINER')
-    expect(body119).toContain("SET search_path = ''")
+    expect(body122).toContain('SECURITY DEFINER')
+    expect(body122).toContain("SET search_path = ''")
     const revoke = 'REVOKE EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) FROM PUBLIC, anon, authenticated;'
-    expect(m119).toContain(revoke)
-    expect(m119).toContain('GRANT EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) TO service_role;')
-    expect(m119.indexOf(revoke)).toBeGreaterThan(m119.indexOf('CREATE OR REPLACE FUNCTION public.erasure_anonymise_person('))
+    expect(m122).toContain(revoke)
+    expect(m122).toContain('GRANT EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) TO service_role;')
+    expect(m122.indexOf(revoke)).toBeGreaterThan(m122.indexOf('CREATE OR REPLACE FUNCTION public.erasure_anonymise_person('))
   })
 })
 
 // -- The purge (plan 100-04): what may ever be removed -----------------------------------------------------------------
 // There is no analog in the repo (no function deletes a booking with its dependants), so every guard has its own case.
 
-const scan = bodyIn(m119, 'gnet_test_purge_scan')
+const scan = bodyIn(m122, 'gnet_test_purge_scan')
 const scanFlat = norm(scan)
-const list = bodyIn(m119, 'gnet_test_purge_list')
+const list = bodyIn(m122, 'gnet_test_purge_list')
 const listFlat = norm(list)
 
 const WRITE_STATEMENT = /\b(INSERT\s+INTO|UPDATE\s+[\w.]+\s|DELETE\s+FROM|TRUNCATE)\b/i
@@ -232,9 +232,9 @@ const PERSONAL = [
   'contact_phone',
 ]
 
-describe('119 gnet_test_purge_runs: the run record holds nothing personal (D-17)', () => {
-  const start = m119.indexOf('CREATE TABLE IF NOT EXISTS public.gnet_test_purge_runs (')
-  const table = start < 0 ? '' : m119.slice(start, m119.indexOf('\n);', start) + 3)
+describe('122 gnet_test_purge_runs: the run record holds nothing personal (D-17)', () => {
+  const start = m122.indexOf('CREATE TABLE IF NOT EXISTS public.gnet_test_purge_runs (')
+  const table = start < 0 ? '' : m122.slice(start, m122.indexOf('\n);', start) + 3)
   const columns = [...table.matchAll(/^ {2}([a-z_]+)\s+(?:uuid|timestamptz|text|integer)/gm)].map((m) => m[1])
 
   it('has exactly who, when, how many, which references and the fingerprint', () => {
@@ -267,7 +267,7 @@ describe('119 gnet_test_purge_runs: the run record holds nothing personal (D-17)
   it('denies every row and every public table right (the 116 form: RLS on, no policy)', () => {
     expect(flat).toContain('ALTER TABLE public.gnet_test_purge_runs ENABLE ROW LEVEL SECURITY;')
     expect(flat).toContain('REVOKE ALL ON public.gnet_test_purge_runs FROM anon, authenticated;')
-    expect(m119).not.toMatch(/CREATE POLICY/i)
+    expect(m122).not.toMatch(/CREATE POLICY/i)
   })
 
   it('has no column the catalogue check would take for a booking id', () => {
@@ -275,7 +275,7 @@ describe('119 gnet_test_purge_runs: the run record holds nothing personal (D-17)
   })
 })
 
-describe('119 gnet_test_purge_scan: the five-part match and the hold (D-14, D-16)', () => {
+describe('122 gnet_test_purge_scan: the five-part match and the hold (D-14, D-16)', () => {
   it('is the latest definition, internal, SECURITY DEFINER, empty search_path and STABLE (it cannot write)', () => {
     expect(scan).not.toBe('')
     expect(latestFunctionBody('gnet_test_purge_scan')).toBe(scan)
@@ -357,25 +357,25 @@ describe('119 gnet_test_purge_scan: the five-part match and the hold (D-14, D-16
 
   it('is read only by the scan and by the locks of the delete, and nothing in the file writes it (D-16)', () => {
     const uses = (t: string) => t.match(/evidence_hold/g)?.length ?? 0
-    const del = bodyIn(m119, 'gnet_test_purge_delete')
+    const del = bodyIn(m122, 'gnet_test_purge_delete')
     expect(uses(scan)).toBeGreaterThan(0)
-    expect(uses(m119)).toBe(uses(scan) + uses(del))
+    expect(uses(m122)).toBe(uses(scan) + uses(del))
     // In the delete the hold only ever narrows a lock to the released senders.
     expect(uses(del)).toBe(del.match(/p\.evidence_hold = false/g)?.length ?? 0)
-    expect(m119).not.toMatch(/UPDATE\s+public\.gnet_partners/i)
-    expect(m119).not.toMatch(/INSERT\s+INTO\s+public\.gnet_partners/i)
+    expect(m122).not.toMatch(/UPDATE\s+public\.gnet_partners/i)
+    expect(m122).not.toMatch(/INSERT\s+INTO\s+public\.gnet_partners/i)
   })
 
   it('is callable by nobody but definer functions: revoked from service_role too, no GRANT', () => {
     const revoke =
       'REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_scan() FROM PUBLIC, anon, authenticated, service_role;'
-    expect(m119).toContain(revoke)
-    expect(m119.indexOf(revoke)).toBeGreaterThan(m119.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan('))
-    expect(m119).not.toMatch(/GRANT [^;]*gnet_test_purge_scan/)
+    expect(m122).toContain(revoke)
+    expect(m122.indexOf(revoke)).toBeGreaterThan(m122.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan('))
+    expect(m122).not.toMatch(/GRANT [^;]*gnet_test_purge_scan/)
   })
 })
 
-describe('119 gnet_test_purge_list: the listing (D-15)', () => {
+describe('122 gnet_test_purge_list: the listing (D-15)', () => {
   it('is the scan answer without ids and partner_ids, and writes nothing', () => {
     expect(list).not.toBe('')
     expect(listFlat).toContain("AS $$ SELECT public.gnet_test_purge_scan() - 'ids' - 'partner_ids'; $$;")
@@ -387,9 +387,9 @@ describe('119 gnet_test_purge_list: the listing (D-15)', () => {
 
   it('is callable by the service role only', () => {
     const revoke = 'REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_list() FROM PUBLIC, anon, authenticated;'
-    expect(m119).toContain(revoke)
-    expect(m119.indexOf(revoke)).toBeGreaterThan(m119.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_list('))
-    expect(m119).toContain('GRANT EXECUTE ON FUNCTION public.gnet_test_purge_list() TO service_role;')
+    expect(m122).toContain(revoke)
+    expect(m122.indexOf(revoke)).toBeGreaterThan(m122.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_list('))
+    expect(m122).toContain('GRANT EXECUTE ON FUNCTION public.gnet_test_purge_list() TO service_role;')
   })
 })
 
@@ -442,7 +442,7 @@ const HELD_GUARD = 'CASE WHEN c.evidence_hold IS NOT FALSE THEN NULL'
 const moneyBlock = between(scanFlat, HELD_GUARD, "THEN 'money_trace'")
 const referenceBlock = between(scanFlat, "THEN 'money_trace'", "THEN 'referenced_elsewhere'")
 
-describe('119 scan: money trace (D-14)', () => {
+describe('122 scan: money trace (D-14)', () => {
   it('judges only a released candidate: a held one stays kept as evidence whatever hangs on it', () => {
     expect(scanFlat).toContain(HELD_GUARD)
     expect(scanFlat).toContain('FROM candidate c JOIN public.bookings bk ON bk.id = c.id )')
@@ -472,13 +472,13 @@ describe('119 scan: money trace (D-14)', () => {
   })
 })
 
-describe('119 scan: references from elsewhere (D-14, D-17)', () => {
+describe('122 scan: references from elsewhere (D-14, D-17)', () => {
   it('a chat lead, an unfinished erasure request and a linked booking in either direction each block', () => {
     expect(referenceBlock).toBe(`WHEN ( ${REFERENCE_CONDITIONS.join(' OR ')} )`)
   })
 })
 
-describe('119 scan: a blocked row stops the whole run, and the run is bounded', () => {
+describe('122 scan: a blocked row stops the whole run, and the run is bounded', () => {
   it('takes a blocked candidate out of the removable set, the ids, the count and the fingerprint', () => {
     const removable = 'FILTER (WHERE b.released AND b.block_reason IS NULL)'
     expect(scanFlat.split(removable).length - 1).toBe(5)
@@ -566,7 +566,7 @@ const BOOKING_ID_COLUMNS_PRODUCTION = [
   'gnet_exchange_log.booking_id',
   'gnet_status_pushes.booking_id',
 ]
-// ... plus what the migrations that are not applied yet (116 to 119) add.
+// ... plus what the migrations that are not applied yet (116, 117, 121 and 122) add.
 const BOOKING_ID_COLUMNS_ADDED = ['gnet_partner_events.booking_id']
 
 // Treatment of every allow-listed table. Blocks: the scan stops the run when a row is there.
@@ -604,7 +604,7 @@ function literalArray(variable: string): string[] | undefined {
 
 const sorted = (values: string[] | undefined) => [...(values ?? [])].sort()
 
-describe('119 scan: allow-list parity (D-17)', () => {
+describe('122 scan: allow-list parity (D-17)', () => {
   for (const [variable, expected] of [
     ['v_booking_children', BOOKING_FK_CHILDREN],
     ['v_assignment_children', ASSIGNMENT_FK_CHILDREN],
@@ -623,12 +623,12 @@ describe('119 scan: allow-list parity (D-17)', () => {
     expect(new Set(BOOKING_ID_COLUMNS_PRODUCTION).size).toBe(24)
   })
 
-  it('adds exactly the booking id columns that migrations 116 to 119 create', () => {
+  it('adds exactly the booking id columns that migrations 116, 117, 121 and 122 create', () => {
     const added: string[] = []
     for (const file of [
       '116_gnet_partner_changes.sql',
       '117_gnet_partner_update.sql',
-      '118_gnet_test_flag.sql',
+      '121_gnet_test_flag.sql',
       FILE,
     ]) {
       const sql = loadMigration(file)
@@ -667,7 +667,7 @@ describe('119 scan: allow-list parity (D-17)', () => {
   })
 })
 
-describe('119 scan: the three catalogue checks fail closed (D-17)', () => {
+describe('122 scan: the three catalogue checks fail closed (D-17)', () => {
   const refusal = (reason: string) =>
     `IF v_detail IS NOT NULL THEN RETURN v_refused || jsonb_build_object('reason', '${reason}', 'detail', v_detail); END IF;`
 
@@ -748,7 +748,7 @@ describe('119 scan: the three catalogue checks fail closed (D-17)', () => {
 
 // -- The delete (plan 100-05): tied to the listing, limited to the scanned ids ------------------------------------------
 
-const del = bodyIn(m119, 'gnet_test_purge_delete')
+const del = bodyIn(m122, 'gnet_test_purge_delete')
 const delFlat = norm(del)
 
 /** Every marker is in the text, and they appear in this order. */
@@ -805,7 +805,7 @@ const DELETE_STATEMENTS = [
 const deletes = delFlat.match(/DELETE FROM [^;]*;/g) ?? []
 const firstDelete = () => delFlat.indexOf('DELETE FROM ')
 
-describe('119 gnet_test_purge_delete: locked, re-scanned and tied to the listing (D-14)', () => {
+describe('122 gnet_test_purge_delete: locked, re-scanned and tied to the listing (D-14)', () => {
   it('is the latest definition: plpgsql, SECURITY DEFINER, empty search_path, three arguments', () => {
     expect(del).not.toBe('')
     expect(latestFunctionBody('gnet_test_purge_delete')).toBe(del)
@@ -842,7 +842,7 @@ describe('119 gnet_test_purge_delete: locked, re-scanned and tied to the listing
   })
 })
 
-describe('119 gnet_test_purge_delete: one ordered delete, only the scanned ids (D-17, D-23)', () => {
+describe('122 gnet_test_purge_delete: one ordered delete, only the scanned ids (D-17, D-23)', () => {
   it('holds exactly these DELETE statements, in this order', () => {
     expect(deletes).toEqual(DELETE_STATEMENTS)
   })
@@ -887,7 +887,7 @@ describe('119 gnet_test_purge_delete: one ordered delete, only the scanned ids (
   })
 })
 
-describe('119 gnet_test_purge_delete: drift, run record, calendar and grants (D-17)', () => {
+describe('122 gnet_test_purge_delete: drift, run record, calendar and grants (D-17)', () => {
   it('raises purge_count_drift right after the bookings delete when the number differs, and catches nothing', () => {
     expect(delFlat).toContain(
       "DELETE FROM public.bookings b WHERE b.id = ANY (v_ids); GET DIAGNOSTICS v_deleted = ROW_COUNT; IF v_deleted IS DISTINCT FROM v_count THEN RAISE EXCEPTION 'purge_count_drift'; END IF;",
@@ -908,11 +908,11 @@ describe('119 gnet_test_purge_delete: drift, run record, calendar and grants (D-
   it('is callable by the service role only', () => {
     const revoke =
       'REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_delete(integer, text, text) FROM PUBLIC, anon, authenticated;'
-    expect(m119).toContain(revoke)
-    expect(m119.indexOf(revoke)).toBeGreaterThan(
-      m119.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_delete('),
+    expect(m122).toContain(revoke)
+    expect(m122.indexOf(revoke)).toBeGreaterThan(
+      m122.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_delete('),
     )
-    expect(m119).toContain(
+    expect(m122).toContain(
       'GRANT EXECUTE ON FUNCTION public.gnet_test_purge_delete(integer, text, text) TO service_role;',
     )
   })
