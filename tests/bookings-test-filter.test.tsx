@@ -2,7 +2,7 @@
 // Nothing renders in a browser here: layout rules are asserted on styles, and jsdom shows the desktop table and the
 // mobile cards at once when the window is narrow.
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import BookingsTable from '@/components/admin/BookingsTable'
 import { BookingPanelProvider } from '@/components/admin/BookingPanelProvider'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
@@ -233,5 +233,170 @@ describe('BookingsTable: the Test bookings filter (S2)', () => {
     for (const [filters] of onFiltersChange.mock.calls) {
       expect(filters).toEqual({ search: '', tripType: 'all' })
     }
+  })
+})
+
+// SWR-04: the list route answers testFilterFallback when the database could not apply the test filter.
+describe('BookingsTable: the test filter is unavailable (SWR-04)', () => {
+  const HEADING = 'Test filter unavailable'
+  const SENTENCE =
+    'The database could not filter by test bookings. The rows on this page are filtered; the page count includes every booking. Reload the page to try again.'
+  const group = () => screen.getByRole('group', { name: 'Test bookings' })
+  const chip = (name: string) => within(group()).getByRole('button', { name })
+  const sign = () => screen.queryByTestId('test-filter-unavailable')
+  const params = (url: string) => new URL(url, 'http://x').searchParams
+
+  type Answer = { status?: number; rows?: AdminBooking[]; extra?: Record<string, unknown> } | 'never'
+
+  /** Like stubList, but the test decides the whole list answer: its status, its extra keys, or no answer at all. */
+  function stubAnswers(answer: (url: string) => Answer) {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const address = String(url)
+        calls.push(address)
+        if (!address.startsWith('/api/admin/bookings?')) {
+          return { ok: true, status: 200, json: async () => ({ bookings: [], total: 0 }) } as unknown as Response
+        }
+        const given = answer(address)
+        if (given === 'never') return new Promise<Response>(() => {})
+        const { status = 200, rows = [row('t1', { is_test: true })], extra = {} } = given
+        return {
+          ok: status < 400,
+          status,
+          json: async () => ({ bookings: rows, total: 45, ...extra }),
+        } as unknown as Response
+      }),
+    )
+    return { listCalls: () => calls.filter(u => u.startsWith('/api/admin/bookings?')) }
+  }
+
+  const unfiltered = (url: string): Answer => (params(url).has('test') ? { extra: { testFilterFallback: true } } : {})
+  const shown = () => waitFor(() => expect(sign()).not.toBeNull())
+
+  it.each(['Only test', 'Hide test'])('%s: the sign stands after the chips and the rows are listed', async name => {
+    stubAnswers(unfiltered)
+    renderTable()
+    await waitFor(() => expect(within(desktop()).getByText('PRE-T1')).toBeDefined())
+    expect(sign()).toBeNull()
+
+    fireEvent.click(chip(name))
+
+    await shown()
+    expect(within(sign() as HTMLElement).getByText(HEADING)).toBeDefined()
+    expect(within(sign() as HTMLElement).getByText(SENTENCE)).toBeDefined()
+    expect((sign() as HTMLElement).previousElementSibling?.contains(group())).toBe(true)
+    await waitFor(() => expect(within(desktop()).getByText('PRE-T1')).toBeDefined())
+  })
+
+  it('goes away with the next answer that does not carry the flag', async () => {
+    let flagged = true
+    const stub = stubAnswers(url => (params(url).has('test') && flagged ? { extra: { testFilterFallback: true } } : {}))
+    renderTable()
+    fireEvent.click(chip('Only test'))
+    await shown()
+
+    flagged = false
+    const next = screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.click(next)
+
+    await waitFor(() => expect(params(stub.listCalls().at(-1) as string).get('page')).toBe('1'))
+    await waitFor(() => expect(sign()).toBeNull())
+  })
+
+  it('is gone at once on With test, before the next answer arrives', async () => {
+    const stub = stubAnswers(url => (params(url).has('test') ? { extra: { testFilterFallback: true } } : 'never'))
+    renderTable()
+    fireEvent.click(chip('Only test'))
+    await shown()
+
+    fireEvent.click(chip('With test'))
+
+    expect(sign()).toBeNull()
+    await waitFor(() => expect(params(stub.listCalls().at(-1) as string).has('test')).toBe(false))
+    expect(sign()).toBeNull()
+  })
+
+  it.each([
+    ['false', { testFilterFallback: false }],
+    ['missing', {}],
+    ['the text "true"', { testFilterFallback: 'true' }],
+    ['the number 1', { testFilterFallback: 1 }],
+  ])('shows no sign when the flag is %s', async (_name, extra) => {
+    const stub = stubAnswers(url => (params(url).has('test') ? { extra, rows: [row('t2', { is_test: true })] } : {}))
+    renderTable()
+    fireEvent.click(chip('Only test'))
+
+    await waitFor(() => expect(within(desktop()).getByText('PRE-T2')).toBeDefined())
+    expect(params(stub.listCalls().at(-1) as string).get('test')).toBe('only')
+    expect(sign()).toBeNull()
+  })
+
+  it('a failed request does not add the sign', async () => {
+    stubAnswers(url => (params(url).has('test') ? { status: 500, extra: { testFilterFallback: true } } : {}))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderTable()
+    fireEvent.click(chip('Only test'))
+
+    await waitFor(() => expect(within(desktop()).getByText(/Couldn.t load bookings/)).toBeDefined())
+    expect(sign()).toBeNull()
+    vi.mocked(console.error).mockRestore()
+  })
+
+  it('a failed background refresh keeps the rows and the sign', async () => {
+    let fail = false
+    const stub = stubAnswers(url => (fail ? { status: 500 } : unfiltered(url)))
+    renderTable()
+    fireEvent.click(chip('Only test'))
+    await shown()
+    await waitFor(() => expect(within(desktop()).getByText('PRE-T1')).toBeDefined())
+
+    fail = true
+    const before = stub.listCalls().length
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+    })
+
+    expect(stub.listCalls().length).toBe(before + 1)
+    expect(sign()).not.toBeNull()
+    expect(within(desktop()).getByText('PRE-T1')).toBeDefined()
+  })
+
+  it.each([
+    ['the table layout', false],
+    ['the mobile card layout', true],
+  ])('is there once in %s and adds no live region', async (_name, mobile) => {
+    stubAnswers(unfiltered)
+    renderTable(mobile)
+    await waitFor(() => expect(within(desktop()).getByText('PRE-T1')).toBeDefined())
+    const live = () => document.querySelectorAll('[role="status"], [role="alert"], [aria-live]').length
+    const before = live()
+
+    fireEvent.click(chip('Only test'))
+
+    await shown()
+    await waitFor(() => expect(within(desktop()).getByText('PRE-T1')).toBeDefined())
+    expect(screen.getAllByTestId('test-filter-unavailable')).toHaveLength(1)
+    expect(screen.queryByTestId('mobile-cards') !== null).toBe(mobile)
+    const element = sign() as HTMLElement
+    expect(screen.queryByTestId('mobile-cards')?.contains(element) ?? false).toBe(false)
+    expect(desktop().contains(element)).toBe(false)
+    expect(live()).toBe(before)
+  })
+
+  it('stands together with the empty state of Only test', async () => {
+    stubAnswers(url => ({ ...(unfiltered(url) as object), rows: params(url).has('test') ? [] : [row('f1')] }))
+    renderTable(true)
+    await waitFor(() => expect(within(desktop()).getByText('PRE-F1')).toBeDefined())
+
+    fireEvent.click(chip('Only test'))
+
+    await shown()
+    for (const area of ['desktop-table', 'mobile-cards']) {
+      await waitFor(() => expect(within(screen.getByTestId(area)).getByText('No test bookings')).toBeDefined())
+    }
+    expect(sign()).not.toBeNull()
   })
 })
