@@ -21,8 +21,11 @@ import {
   NOT_STORED_MARKER,
   REDACTED_MARKER,
   TOO_DEEP_MARKER,
-  UNLINKED_KEEP_KEYS_ANSWER,
+  UNKNOWN_KEY_PLACEHOLDER,
+  UNLINKED_ANSWER_PATHS,
+  UNLINKED_KNOWN_KEYS,
   UNLINKED_REQUEST_PATHS,
+  safeExchangeId,
   isCodeValue,
   isCountValue,
   isIdValue,
@@ -541,8 +544,10 @@ describe('scrubUnlinkedBody: the allow-list of a request (path and shape)', () =
       traveler: { address: 'traveler home', city: 'c' },
     }
     const out = request(body)
-    expect(leaves(out)).toHaveLength(9)
+    // 4 pickup values, 2 reservation values and the one entry the two unknown containers collapse into.
+    expect(leaves(out)).toHaveLength(7)
     expect(new Set(leaves(out))).toEqual(new Set([NOT_STORED_MARKER]))
+    expect(JSON.stringify(out)).not.toMatch(/Smith|NOVAK|777|lead|traveler|John|example/i)
   })
 
   it.each([
@@ -648,11 +653,217 @@ describe('scrubUnlinkedBody: the allow-list of a request (path and shape)', () =
     expect(buildInboundRow(trace({ requestBody: body }), OK_ANSWER).request_body).toEqual(body)
   })
 
-  it('holds only the keys of our own answer on the answer list', () => {
-    expect([...UNLINKED_KEEP_KEYS_ANSWER]).toEqual(['success', 'message', 'reservationId', 'transactionId', 'totalAmount'])
-    const answer = { success: true, message: 'ok', reservationId: 'PRG-1', transactionId: 't', totalAmount: '10.00' }
-    expect(scrubUnlinkedBody(answer, 'answer')).toEqual(answer)
-    expect(scrubUnlinkedBody({ name: 'Mr Smith' }, 'answer')).toEqual({ name: NOT_STORED_MARKER })
+})
+
+const answerSide = (value: unknown) => scrubUnlinkedBody(value, 'answer')
+
+// Our own answer: key, a value in its shape, a value that is not.
+const ANSWER_LISTED: ReadonlyArray<readonly [string, unknown, unknown]> = [
+  ['success', true, 'true'],
+  ['message', 'Pickup time is in the past', 42],
+  ['reservationId', 'PRG-20261222-ABC', 'John Smith'],
+  ['transactionId', 'tx-9', 'jsmith@example.com'],
+  ['totalAmount', '88.84', '88.84 for Mr Smith'],
+  ['currency', 'EUR', 'euro please'],
+]
+
+describe('scrubUnlinkedBody: the allow-list of our own answer', () => {
+  it('has exactly the six paths of the contract', () => {
+    expect(Object.keys(UNLINKED_ANSWER_PATHS).sort()).toEqual(ANSWER_LISTED.map(([path]) => path).sort())
+  })
+
+  it.each(ANSWER_LISTED)('keeps %s in its shape', (path, good) => {
+    expect(answerSide({ [path]: good })).toEqual({ [path]: good })
+  })
+
+  it.each(ANSWER_LISTED)('replaces %s when the value has another shape', (path, _good, bad) => {
+    expect(answerSide({ [path]: bad })).toEqual({ [path]: NOT_STORED_MARKER })
+  })
+
+  it('keeps a quote answer and a refusal whole', () => {
+    const quote = { success: true, reservationId: 'PRG-1', totalAmount: '', transactionId: 't' }
+    expect(answerSide(quote)).toEqual(quote)
+    const refusal = { success: false, message: 'Vehicle type LIMO is not offered' }
+    expect(answerSide(refusal)).toEqual(refusal)
+  })
+
+  it.each(['', '10', '10.5', 0, 88.84])('keeps the amount %j', (totalAmount) => {
+    expect(answerSide({ totalAmount })).toEqual({ totalAmount })
+  })
+
+  it.each(['10.123', 'ten', ' 1', '1,00', NaN, Infinity])('replaces the amount %j', (totalAmount) => {
+    expect(answerSide({ totalAmount })).toEqual({ totalAmount: NOT_STORED_MARKER })
+  })
+
+  it('replaces every added key', () => {
+    expect(answerSide({ success: false, error: 'Smith', debug: 'Smith', 'Mr Smith': 'x' })).toEqual({
+      success: false,
+      error: NOT_STORED_MARKER,
+      [UNKNOWN_KEY_PLACEHOLDER]: NOT_STORED_MARKER,
+    })
+  })
+
+  it('keeps nothing of the answer paths below another key', () => {
+    const out = answerSide({ passengers: [{ message: 'Mr Smith', transactionId: 't', success: true }] })
+    expect(new Set(leaves(out))).toEqual(new Set([NOT_STORED_MARKER]))
+  })
+})
+
+/** Every key name a schema declares, containers included. */
+function keyNames(schema: Schema): string[] {
+  if (schema.shape) return Object.entries(schema.shape).flatMap(([key, inner]) => [key, ...keyNames(inner)])
+  if (schema.element) return keyNames(schema.element)
+  if (schema.unwrap) return keyNames(schema.unwrap())
+  return []
+}
+
+describe('scrubUnlinkedBody: key names', () => {
+  const OWN_ANSWER_KEYS = [
+    'success', 'message', 'reservationId', 'transactionId', 'totalAmount', 'currency', 'error',
+  ]
+
+  it('uses a fixed placeholder that is not a known key', () => {
+    expect(UNKNOWN_KEY_PLACEHOLDER).toBe('[unknown key]')
+    expect(UNLINKED_KNOWN_KEYS).not.toContain(UNKNOWN_KEY_PLACEHOLDER)
+  })
+
+  it('knows exactly the keys of the payload schema and of our own answers', () => {
+    const declared = new Set([...keyNames(GnetPayloadSchema as unknown as Schema), ...OWN_ANSWER_KEYS])
+    expect([...UNLINKED_KNOWN_KEYS].sort()).toEqual([...declared].sort())
+  })
+
+  it('keeps every key name of a full payload', () => {
+    const payload = payloadOf(leafPaths(GnetPayloadSchema as unknown as Schema))
+    const names = (value: unknown): string[] =>
+      value === null || typeof value !== 'object'
+        ? []
+        : Object.entries(value).flatMap(([key, inner]) => [key, ...names(inner)])
+    expect(names(request(payload))).toEqual(names(payload))
+  })
+
+  it('keeps a known name however it is written', () => {
+    expect(Object.keys(request({ Pass_engers: [], 'FLIGHT-INFO': {} }) as object)).toEqual([
+      'Pass_engers',
+      'FLIGHT-INFO',
+    ])
+  })
+
+  it.each([
+    'Novakova', 'jsmith@example.com', '+420 777 123 456', 'call Mr Smith', 'leadPassenger', 'level', 'apiKey', '',
+  ])('stores the unknown key %j under the placeholder with the marker', (key) => {
+    for (const value of ['x', 7, null, { time: '23:30' }, ['tx-9']]) {
+      expect(request({ [key]: value })).toEqual({ [UNKNOWN_KEY_PLACEHOLDER]: NOT_STORED_MARKER })
+    }
+  })
+
+  it('collapses several unknown keys of one object into that one entry', () => {
+    expect(request({ Novak: 'a', transactionId: 'tx-9', Smith: { address: 'b' } })).toEqual({
+      [UNKNOWN_KEY_PLACEHOLDER]: NOT_STORED_MARKER,
+      transactionId: 'tx-9',
+    })
+  })
+})
+
+describe('safeExchangeId', () => {
+  it.each([
+    ['tx-001', 'tx-001'],
+    ['a'.repeat(200), 'a'.repeat(200)],
+    ['GRDD_1.2:3', 'GRDD_1.2:3'],
+    ['tx\u0000-1', 'tx-1'],
+  ])('answers the cleaned text of %j', (value, expected) => {
+    expect(safeExchangeId(value)).toBe(expected)
+  })
+
+  it.each([
+    'a'.repeat(201), '', 'John Smith', 'jsmith@example.com', '+420777123456', 'a/b', 12345, null, undefined, true,
+    {}, ['tx-1'], Symbol('tx'), BigInt(1), { toString: () => { throw new Error('no') } },
+  ])('answers null for case %#', (value) => {
+    expect(safeExchangeId(value)).toBeNull()
+  })
+})
+
+describe('the transaction id column', () => {
+  const TYPED = 'Smith/John 2027'
+
+  it('holds only an id in a row without a booking', () => {
+    const unlinked = (transactionId: string) =>
+      buildInboundRow(trace({ bookingId: null, transactionId }), OK_ANSWER).transaction_id
+    expect(unlinked('tx-9')).toBe('tx-9')
+    expect(unlinked(TYPED)).toBeNull()
+    expect(outbound({ bookingId: null, transactionId: TYPED }).transaction_id).toBeNull()
+    expect(outbound({ bookingId: null, transactionId: 'tx-9' }).transaction_id).toBe('tx-9')
+  })
+
+  it('holds the id as before in a row with a booking', () => {
+    expect(buildInboundRow(trace({ transactionId: TYPED }), OK_ANSWER).transaction_id).toBe(TYPED)
+    expect(outbound({ transactionId: TYPED }).transaction_id).toBe(TYPED)
+  })
+})
+
+// The texts a partner could type; none has the shape of an id, a code, a count or a time.
+const PROBES = [
+  'John Smith', 'Vinohradska 12, apt 4', 'jsmith@example.com', '+420 777 123 456', 'Smith/John 2027',
+  'Ring bell NOVAK',
+]
+
+/** Small seeded generator, so a failing case can be repeated. */
+function generator(seed: number) {
+  let state = seed
+  const next = (n: number) => {
+    state = (state * 48271) % 2147483647
+    return state % n
+  }
+  const pick = <T,>(list: readonly T[]) => list[next(list.length)]
+  const value = (depth: number): unknown => {
+    const kind = depth > 4 ? 0 : next(4)
+    if (kind === 1) return Array.from({ length: next(3) }, () => value(depth + 1))
+    if (kind >= 2) {
+      return Object.fromEntries(
+        Array.from({ length: 1 + next(4) }, () => [
+          next(4) === 0 ? pick(PROBES) : pick(UNLINKED_KNOWN_KEYS),
+          value(depth + 1),
+        ]),
+      )
+    }
+    return pick(PROBES)
+  }
+  return value
+}
+
+describe('payloads that are not the shape of the schema', () => {
+  it.each([
+    ['a top-level array', ['John Smith', { transactionId: 'Jane Doe' }]],
+    ['a text', 'John Smith'],
+    ['a number', 420777123456],
+    ['null', null],
+    ['arrays of arrays', [[[['John Smith', [{ 'John Smith': 'x' }]]]]]],
+    ['a __proto__ key', JSON.parse('{"__proto__":{"John Smith":"Jane Doe"},"runType":"Jane Doe"}')],
+    ['70 levels', Array.from({ length: 70 }).reduce((inner) => ({ stops: inner, note: 'John Smith' }), 'Jane Doe')],
+  ])('keeps no input text of %s', (_name, body) => {
+    for (const side of ['request', 'answer'] as const) {
+      const out = scrubUnlinkedBody(body, side)
+      expect(JSON.stringify(out)).not.toMatch(/John|Jane|420777/)
+      if (out !== null && typeof out === 'object' && !Array.isArray(out)) {
+        expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+      }
+    }
+  })
+
+  it('keeps no probe text of 500 generated payloads', () => {
+    const value = generator(20261222)
+    let placed = 0
+    for (let i = 0; i < 500; i += 1) {
+      const body = value(0)
+      const input = JSON.stringify(body)
+      placed += PROBES.filter((probe) => input.includes(probe)).length
+      const row = buildInboundRow(
+        trace({ bookingId: null, requestBody: body, transactionId: PROBES[i % PROBES.length] }),
+        null,
+      )
+      const stored = JSON.stringify(row)
+      for (const probe of PROBES) expect(stored).not.toContain(probe)
+    }
+    expect(placed).toBeGreaterThan(500)
   })
 })
 
@@ -700,7 +911,7 @@ describe('rows with and without a booking', () => {
         responseText: '{"message":"Mr Smith","success":true}',
       }),
     })
-    expect(row.request_body).toEqual({ chauffeur: { firstName: NOT_STORED_MARKER }, status: NOT_STORED_MARKER })
+    expect(row.request_body).toEqual({ [UNKNOWN_KEY_PLACEHOLDER]: NOT_STORED_MARKER, status: NOT_STORED_MARKER })
     expect(row.response_body).toEqual({ message: NOT_STORED_MARKER, success: NOT_STORED_MARKER })
     expect(outbound({ bookingId: null, attempt: attempt({ responseText: 'Mr Smith' }) }).response_body).toBe(
       NOT_STORED_MARKER,
@@ -713,15 +924,17 @@ describe('rows with and without a booking', () => {
 /** `levels` objects inside one another, the innermost holding a leaf. */
 function nest(levels: number): unknown {
   let value: unknown = 'leaf'
-  for (let i = 0; i < levels; i += 1) value = { level: value }
+  for (let i = 0; i < levels; i += 1) value = { stops: value }
   return value
 }
 
+const AS_SENT = ['__proto__', 'constructor', 'prototype']
+
 describe.each([
-  ['redactCredentials', (value: unknown) => redactCredentials(value)],
-  ['scrubUnlinkedBody request', (value: unknown) => scrubUnlinkedBody(value, 'request')],
-  ['scrubUnlinkedBody answer', (value: unknown) => scrubUnlinkedBody(value, 'answer')],
-])('hostile shapes: %s', (_name, walk) => {
+  ['redactCredentials', (value: unknown) => redactCredentials(value), AS_SENT],
+  ['scrubUnlinkedBody request', (value: unknown) => scrubUnlinkedBody(value, 'request'), [UNKNOWN_KEY_PLACEHOLDER]],
+  ['scrubUnlinkedBody answer', (value: unknown) => scrubUnlinkedBody(value, 'answer'), [UNKNOWN_KEY_PLACEHOLDER]],
+])('hostile shapes: %s', (_name, walk, protoKeys) => {
   it('walks 64 levels and replaces anything deeper with one marker', () => {
     expect(JSON.stringify(walk(nest(64)))).not.toContain(TOO_DEEP_MARKER)
     const deep = JSON.stringify(walk(nest(65)))
@@ -740,11 +953,11 @@ describe.each([
     expect(() => walk(value)).not.toThrow()
   })
 
-  it('treats __proto__, constructor and prototype as plain keys', () => {
+  it('never sets a prototype from __proto__, constructor or prototype', () => {
     const input = JSON.parse('{"__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":2}},"prototype":3}')
     const out = walk(input) as Record<string, unknown>
     expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
-    expect(Object.keys(out)).toEqual(['__proto__', 'constructor', 'prototype'])
+    expect(Object.keys(out)).toEqual(protoKeys)
     expect((out as { polluted?: unknown }).polluted).toBeUndefined()
     expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
   })

@@ -164,6 +164,20 @@ describe('recordInboundExchange: what the row holds', () => {
     expect((row.response_body as { message: string }).message).toBe(answerBody.message)
   })
 
+  it('without a booking an address is not stored and the account number of the sender is', async () => {
+    const body = {
+      transactionId: 'tx-001',
+      account: { accountNumber: 'AC-77', accountName: 'Jane Passenger' },
+      locations: { pickup: { address: 'Vinohradska 12, Praha', time: '2099-05-10T14:30:00' } },
+    }
+    const row = await record(trace({ bookingId: null, requestBody: body }), Response.json(answerBody))
+    expect(row.request_body).toEqual({
+      transactionId: 'tx-001',
+      account: { accountNumber: 'AC-77', accountName: '[not stored]' },
+      locations: { pickup: { address: '[not stored]', time: '2099-05-10T14:30:00' } },
+    })
+  })
+
   it('a key named like a credential is stored redacted', async () => {
     const row = await record(
       trace({ requestBody: { transactionId: 'tx-001', password: 'hunter2', nested: { api_key: 'abc123' } } }),
