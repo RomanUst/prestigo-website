@@ -2652,7 +2652,57 @@ describe('POST /api/gnet/farmin exchange record: what each request leaves (100-1
     vi.spyOn(console, 'error').mockImplementationOnce(() => {})
     const { trace, answer } = await recorded({ transactionId: 'tx-only' })
     expect(answer.message).toBe('Invalid payload schema')
-    expect(trace).toMatchObject({ kind: 'invalid', transactionId: null, bookingId: null, requestBody: { transactionId: 'tx-only' } })
+    // Plan 100-36 (SIN-05): the id-shaped transaction id of a refused payload is kept, so its row can be found.
+    expect(trace).toMatchObject({
+      kind: 'invalid', transactionId: 'tx-only', bookingId: null, requestBody: { transactionId: 'tx-only' },
+    })
+  })
+
+  it('an invalid UPDATE of a known reservation is handed over with its transaction id, which no log line carries', async () => {
+    const lines: unknown[][] = []
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { lines.push(args) }),
+    )
+    const { trace, answer } = await recorded({ transactionId: 'tx-upd-1', affiliateReservation: { action: 'UPDATE' } })
+
+    expect(answer).toEqual({ success: false, message: 'Invalid payload schema' })
+    expect(trace).toMatchObject({ kind: 'invalid', transactionId: 'tx-upd-1', bookingId: null })
+    expect(lines).toHaveLength(1)
+    expect(JSON.stringify(lines)).not.toContain('tx-upd-1')
+    spies.forEach((spy) => spy.mockRestore())
+  })
+
+  it.each([
+    ['exactly 200 characters', 'x'.repeat(200), 'x'.repeat(200)],
+    ['longer than 200 characters', 'x'.repeat(201), null],
+    ['a number', 12345, null],
+    ['an object', { id: 'tx-001' }, null],
+    ['a text with a space', 'Jane Passenger', null],
+    ['an e-mail address', 'jane@example.com', null],
+    ['an empty text', '', null],
+    ['missing', undefined, null],
+  ])('a refused payload whose transaction id is %s', async (_name, transactionId, stored) => {
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+    const { trace, answer } = await recorded({ transactionId, preferredVehicleType: 'SEDAN' })
+    expect(answer).toEqual({ success: false, message: 'Invalid payload schema' })
+    expect(trace).toMatchObject({ kind: 'invalid', transactionId: stored, bookingId: null })
+  })
+
+  it.each([
+    ['null', 'null'],
+    ['a text', '"tx-001"'],
+    ['a list', '[{"transactionId":"tx-001"}]'],
+  ])('a JSON body that is %s has no transaction id', async (_name, body) => {
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+    const { trace, answer } = await recorded(body)
+    expect(answer).toEqual({ success: false, message: 'Invalid payload schema' })
+    expect(trace).toMatchObject({ kind: 'invalid', transactionId: null })
+  })
+
+  it('a payload that passes validation carries the parsed transaction id, in id shape or not', async () => {
+    rpcCreated()
+    const { trace } = await recorded({ ...validBookingPayload, transactionId: 'tx 001 of partner' })
+    expect(trace).toMatchObject({ kind: 'new', transactionId: 'tx 001 of partner' })
   })
 
   it('an unknown griddID keeps the kind and the transaction id of the valid payload', async () => {
