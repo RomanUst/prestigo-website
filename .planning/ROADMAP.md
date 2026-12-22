@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 20/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 21/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -456,7 +456,7 @@ Plans:
 - [ ] 100-15-PLAN.md — Send-time guard for partner notices, "[TEST]" office subjects, static coverage of every driver sender
 - [ ] 100-18-PLAN.md — TEST mark on the dispatch board, in the in-app calendar and in the booking view header
 - [ ] 100-24-PLAN.md — "Exchange log" tab of the GNet section: search by transaction id, requests without a booking, paging
-- [ ] 100-25-PLAN.md — Owner-run purge script: lists by default, deletes only behind a flag and a typed phrase with the count; static guard that application code never names the purge or the hold
+- [x] 100-25-PLAN.md — Owner-run purge script: lists by default, deletes only behind a flag and a typed phrase with the count; static guard that application code never names the purge or the hold
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 100-19-PLAN.md — Booking view: test note, "Test sender" chip, "GNet status delivery" label
@@ -624,7 +624,7 @@ Plans:
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
-| 100. Certification Tooling & Evidence | v6.0 | 20/29 | In Progress|  |
+| 100. Certification Tooling & Evidence | v6.0 | 21/29 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 

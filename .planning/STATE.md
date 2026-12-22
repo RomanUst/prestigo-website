@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-23-PLAN.md
-last_updated: "2026-12-22T15:57:09.444Z"
+stopped_at: Completed 100-25-PLAN.md
+last_updated: "2026-12-22T16:07:59.663Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 983ff66d432bdf34c7cfd6dd396da1267ae81251
+state_head: cfdf8d65b31d6a5a1e44523b5b859d686e072afe
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 116
+  completed_plans: 117
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 21 of 29
+Plan: 22 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -331,6 +331,7 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-21: the trip sheet and the response page mark a test trip; the cancelled view of the old trip link is not marked (provisional, owner to confirm)
 - [Phase 100]: 100-23: one exchange viewer (GnetExchangeList, GnetExchangeEntry); a stored body reaches the page only as text in a pre; a body kept as a string is shown as received
 - [Phase 100]: 100-23: the exchange list takes bookingCreatedAt so a booking made since the log started is not called older than the log; 100-29 must pass it
+- [Phase 100]: Purge script: list by default; --delete needs the typed phrase with the count; exit 3 when the outcome of a delete is unknown. Run only against a fake curl so far
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -522,8 +523,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T15:57:09.146Z
-Stopped at: Completed 100-23-PLAN.md
+Last session: 2026-12-22T16:07:59.419Z
+Stopped at: Completed 100-25-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -712,6 +713,7 @@ Resume file: None
 | Phase 100 P17 | 6 min | 3 tasks | 9 files |
 | Phase 100 P21 | 5 min | 3 tasks | 7 files |
 | Phase 100 P23 | 4 min | 2 tasks | 3 files |
+| Phase 100 P25 | 8 min | 3 tasks | 2 files |
 
 ## Operator Next Steps
 
