@@ -163,6 +163,8 @@ None - no external service configuration required.
 
 Ready for plan 100-04 (purge functions in the same file).
 
+CERT-02 is not ticked in `REQUIREMENTS.md`: later plans of this phase declare it too, so this plan delivers only its database and erasure part.
+
 ---
 *Phase: 100-certification-tooling-evidence*
 *Completed: 2026-12-22*

@@ -236,7 +236,7 @@
     {
       "number": "100",
       "name": "Certification Tooling & Evidence",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "101",
@@ -254,5 +254,5 @@
     "label": "Advance to the next step",
     "reason": "Phase 100 of 8 · 13% · executing"
   },
-  "updated_at": "2026-12-22T04:55:07.728Z"
+  "updated_at": "2026-12-22T04:59:46.717Z"
 }
