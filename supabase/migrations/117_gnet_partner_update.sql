@@ -31,7 +31,8 @@
 --   3. public.gnet_update_write(...)         internal helper: the three writes of the 110 UPDATE, with no decision
 --   4. public.gnet_apply_update(...)         re-created: locks, decides, writes or refuses, records, queues the price job
 --                                            and answers in one transaction (refusal D-06/D-07, class release D-09,
---                                            price lock D-18)
+--                                            price lock D-18, past pickup after the refusal, one trace for a repeated
+--                                            refused request)
 --   5. public.gnet_apply_price(...)          re-created from 105: locks gnet_bookings first and writes no price once the
 --                                            office has confirmed; answers applied, skipped or locked (D-18)
 --
@@ -42,9 +43,10 @@
 -- == 1. gnet_change_snapshot: the stored trip as field texts ==========================================================
 -- The keys are CHANGE_FIELDS of lib/gnet-partner-change.ts plus one 'note:<scope>' or 'note:stop:<n>' key per other note.
 -- Every empty value is NULL. Taken before and after the real writer, so the history and the driver notice describe what
--- was stored (clamps, 50 passengers, 20 stops, note rules), not what was sent. It reads every column the writer stores,
--- so no stored change can pass without a history row: stops carry all their address parts next to the address, and
--- passenger contacts carry the further phone numbers.
+-- was stored (clamps, 50 passengers, 20 stops, note rules), not what was sent. It reads the trip fields and the pickup
+-- zone: stops carry all their address parts next to the address, and passenger contacts carry the further phone numbers.
+-- Stored but not compared: mapped_vehicle_class, mapping_exact, pickup_tz_source, the client_* columns, the context of a
+-- note and the parts of raw_payload other than the coordinates. A request that differs only there is answered unchanged.
 CREATE OR REPLACE FUNCTION public.gnet_change_snapshot(p_booking_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -59,6 +61,7 @@ BEGIN
   SELECT jsonb_build_object(
            'pickup_date', NULLIF(b.pickup_date::text, ''),
            'pickup_time', NULLIF(b.pickup_time::text, ''),
+           'pickup_tz', NULLIF(g.pickup_tz, ''),
            'trip_type', NULLIF(b.trip_type::text, ''),
            'hours', NULLIF(b.hours::text, ''),
            'booked_minutes', NULLIF(b.booked_minutes::text, ''),
@@ -167,7 +170,7 @@ AS $$
                ])
              )
              ORDER BY array_position(ARRAY[
-               'pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'vehicle_class',
+               'pickup_date', 'pickup_time', 'pickup_tz', 'trip_type', 'hours', 'booked_minutes', 'vehicle_class',
                'requested_vehicle_type', 'passengers', 'luggage', 'flight_number', 'origin_address',
                'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'route_points', 'passenger_names',
                'passenger_contacts', 'name_sign'
@@ -242,6 +245,8 @@ REVOKE EXECUTE ON FUNCTION public.gnet_update_write(uuid, jsonb, jsonb, jsonb) F
 -- pickup in gnet_bookings.pickup_tz. There is one exception handler, for the dry run of a refused request; every other
 -- error rolls the whole UPDATE back, the route answers 503 and GNet retries the whole request. Nothing is planned for
 -- GNet here (D-08, D-09).
+-- A refused request that repeats the newest refused one (same reason, fields and asked values, unreviewed, younger than
+-- 10 minutes) writes nothing and answers refused with the id of the event already there (WR-06).
 -- Answers: {status: closed} | {status: unchanged, booking_reference, booking_status, price_key} |
 --   {status: past, booking_reference, booking_status} (p_snapshot.pickup_in_past is true and the trip is still open to
 --   the partner; nothing is written) |
@@ -295,6 +300,11 @@ DECLARE
   v_price_check       boolean := false;
   v_moved_inside_hour boolean := false;
   v_event_id          uuid;
+  v_last_id           uuid;
+  v_last_reason       text;
+  v_last_fields       text[];
+  v_last_reviewed_at  timestamptz;
+  v_last_created_at   timestamptz;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('gnet:content:' || p_booking_id::text, 0));
 
@@ -356,18 +366,50 @@ BEGIN
       SELECT c.e ->> 'field' FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS c(e, ord) ORDER BY c.ord
     );
 
-    INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, changed_at, source)
-    SELECT p_booking_id, 'partner_request:' || (c.e ->> 'field'), c.e ->> 'old', c.e ->> 'new', NULL, now(), 'gnet_partner'
-      FROM jsonb_array_elements(v_changes) AS c(e);
+    -- WR-06. A repeat of a refused request nobody has reviewed is the same request (a lost answer makes GNet repeat it),
+    -- so for 10 minutes it writes no second event and no second rows. The same means the same reason, the same fields and
+    -- the same asked values: another asked value is a new request, so the office always reads the latest "asked for". The
+    -- earlier rows are found by the instant they share with their event (changed_at = created_at, both now() of one call).
+    SELECT e.id, e.reason_code, e.fields, e.reviewed_at, e.created_at
+      INTO v_last_id, v_last_reason, v_last_fields, v_last_reviewed_at, v_last_created_at
+      FROM public.gnet_partner_events e
+     WHERE e.booking_id = p_booking_id
+       AND e.kind = 'update'
+       AND e.outcome = 'refused'
+     ORDER BY e.created_at DESC, e.id DESC
+     LIMIT 1;
 
-    SELECT a.assignment_id, a.driver_id INTO v_assignment_id, v_driver_id
-      FROM public.gnet_current_assignment(p_booking_id) a;
+    IF v_last_id IS NOT NULL
+       AND v_last_reason = v_reason
+       AND v_last_fields = v_fields
+       AND v_last_reviewed_at IS NULL
+       AND v_last_created_at > now() - interval '10 minutes'
+       AND NOT EXISTS (
+         SELECT 1 FROM jsonb_array_elements(v_changes) AS c(e)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM public.booking_edit_audit_log h
+             WHERE h.booking_id = p_booking_id
+               AND h.source = 'gnet_partner'
+               AND h.field = 'partner_request:' || (c.e ->> 'field')
+               AND h.changed_at = v_last_created_at
+               AND h.new_value IS NOT DISTINCT FROM (c.e ->> 'new')
+          )
+       ) THEN
+      v_event_id := v_last_id;
+    ELSE
+      INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, changed_at, source)
+      SELECT p_booking_id, 'partner_request:' || (c.e ->> 'field'), c.e ->> 'old', c.e ->> 'new', NULL, now(), 'gnet_partner'
+        FROM jsonb_array_elements(v_changes) AS c(e);
 
-    INSERT INTO public.gnet_partner_events (
-      booking_id, kind, outcome, reason_code, fields, previous_status, assignment_id, driver_id
-    )
-    VALUES (p_booking_id, 'update', 'refused', v_reason, v_fields, v_status, v_assignment_id, v_driver_id)
-    RETURNING id INTO v_event_id;
+      SELECT a.assignment_id, a.driver_id INTO v_assignment_id, v_driver_id
+        FROM public.gnet_current_assignment(p_booking_id) a;
+
+      INSERT INTO public.gnet_partner_events (
+        booking_id, kind, outcome, reason_code, fields, previous_status, assignment_id, driver_id
+      )
+      VALUES (p_booking_id, 'update', 'refused', v_reason, v_fields, v_status, v_assignment_id, v_driver_id)
+      RETURNING id INTO v_event_id;
+    END IF;
 
     RETURN jsonb_build_object(
       'status', 'refused',
@@ -504,7 +546,7 @@ BEGIN
   END IF;
 
   -- The stored trip was still open, so the change stands; the office is told when the new pickup is inside the hour.
-  IF v_fields && ARRAY['pickup_date', 'pickup_time'] THEN
+  IF v_fields && ARRAY['pickup_date', 'pickup_time', 'pickup_tz'] THEN
     v_moved_inside_hour := COALESCE(public.gnet_partner_refusal('confirmed', v_after ->> 'pickup_date', v_after ->> 'pickup_time', p_snapshot ->> 'pickup_tz', now()) = 'too_close', false);
   END IF;
 

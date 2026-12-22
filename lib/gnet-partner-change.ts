@@ -256,6 +256,7 @@ export function parseUpdateAnswer(raw: unknown): PartnerUpdateOutcome | null {
 export const CHANGE_FIELDS = [
   'pickup_date',
   'pickup_time',
+  'pickup_tz',
   'trip_type',
   'hours',
   'booked_minutes',
@@ -309,6 +310,7 @@ export function isDriverVisibleField(field: string): boolean {
 const OFFICE_FIELD_LABELS: Record<ChangeField, string> = {
   pickup_date: 'Pickup date',
   pickup_time: 'Pickup time',
+  pickup_tz: 'Pickup time zone',
   trip_type: 'Trip type',
   hours: 'Hours',
   booked_minutes: 'Booked minutes',

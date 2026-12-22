@@ -6,7 +6,7 @@
 -- Any failed check raises SMOKE_FAIL_117 <token> instead of SMOKE_OK_117.
 -- Success looks like an error whose message starts with: SMOKE_OK_117
 -- No real personal data: Smoke / Test / +999000000000 / example.invalid only; plates start with SMK. Throwaway GNet
--- bookings are made through gnet_intake_new (transaction ids SMOKE-99-04-A..J, account SMOKE-99-04). Every update call
+-- bookings are made through gnet_intake_new (transaction ids SMOKE-99-04-A..M, account SMOKE-99-04). Every update call
 -- passes p_booking, p_content and p_snapshot in the shape the Farm In route sends (the 110 key list).
 -- What it proves (one token per rule):
 --   unchanged              the request a NEW stored answers unchanged, and so does the same UPDATE sent twice: no history
@@ -38,6 +38,26 @@
 --                          and the amounts stay
 --   past                   D (pending) sent with pickup_in_past true answers past and nothing is written; B (confirmed,
 --                          inside the hour) sent with it and a changed field answers refused, not past (D-06, D-07)
+--   refused_repeat         the refused request of B sent twice: the same event_id, one refused event, one row per asked
+--                          field
+--   refused_repeat_new_value
+--                          the same fields with another asked value: a second event and a second set of rows
+--   tz_change              H, a request that differs only in p_snapshot.pickup_tz: updated with the single change
+--                          pickup_tz and no price job
+--   offered_no_notice      K (confirmed, an assignment only offered): a time change answers driver_notice false and the
+--                          event row says the same (D-12)
+--   no_vehicle_class_change
+--                          L (assigned, accepted assignment without a vehicle) asked for first_class: no release, the
+--                          assignment is untouched (D-09)
+--   assigned_near_refused  M (assigned, pickup in 30 minutes): refused too_close, nothing changed (D-06)
+--   refused_no_calendar_call
+--                          a refused request leaves the queue of pg_net calls as long as it was; without the queue table
+--                          the token is refused_no_calendar_call_skipped. If another session's call leaves the queue
+--                          between the two counts the second is smaller: run the smoke again
+--   history_time_equals_event
+--                          sanity only, it cannot fail inside one transaction (one now()): the history rows of the
+--                          applied call on L and of the refused calls on M carry their event's created_at. The proof is
+--                          the text test tests/migration-117.test.ts
 --   closed                 E (cancelled): answered closed, nothing written
 --   release_class          F (assigned, business_van vehicle) asked for first_class: back to confirmed through the status
 --                          writer, assignment declined and released, history and event rows (D-09)
@@ -56,7 +76,8 @@
 -- seconds and then raises an error that is not a SMOKE token: keep every booking at 8 applied price-relevant updates
 -- (a changed date, time, trip type, hours, duration, class, address or route) at most. Applied price-relevant updates per
 -- booking, with the jobs they queue: A 5 (3 reference), B 0, C 0, D 5 (5 re-price), E 0, F 1 (1 reference),
--- G 1 (1 reference), H 2 (1 reference), I 2 (1 reference), J 0. Every NEW also left its own open row gnet.price:<booking id>.
+-- G 1 (1 reference), H 2 (1 reference), I 2 (1 reference), J 0, K 1 (none: a time change on a confirmed booking),
+-- L 1 (1 reference), M 0. Every NEW also left its own open row gnet.price:<booking id>.
 DO $$
 DECLARE
   r        text := '';
@@ -96,6 +117,12 @@ DECLARE
   bkG      uuid;
   bkH      uuid;
   bkI      uuid;
+  bkK      uuid;
+  bkL      uuid;
+  bkM      uuid;
+  asgK     uuid;
+  asgL     uuid;
+  asgM     uuid;
   drv1     uuid;
   drv2     uuid;
   drv3     uuid;
@@ -422,6 +449,32 @@ BEGIN
   IF n <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_117 refused_near_no_trace applied history rows=%', n; END IF;
   r := r || 'refused_near_no_trace ';
 
+  -- Step 9a: refused_repeat. j is still the answer of step 9. Keep 9a and 9b before any other refused request on B: events
+  -- of one transaction share created_at, so "the newest" would be picked by id.
+  j2 := public.gnet_apply_update(bkB, req, req_cont, req_snap, true);
+  SELECT count(*) INTO n FROM public.gnet_partner_events
+   WHERE booking_id = bkB AND kind = 'update' AND outcome = 'refused';
+  SELECT count(*), count(DISTINCT field) INTO n2, n3 FROM public.booking_edit_audit_log
+   WHERE booking_id = bkB AND field LIKE 'partner_request:%';
+  IF j2 ->> 'status' IS DISTINCT FROM 'refused' OR j2 ->> 'event_id' IS DISTINCT FROM j ->> 'event_id' OR n <> 1
+     OR n2 <> jsonb_array_length(j -> 'changes') OR n3 <> n2 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 refused_repeat % events=% rows=% fields=%', j2, n, n2, n3;
+  END IF;
+  r := r || 'refused_repeat ';
+
+  -- Step 9b: refused_repeat_new_value (the same fields, another luggage count asked).
+  j2 := public.gnet_apply_update(bkB, req || jsonb_build_object('luggage', 5), req_cont, req_snap, true);
+  SELECT count(*) INTO n FROM public.gnet_partner_events
+   WHERE booking_id = bkB AND kind = 'update' AND outcome = 'refused';
+  SELECT count(*) INTO n2 FROM public.booking_edit_audit_log
+   WHERE booking_id = bkB AND field LIKE 'partner_request:%';
+  IF j2 ->> 'status' IS DISTINCT FROM 'refused' OR j2 ->> 'event_id' IS NOT DISTINCT FROM j ->> 'event_id'
+     OR jsonb_array_length(j2 -> 'changes') IS DISTINCT FROM jsonb_array_length(j -> 'changes') OR n <> 2
+     OR n2 <> 2 * jsonb_array_length(j -> 'changes') THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 refused_repeat_new_value % events=% rows=%', j2, n, n2;
+  END IF;
+  r := r || 'refused_repeat_new_value ';
+
   -- Step 10: refused_started.
   req := far_b || jsonb_build_object('pickup_time', '14:00');
   req_cont := jsonb_set(content, '{stops}', two_stops);
@@ -696,9 +749,112 @@ BEGIN
   END IF;
   r := r || 'moved_inside_hour ';
 
+  -- Step 19a: tz_change (H as step 17 left it, only the pickup zone of the snapshot differs).
+  j := public.gnet_apply_update(bkH, h_flat, content, snap || jsonb_build_object('pickup_tz', 'Europe/London'), false);
+  SELECT count(*) INTO n FROM public.booking_edit_audit_log
+   WHERE booking_id = bkH AND field = 'pickup_tz' AND old_value = 'Europe/Prague' AND new_value = 'Europe/London'
+     AND source = 'gnet_partner';
+  SELECT count(*) INTO n2 FROM public.gnet_partner_events
+   WHERE id = (j ->> 'event_id')::uuid AND outcome = 'applied' AND fields = ARRAY['pickup_tz'] AND driver_notice IS FALSE
+     AND price_check IS FALSE;
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR jsonb_array_length(j -> 'changes') IS DISTINCT FROM 1
+     OR (j -> 'changes' -> 0 ->> 'field') IS DISTINCT FROM 'pickup_tz'
+     OR (j -> 'changes' -> 0 ->> 'driver_visible') IS DISTINCT FROM 'false'
+     OR jsonb_typeof(j -> 'price_job') IS DISTINCT FROM 'null' OR jsonb_typeof(j -> 'price_key') IS DISTINCT FROM 'null'
+     OR n <> 1 OR n2 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 tz_change % history=% events=%', j, n, n2;
+  END IF;
+  r := r || 'tz_change ';
+
+  -- Step 19b: offered_no_notice (the offer does not set bookings.driver_id, the assignment is only pending).
+  j := public.gnet_intake_new('SMOKE-99-04-K', 'SMOKE-RES-99-04-K', 'PRG-SMK04K', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkK := (j ->> 'booking_id')::uuid;
+  PERFORM public.advance_booking_status(bkK, 'pending', 'confirmed', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  INSERT INTO public.driver_assignments (booking_id, driver_id, status)
+    VALUES (bkK, drv1, 'pending') RETURNING id INTO asgK;
+  j := public.gnet_apply_update(bkK, far_b || jsonb_build_object('pickup_time', '11:00'), content, snap, true);
+  SELECT driver_notice INTO b FROM public.gnet_partner_events WHERE id = (j ->> 'event_id')::uuid;
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR (j -> 'assignment' ->> 'assignment_id') IS DISTINCT FROM asgK::text
+     OR (j -> 'assignment' ->> 'assignment_status') IS DISTINCT FROM 'pending'
+     OR (j ->> 'driver_notice') IS DISTINCT FROM 'false' OR b IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 offered_no_notice % event=%', j, b;
+  END IF;
+  r := r || 'offered_no_notice ';
+
+  -- Step 19c: no_vehicle_class_change.
+  j := public.gnet_intake_new('SMOKE-99-04-L', 'SMOKE-RES-99-04-L', 'PRG-SMK04L', far_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkL := (j ->> 'booking_id')::uuid;
+  PERFORM public.advance_booking_status(bkL, 'pending', 'confirmed', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  PERFORM public.advance_booking_status(bkL, 'confirmed', 'assigned', 'admin', actor, 'smoke_test',
+            jsonb_build_object('driver_id', drv1));
+  INSERT INTO public.driver_assignments (booking_id, driver_id, status)
+    VALUES (bkL, drv1, 'accepted') RETURNING id INTO asgL;
+  j := public.gnet_apply_update(bkL, far_b || jsonb_build_object('vehicle_class', 'first_class'), content,
+         snap || jsonb_build_object('mapped_vehicle_class', 'first_class', 'requested_vehicle_type', 'FIRST'), true);
+  SELECT count(*) INTO n FROM public.bookings WHERE id = bkL AND status = 'assigned' AND driver_id = drv1;
+  SELECT count(*) INTO n2 FROM public.driver_assignments WHERE id = asgL AND status = 'accepted' AND released_at IS NULL;
+  SELECT count(*) INTO n3 FROM public.booking_edit_audit_log WHERE booking_id = bkL AND field = 'fleet_release';
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR jsonb_typeof(j -> 'release') IS DISTINCT FROM 'null'
+     OR (j -> 'assignment' ->> 'assignment_id') IS DISTINCT FROM asgL::text
+     OR j ->> 'booking_status' IS DISTINCT FROM 'assigned' OR n <> 1 OR n2 <> 1 OR n3 <> 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 no_vehicle_class_change % booking=% assignment=% release_rows=%', j, n, n2, n3;
+  END IF;
+  r := r || 'no_vehicle_class_change ';
+
+  -- Step 19d: assigned_near_refused.
+  j := public.gnet_intake_new('SMOKE-99-04-M', 'SMOKE-RES-99-04-M', 'PRG-SMK04M', near_b || jsonb_build_object('content', content),
+         pay, 'SMOKE-99-04', 'Smoke Account', 'REQ-99-04', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
+  bkM := (j ->> 'booking_id')::uuid;
+  PERFORM public.advance_booking_status(bkM, 'pending', 'confirmed', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  PERFORM public.advance_booking_status(bkM, 'confirmed', 'assigned', 'admin', actor, 'smoke_test',
+            jsonb_build_object('driver_id', drv2));
+  INSERT INTO public.driver_assignments (booking_id, driver_id, status, vehicle_id)
+    VALUES (bkM, drv2, 'accepted', van) RETURNING id INTO asgM;
+  req := near_b || jsonb_build_object(
+    'pickup_date', to_char(near_t2, 'YYYY-MM-DD'), 'pickup_time', to_char(near_t2, 'HH24:MI'), 'luggage', 4);
+  st_before := pg_temp.smoke_state(bkM);
+  j := public.gnet_apply_update(bkM, req, content, snap, true);
+  SELECT count(*) INTO n FROM public.driver_assignments WHERE id = asgM AND status = 'accepted' AND released_at IS NULL;
+  SELECT count(*) INTO n2 FROM public.gnet_partner_events
+   WHERE id = (j ->> 'event_id')::uuid AND outcome = 'refused' AND assignment_id = asgM AND driver_notice IS FALSE;
+  IF j ->> 'status' IS DISTINCT FROM 'refused' OR j ->> 'reason' IS DISTINCT FROM 'too_close'
+     OR j ->> 'booking_status' IS DISTINCT FROM 'assigned' OR pg_temp.smoke_state(bkM) IS DISTINCT FROM st_before
+     OR n <> 1 OR n2 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 assigned_near_refused % assignment=% events=%', j, n, n2;
+  END IF;
+  r := r || 'assigned_near_refused ';
+
+  -- Step 19e: refused_no_calendar_call. The request changes the pickup time, a column bookings_gcal_sync watches, so the
+  -- dry run queues a call that its rollback must take back.
+  IF to_regclass('net.http_request_queue') IS NOT NULL THEN
+    req := req || jsonb_build_object('passengers', 4);
+    EXECUTE 'SELECT count(*) FROM net.http_request_queue' INTO n;
+    j := public.gnet_apply_update(bkM, req, content, snap, true);
+    EXECUTE 'SELECT count(*) FROM net.http_request_queue' INTO n2;
+    IF j ->> 'status' IS DISTINCT FROM 'refused' OR n2 IS DISTINCT FROM n THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_117 refused_no_calendar_call % before=% after=%', j, n, n2;
+    END IF;
+    r := r || 'refused_no_calendar_call ';
+  ELSE
+    r := r || 'refused_no_calendar_call_skipped ';
+  END IF;
+
+  -- Step 19f: history_time_equals_event (sanity only, see the header).
+  SELECT count(*), count(*) FILTER (WHERE h.changed_at IS DISTINCT FROM e.created_at), count(DISTINCT e.outcome)
+    INTO n, n2, n3
+    FROM public.gnet_partner_events e
+    JOIN public.booking_edit_audit_log h ON h.booking_id = e.booking_id AND h.source = 'gnet_partner'
+   WHERE (e.booking_id = bkL AND e.outcome = 'applied') OR (e.booking_id = bkM AND e.outcome = 'refused');
+  IF n = 0 OR n2 <> 0 OR n3 <> 2 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 history_time_equals_event rows=% off=% outcomes=%', n, n2, n3;
+  END IF;
+  r := r || 'history_time_equals_event ';
+
   -- Step 20: no_gnet_push (the one ledger row of I was inserted by this smoke).
   SELECT count(*) INTO n FROM public.gnet_status_pushes WHERE booking_id IN (bkA, bkF, bkG);
-  SELECT count(*) INTO n2 FROM public.gnet_status_pushes WHERE booking_id IN (bkB, bkC, bkD, bkE, bkH);
+  SELECT count(*) INTO n2 FROM public.gnet_status_pushes WHERE booking_id IN (bkB, bkC, bkD, bkE, bkH, bkK, bkL, bkM);
   SELECT count(*) INTO n3 FROM public.gnet_status_pushes WHERE booking_id = bkI;
   IF n <> pushes OR n2 <> 0 OR n3 <> 1 THEN
     RAISE EXCEPTION 'SMOKE_FAIL_117 no_gnet_push before=% after=% others=% delivered=%', pushes, n, n2, n3;
