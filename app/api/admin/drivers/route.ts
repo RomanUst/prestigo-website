@@ -10,6 +10,8 @@ const driverCreateSchema = z.object({
   phone: safeString(200).optional(),
   // Phase 98 (D-01, D-02): the driver's usual car is a fleet vehicle, not free text.
   default_vehicle_id: z.string().uuid().nullable().optional(),
+  // Phase 100 (D-08): the Test driver mark. A new driver holds no trip, so creating one needs no trip check.
+  is_test: z.boolean().optional(),
 })
 
 export async function GET(_request: Request) {
@@ -66,6 +68,8 @@ export async function POST(request: Request) {
       email: parsed.data.email,
       phone: parsed.data.phone ?? '',   // NOT NULL in schema — send '' when omitted (Pitfall 5)
       default_vehicle_id: defaultVehicleId,
+      // drivers.is_test exists only after migration 118, so the key is left out unless the office asked for it.
+      ...(parsed.data.is_test === true ? { is_test: true } : {}),
     })
     .select()
 
