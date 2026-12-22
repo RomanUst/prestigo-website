@@ -65,11 +65,13 @@ export async function loadCurrentAssignment(svc: ServiceClient, bookingId: strin
 /**
  * The current assignment id and vehicle of many trips with one query. Only rows with a driver are asked about; empty
  * input makes no query. Keyed on bookings.driver_id on purpose: the board and the list say 'Not assigned' for a booking
- * without a driver, so they never show its car or a No vehicle chip (its vehicle state lives in the booking panel). A failed read returns an empty map (display enrichment must not break a list).
+ * without a driver, so they never show its car or a No vehicle chip (its vehicle state lives in the booking panel). A failed read returns an empty map (display enrichment must not break a list) and calls onReadFailed, for a caller
+ * that must not read the empty map as "no vehicle".
  */
 export async function loadCurrentVehicles(
   svc: ServiceClient,
   rows: ReadonlyArray<{ id: string; driver_id?: string | null }>,
+  onReadFailed?: () => void,
 ): Promise<Map<string, { assignmentId: string; vehicle: FleetVehicleRow | null }>> {
   const out = new Map<string, { assignmentId: string; vehicle: FleetVehicleRow | null }>()
   const driverByBooking = new Map<string, string>()
@@ -81,11 +83,13 @@ export async function loadCurrentVehicles(
     const res = await svc.from('driver_assignments').select(ASSIGNMENT_SELECT).in('booking_id', [...driverByBooking.keys()])
     if (res?.error || !Array.isArray(res?.data)) {
       console.error('[fleet-vehicle] read failed')
+      onReadFailed?.()
       return out
     }
     data = res.data as AssignmentRow[]
   } catch {
     console.error('[fleet-vehicle] read failed')
+    onReadFailed?.()
     return out
   }
 
@@ -103,15 +107,27 @@ export async function loadCurrentVehicles(
   return out
 }
 
-/** Adds trip_vehicle (the fleet vehicle on the current assignment, or null) to every row. Never throws. */
+/**
+ * Adds trip_vehicle (the fleet vehicle on the current assignment, or null) to every row. Never throws. When the read
+ * failed, a row with a driver also gets trip_vehicle_unread: true, so its null does not have to mean "no vehicle".
+ */
 export async function attachTripVehicles<T extends { id: string; driver_id?: string | null }>(
   rows: T[],
-): Promise<Array<T & { trip_vehicle: FleetVehicleRow | null }>> {
+): Promise<Array<T & { trip_vehicle: FleetVehicleRow | null; trip_vehicle_unread?: true }>> {
   let map = new Map<string, { assignmentId: string; vehicle: FleetVehicleRow | null }>()
+  let unread = false
+  const readFailed = () => {
+    unread = true
+  }
   try {
-    map = await loadCurrentVehicles(createSupabaseServiceClient(), rows)
+    map = await loadCurrentVehicles(createSupabaseServiceClient(), rows, readFailed)
   } catch {
     console.error('[fleet-vehicle] read failed')
+    readFailed()
   }
-  return rows.map((row) => ({ ...row, trip_vehicle: map.get(row.id)?.vehicle ?? null }))
+  return rows.map((row) => ({
+    ...row,
+    trip_vehicle: map.get(row.id)?.vehicle ?? null,
+    ...(unread && row.driver_id ? { trip_vehicle_unread: true as const } : {}),
+  }))
 }

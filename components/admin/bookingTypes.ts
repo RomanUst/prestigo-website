@@ -161,6 +161,8 @@ export interface AdminBooking {
   // Phase 98 (D-02): the fleet vehicle of the booking's current assignment, attached by the list and dispatch routes.
   // null when there is no driver, no vehicle was chosen, or the read failed; absent on old fixtures.
   trip_vehicle?: AdminTripVehicle | null
+  // Phase 100: set only when the vehicle read failed, so the GNet evidence never says "not chosen" for an unread one.
+  trip_vehicle_unread?: boolean
   // Phase 92 (migration 091): set on a booking created from an accepted quote (QUOTE-05). quote_deposit_minor is this
   // trip's share of the quote deposit in the quote's currency (bigint: JSON number, or a string on some paths).
   // All three arrive through admin_search_bookings (select b.*); ordinary bookings and old fixtures omit them.
