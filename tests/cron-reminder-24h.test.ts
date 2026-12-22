@@ -512,3 +512,103 @@ describe('NOTIF-04/DRIVER-06: 24h reminder cron', () => {
     expect(mockSendDriverReminderEmail).not.toHaveBeenCalled()
   })
 })
+
+// ── Phase 100 plan 100-12: send-time guard of the driver reminder (D-08, D-09) ─────────────────────────────────────────
+
+describe('D-09: the 24h driver reminder and the test flags', () => {
+  // Serves the bookings of the run, the notification flags, the lead purge and the one-column drivers.is_test read.
+  function mountFlagged(rows: Array<Record<string, unknown>>, driver: { isTest?: boolean; readFails?: boolean } = {}) {
+    mockLimit.mockResolvedValue({ data: rows, error: null })
+    const driverEq = vi.fn().mockReturnValue({
+      maybeSingle: vi.fn().mockResolvedValue(
+        driver.readFails
+          ? { data: null, error: { code: '42703' } }
+          : { data: { is_test: driver.isTest === true }, error: null },
+      ),
+    })
+    const driverSelect = vi.fn().mockReturnValue({ eq: driverEq })
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'pricing_globals') {
+        const single = vi.fn().mockResolvedValue({ data: PRICING_GLOBALS_FLAGS_ON, error: null })
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single }) }) }
+      }
+      if (table === 'bookings') return { select: mockSelect }
+      if (table === 'drivers') return { select: driverSelect }
+      return {}
+    })
+    return { driverSelect, driverEq }
+  }
+
+  const TEST_BOOKING = { ...BOOKING_WITH_DRIVER, is_test: true }
+  const run = () => GET(makeRequest('Bearer test-cron-secret'))
+
+  it('a test booking with a real driver sends the driver nothing and writes no driver log row', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { driverEq } = mountFlagged([TEST_BOOKING], { isTest: false })
+
+    const res = await run()
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ ok: true, processed: 1, failed: 0 })
+    expect(driverEq).toHaveBeenCalledWith('id', 'drv-1')
+    expect(mockSendDriverReminderEmail).not.toHaveBeenCalled()
+    expect(mockLogEmail).not.toHaveBeenCalledWith(expect.objectContaining({ recipient: 'driver@example.com' }))
+    // The client reminder is not part of the rule.
+    expect(mockSendClientReminderEmail).toHaveBeenCalledTimes(1)
+    expect(log).toHaveBeenCalledWith(
+      `[cron/reminder-24h] driver notice skipped booking=${TEST_BOOKING.id} code=test_booking_real_driver`,
+    )
+    log.mockRestore()
+  })
+
+  it('D-08: a test driver on a test booking gets the reminder as usual', async () => {
+    mountFlagged([TEST_BOOKING], { isTest: true })
+    await run()
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+    expect(mockLogEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ emailType: 'reminder_24h', recipient: 'driver@example.com' }),
+    )
+  })
+
+  it('a real booking with a real driver is reminded as before, with no driver flag read', async () => {
+    const { driverSelect } = mountFlagged([{ ...TEST_BOOKING, is_test: false }], { isTest: false })
+    await run()
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+    expect(driverSelect).not.toHaveBeenCalled()
+  })
+
+  it('a failed driver flag read allows the reminder', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mountFlagged([TEST_BOOKING], { readFails: true })
+    await run()
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+    error.mockRestore()
+  })
+
+  it('a skipped test booking does not stop the reminders of the other bookings in the run', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const real = {
+      ...BOOKING_WITH_DRIVER,
+      id: 'booking-uuid-0002',
+      booking_reference: 'PRG-REAL',
+      is_test: false,
+    }
+    mountFlagged([TEST_BOOKING, real], { isTest: false })
+
+    const res = await run()
+
+    expect(await res.json()).toMatchObject({ ok: true, processed: 2, failed: 0 })
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+    expect(mockSendDriverReminderEmail.mock.calls[0][0]).toMatchObject({ booking_reference: 'PRG-REAL' })
+    expect(mockSendClientReminderEmail).toHaveBeenCalledTimes(2)
+    log.mockRestore()
+  })
+
+  it('the bookings query reads is_test and never the driver flag', async () => {
+    mountFlagged([TEST_BOOKING], { isTest: true })
+    await run()
+    const columns = String(mockSelect.mock.calls[0][0])
+    expect(columns).toMatch(/\bis_test\b/)
+    expect(columns).toContain('drivers!inner(name, email)')
+  })
+})
