@@ -31,6 +31,7 @@ import {
 } from './bookingTypes'
 import { vehicleShortLabel } from '@/lib/fleet'
 import { clientNameDisplay, leadPassengerLabel, passengerDisplayName } from '@/lib/reservation-display'
+import { TEST_FILTER_CHIPS, TEST_FILTER_EMPTY, TEST_FILTER_GROUP_LABEL, type TestFilter } from '@/lib/gnet-test-flag'
 
 type Booking = AdminBooking
 
@@ -111,6 +112,23 @@ function GnetNewPartnerChip({ booking, marginLeft }: { booking: Booking; marginL
   )
 }
 
+/** The one look of the 32px chips of the filter bar (the Unpaid chip keeps its own warning colours). */
+function filterChipStyle(isActive: boolean): React.CSSProperties {
+  return {
+    height: '32px',
+    padding: '0 12px',
+    fontFamily: 'var(--font-montserrat)',
+    fontSize: '11px',
+    letterSpacing: '0.06em',
+    borderRadius: '2px',
+    cursor: 'pointer',
+    background: isActive ? 'var(--admin-accent-tint)' : 'transparent',
+    border: isActive ? '1px solid var(--copper)' : '1px solid var(--anthracite-light)',
+    color: isActive ? 'var(--offwhite)' : 'var(--warmgrey)',
+    transition: 'border-color 150ms ease, color 150ms ease',
+  }
+}
+
 interface BookingsTableProps {
   // DISP-02: the persisted default, read from /api/admin/settings by the
   // parent page. Treated as read-only here — this component NEVER writes
@@ -181,6 +199,9 @@ export default function BookingsTable({
   // D-08: a SEPARATE status dimension from tripType — the 'Unpaid' chip
   // coexists with the trip-type chips rather than replacing them.
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  // Phase 100 (D-13): test reservations are listed unless hidden or isolated. The list's own state, like 'Unpaid': not
+  // in the URL and not shared with the Board and the Calendar. null is 'With test' and sends nothing.
+  const [testFilter, setTestFilter] = useState<TestFilter | null>(null)
   const [search, setSearch] = useState(deepLinkSearch || initialSearch)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -275,6 +296,7 @@ export default function BookingsTable({
       if (endDate) params.set('endDate', endDate)
       if (tripType !== 'all') params.set('tripType', tripType)
       if (statusFilter !== 'all') params.set('status', statusFilter)
+      if (testFilter) params.set('test', testFilter)
       if (debouncedSearch) params.set('search', debouncedSearch)
       // Cancelled bookings are not part of the working list; the server keeps them in the history views
       // (Past, All, a past date range, a search).
@@ -303,7 +325,7 @@ export default function BookingsTable({
     } finally {
       setLoading(false)
     }
-  }, [page, tripType, statusFilter, debouncedSearch, startDate, endDate, horizon, horizonDays])
+  }, [page, tripType, statusFilter, testFilter, debouncedSearch, startDate, endDate, horizon, horizonDays])
 
   useEffect(() => {
     fetchBookings()
@@ -541,6 +563,14 @@ export default function BookingsTable({
   // future-only query.
   const isFutureEmpty = displayHorizon === 'future' && !dateRangeActive
 
+  // Shown when no row is loaded, in the table and in the cards. 'Only test' has its own words, which win.
+  const [emptyHeading, emptyBody] =
+    testFilter === 'only'
+      ? [TEST_FILTER_EMPTY.heading, TEST_FILTER_EMPTY.body]
+      : isFutureEmpty
+        ? ['No upcoming trips', 'Every confirmed booking has passed. Switch to Past or All to see historical trips.']
+        : ['No bookings found.', 'Adjust your filters or check back later.']
+
   return (
     <div>
       {/* Filter bar */}
@@ -560,19 +590,7 @@ export default function BookingsTable({
             <button
               key={seg.value}
               onClick={() => handleFilterChange(setHorizon)(seg.value)}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                fontFamily: 'var(--font-montserrat)',
-                fontSize: '11px',
-                letterSpacing: '0.06em',
-                borderRadius: '2px',
-                cursor: 'pointer',
-                background: isActive ? 'var(--admin-accent-tint)' : 'transparent',
-                border: isActive ? '1px solid var(--copper)' : '1px solid var(--anthracite-light)',
-                color: isActive ? 'var(--offwhite)' : 'var(--warmgrey)',
-                transition: 'border-color 150ms ease, color 150ms ease',
-              }}
+              style={filterChipStyle(isActive)}
             >
               {seg.label}
             </button>
@@ -621,19 +639,7 @@ export default function BookingsTable({
         {/* Date range button */}
         <button
           onClick={() => setShowDateFilter(v => !v)}
-          style={{
-            height: '32px',
-            padding: '0 12px',
-            fontFamily: 'var(--font-montserrat)',
-            fontSize: '11px',
-            letterSpacing: '0.06em',
-            borderRadius: '2px',
-            cursor: 'pointer',
-            background: showDateFilter ? 'var(--admin-accent-tint)' : 'transparent',
-            border: showDateFilter ? '1px solid var(--copper)' : '1px solid var(--anthracite-light)',
-            color: showDateFilter ? 'var(--offwhite)' : 'var(--warmgrey)',
-            transition: 'border-color 150ms ease, color 150ms ease',
-          }}
+          style={filterChipStyle(showDateFilter)}
         >
           Date Range
         </button>
@@ -712,19 +718,7 @@ export default function BookingsTable({
             <button
               key={chip.value}
               onClick={() => handleFilterChange(setTripType)(chip.value)}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                fontFamily: 'var(--font-montserrat)',
-                fontSize: '11px',
-                letterSpacing: '0.06em',
-                borderRadius: '2px',
-                cursor: 'pointer',
-                background: isActive ? 'var(--admin-accent-tint)' : 'transparent',
-                border: isActive ? '1px solid var(--copper)' : '1px solid var(--anthracite-light)',
-                color: isActive ? 'var(--offwhite)' : 'var(--warmgrey)',
-                transition: 'border-color 150ms ease, color 150ms ease',
-              }}
+              style={filterChipStyle(isActive)}
             >
               {chip.label}
             </button>
@@ -750,6 +744,30 @@ export default function BookingsTable({
         >
           Unpaid
         </button>
+
+        <div style={{ width: '1px', height: '20px', background: 'var(--anthracite-light)' }} />
+
+        {/* Test reservations (D-13): 'With test' is the default and sends nothing */}
+        <div
+          role="group"
+          aria-label={TEST_FILTER_GROUP_LABEL}
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}
+        >
+          {TEST_FILTER_CHIPS.map(chip => {
+            const isActive = testFilter === chip.value
+            return (
+              <button
+                key={chip.label}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => { setTestFilter(chip.value); setPage(0) }}
+                style={filterChipStyle(isActive)}
+              >
+                {chip.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {/* Mobile card layout */}
@@ -781,17 +799,8 @@ export default function BookingsTable({
               fontSize: '13px',
               color: 'var(--warmgrey)',
             }}>
-              {isFutureEmpty ? (
-                <>
-                  <div>No upcoming trips</div>
-                  <div style={{ marginTop: '8px' }}>Every confirmed booking has passed. Switch to Past or All to see historical trips.</div>
-                </>
-              ) : (
-                <>
-                  <div>No bookings found.</div>
-                  <div style={{ marginTop: '8px' }}>Adjust your filters or check back later.</div>
-                </>
-              )}
+              <div>{emptyHeading}</div>
+              <div style={{ marginTop: '8px' }}>{emptyBody}</div>
             </div>
           ) : (
             bookings.map((booking) => {
@@ -1071,17 +1080,8 @@ export default function BookingsTable({
                     color: 'var(--warmgrey)',
                   }}
                 >
-                  {isFutureEmpty ? (
-                    <>
-                      <div>No upcoming trips</div>
-                      <div style={{ marginTop: '8px' }}>Every confirmed booking has passed. Switch to Past or All to see historical trips.</div>
-                    </>
-                  ) : (
-                    <>
-                      <div>No bookings found.</div>
-                      <div style={{ marginTop: '8px' }}>Adjust your filters or check back later.</div>
-                    </>
-                  )}
+                  <div>{emptyHeading}</div>
+                  <div style={{ marginTop: '8px' }}>{emptyBody}</div>
                 </td>
               </tr>
             ) : (
