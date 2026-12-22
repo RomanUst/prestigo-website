@@ -70,6 +70,10 @@ interface World {
   assignmentsError?: boolean
   booking?: Record<string, unknown> | null
   bookingError?: boolean
+  /** The address of the drivers read with .in() (the removed driver); null is a driver without one. */
+  releaseEmail?: string | null
+  releaseReadError?: boolean
+  stampError?: 'answer' | 'throw'
 }
 
 const BOOKING = {
@@ -81,21 +85,34 @@ const BOOKING = {
 
 /**
  * drivers, driver_assignments and bookings, each read as select(...).eq('id', x).maybeSingle(); drivers also as
- * select(...).in('id', ids); inserts are recorded.
+ * select(...).in('id', ids); inserts are recorded, and so is the notified_at stamp of gnet_partner_events
+ * (update(...).eq('id', x).is('notified_at', null)).
  */
 function serve(world: World = {}) {
   const reads: Array<{ table: string; column: string; value: string }> = []
   const inserts: Array<{ table: string; rows: unknown }> = []
+  const stamps: Array<{ table: string; values: unknown; filters: unknown[][] }> = []
   mockFrom.mockImplementation((table: string) => ({
+    update: (values: unknown) => ({
+      eq: (column: string, value: unknown) => ({
+        is: async (nullColumn: string, nullValue: unknown) => {
+          mockStamp()
+          if (world.stampError === 'throw') throw new Error('secret row text')
+          stamps.push({ table, values, filters: [['eq', column, value], ['is', nullColumn, nullValue]] })
+          return { error: world.stampError ? { code: 'XX009', message: 'secret row text' } : null }
+        },
+      }),
+    }),
     insert: async (rows: unknown) => {
       inserts.push({ table, rows })
       return { error: null }
     },
     select: () => ({
-      in: async (_column: string, ids: string[]) => ({
-        data: ids.map((id) => ({ id, email: 'driver@example.com', name: 'Jan' })),
-        error: null,
-      }),
+      in: async (_column: string, ids: string[]) => {
+        if (world.releaseReadError) return { data: null, error: { code: 'XX004', message: 'secret row text' } }
+        const email = world.releaseEmail === undefined ? 'driver@example.com' : world.releaseEmail
+        return { data: ids.map((id) => ({ id, email, name: 'Jan' })), error: null }
+      },
       eq: (column: string, value: string) => ({
         maybeSingle: async () => {
           reads.push({ table, column, value })
@@ -113,8 +130,11 @@ function serve(world: World = {}) {
       }),
     }),
   }))
-  return { reads, inserts }
+  return { reads, inserts, stamps }
 }
+
+/** Called for every notified_at stamp, so its order against the senders can be asserted. */
+const mockStamp = vi.fn()
 
 const driverLogs = () => mockLogEmail.mock.calls.filter((c) => c[0].emailType === 'driver_cancelled')
 
@@ -123,6 +143,7 @@ const savedManager = process.env.MANAGER_EMAIL
 let errSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
+  mockStamp.mockReset()
   mockFrom.mockReset()
   mockPush.mockReset()
   mockPush.mockResolvedValue({ sent: 1, pruned: 0 })
@@ -218,7 +239,7 @@ describe('notifyPartnerCancel: the assigned driver (D-11, D-14, CHG-03)', () => 
 
   it('a rejected push does not stop the email and nothing is thrown', async () => {
     mockPush.mockRejectedValue(new Error('secret endpoint'))
-    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toBeUndefined()
+    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toEqual({ complete: false })
     expect(mockDriverEmail).toHaveBeenCalledTimes(1)
   })
 
@@ -236,13 +257,13 @@ describe('notifyPartnerCancel: the assigned driver (D-11, D-14, CHG-03)', () => 
     mockFrom.mockImplementation(() => {
       throw new Error('secret driver@example.com')
     })
-    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toBeUndefined()
+    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toEqual({ complete: false })
     serve()
     mockLogEmail.mockRejectedValue(new Error('secret driver@example.com'))
-    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toBeUndefined()
+    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toEqual({ complete: false })
     mockLogEmail.mockResolvedValue(true)
     mockDriverEmail.mockRejectedValue(new Error('secret driver@example.com'))
-    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toBeUndefined()
+    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toEqual({ complete: false })
     const logged = JSON.stringify(errSpy.mock.calls)
     expect(errSpy.mock.calls.length).toBeGreaterThan(0)
     expect(logged).not.toContain('secret')
@@ -359,7 +380,7 @@ describe('notifyPartnerCancel: the office (D-05, D-17)', () => {
     await notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })
     expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
     mockOfficeAlert.mockRejectedValue(new Error('secret office@example.com'))
-    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: refused })).resolves.toBeUndefined()
+    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: refused })).resolves.toEqual({ complete: false })
     expect(JSON.stringify(errSpy.mock.calls)).not.toContain('secret')
   })
 })
@@ -662,14 +683,14 @@ describe('notifyPartnerUpdate: the assigned driver (D-08, D-11, D-12)', () => {
 
   it('a rejected push does not stop the email; failing reads and senders never escape and log no partner text', async () => {
     mockPush.mockRejectedValue(new Error('secret endpoint'))
-    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toBeUndefined()
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toEqual({ complete: false })
     expect(mockChangeEmail).toHaveBeenCalledTimes(1)
     mockChangeEmail.mockRejectedValue(new Error('secret driver@example.com'))
-    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toBeUndefined()
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toEqual({ complete: false })
     mockFrom.mockImplementation(() => {
       throw new Error('secret driver@example.com')
     })
-    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toBeUndefined()
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: updatedOutcome() })).resolves.toEqual({ complete: false })
     const logged = JSON.stringify(errSpy.mock.calls)
     expect(errSpy.mock.calls.length).toBeGreaterThan(0)
     for (const secret of ['secret', 'driver@example.com', 'Jan', 'Dresden']) expect(logged).not.toContain(secret)
@@ -900,12 +921,12 @@ describe('notifyPartnerUpdate: the removed driver (D-09)', () => {
   it('a failing release notice, log or alert never escapes and never stops the other parts', async () => {
     mockPush.mockRejectedValue(new Error('secret endpoint'))
     mockRemovedEmail.mockRejectedValue(new Error('secret driver@example.com'))
-    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() })).resolves.toBeUndefined()
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() })).resolves.toEqual({ complete: false })
     expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
     mockOfficeAlert.mockRejectedValue(new Error('secret office@example.com'))
-    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() })).resolves.toBeUndefined()
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: released() })).resolves.toEqual({ complete: false })
     mockLogEmail.mockRejectedValue(new Error('secret office@example.com'))
-    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: refusedUpdate })).resolves.toBeUndefined()
+    await expect(notifyPartnerUpdate({ bookingId: 'b-1', outcome: refusedUpdate })).resolves.toEqual({ complete: false })
     expect(JSON.stringify(errSpy.mock.calls)).not.toContain('secret')
   })
 
@@ -956,5 +977,153 @@ describe('sendGnetPartnerChangeAlert: whether the driver was told (D-16)', () =>
     expect(removed.some((l) => l.startsWith('Driver told about the change'))).toBe(false)
     const none = await textOf({ driverName: null })
     expect(none.some((l) => l.startsWith('Driver told about the change'))).toBe(false)
+  })
+})
+
+// ── Plan 99-16: the notified_at stamp (CR-01) ─────────────────────────────────────────────────────────────────────
+
+const stampOf = (eventId: string) => ({
+  table: 'gnet_partner_events',
+  values: { notified_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+  filters: [['eq', 'id', eventId], ['is', 'notified_at', null]],
+})
+
+const cancel = (outcome: PartnerCancelOutcome) => () => notifyPartnerCancel({ bookingId: 'b-1', outcome })
+const update = (outcome: PartnerUpdateOutcome) => () => notifyPartnerUpdate({ bookingId: 'b-1', outcome })
+
+describe('the notified_at stamp: a complete notice (99-16, CR-01)', () => {
+  const complete: Array<[string, () => Promise<unknown>, string]> = [
+    ['a cancelled trip', cancel(cancelled()), 'ev-1'],
+    ['a refused cancel', cancel(refused), 'ev-2'],
+    ['an applied update', update(updatedOutcome()), 'ev-u-1'],
+    ['an applied update with a removed driver', update(released()), 'ev-u-1'],
+    ['a refused update', update(refusedUpdate), 'ev-u-2'],
+  ]
+  it.each(complete)('%s: stamped once, after the last step', async (_name, run, eventId) => {
+    const { stamps } = serve()
+    await expect(run()).resolves.toEqual({ complete: true })
+    expect(stamps).toEqual([stampOf(eventId)])
+    expect(mockStamp.mock.invocationCallOrder[0]).toBeGreaterThan(mockOfficeAlert.mock.invocationCallOrder[0])
+  })
+
+  const nothingToDo: Array<[string, World, () => void, () => Promise<unknown>]> = [
+    ['no assignment', {}, () => {}, cancel(cancelled({ assignment: null }))],
+    ['an offered, not accepted, driver', {}, () => {}, cancel(cancelled({ assignment: { assignmentId: 'as-1', driverId: 'd-1', assignmentStatus: 'pending' } }))],
+    ['a driver without an e-mail', { drivers: { email: null, name: 'Jan' } }, () => {}, cancel(cancelled())],
+    ['every e-mail suppressed by the email log', {}, () => mockLogEmail.mockResolvedValue(false), cancel(cancelled())],
+    [
+      'no MANAGER_EMAIL (the sender answers false)',
+      {},
+      () => {
+        delete process.env.MANAGER_EMAIL
+        mockOfficeAlert.mockResolvedValue(false)
+      },
+      cancel(refused),
+    ],
+    ['a removed driver without an e-mail', { releaseEmail: null }, () => {}, update(released())],
+    ['a removed-driver e-mail suppressed by the email log', {}, () => mockLogEmail.mockResolvedValue(false), update(released())],
+  ]
+  it.each(nothingToDo)('nothing to do counts as done: %s', async (_name, world, arrange, run) => {
+    const { stamps } = serve(world)
+    arrange()
+    await expect(run()).resolves.toEqual({ complete: true })
+    expect(stamps).toHaveLength(1)
+  })
+
+  it('an answer without an event stamps nothing', async () => {
+    const { stamps } = serve()
+    const runs = [
+      cancel({ status: 'replay', reference: 'PRG-C-1' }),
+      cancel({ status: 'finished', reference: 'PRG-C-1' }),
+      cancel({ status: 'not_gnet' }),
+      update({ status: 'unchanged', reference: 'PRG-U-1', bookingStatus: 'assigned', priceKey: null }),
+      update({ status: 'past', reference: 'PRG-U-1', bookingStatus: 'pending' }),
+      update({ status: 'closed' }),
+    ]
+    for (const run of runs) await expect(run()).resolves.toEqual({ complete: true })
+    expect(stamps).toEqual([])
+  })
+
+  it.each(['answer', 'throw'] as const)('a failed stamp (%s) is logged with a fixed code and never throws', async (stampError) => {
+    serve({ stampError })
+    await expect(notifyPartnerCancel({ bookingId: 'b-1', outcome: cancelled() })).resolves.toEqual({ complete: true })
+    const logged = JSON.stringify(errSpy.mock.calls)
+    expect(logged).toContain('notified stamp failed')
+    expect(logged).not.toContain('secret')
+  })
+})
+
+describe('the notified_at stamp: a failed step leaves the event unsent (99-16, CR-01)', () => {
+  const failing: Array<[string, World, () => void, () => Promise<unknown>]> = [
+    ['the driver "Trip cancelled" e-mail is not accepted', {}, () => mockDriverEmail.mockResolvedValue(false), cancel(cancelled())],
+    ['the office mail of a cancel is not accepted', {}, () => mockOfficeAlert.mockResolvedValue(false), cancel(cancelled())],
+    ['the office mail of a refused cancel is not accepted', {}, () => mockOfficeAlert.mockResolvedValue(false), cancel(refused)],
+    ['the office mail of a refused update is not accepted', {}, () => mockOfficeAlert.mockResolvedValue(false), update(refusedUpdate)],
+    ['the office mail of an applied update is not accepted', {}, () => mockOfficeAlert.mockResolvedValue(false), update(updatedOutcome())],
+    ['the "Trip changed" e-mail is not accepted', {}, () => mockChangeEmail.mockResolvedValue(false), update(updatedOutcome())],
+    ['the driver push throws', {}, () => mockPush.mockRejectedValue(new Error('x')), cancel(cancelled())],
+    ['the email log throws', {}, () => mockLogEmail.mockRejectedValue(new Error('x')), cancel(refused)],
+    ['the driver row cannot be read', { driversError: true }, () => {}, cancel(cancelled())],
+    ['the booking of a "Trip changed" e-mail cannot be read', { bookingError: true }, () => {}, update(updatedOutcome())],
+    ['the removed-driver e-mail is not accepted', {}, () => mockRemovedEmail.mockResolvedValue(false), update(released())],
+    ['the removed-driver e-mail throws', {}, () => mockRemovedEmail.mockRejectedValue(new Error('x')), update(released())],
+    ['the removed driver cannot be read', { releaseReadError: true }, () => {}, update(released())],
+  ]
+  it.each(failing)('%s: no stamp', async (_name, world, arrange, run) => {
+    const { stamps } = serve(world)
+    arrange()
+    await expect(run()).resolves.toEqual({ complete: false })
+    expect(stamps).toEqual([])
+    // The other parts still ran: the office is tried whatever happened to a driver.
+    expect(JSON.stringify(errSpy.mock.calls)).not.toContain('secret')
+  })
+})
+
+describe('the notices are at-least-once: declared limits (99-16)', () => {
+  /** The email log as lib/email-log.ts behaves: the row is written before the send and suppresses for 10 minutes. */
+  function tenMinuteLog() {
+    let now = 0
+    const recorded = new Map<string, number>()
+    mockLogEmail.mockImplementation(async (p: { bookingId: string; emailType: string; recipient: string }) => {
+      const key = `${p.bookingId}|${p.emailType}|${p.recipient}`
+      const at = recorded.get(key)
+      if (at !== undefined && now - at < 10 * 60_000) return false
+      recorded.set(key, now)
+      return true
+    })
+    return { pass: (minutes: number) => { now += minutes * 60_000 } }
+  }
+
+  it('overlap: two runs whose email-log check both passed send the e-mail twice; both pushes carry the same tag', async () => {
+    // The log checks and then inserts, so a catch-up that overlaps the first request's own after() can pass too.
+    mockLogEmail.mockResolvedValue(true)
+    await Promise.all([cancel(cancelled())(), cancel(cancelled())()])
+    expect(mockDriverEmail).toHaveBeenCalledTimes(2)
+    expect(mockPush).toHaveBeenCalledTimes(2)
+    expect(mockPush.mock.calls.map((c) => c[2].tag)).toEqual(['partner-cancel-b-1', 'partner-cancel-b-1'])
+  })
+
+  it('a step that keeps failing: each repeat after 10 minutes sends the steps that had worked again', async () => {
+    const clock = tenMinuteLog()
+    const { stamps } = serve()
+    mockOfficeAlert.mockResolvedValue(false)
+    await expect(cancel(cancelled())()).resolves.toEqual({ complete: false })
+    clock.pass(11)
+    await expect(cancel(cancelled())()).resolves.toEqual({ complete: false })
+    expect(mockDriverEmail).toHaveBeenCalledTimes(2)
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(2)
+    expect(stamps).toEqual([])
+  })
+
+  it('a repeat inside 10 minutes of a failed send sends nothing the log recorded and counts as complete', async () => {
+    // The log records the attempt, not the success: the failed mail is not sent again and the event is stamped.
+    tenMinuteLog()
+    const { stamps } = serve()
+    mockOfficeAlert.mockResolvedValue(false)
+    await expect(cancel(cancelled())()).resolves.toEqual({ complete: false })
+    await expect(cancel(cancelled())()).resolves.toEqual({ complete: true })
+    expect(mockDriverEmail).toHaveBeenCalledTimes(1)
+    expect(mockOfficeAlert).toHaveBeenCalledTimes(1)
+    expect(stamps).toEqual([stampOf('ev-1')])
   })
 })

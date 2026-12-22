@@ -8,8 +8,9 @@ let afterShouldThrow = false
 const {
   mockGetPricingConfig, mockSupabaseFrom, mockPublicFrom, mockFetch, mockRpc, mockSendPartnerAlert, mockDispatchAfterResponse,
   mockPushGnetStatus, mockAdvanceBookingStatus, mockPushGnetForTransition, mockEnqueueOutbox, mockNotifyPartnerCancel,
-  mockNotifyPartnerUpdate,
+  mockNotifyPartnerUpdate, mockNotifyPending,
 } = vi.hoisted(() => ({
+  mockNotifyPending: vi.fn(),
   mockEnqueueOutbox: vi.fn(),
   mockNotifyPartnerCancel: vi.fn(),
   mockNotifyPartnerUpdate: vi.fn(),
@@ -63,6 +64,8 @@ vi.mock('@/lib/gnet-partner-notify', () => ({
   notifyPartnerCancel: mockNotifyPartnerCancel,
   notifyPartnerUpdate: mockNotifyPartnerUpdate,
 }))
+// Phase 99 (CR-01): the catch-up of notices a lost answer never sent, imported lazily the same way.
+vi.mock('@/lib/gnet-partner-notice-catchup', () => ({ notifyPendingPartnerEvents: mockNotifyPending }))
 
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient:    () => ({ from: mockSupabaseFrom, rpc: mockRpc }),
@@ -192,6 +195,7 @@ beforeEach(() => {
   mockSendPartnerAlert.mockReset()
   mockNotifyPartnerCancel.mockReset()
   mockNotifyPartnerUpdate.mockReset()
+  mockNotifyPending.mockReset()
   mockRpc.mockReset()
   mockDispatchAfterResponse.mockReset()
   mockEnqueueOutbox.mockReset()
@@ -1405,6 +1409,8 @@ describe('POST /api/gnet/farmin partner CANCEL through gnet_apply_cancel (99-05:
     expect(mockPushGnetStatus).not.toHaveBeenCalled()
     expect(mockPushGnetForTransition).not.toHaveBeenCalled()
     expect(mockAdvanceBookingStatus).not.toHaveBeenCalled()
+    // A first answer sends its own notice: no catch-up next to it.
+    expect(mockNotifyPending).not.toHaveBeenCalled()
   })
 
   for (const [reason, message] of [
@@ -1423,13 +1429,35 @@ describe('POST /api/gnet/farmin partner CANCEL through gnet_apply_cancel (99-05:
         outcome: expect.objectContaining({ status: 'refused', reason, reference: 'PRG-C-1' }),
       })
       expect(mockPushGnetForTransition).not.toHaveBeenCalled()
+      expect(mockNotifyPending).not.toHaveBeenCalled()
     })
   }
 
-  it('a replay is the same success and schedules no notice', async () => {
+  it('a replay is the same success and catches up, after the answer, what the first request never sent (CR-01)', async () => {
     wireCancel(() => ({ data: { status: 'replay', booking_reference: 'PRG-C-1' }, error: null }))
     expect(await answerOf()).toEqual({ status: 200, body: { success: true, reservationId: 'PRG-C-1', transactionId: 'tx-001' } })
-    expect(afterCallbacks).toHaveLength(0)
+    expect(mockNotifyPending).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(1)
+    await runAfter()
+    expect(mockNotifyPending.mock.calls).toEqual([['b-c-1']])
+    expect(mockNotifyPartnerCancel).not.toHaveBeenCalled()
+  })
+
+  it('a replay answers the same when after() throws, and a failing catch-up is logged by code only', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const success = { status: 200, body: { success: true, reservationId: 'PRG-C-1', transactionId: 'tx-001' } }
+    wireCancel(() => ({ data: { status: 'replay', booking_reference: 'PRG-C-1' }, error: null }))
+    afterShouldThrow = true
+    expect(await answerOf()).toEqual(success)
+    afterShouldThrow = false
+    mockNotifyPending.mockRejectedValue(new Error('secret detail'))
+    expect(await answerOf()).toEqual(success)
+    await expect(runAfter()).resolves.toBeUndefined()
+    expect(errSpy.mock.calls).toEqual([['[gnet-farmin] partner notice catch-up failed code=exception']])
+    expect(warnSpy.mock.calls).toEqual([['[gnet-farmin] after() unavailable, partner notice catch-up skipped']])
+    warnSpy.mockRestore()
+    errSpy.mockRestore()
   })
 
   it('WR-05: a finished trip is refused "Reservation already finished" and schedules no notice (D-04)', async () => {
@@ -1521,6 +1549,8 @@ describe('POST /api/gnet/farmin partner CANCEL through gnet_apply_cancel (99-05:
     // The notice module is loaded only inside after().
     expect(source).not.toMatch(/^import[^\n]*gnet-partner-notify/m)
     expect(source).toContain("await import('@/lib/gnet-partner-notify')")
+    expect(source).not.toMatch(/^import[^\n]*gnet-partner-notice-catchup/m)
+    expect(source).toContain("await import('@/lib/gnet-partner-notice-catchup')")
   })
 })
 
