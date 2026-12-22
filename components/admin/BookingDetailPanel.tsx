@@ -21,6 +21,7 @@ import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { formatMinor } from '@/lib/payments/money'
 import { TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { vehicleLabel } from '@/lib/fleet'
+import { isTestBooking, TEST_MARK_TITLE } from '@/lib/gnet-test-flag'
 import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking, type AdminLocationParts } from './bookingTypes'
 import type { BookingMovesApi } from './useBookingMoves'
 import {
@@ -329,6 +330,23 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
 
   return (
     <div data-testid="booking-detail-panel">
+      {/* Phase 100 (D-12): what a test reservation means, in the sentence of the TEST chip. Plain text, no live region. */}
+      {isTestBooking(booking) && (
+        <div
+          data-testid={`booking-test-note-${booking.id}`}
+          style={{
+            background: 'var(--admin-hover)',
+            border: '1px solid var(--admin-border-strong)',
+            borderRadius: 'var(--admin-radius-md)',
+            padding: '16px',
+            marginBottom: '16px',
+            fontSize: 'var(--admin-fs-body)',
+            color: 'var(--admin-text)',
+          }}
+        >
+          {TEST_MARK_TITLE}
+        </div>
+      )}
       {hasOpenNoShowRequest(booking) && booking.no_show_requested_at && (
         <NoShowBanner
           bookingId={booking.id}
@@ -378,7 +396,7 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         )}
         {booking.booking_source === 'gnet' && (
           <div style={{ gridColumn: '1 / -1' }}>
-            <DetailField label="GNet exchange" value={<GnetPushBlock booking={booking} onPatched={onPatched} />} />
+            <DetailField label="GNet status delivery" value={<GnetPushBlock booking={booking} onPatched={onPatched} />} />
           </div>
         )}
         {/* Phase 99 (D-16): what the partner changed, asked for or cancelled, with the "Reviewed" press. */}
