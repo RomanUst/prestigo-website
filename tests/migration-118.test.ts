@@ -66,6 +66,7 @@ function arrayWords(body: string): string[] {
 const stamp = fn('gnet_stamp_test_booking')
 const preview = fn('gnet_partner_test_preview')
 const setTest = fn('gnet_partner_set_test')
+const rule = fn('driver_assignments_test_rule')
 
 describe('118: scope of the file', () => {
   it('exists and is not trivially small', () => {
@@ -85,6 +86,7 @@ describe('118: scope of the file', () => {
   it('creates exactly the functions of plan 100-01', () => {
     const names = [...m118.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
     expect(names.sort()).toEqual([
+      'driver_assignments_test_rule',
       'gnet_partner_set_test',
       'gnet_partner_test_preview',
       'gnet_stamp_test_booking',
@@ -295,5 +297,51 @@ describe('118 gnet_partner_set_test: the sender switch (D-03, D-07)', () => {
   it('never writes the evidence hold', () => {
     expect(setTest).not.toBe('')
     expect(setTest).not.toContain('evidence_hold')
+  })
+})
+
+describe('118 driver_assignments_test_rule: both directions (D-08, D-09)', () => {
+  it('is a hardened trigger function with no grant', () => {
+    expect(rule).toContain('public.driver_assignments_test_rule() RETURNS trigger')
+    expectHardened('driver_assignments_test_rule', 'driver_assignments_test_rule()')
+    expect(flat).not.toMatch(/GRANT [^;]*driver_assignments_test_rule/)
+  })
+
+  it('compares the flag of the booking with the flag of the driver', () => {
+    expect(rule).toContain('SELECT b.is_test INTO v_booking_test FROM public.bookings b WHERE b.id = NEW.booking_id;')
+    expect(rule).toContain('SELECT d.is_test INTO v_driver_test FROM public.drivers d WHERE d.id = NEW.driver_id;')
+    const at = positions(rule, [
+      'SELECT b.is_test',
+      'SELECT d.is_test',
+      'IF v_booking_test <> v_driver_test THEN',
+      "RAISE EXCEPTION 'test_driver_rule' USING ERRCODE = '23514';",
+      'END IF;',
+      'RETURN NEW;',
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+  })
+
+  it('refuses in both directions with one comparison: a missing link or row is NULL and passes', () => {
+    expect(rule).not.toBe('')
+    expect(rule).not.toContain('IS DISTINCT FROM')
+    expect(rule).not.toMatch(/COALESCE/i)
+    expect(rule.match(/RAISE/g)).toHaveLength(1)
+  })
+
+  it('raises a fixed message that carries no row value', () => {
+    const raise = /RAISE [^;]*;/.exec(rule)?.[0] ?? ''
+    expect(raise).toBe("RAISE EXCEPTION 'test_driver_rule' USING ERRCODE = '23514';")
+    expect(raise).not.toContain('%')
+  })
+
+  it('fires before an insert and before a change of driver_id or booking_id', () => {
+    expect(flat).toContain(
+      'CREATE TRIGGER driver_assignments_test_rule BEFORE INSERT OR UPDATE OF driver_id, booking_id ON public.driver_assignments FOR EACH ROW EXECUTE FUNCTION public.driver_assignments_test_rule();',
+    )
+  })
+
+  it('re-creates neither calendar trigger', () => {
+    const triggers = [...flat.matchAll(/CREATE TRIGGER (\w+)/g)].map((m) => m[1])
+    expect(triggers.sort()).toEqual(['driver_assignments_test_rule', 'gnet_bookings_stamp_test'])
   })
 })
