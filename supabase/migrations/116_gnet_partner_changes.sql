@@ -9,14 +9,16 @@
 --
 -- Schema FILE only - applied LIVE by the orchestrator through the Supabase MCP (plan 99-11), with the rolled-back smoke
 -- 99-01-smoke-116.sql run right after.
--- Additive for the deployed code: one new table, two nullable columns and new functions only. 111-115 are live and not
+-- Additive for the deployed code: one new table, nullable columns and new functions only. 104-115 are live and not
 -- edited.
 -- The threshold is judged on the stored pickup in gnet_bookings.pickup_tz, never on bookings.pickup_utc.
 --
 -- What this file adds:
 --   1. booking_edit_audit_log.source          who wrote a history row ('gnet_partner'); office rows stay NULL
---   2. gnet_bookings.reference_amount_eur     the newly computed reference figure next to an agreed price
---   3. public.gnet_partner_events             one row per partner request that did something (office and driver markers)
+--   2. gnet_bookings.reference_amount_eur     the newly computed reference figure next to an agreed price, with the state
+--      and job key of its run                 (reference_calc_state, reference_job_key)
+--   3. public.gnet_partner_events             one row per partner request that did something (office and driver markers,
+--                                             and notified_at for the notices)
 --   4. public.gnet_partner_refusal(...)       internal helper: the one threshold rule
 --   5. public.gnet_current_assignment(uuid)   internal helper: the pickTripAssignment rule of lib/fleet.ts
 --   6. public.gnet_apply_cancel(uuid)         one partner CANCEL decided, written and answered in one transaction
@@ -46,12 +48,24 @@ BEGIN
 END
 $$;
 
--- == 2. gnet_bookings.reference_amount_eur ============================================================================
+-- == 2. gnet_bookings: the reference figure and its run ===============================================================
 -- D-18: after a price was agreed, a change of route, class or duration never re-prices it. The newly computed reference
 -- figure is stored here for the office; the agreed price is not touched.
 ALTER TABLE public.gnet_bookings
   ADD COLUMN IF NOT EXISTS reference_amount_eur integer
     CONSTRAINT gnet_bookings_reference_amount_eur_check CHECK (reference_amount_eur IS NULL OR reference_amount_eur > 0);
+
+-- The state of the reference run (pending while it is queued, done with the figure, failed when it gave up) and the
+-- outbox key of the newest run, so an older run can never overwrite a newer one (UWR-05, IN-02).
+ALTER TABLE public.gnet_bookings
+  ADD COLUMN IF NOT EXISTS reference_calc_state text
+    CONSTRAINT gnet_bookings_reference_calc_state_check
+      CHECK (reference_calc_state IS NULL OR reference_calc_state IN ('pending', 'done', 'failed'));
+
+ALTER TABLE public.gnet_bookings
+  ADD COLUMN IF NOT EXISTS reference_job_key text
+    CONSTRAINT gnet_bookings_reference_job_key_check
+      CHECK (reference_job_key IS NULL OR char_length(reference_job_key) BETWEEN 1 AND 120);
 
 -- == 3. gnet_partner_events ===========================================================================================
 -- One row per partner request that did something: field names and flags only, never values. Old and new values live in
@@ -74,6 +88,9 @@ CREATE TABLE IF NOT EXISTS public.gnet_partner_events (
   reviewed_at               timestamptz,
   reviewed_by               uuid,
   driver_seen_at            timestamptz,
+  -- Stamped by the notice code once every notice of the event was sent; a retry of the partner or a later sweep sends
+  -- what is missing (CR-01). SQL never writes it.
+  notified_at               timestamptz,
   CONSTRAINT gnet_partner_events_kind_check CHECK (kind IN ('update', 'cancel')),
   CONSTRAINT gnet_partner_events_outcome_check CHECK (outcome IN ('applied', 'refused', 'cancelled')),
   CONSTRAINT gnet_partner_events_reason_check CHECK (reason_code IS NULL OR reason_code IN ('too_close', 'in_progress')),
@@ -89,6 +106,10 @@ CREATE INDEX IF NOT EXISTS gnet_partner_events_unreviewed_idx
   ON public.gnet_partner_events (booking_id)
   WHERE reviewed_at IS NULL;
 
+CREATE INDEX IF NOT EXISTS gnet_partner_events_unnotified_idx
+  ON public.gnet_partner_events (booking_id)
+  WHERE notified_at IS NULL;
+
 -- Service role only: RLS with no policy denies every row, and the public keys hold no table rights either.
 ALTER TABLE public.gnet_partner_events ENABLE ROW LEVEL SECURITY;
 
@@ -97,8 +118,14 @@ REVOKE ALL ON public.gnet_partner_events FROM anon, authenticated;
 -- == 4. gnet_partner_refusal: the one threshold rule ==================================================================
 -- NULL = the partner may still cancel or change the trip. 'in_progress' = the driver has left (D-02), or a status this
 -- rule does not know (fail closed). 'too_close' = confirmed or assigned from exactly 1 hour before pickup (D-01), the
--- pickup read in the pickup's own zone; a zone PostgreSQL does not know is judged as Europe/Prague, and a pickup that
--- cannot be read is 'too_close'. It never raises, so no stored text can turn a request into a permanent 503.
+-- pickup read in the pickup's own zone; a zone that is NULL, blank or unknown to PostgreSQL is judged as Europe/Prague,
+-- and a pickup that cannot be read is 'too_close'. It never raises, so no stored text can turn a request into a permanent
+-- 503.
+-- The zone is tested with one AT TIME ZONE call (IN-05): the zone text comes only from our own resolver
+-- (lib/gnet-pickup-timezone.ts), the check costs one call instead of a listing of every zone file, and zone names are
+-- matched without regard to letter case. It is looser about one thing: AT TIME ZONE also accepts POSIX-style zone strings
+-- (for example XYZ5) and zone abbreviations that an exact match against the zone names refused. This is latent, because
+-- the resolver emits IANA names only, and a name such as 'Mars/Olympus' is still refused.
 -- Shared by gnet_apply_cancel and gnet_apply_update (migration 117). The clock is a parameter so the smoke can prove the
 -- exact second.
 CREATE OR REPLACE FUNCTION public.gnet_partner_refusal(
@@ -115,7 +142,7 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
-  v_tz     text;
+  v_tz     text := 'Europe/Prague';
   v_pickup timestamptz;
 BEGIN
   -- D-03: nothing was promised and nobody was sent.
@@ -128,10 +155,15 @@ BEGIN
   END IF;
 
   IF p_status IN ('confirmed', 'assigned') THEN
-    v_tz := COALESCE(
-      (SELECT n.name FROM pg_catalog.pg_timezone_names n WHERE n.name = p_pickup_tz LIMIT 1),
-      'Europe/Prague'
-    );
+    IF NULLIF(btrim(p_pickup_tz), '') IS NOT NULL THEN
+      BEGIN
+        PERFORM now() AT TIME ZONE p_pickup_tz;
+        v_tz := p_pickup_tz;
+      EXCEPTION WHEN others THEN
+        -- Europe/Prague stays.
+        NULL;
+      END;
+    END IF;
     BEGIN
       v_pickup := ((NULLIF(btrim(p_pickup_date), '') || ' ' || NULLIF(btrim(p_pickup_time), ''))::timestamp)
                     AT TIME ZONE v_tz;
@@ -207,6 +239,9 @@ REVOKE EXECUTE ON FUNCTION public.gnet_current_assignment(uuid) FROM PUBLIC, ano
 -- under them, writes, and builds the answer from what it wrote, so the Farm In reply can never claim a state dispatch
 -- does not have (CHG-02). bookings.status moves only through advance_booking_status. A partner CANCEL sends nothing to
 -- GNet (97 D-17) and starts no money path.
+-- A repeat of a refusal nobody has reviewed is the same request (a lost answer makes GNet repeat it), so for 10 minutes it
+-- leaves one event and one history row and answers with that event's id; a new reason, a reviewed event or a later request
+-- is recorded again (WR-06).
 -- Answers: {status: not_gnet} | {status: finished, booking_reference} | {status: replay, booking_reference} |
 --   {status: refused, reason, booking_reference, booking_status, event_id, pickup_date, pickup_time} |
 --   {status: cancelled, booking_reference, previous_status, event_id, pickup_date, pickup_time,
@@ -229,6 +264,10 @@ DECLARE
   v_assignment_status text;
   v_event_id          uuid;
   v_adv               jsonb;
+  v_last_id           uuid;
+  v_last_reason       text;
+  v_last_reviewed_at  timestamptz;
+  v_last_created_at   timestamptz;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('gnet:content:' || p_booking_id::text, 0));
 
@@ -269,21 +308,38 @@ BEGIN
 
   -- D-05: refused. The status stays, the office gets the marker and the history row, the driver nothing.
   IF v_reason IS NOT NULL THEN
-    INSERT INTO public.gnet_partner_events (
-      booking_id, kind, outcome, reason_code, previous_status, assignment_id, driver_id
-    )
-    VALUES (p_booking_id, 'cancel', 'refused', v_reason, v_status, v_assignment_id, v_driver_id)
-    RETURNING id INTO v_event_id;
+    SELECT e.id, e.reason_code, e.reviewed_at, e.created_at
+      INTO v_last_id, v_last_reason, v_last_reviewed_at, v_last_created_at
+      FROM public.gnet_partner_events e
+     WHERE e.booking_id = p_booking_id
+       AND e.kind = 'cancel'
+       AND e.outcome = 'refused'
+     ORDER BY e.created_at DESC, e.id DESC
+     LIMIT 1;
 
-    INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, source)
-    VALUES (
-      p_booking_id,
-      'partner_cancel_refused', v_status,
-      CASE WHEN v_reason = 'too_close'
-           THEN 'refused: pickup less than 1 hour away'
-           ELSE 'refused: driver on the way or trip in progress' END,
-      NULL, 'gnet_partner'
-    );
+    -- WR-06: a repeat of a refusal nobody has reviewed writes nothing and answers with the event already there.
+    IF v_last_id IS NOT NULL
+       AND v_last_reason = v_reason
+       AND v_last_reviewed_at IS NULL
+       AND v_last_created_at > now() - interval '10 minutes' THEN
+      v_event_id := v_last_id;
+    ELSE
+      INSERT INTO public.gnet_partner_events (
+        booking_id, kind, outcome, reason_code, previous_status, assignment_id, driver_id
+      )
+      VALUES (p_booking_id, 'cancel', 'refused', v_reason, v_status, v_assignment_id, v_driver_id)
+      RETURNING id INTO v_event_id;
+
+      INSERT INTO public.booking_edit_audit_log (booking_id, field, old_value, new_value, operator_id, source)
+      VALUES (
+        p_booking_id,
+        'partner_cancel_refused', v_status,
+        CASE WHEN v_reason = 'too_close'
+             THEN 'refused: pickup less than 1 hour away'
+             ELSE 'refused: driver on the way or trip in progress' END,
+        NULL, 'gnet_partner'
+      );
+    END IF;
 
     RETURN jsonb_build_object(
       'status', 'refused',
