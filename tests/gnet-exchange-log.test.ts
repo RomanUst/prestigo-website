@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import {
   EXCHANGE_BODY_MAX_BYTES,
@@ -21,7 +22,11 @@ import {
   REDACTED_MARKER,
   TOO_DEEP_MARKER,
   UNLINKED_KEEP_KEYS_ANSWER,
-  UNLINKED_KEEP_KEYS_REQUEST,
+  UNLINKED_REQUEST_PATHS,
+  isCodeValue,
+  isCountValue,
+  isIdValue,
+  isTimeValue,
   type ExchangeAttempt,
   type FarmInTrace,
 } from '@/lib/gnet-exchange-log'
@@ -420,57 +425,227 @@ function payloadOf(paths: string[]): Record<string, unknown> {
   return root
 }
 
-const location = (prefix: string) =>
-  [
-    'address', 'lat', 'lon', 'locationType', 'country', 'city', 'state', 'zipCode', 'landmark', 'time',
-    'flightInfo.airlineCode', 'flightInfo.flightNumber',
-  ].map((key) => `${prefix}.${key}`)
-
-// The keys of the GNet payload that carry no personal data: they are the evidence of a refused request and a quote.
-const KEPT_PATHS = [
-  'griddID', 'transactionId', 'preferredVehicleType', 'runType', 'totalTripDuration', 'passengerCount',
-  'reservationType', 'luggageCount',
-  ...location('locations.pickup'),
-  ...location('locations.dropOff'),
-  ...location('locations.stops[]'),
-  'affiliateReservation.requesterResNo', 'affiliateReservation.providerResNo', 'affiliateReservation.requesterId',
-  'affiliateReservation.providerId', 'affiliateReservation.action',
+// The allow-list of a request without a booking: path, a value in its shape, a value that is not (SWR-01).
+const LISTED: ReadonlyArray<readonly [string, unknown, unknown]> = [
+  ['transactionId', 'tx-9', 'john smith'],
+  ['griddID', 'GRDD-1', 'jsmith@example.com'],
+  ['preferredVehicleType', 'SEDAN', 'a black car for Mr Smith'],
+  ['reservationType', 'QUOTE', 'for John Smith'],
+  ['runType', 'P2P', 'call John'],
+  ['totalTripDuration', 90, 'three hours with Smith'],
+  ['passengerCount', '2', 'two'],
+  ['luggageCount', 3, 'Smith bags'],
+  ['affiliateReservation.requesterResNo', 'R-100:2', 'Smith/John 2027'],
+  ['affiliateReservation.providerResNo', 'PRG-20261222-ABC', 'John Smith'],
+  ['affiliateReservation.requesterId', 12345, 'jsmith@example.com'],
+  ['affiliateReservation.providerId', 'prg.1', 'Mr Smith'],
+  ['affiliateReservation.status', 'CONFIRMED', 'waiting for Mr Smith'],
+  ['affiliateReservation.action', 'CANCEL', 'cancel, Smith is ill'],
+  ['account.accountNumber', 'AC-77', 'John Smith'],
+  ['locations.pickup.time', '2099-05-10T23:30', 'after lunch'],
+  ['locations.dropOff.time', '23:30', 'when Mr Smith lands'],
+  ['locations.stops[].time', '2099-05-10T23:30:00', 'John'],
+  ['locations.pickup.locationType', 'AIRPORT', 'home of John Smith'],
+  ['locations.dropOff.locationType', 'address', 'Smith house'],
+  ['locations.stops[].locationType', 'HOTEL', "mum's flat"],
 ]
+const LISTED_PATHS = LISTED.map(([path]) => path)
 
-// Names, phones, e-mails and free note text.
-const PERSONAL_PATHS = [
-  'notes[].context', 'notes[].message',
-  'passengers[].firstName', 'passengers[].middleName', 'passengers[].lastName', 'passengers[].email',
-  'passengers[].phoneNumber', 'passengers[].phones[].number', 'passengers[].phones[].type',
-  'passengers[].commentsForDriver', 'passengers[].commentsForDispatcher',
-  'locations.pickup.specialInstructions', 'locations.dropOff.specialInstructions',
-  'locations.stops[].specialInstructions', 'specialInstructions', 'namesignInstructions',
-  'account.accountName', 'account.callerName',
-]
+/** An object holding `value` at `path`; "[]" makes a list of one. */
+function at(path: string, value: unknown): Record<string, unknown> {
+  const root: Record<string, unknown> = {}
+  const parts = path.split('.')
+  let node = root
+  parts.forEach((part, i) => {
+    const list = part.endsWith('[]')
+    const key = list ? part.slice(0, -2) : part
+    if (i === parts.length - 1) node[key] = list ? [value] : value
+    else if (list) node = (node[key] = [{}] as Record<string, unknown>[])[0]
+    else node = node[key] = {} as Record<string, unknown>
+  })
+  return root
+}
 
-// Not personal, but not needed as evidence either: not on the list, so not stored.
-const OTHER_PATHS = ['account.accountNumber', 'affiliateReservation.status']
+/** Every leaf of a scrubbed value. */
+function leaves(value: unknown): unknown[] {
+  if (value === null || typeof value !== 'object') return [value]
+  return Object.values(value).flatMap(leaves)
+}
 
-describe('scrubUnlinkedBody: the keep-lists', () => {
+/** A payload of the schema with a good value at every listed path and `<path>` everywhere else. */
+function fullPayload(paths: string[]): Record<string, unknown> {
+  const payload = payloadOf(paths)
+  for (const [path, good] of LISTED) {
+    const parts = path.split('.')
+    let node: Record<string, unknown> = payload
+    for (const part of parts.slice(0, -1)) {
+      node = part.endsWith('[]')
+        ? (node[part.slice(0, -2)] as Record<string, unknown>[])[0]
+        : (node[part] as Record<string, unknown>)
+    }
+    node[parts[parts.length - 1]] = good
+  }
+  return payload
+}
+
+const request = (value: unknown) => scrubUnlinkedBody(value, 'request')
+
+describe('scrubUnlinkedBody: the allow-list of a request (path and shape)', () => {
   const paths = leafPaths(GnetPayloadSchema as unknown as Schema)
+  const unlisted = paths.filter((path) => !LISTED_PATHS.includes(path))
 
-  it('decides every leaf the payload schema declares', () => {
-    expect([...paths].sort()).toEqual([...KEPT_PATHS, ...PERSONAL_PATHS, ...OTHER_PATHS].sort())
+  it('has exactly the 21 paths of the contract', () => {
+    expect(Object.keys(UNLINKED_REQUEST_PATHS).sort()).toEqual(LISTED_PATHS.map((p) => p.replace('[]', '')).sort())
+    expect(LISTED).toHaveLength(21)
   })
 
-  it('keeps exactly the non-personal leaves of a full payload, with every key and array in place', () => {
-    const payload = payloadOf(paths)
-    const out = JSON.stringify(scrubUnlinkedBody(payload, 'request'))
-    for (const path of KEPT_PATHS) expect(out).toContain(`<${path}>`)
-    for (const path of [...PERSONAL_PATHS, ...OTHER_PATHS]) expect(out).not.toContain(`<${path}>`)
-    // Same shape: only the values differ.
-    expect(out.replace(/"(<[^"]*>|\[not stored\])"/g, '0')).toBe(JSON.stringify(payload).replace(/"<[^"]*>"/g, '0'))
+  it('lists only paths the payload schema declares', () => {
+    for (const path of LISTED_PATHS) expect(paths).toContain(path)
   })
 
-  it('puts neither message nor context on the request list', () => {
-    const request = UNLINKED_KEEP_KEYS_REQUEST.map((k) => k.toLowerCase())
-    expect(request).not.toContain('message')
-    expect(request).not.toContain('context')
+  it.each(LISTED)('keeps %s in its shape', (path, good) => {
+    expect(request(at(path, good))).toEqual(at(path, good))
+  })
+
+  it.each(LISTED)('replaces %s when the value has another shape', (path, _good, bad) => {
+    expect(request(at(path, bad))).toEqual(at(path, NOT_STORED_MARKER))
+  })
+
+  // "Smithers" passes the id and the code shape, so only the path can be what replaces it.
+  it.each(unlisted)('replaces the unlisted schema field %s', (path) => {
+    expect(request(at(path, 'Smithers'))).toEqual(at(path, NOT_STORED_MARKER))
+  })
+
+  it('decides a full payload: listed values stay, every other leaf is the marker, arrays keep their length', () => {
+    const payload = fullPayload(paths)
+    const out = request(payload)
+    const stored = JSON.stringify(out)
+    for (const [, good] of LISTED) expect(stored).toContain(JSON.stringify(good))
+    for (const path of unlisted) expect(stored).not.toContain(`<${path}>`)
+    expect(leaves(out).filter((leaf) => leaf !== NOT_STORED_MARKER)).toHaveLength(LISTED.length)
+    expect(leaves(out)).toHaveLength(leaves(payload).length)
+  })
+
+  it('stores none of the values of the review probe', () => {
+    const body = {
+      locations: {
+        pickup: {
+          address: 'John Smith, Vinohradska 12, apt 4, Praha',
+          landmark: 'Ring bell NOVAK, tel +420 777 123 456',
+          city: 'Mr Smith',
+          zipCode: 'John',
+        },
+      },
+      affiliateReservation: { requesterResNo: 'Smith/John 2027', requesterId: 'jsmith@example.com' },
+      leadPassenger: { address: 'lead home' },
+      traveler: { address: 'traveler home', city: 'c' },
+    }
+    const out = request(body)
+    expect(leaves(out)).toHaveLength(9)
+    expect(new Set(leaves(out))).toEqual(new Set([NOT_STORED_MARKER]))
+  })
+
+  it.each([
+    'passengers', 'leadPassenger', 'passengerInfo', 'traveler', 'guest', 'customer', 'contact', 'booker', 'caller',
+    'xq7Invented',
+  ])('replaces every leaf of a person container under %s, listed keys included', (key) => {
+    const person = {
+      address: 'Home 1', transactionId: 'tx-9', time: '23:30', message: 'hi', success: true,
+      locations: { pickup: { time: '23:30' } },
+    }
+    for (const body of [{ [key]: person }, { [key]: [person] }]) {
+      expect(leaves(request(body))).toEqual(expect.arrayContaining([NOT_STORED_MARKER]))
+      expect(new Set(leaves(request(body)))).toEqual(new Set([NOT_STORED_MARKER]))
+    }
+  })
+
+  it('replaces the leaves of an object or an array under a listed path', () => {
+    const body = { transactionId: ['tx-9', 'tx-10'], locations: { pickup: { time: { at: '23:30' } } } }
+    const out = request(body)
+    expect(leaves(out)).toHaveLength(3)
+    expect(new Set(leaves(out))).toEqual(new Set([NOT_STORED_MARKER]))
+  })
+
+  it.each(['+420 777 123 456', '777-123-456', '00420777123456'])('replaces the phone number %s as a time', (phone) => {
+    for (const path of ['locations.pickup.time', 'locations.dropOff.time', 'locations.stops[].time']) {
+      expect(request(at(path, phone))).toEqual(at(path, NOT_STORED_MARKER))
+    }
+  })
+
+  it.each([
+    '2099-05-10T23:30 call 777123456',
+    '2099-05-10T23:30:00 Smith',
+    '2099-05-10T23:30:00.1234567Z',
+    '2099-05-10T23:30:00\n777123456',
+    '2099-05-10T23:30\n',
+    '2099-05-10 23:30',
+    '23:30 call John',
+  ])('replaces %j as a time', (value) => {
+    expect(isTimeValue(value)).toBe(false)
+  })
+
+  it.each([
+    '2099-05-10T23:30', '2099-05-10T23:30:00', '2099-05-10T23:30:00.123Z', '2099-05-10T23:30:00+02:00',
+    '2099-05-10T23:30:00-0500', '23:30', '23:30:59',
+  ])('keeps the time %s', (value) => {
+    expect(isTimeValue(value)).toBe(true)
+    expect(request(at('locations.pickup.time', value))).toEqual(at('locations.pickup.time', value))
+  })
+
+  it('keeps every pickup time the Farm In tests send', () => {
+    const source = readFileSync('tests/gnet-farmin.test.ts', 'utf8')
+    const times = source.match(/\d{4}-\d{2}-\d{2}T[^'"`]+/g) ?? []
+    expect(times.length).toBeGreaterThan(5)
+    expect(times.filter((value) => !isTimeValue(value))).toEqual([])
+  })
+
+  it('answers the id shape at its edges', () => {
+    expect(isIdValue('a'.repeat(200))).toBe(true)
+    expect(isIdValue('a'.repeat(201))).toBe(false)
+    expect(isIdValue(12345)).toBe(true)
+    for (const bad of ['', '-abc', '.abc', 'a b', 'a@b', 'a/b', 1.5, -1, 1e308, true, null, {}]) {
+      expect(isIdValue(bad)).toBe(false)
+    }
+  })
+
+  it('answers the code shape at its edges', () => {
+    expect(isCodeValue('VAN_MINI-2')).toBe(true)
+    expect(isCodeValue('a'.repeat(50))).toBe(true)
+    for (const bad of ['a'.repeat(51), '', 'a b', 'a.b', 'a@b', 7, true]) expect(isCodeValue(bad)).toBe(false)
+  })
+
+  it('answers the count shape at its edges', () => {
+    for (const good of [0, 3, 2.5, 90, '0', '999999', '1.125']) expect(isCountValue(good)).toBe(true)
+    // 420777123456 is a phone number sent as a JSON number.
+    for (const bad of ['1000000', '1.1234', '', 'two', '1e3', ' 2', Infinity, NaN, 420777123456, true, null]) {
+      expect(isCountValue(bad)).toBe(false)
+    }
+  })
+
+  it('compares paths without case and separators', () => {
+    const body = { TRANSACTION_ID: 't', Locations: { 'drop-off': { Location_Type: 'AIRPORT' } } }
+    expect(request(body)).toEqual(body)
+  })
+
+  it('leaves null and keeps the redaction marker', () => {
+    expect(request({ transactionId: null })).toEqual({ transactionId: null })
+    expect(request({ locations: { pickup: { landmark: REDACTED_MARKER, address: null } } })).toEqual({
+      locations: { pickup: { landmark: REDACTED_MARKER, address: null } },
+    })
+  })
+
+  it('replaces a value that is not an object at all', () => {
+    for (const value of ['tx-9', 7, true]) expect(request(value)).toBe(NOT_STORED_MARKER)
+    expect(request(null)).toBeNull()
+  })
+
+  it('stores the request of a row without a booking through this scrub, and a linked one as it is', () => {
+    const body = { transactionId: 'tx-9', locations: { pickup: { address: 'Home 1', time: '23:30' } } }
+    expect(buildInboundRow(trace({ bookingId: null, requestBody: body }), OK_ANSWER).request_body).toEqual({
+      transactionId: 'tx-9',
+      locations: { pickup: { address: NOT_STORED_MARKER, time: '23:30' } },
+    })
+    expect(buildInboundRow(trace({ requestBody: body }), OK_ANSWER).request_body).toEqual(body)
   })
 
   it('holds only the keys of our own answer on the answer list', () => {
@@ -478,54 +653,6 @@ describe('scrubUnlinkedBody: the keep-lists', () => {
     const answer = { success: true, message: 'ok', reservationId: 'PRG-1', transactionId: 't', totalAmount: '10.00' }
     expect(scrubUnlinkedBody(answer, 'answer')).toEqual(answer)
     expect(scrubUnlinkedBody({ name: 'Mr Smith' }, 'answer')).toEqual({ name: NOT_STORED_MARKER })
-  })
-
-  it('compares keys without case and separators', () => {
-    expect(scrubUnlinkedBody({ TRANSACTION_ID: 't', 'grid-d.id': 'g' }, 'request')).toEqual({
-      TRANSACTION_ID: 't',
-      'grid-d.id': 'g',
-    })
-  })
-
-  it('replaces every other string, number and boolean leaf, and leaves null', () => {
-    expect(scrubUnlinkedBody({ a: 'x', b: 1, c: false, d: null, e: ['y', 2], f: {} }, 'request')).toEqual({
-      a: NOT_STORED_MARKER,
-      b: NOT_STORED_MARKER,
-      c: NOT_STORED_MARKER,
-      d: null,
-      e: [NOT_STORED_MARKER, NOT_STORED_MARKER],
-      f: {},
-    })
-  })
-
-  it('does not keep a value through an array or an object under a listed key', () => {
-    expect(scrubUnlinkedBody({ address: ['Mr Smith'], time: { name: 'Mr Smith' } }, 'request')).toEqual({
-      address: [NOT_STORED_MARKER],
-      time: { name: NOT_STORED_MARKER },
-    })
-  })
-
-  it.each([
-    'notes', 'note', 'passengers', 'passenger', 'phones', 'phone', 'contact', 'emergencyContact', 'contact_info',
-    'booker', 'bookerDetails', 'caller', 'callerName',
-  ])('replaces everything under %s, listed keys included, on both sides', (key) => {
-    const body = { [key]: [{ address: 'Home 1', message: 'call me', success: true, deeper: { city: 'Brno' } }] }
-    const scrubbed = {
-      [key]: [
-        {
-          address: NOT_STORED_MARKER,
-          message: NOT_STORED_MARKER,
-          success: NOT_STORED_MARKER,
-          deeper: { city: NOT_STORED_MARKER },
-        },
-      ],
-    }
-    expect(scrubUnlinkedBody(body, 'request')).toEqual(scrubbed)
-    expect(scrubUnlinkedBody(body, 'answer')).toEqual(scrubbed)
-  })
-
-  it('keeps the redaction marker visible', () => {
-    expect(scrubUnlinkedBody(redactCredentials({ password: 'x' }), 'request')).toEqual({ password: REDACTED_MARKER })
   })
 })
 
