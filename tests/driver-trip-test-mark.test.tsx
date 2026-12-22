@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -268,5 +270,71 @@ describe('Booking row of the completed summary (S9)', () => {
     await user.click(screen.getByRole('button', { name: 'Yes, complete trip' }))
     await waitFor(() => expect(screen.getByText('Trip completed')).toBeInTheDocument())
     expect(bookingValue()).toBe(expected)
+  })
+})
+
+// == T14 and D-25: the exchange log and the evidence view stay on the admin side ====================================
+
+const REPO_ROOT = path.resolve(__dirname, '..')
+const DRIVER_ROOTS = ['app/(internal)/driver', 'app/api/driver', 'components/driver', 'lib/driver-cabinet']
+const CLIENT_ROOTS = ['app/[locale]', 'components']
+const ADMIN_COMPONENTS = 'components/admin/'
+// Module names, not paths, so the case needs no change when a file of a later plan appears.
+const EVIDENCE_MODULES = [
+  'GnetEvidenceSection',
+  'GnetExchangeList',
+  'GnetExchangeLogPanel',
+  'gnet-exchange-read',
+  'gnet-exchange-writer',
+]
+
+function sourceFiles(root: string): string[] {
+  const abs = path.join(REPO_ROOT, root)
+  if (!fs.existsSync(abs)) return []
+  return fs.readdirSync(abs, { withFileTypes: true }).flatMap((entry) => {
+    const rel = `${root}/${entry.name}`
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : sourceFiles(rel)
+    return /\.tsx?$/.test(entry.name) ? [rel] : []
+  })
+}
+
+/** The evidence and exchange modules a source imports directly (static, side-effect, dynamic or require). */
+function evidenceImports(source: string): string[] {
+  const specifiers = [...source.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
+  const names = specifiers.map((spec) => spec.split('/').pop()!.replace(/\.(tsx?|jsx?)$/, ''))
+  return EVIDENCE_MODULES.filter((module) => names.includes(module))
+}
+
+function offenders(files: string[], find: (source: string) => string[]): string[] {
+  return files.flatMap((file) => {
+    const found = find(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'))
+    return found.length > 0 ? [`${file}: ${found.join(', ')}`] : []
+  })
+}
+
+describe('the exchange log and the evidence are admin only (T14, D-25)', () => {
+  it('the import matcher sees every import form', () => {
+    expect(evidenceImports("import X from '@/components/admin/gnet/GnetEvidenceSection'")).toEqual(['GnetEvidenceSection'])
+    expect(evidenceImports("import { a } from '../../lib/gnet-exchange-read'")).toEqual(['gnet-exchange-read'])
+    expect(evidenceImports("const w = await import('@/lib/gnet-exchange-writer')")).toEqual(['gnet-exchange-writer'])
+    expect(evidenceImports("import './GnetExchangeList.tsx'")).toEqual(['GnetExchangeList'])
+    expect(evidenceImports("const p = require('./GnetExchangeLogPanel')")).toEqual(['GnetExchangeLogPanel'])
+    expect(evidenceImports("import { b } from '@/lib/gnet-test-flag'")).toEqual([])
+  })
+
+  // The scan checks direct imports only: a module that a driver file imports and that itself imports one of these
+  // is not followed.
+  it('no driver file imports them or shows the words of a test sender', () => {
+    const files = DRIVER_ROOTS.flatMap(sourceFiles)
+    // Every root is there, so the scan cannot pass by finding nothing.
+    for (const root of DRIVER_ROOTS) expect(files.some((f) => f.startsWith(`${root}/`)), root).toBe(true)
+    expect(offenders(files, evidenceImports)).toEqual([])
+    expect(offenders(files, (src) => src.match(/Test sender|TEST_SENDER_LABEL/g) ?? [])).toEqual([])
+  })
+
+  it('no client page and no component outside components/admin imports them', () => {
+    const files = CLIENT_ROOTS.flatMap(sourceFiles).filter((f) => !f.startsWith(ADMIN_COMPONENTS))
+    for (const root of CLIENT_ROOTS) expect(files.some((f) => f.startsWith(`${root}/`)), root).toBe(true)
+    expect(offenders(files, evidenceImports)).toEqual([])
   })
 })
