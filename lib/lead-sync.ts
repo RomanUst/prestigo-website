@@ -320,6 +320,8 @@ async function deliverBooking(
   const booking = await d.store.readBooking(row.aggregate_id)
   // GNet inserts a booking and deletes it again on a duplicate transaction: no ghost Lead.
   if (!booking) return skip(row, d, 'source_missing')
+  // A-05: a test reservation never becomes a CRM Lead (the purge cannot remove records outside Supabase).
+  if (booking.is_test === true) return skip(row, d, 'test_booking')
   if (booking.leg === 'return') return skip(row, d, 'return_leg')
 
   // D-21: capture is forward-only; no start instant means capture is off.
