@@ -487,6 +487,18 @@ REVOKE ALL ON public.gnet_test_purge_runs FROM anon, authenticated;
 -- The answer carries references, account numbers, statuses and dates - no passenger or contact value (D-15). The
 -- fingerprint orders by id, never by a time: rows written in one transaction share their time.
 -- STABLE: one snapshot for everything it reads, and a statement that writes would raise.
+--
+-- One suspicious booking stops the whole run instead of being removed or skipped (D-14): the answer is blocked, with the
+-- reason of the first blocked row in id order, and the delete removes nothing.
+--   money_trace          a row in a payment table, a Stripe or link id, a payment state, a captured amount, a paid date,
+--                        an invoice number or a quote. A partner booking is created with payment_state 'none', captured
+--                        amount 0 and no Stripe id, so a clean robot reservation trips none of these; one that does is
+--                        not a robot reservation any more and a person has to look. The partner price is not money
+--                        taken: every robot run has one.
+--   referenced_elsewhere chat_leads.converted_booking_id, erasure_requests.booking_ids (a request that is not completed;
+--                        a failed one counts) or bookings.linked_booking_id, in either direction. None of the three is
+--                        handled by a cascade, so removing the booking would leave a record pointing at nothing.
+--   too_many             more than 500 removable bookings. The set is all or nothing: there is no partial batch.
 CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -497,7 +509,7 @@ AS $$
 DECLARE
   v_removable   jsonb;
   v_kept        jsonb;
-  v_blocked     jsonb := '[]'::jsonb;
+  v_blocked     jsonb;
   v_ids         uuid[];
   v_partner_ids uuid[];
   v_count       integer;
@@ -535,23 +547,62 @@ BEGIN
     SELECT c.id,
            c.partner_id,
            (c.evidence_hold = false) AS released,
+           c.booking_reference AS reference,
            jsonb_build_object(
              'reference',   c.booking_reference,
              'partner',     c.account_number,
              'status',      c.status,
              'pickup_date', c.pickup_date,
              'created_on',  c.created_at::date
-           ) AS entry
+           ) AS entry,
+           CASE
+             WHEN c.evidence_hold IS NOT FALSE THEN NULL
+             WHEN (
+                  EXISTS (SELECT 1 FROM public.booking_payment_events x WHERE x.booking_id = c.id)
+               OR EXISTS (SELECT 1 FROM public.booking_payment_consents x WHERE x.booking_id = c.id)
+               OR EXISTS (SELECT 1 FROM public.booking_extra_charges x WHERE x.booking_id = c.id)
+               OR EXISTS (SELECT 1 FROM public.booking_fee_cases x WHERE x.booking_id = c.id)
+               OR EXISTS (SELECT 1 FROM public.booking_payment_notes x WHERE x.booking_id = c.id)
+               OR bk.payment_intent_id IS NOT NULL
+               OR bk.stripe_customer_id IS NOT NULL
+               OR bk.stripe_payment_method_id IS NOT NULL
+               OR bk.setup_intent_id IS NOT NULL
+               OR bk.hold_payment_intent_id IS NOT NULL
+               OR bk.payment_link_id IS NOT NULL
+               OR bk.recovery_link_id IS NOT NULL
+               OR bk.payment_state IS DISTINCT FROM 'none'
+               OR bk.captured_amount_minor > 0
+               OR bk.paid_at IS NOT NULL
+               OR bk.invoice_number IS NOT NULL
+               OR bk.quote_id IS NOT NULL
+             ) THEN 'money_trace'
+             WHEN (
+                  EXISTS (SELECT 1 FROM public.chat_leads l WHERE l.converted_booking_id = c.id)
+               OR EXISTS (SELECT 1 FROM public.erasure_requests e WHERE c.id = ANY (e.booking_ids) AND e.status <> 'completed')
+               OR bk.linked_booking_id IS NOT NULL
+               OR EXISTS (SELECT 1 FROM public.bookings o WHERE o.linked_booking_id = c.id)
+             ) THEN 'referenced_elsewhere'
+           END AS block_reason
       FROM candidate c
+      JOIN public.bookings bk ON bk.id = c.id
   )
-  SELECT COALESCE(jsonb_agg(b.entry ORDER BY b.id) FILTER (WHERE b.released), '[]'::jsonb),
+  SELECT COALESCE(jsonb_agg(b.entry ORDER BY b.id) FILTER (WHERE b.released AND b.block_reason IS NULL), '[]'::jsonb),
          COALESCE(jsonb_agg(b.entry ORDER BY b.id) FILTER (WHERE b.released IS NOT TRUE), '[]'::jsonb),
-         COALESCE(array_agg(b.id ORDER BY b.id) FILTER (WHERE b.released), '{}'::uuid[]),
-         COALESCE(array_agg(DISTINCT b.partner_id) FILTER (WHERE b.released), '{}'::uuid[]),
-         (count(*) FILTER (WHERE b.released))::integer,
-         md5(COALESCE(string_agg(b.id::text, ',' ORDER BY b.id) FILTER (WHERE b.released), ''))
-    INTO v_removable, v_kept, v_ids, v_partner_ids, v_count, v_fingerprint
+         COALESCE(jsonb_agg(jsonb_build_object('reference', b.reference, 'reason', b.block_reason) ORDER BY b.id) FILTER (WHERE b.block_reason IS NOT NULL), '[]'::jsonb),
+         COALESCE(array_agg(b.id ORDER BY b.id) FILTER (WHERE b.released AND b.block_reason IS NULL), '{}'::uuid[]),
+         COALESCE(array_agg(DISTINCT b.partner_id) FILTER (WHERE b.released AND b.block_reason IS NULL), '{}'::uuid[]),
+         (count(*) FILTER (WHERE b.released AND b.block_reason IS NULL))::integer,
+         md5(COALESCE(string_agg(b.id::text, ',' ORDER BY b.id) FILTER (WHERE b.released AND b.block_reason IS NULL), ''))
+    INTO v_removable, v_kept, v_blocked, v_ids, v_partner_ids, v_count, v_fingerprint
     FROM judged b;
+
+  IF jsonb_array_length(v_blocked) > 0 THEN
+    v_status := 'blocked';
+    v_reason := v_blocked -> 0 ->> 'reason';
+  ELSIF v_count > 500 THEN
+    v_status := 'blocked';
+    v_reason := 'too_many';
+  END IF;
 
   RETURN jsonb_build_object(
     'status', v_status,

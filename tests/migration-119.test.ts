@@ -473,7 +473,11 @@ describe('119 scan: a blocked row stops the whole run, and the run is bounded', 
   it('takes a blocked candidate out of the removable set, the ids, the count and the fingerprint', () => {
     const removable = 'FILTER (WHERE b.released AND b.block_reason IS NULL)'
     expect(scanFlat.split(removable).length - 1).toBe(5)
-    expect(scanFlat.match(/FILTER \(WHERE b\.released[^)]*\)/g)?.every((f) => f === removable)).toBe(true)
+    // Besides them only the kept list and the blocked list filter the candidates.
+    expect((scanFlat.match(/FILTER \(WHERE [^)]*\)/g) ?? []).filter((f) => f !== removable)).toEqual([
+      'FILTER (WHERE b.released IS NOT TRUE)',
+      'FILTER (WHERE b.block_reason IS NOT NULL)',
+    ])
   })
 
   it('lists a blocked booking by reference and reason only, in id order', () => {
