@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 4/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 5/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -431,7 +431,7 @@ Plans:
 - [x] 100-03-PLAN.md — Migration 119, part 1: exchange-log size caps and time index, erasure reaches the log, erasure counter in TypeScript
 - [x] 100-06-PLAN.md — Pure modules: test-flag rules and vocabulary; exchange-log kinds, credential redaction, no-booking scrub (one keep-list per side), size cap, row builders
 - [x] 100-07-PLAN.md — Skip guards: a test reservation creates no CRM lead, no identity link, no chat contact (A-05)
-- [ ] 100-08-PLAN.md — Main statistics route (eight queries) and the office calendar exclude test reservations; optional test calendar
+- [x] 100-08-PLAN.md — Main statistics route (eight queries) and the office calendar exclude test reservations; optional test calendar
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 100-02-PLAN.md — Migration 118, part 2: stats_trips and admin_search_bookings (p_test) re-created, rolled-back smoke 118
@@ -624,7 +624,7 @@ Plans:
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
-| 100. Certification Tooling & Evidence | v6.0 | 4/29 | In Progress|  |
+| 100. Certification Tooling & Evidence | v6.0 | 5/29 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
