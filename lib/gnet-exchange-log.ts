@@ -49,6 +49,13 @@ export const NOT_STORED_MARKER = '[not stored]'
 export const TOO_DEEP_MARKER = '[too deep]'
 /** The one key every unknown key of a body without a booking is stored under. */
 export const UNKNOWN_KEY_PLACEHOLDER = '[unknown key]'
+/**
+ * A key that starts with this is ours. The credential filter renames an incoming one, so no body from outside can hold
+ * a marker of ours.
+ */
+export const RESERVED_KEY_PREFIX = '$prestigo'
+/** The key of the "too large" marker. */
+export const TOO_LARGE_MARKER_KEY = `${RESERVED_KEY_PREFIX}_too_large` as const
 /** Containers below this many levels are replaced by TOO_DEEP_MARKER and never recursed into. */
 const MAX_DEPTH = 64
 
@@ -152,13 +159,17 @@ function redactAt(value: unknown, depth: number): unknown {
   if (Array.isArray(value)) return value.map((item) => redactAt(item, depth + 1))
   return Object.fromEntries(
     Object.entries(value).map(([rawKey, inner]) => {
-      const key = cleanText(rawKey)
+      const name = cleanText(rawKey)
+      const key = name.startsWith(RESERVED_KEY_PREFIX) ? UNKNOWN_KEY_PLACEHOLDER : name
       return [key, isCredentialKey(key) ? REDACTED_MARKER : redactAt(inner, depth + 1)]
     }),
   )
 }
 
-/** D-20: a copy of `value` with every credential replaced. The key stays, so the redaction is visible. */
+/**
+ * D-20: a copy of `value` with every credential replaced. The key stays, so the redaction is visible; only a key with
+ * the reserved prefix is renamed.
+ */
 export function redactCredentials(value: unknown): unknown {
   return redactAt(value, 0)
 }
@@ -330,7 +341,7 @@ export function scrubUnlinkedBody(value: unknown, side: ScrubSide): unknown {
  */
 export const EXCHANGE_BODY_MAX_BYTES = 64_000
 
-export type TruncatedBody = { truncated: true; bytes: number }
+export type TruncatedBody = { [TOO_LARGE_MARKER_KEY]: true; bytes: number }
 
 /** null means "no body". A body above the cap is replaced whole, never cut. Never throws. */
 export function capBody(value: unknown): unknown {
@@ -343,7 +354,9 @@ export function capBody(value: unknown): unknown {
   }
   if (json === undefined) return null
   const bytes = new TextEncoder().encode(json).length
-  return bytes > EXCHANGE_BODY_MAX_BYTES ? ({ truncated: true, bytes } satisfies TruncatedBody) : value
+  return bytes > EXCHANGE_BODY_MAX_BYTES
+    ? ({ [TOO_LARGE_MARKER_KEY]: true, bytes } satisfies TruncatedBody)
+    : value
 }
 
 // == Rows ============================================================================================================
@@ -419,10 +432,11 @@ function storedBody(value: unknown, bookingId: string | null, side: ScrubSide): 
   return capBody(bookingId ? redacted : scrubUnlinkedBody(redacted, side))
 }
 
-/** A row with a booking keeps the id it got; one without holds an id shape or nothing. */
+/** A row with a booking keeps the id it got, cleaned; one without holds an id shape or nothing. */
 function storedTransactionId(id: string | null, bookingId: string | null): string | null {
   if (!bookingId) return safeExchangeId(id)
-  return id && id.length <= TRANSACTION_ID_MAX_CHARS ? id : null
+  const clean = id === null ? '' : cleanText(id)
+  return clean && clean.length <= TRANSACTION_ID_MAX_CHARS ? clean : null
 }
 
 /** The row's time is passed in, so two late writes still list in the order of the exchange. */
@@ -447,8 +461,9 @@ export function buildInboundRow(trace: FarmInTrace, answer: InboundAnswer): Exch
     kind: trace.kind,
     http_status: answer === null ? 500 : answer.status,
     success: field(answer?.body, 'success') === true,
-    // Cut by code points, which is what the column CHECK counts.
-    message: message === null ? null : Array.from(message).slice(0, EXCHANGE_MESSAGE_MAX_CHARS).join(''),
+    // Cleaned here, whatever the caller did: Postgres would refuse the row. Cut by code points, which is what the
+    // column CHECK counts.
+    message: message === null ? null : Array.from(cleanText(message)).slice(0, EXCHANGE_MESSAGE_MAX_CHARS).join(''),
     request_body: storedBody(trace.requestBody, trace.bookingId, 'request'),
     response_body: storedBody(answer?.body, trace.bookingId, 'answer'),
     created_at: storedTime(trace.receivedAt),
@@ -517,13 +532,16 @@ export function exchangeResult(row: {
   return row.httpStatus !== null && row.httpStatus < 500 ? 'Refused' : 'Error'
 }
 
-/** D-24: a data erasure leaves the row and empties its request, answer and message. */
+/**
+ * D-24: a data erasure leaves the row and sets its request, answer and message to NULL. The list read asks the database
+ * the same three IS NULL questions, so an empty text is not erased.
+ */
 export function isErasedExchange(row: {
   request_body?: unknown
   response_body?: unknown
   message?: string | null
 }): boolean {
-  return (row.request_body ?? null) === null && (row.response_body ?? null) === null && !row.message
+  return (row.request_body ?? null) === null && (row.response_body ?? null) === null && (row.message ?? null) === null
 }
 
 export type BodyView =
@@ -537,9 +555,8 @@ export function bodyView(stored: unknown, rowErased: boolean): BodyView {
   if (rowErased) return { state: 'erased' }
   if (stored === null || stored === undefined) return { state: 'none' }
   const bytes = field(stored, 'bytes')
-  if (field(stored, 'truncated') === true && typeof bytes === 'number' && Object.keys(stored as object).length === 2) {
-    return { state: 'too_large', bytes }
-  }
+  const marked = field(stored, TOO_LARGE_MARKER_KEY) === true && typeof bytes === 'number'
+  if (marked && Object.keys(stored as object).length === 2) return { state: 'too_large', bytes }
   return { state: 'json', value: stored }
 }
 
