@@ -457,7 +457,8 @@ describe('GnetPartnerChangesBlock: content', () => {
 })
 
 describe('BookingDetailPanel: the Partner changes field', () => {
-  const chips = () => screen.queryAllByTestId(/^gnet-partner-marker-/).map(n => n.getAttribute('data-testid'))
+  // Chips only: a timed chip's second line has a test id of its own under the same prefix (plan 99-19).
+  const chips = () => screen.queryAllByTestId(/^gnet-partner-marker-(?!time-)/).map(n => n.getAttribute('data-testid'))
   const UNAVAILABLE = 'Partner changes unavailable.'
 
   /** One booking in state, shown by the booking view and by the list chip; the patch of a press reaches both. */

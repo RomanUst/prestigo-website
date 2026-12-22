@@ -4,6 +4,8 @@ import BookingsTable from '@/components/admin/BookingsTable'
 import { BookingPanelProvider } from '@/components/admin/BookingPanelProvider'
 import { GnetPartnerChangeMarker } from '@/components/admin/gnet/GnetPartnerChangeMarker'
 import { flagsOf } from '@/components/admin/dispatch/BoardCard'
+import { formatPushTime } from '@/components/admin/gnet/pushTime'
+import { BadgeShell } from '@/components/admin/StatusBadge'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { GnetPartnerChangeSummary } from '@/lib/gnet-partner-change'
 
@@ -11,6 +13,7 @@ import type { GnetPartnerChangeSummary } from '@/lib/gnet-partner-change'
 vi.mock('@/components/booking/AddressInput', () => ({ default: () => null }))
 
 // Phase 99 plan 06 (D-05, D-07, D-13, D-16, D-17, D-18): partner change chips derived from the event summary.
+// Plan 19 (UWR-06): short labels that wrap. Nothing renders in a browser here, so the layout rule is asserted on styles.
 
 const summary = (over: Partial<GnetPartnerChangeSummary> = {}): GnetPartnerChangeSummary => ({
   unreviewed: [],
@@ -34,8 +37,17 @@ const booking = (changes: GnetPartnerChangeSummary | null | undefined, source: '
     gnet: changes === undefined ? null : { partner_changes: changes },
   }) as unknown as Pick<AdminBooking, 'id' | 'booking_source' | 'gnet'>
 
+// The chips only: the second (time) line of a timed chip has a test id of its own under the same prefix.
 const chips = () =>
-  Array.from(document.querySelectorAll('[data-testid^="gnet-partner-marker-"]')).map(n => n.getAttribute('data-testid'))
+  Array.from(
+    document.querySelectorAll('[data-testid^="gnet-partner-marker-"]:not([data-testid^="gnet-partner-marker-time-"])'),
+  ).map(n => n.getAttribute('data-testid'))
+
+const chipOf = (kind: string) => screen.getByTestId(`gnet-partner-marker-${kind}-b1`)
+const timeOf = (kind: string) => screen.queryByTestId(`gnet-partner-marker-time-${kind}-b1`)
+/** BadgeShell: the outer span with the frame, then the dot and the label span inside it. */
+const badgeOf = (chip: HTMLElement) => chip.firstElementChild as HTMLElement
+const labelOf = (chip: HTMLElement) => badgeOf(chip).lastElementChild as HTMLElement
 
 const everything = summary({
   cancelRefusedAt: AT,
@@ -68,33 +80,70 @@ describe('GnetPartnerChangeMarker', () => {
     }
   })
 
-  it('shows a refused partner cancel in red with its Prague time', () => {
-    render(<GnetPartnerChangeMarker booking={booking(summary({ cancelRefusedAt: AT }))} />)
-    const chip = screen.getByTestId('gnet-partner-marker-partner_cancel_refused-b1')
-    expect(chip.textContent).toBe(`Partner asked to cancel — refused · ${SHOWN}`)
-    expect(chip.getAttribute('title')).toBe(`Partner asked to cancel — refused · ${SHOWN}`)
-    expect(chip.innerHTML).toContain('var(--status-danger-fg)')
-  })
-
-  it('shows Changed by partner in amber with the time in its title only', () => {
-    render(<GnetPartnerChangeMarker booking={booking(summary({ changedAt: AT }))} />)
-    const chip = screen.getByTestId('gnet-partner-marker-partner_changed-b1')
-    expect(chip.textContent).toBe('Changed by partner')
-    expect(chip.getAttribute('title')).toBe(`Changed by partner · ${SHOWN}`)
-    expect(chip.innerHTML).toContain('var(--status-amber-fg)')
-  })
-
   it.each([
-    ['partner_update_refused', 'Partner asked for a change — refused', 'danger'],
-    ['driver_not_seen', 'Driver has not seen the change', 'amber'],
-    ['price_check', 'Check the price', 'amber'],
-    ['cancelled_by_partner', `Cancelled by partner · ${SHOWN}`, 'danger'],
-  ] as const)('%s reads "%s" in the %s family, with the time in its title', (kind, text, family) => {
+    ['partner_cancel_refused', 'Cancel refused by us', 'Partner asked to cancel — refused', 'danger', true],
+    ['partner_update_refused', 'Change refused by us', 'Partner asked for a change — refused', 'danger', false],
+    ['partner_changed', 'Partner change', 'Changed by partner', 'amber', false],
+    ['driver_not_seen', 'Change not seen', 'Driver has not seen the change', 'amber', false],
+    ['price_check', 'Check price', 'Check the price', 'amber', false],
+    ['cancelled_by_partner', 'Partner cancelled', 'Cancelled by partner', 'danger', true],
+  ] as const)('%s: chip "%s", title "%s" with the Prague time, %s family', (kind, short, long, family, timed) => {
     render(<GnetPartnerChangeMarker booking={booking(everything)} only={[kind]} />)
-    const chip = screen.getByTestId(`gnet-partner-marker-${kind}-b1`)
-    expect(chip.textContent).toBe(text)
-    expect(chip.getAttribute('title')).toContain(SHOWN)
+    const chip = chipOf(kind)
+    expect(badgeOf(chip).textContent).toBe(short)
+    expect(chip.getAttribute('title')).toBe(`${long} · ${SHOWN}`)
     expect(chip.innerHTML).toContain(`var(--status-${family}-fg)`)
+    // D-05, D-17: two kinds say when under the chip, never inside it.
+    expect(chip.textContent).toBe(timed ? `${short}${SHOWN}` : short)
+    if (!timed) expect(timeOf(kind)).toBeNull()
+  })
+
+  it.each(['partner_cancel_refused', 'cancelled_by_partner'] as const)(
+    '%s prints its Prague time on a second muted line, as formatPushTime writes it',
+    kind => {
+      render(<GnetPartnerChangeMarker booking={booking(everything)} only={[kind]} />)
+      const line = timeOf(kind)!
+      expect(line.textContent).toBe(SHOWN)
+      expect(line.textContent).toBe(formatPushTime(AT))
+      expect(line.style.fontSize).toBe('var(--admin-fs-label)')
+      expect(line.style.color).toBe('var(--admin-text-muted)')
+      expect(line.previousElementSibling).toBe(badgeOf(chipOf(kind)))
+    },
+  )
+
+  it('lets the chip shrink and wrap, so it can never widen the status column or a board card', () => {
+    render(<GnetPartnerChangeMarker booking={booking(everything)} />)
+    for (const id of chips()) {
+      const chip = screen.getByTestId(id!)
+      expect(chip.style.display).toBe('inline-flex')
+      expect(chip.style.flexDirection).toBe('column')
+      expect(chip.style.minWidth).toMatch(/^0(px)?$/)
+      expect(chip.style.maxWidth).toBe('100%')
+      expect(badgeOf(chip).style.whiteSpace).toBe('normal')
+      expect(badgeOf(chip).style.textAlign).toBe('left')
+      expect(badgeOf(chip).style.maxWidth).toBe('100%')
+      expect(labelOf(chip).getAttribute('style')).toContain('overflow-wrap: anywhere')
+      expect(labelOf(chip).getAttribute('style')).not.toContain('ellipsis')
+    }
+  })
+
+  it('leaves every other BadgeShell on one line, cut with an ellipsis', () => {
+    const { container } = render(<BadgeShell family="amber" label="Substitution" />)
+    const badge = container.firstElementChild as HTMLElement
+    expect(badge.style.whiteSpace).toBe('nowrap')
+    expect(badge.style.textAlign).toBe('')
+    const label = badge.lastElementChild as HTMLElement
+    expect(label.style.textOverflow).toBe('ellipsis')
+    expect(label.style.overflow).toBe('hidden')
+    expect(label.getAttribute('style')).not.toContain('overflow-wrap')
+  })
+
+  it('has no time line and the long label alone as title when the time cannot be read', () => {
+    render(<GnetPartnerChangeMarker booking={booking(summary({ cancelRefusedAt: 'not a time' }))} />)
+    const chip = chipOf('partner_cancel_refused')
+    expect(chip.getAttribute('title')).toBe('Partner asked to cancel — refused')
+    expect(chip.textContent).toBe('Cancel refused by us')
+    expect(timeOf('partner_cancel_refused')).toBeNull()
   })
 
   it('renders every chip in the fixed marker order', () => {

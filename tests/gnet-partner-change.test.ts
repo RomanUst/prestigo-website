@@ -17,6 +17,7 @@ import {
   partnerChangeMarkers,
   PARTNER_CHANGE_MARKER_KINDS,
   PARTNER_CHANGE_MARKER_LABELS,
+  PARTNER_CHANGE_MARKER_SHORT_LABELS,
   PARTNER_REFUSAL_REASON_LABELS,
   formatReferenceAmount,
   referenceFigureText,
@@ -772,6 +773,29 @@ describe('partnerChangeMarkers', () => {
       too_close: 'pickup less than 1 hour away',
       in_progress: 'driver on the way or trip in progress',
     })
+  })
+})
+
+describe('PARTNER_CHANGE_MARKER_SHORT_LABELS (UWR-06)', () => {
+  it('has one short chip text for every marker kind', () => {
+    expect(PARTNER_CHANGE_MARKER_SHORT_LABELS).toEqual({
+      partner_cancel_refused: 'Cancel refused by us',
+      partner_update_refused: 'Change refused by us',
+      partner_changed: 'Partner change',
+      driver_not_seen: 'Change not seen',
+      price_check: 'Check price',
+      cancelled_by_partner: 'Partner cancelled',
+    })
+    expect(Object.keys(PARTNER_CHANGE_MARKER_SHORT_LABELS)).toEqual([...PARTNER_CHANGE_MARKER_KINDS])
+  })
+
+  it('fits the 120px status column: 20 characters at most, no word over 9, no digit', () => {
+    for (const kind of PARTNER_CHANGE_MARKER_KINDS) {
+      const label = PARTNER_CHANGE_MARKER_SHORT_LABELS[kind]
+      expect(label.length).toBeLessThanOrEqual(20)
+      expect(Math.max(...label.split(' ').map(word => word.length))).toBeLessThanOrEqual(9)
+      expect(label).not.toMatch(/\d/)
+    }
   })
 })
 
