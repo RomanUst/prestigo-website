@@ -2,11 +2,17 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 import { inputBaseStyle, labelStyle, errorStyle, focusRingHandlers } from '@/components/admin/adminFieldStyles'
-import { NO_CRLF, PARTNER_LIMITS, type GnetPartnerRow } from '@/lib/gnet-admin-schemas'
+import { NO_CRLF, PARTNER_LIMITS, type GnetPartnerRow, type GnetPartnerTestPreview } from '@/lib/gnet-admin-schemas'
+import { TEST_SENDER_LABEL } from '@/lib/gnet-test-flag'
+import { BOOKING_STATUS_LABELS, TERMINAL_BOOKING_STATUSES, isBookingStatus } from '@/lib/booking-status'
 
 // Phase 95-09 (MAP-02, D-05): add / edit form for a GNet partner, rendered inside <Modal> by GnetPartnersPanel.
 // Client-side validation is UX only (T-95-29): the server schemas of plan 95-04 stay authoritative.
 // Admin copy is English literals; no colour literals (admin-no-hardcoded-colors guard).
+//
+// Phase 100 plan 16 (D-03): the Test sender switch of the edit form. It never flips by itself and is not part of
+// Save changes: a press shows a confirm step inside the same modal, which reads the counts first and then sends one
+// request to the partner's own test route. References and dates are React text only (T-100-75).
 
 const PARTNERS_API = '/api/admin/gnet/partners'
 
@@ -15,6 +21,61 @@ const DUPLICATE_ERROR = 'A partner with this account number already exists.'
 const ACCOUNT_HELPER_ADD =
   'Exactly as GNet sends it in account.accountNumber. The next reservation with this number lands on this partner.'
 const ACCOUNT_HELPER_EDIT = 'The account number cannot be changed after the partner is created.'
+
+const TEST_HELPER_OFF =
+  "Turn on for GNet's robot or another test account. Its reservations are marked TEST and stay out of statistics, the office calendar and real drivers' notices."
+const TEST_HELPER_ON =
+  'On. New reservations from this partner arrive marked TEST. Turning it off does not unmark reservations that are already TEST.'
+const TEST_SERVICE_RECORD = 'The service record cannot be a test sender.'
+const COUNTING = 'Counting the reservations of this partner...'
+const COUNT_ERROR = 'Could not count the reservations. Go back and try again.'
+const SWITCH_ERROR = 'Could not change the test sender setting. Nothing was changed. Try again.'
+const TURN_ON_LINES = [
+  'New reservations from this partner arrive marked TEST.',
+  'TEST reservations stay out of statistics. Their events are removed from the office calendar.',
+  'Only a driver marked Test driver can be assigned to them.',
+  'GNet still receives every answer and every status as usual.',
+  'This cannot be undone here. Turning the switch off later only affects new reservations.',
+]
+const TURN_OFF_LINE = 'New reservations from this partner will count as real: statistics, office calendar and real drivers.'
+const UNDER_LIST =
+  'These drivers stay assigned and get no more notices about these trips. Change each of them to a test driver.'
+// The list is not filtered by status, so it can hold finished trips: the advice above is not for them.
+const FINISHED_NOTE = 'Completed, cancelled and no-show trips need no change.'
+
+/** How many reservations turning the switch on will mark. */
+export function reservationCountLine(total: number, toMark: number): string {
+  if (total === 0) return 'This partner has no reservations yet.'
+  if (toMark === 1) return '1 existing reservation of this partner will be marked TEST.'
+  return `${toMark} existing reservations of this partner will be marked TEST.`
+}
+
+export function alreadyMarkedLine(count: number): string | null {
+  if (count <= 0) return null
+  return count === 1 ? '1 is already marked TEST.' : `${count} are already marked TEST.`
+}
+
+export function staysTestLine(count: number): string | null {
+  if (count <= 0) return null
+  return count === 1
+    ? '1 reservation already marked TEST stays TEST.'
+    : `${count} reservations already marked TEST stay TEST.`
+}
+
+export function realDriverHeading(count: number): string | null {
+  if (count <= 0) return null
+  return count === 1
+    ? '1 of these reservations has a driver who is not a test driver:'
+    : `${count} of these reservations have a driver who is not a test driver:`
+}
+
+/** The sentence announced by the panel once the server has answered. */
+export function testSenderAnnouncement(name: string, isTest: boolean, marked: number): string {
+  if (!isTest) return `${name} is no longer a test sender.`
+  const base = `${name} is now a test sender.`
+  if (marked <= 0) return base
+  return `${base} ${marked === 1 ? '1 reservation' : `${marked} reservations`} marked TEST.`
+}
 
 export type PartnerFormMode = 'add' | 'edit'
 
@@ -72,9 +133,22 @@ interface GnetPartnerFormProps {
   partner?: GnetPartnerRow | null
   onSaved: (partner: GnetPartnerRow) => void
   onClose: () => void
+  /** The modal title of the confirm step, or null when the form is back. The modal belongs to the panel. */
+  onStepTitle: (title: string | null) => void
+  /** True while the switch request runs: the panel must not close the modal. */
+  onTestPending: (pending: boolean) => void
+  /** The server has set the flag; `marked` reservations became TEST. */
+  onTestChanged: (partner: GnetPartnerRow, isTest: boolean, marked: number) => void
 }
 
-export default function GnetPartnerForm({ partner, onSaved, onClose }: GnetPartnerFormProps) {
+export default function GnetPartnerForm({
+  partner,
+  onSaved,
+  onClose,
+  onStepTitle,
+  onTestPending,
+  onTestChanged,
+}: GnetPartnerFormProps) {
   const mode: PartnerFormMode = partner ? 'edit' : 'add'
   const [values, setValues] = useState<PartnerFormValues>({
     accountNumber: partner ? (partner.account_number ?? '-') : '',
@@ -92,11 +166,39 @@ export default function GnetPartnerForm({ partner, onSaved, onClose }: GnetPartn
   const submittingRef = useRef(false)
   const accountRef = useRef<HTMLInputElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
+  // The stored flag, as last confirmed by the server.
+  const [isTest, setIsTest] = useState(partner?.is_test === true)
+  // Non-null while the confirm step is shown; the value is the direction it was opened for.
+  const [confirmTurnOn, setConfirmTurnOn] = useState<boolean | null>(null)
+  const switchRef = useRef<HTMLInputElement>(null)
+  const backToSwitchRef = useRef(false)
 
   useEffect(() => {
     // The first editable field: the account number when adding, the name when editing.
     ;(mode === 'add' ? accountRef : nameRef).current?.focus()
   }, [mode])
+
+  useEffect(() => {
+    // Coming back from the confirm step, focus returns to the control that opened it.
+    if (confirmTurnOn !== null || !backToSwitchRef.current) return
+    backToSwitchRef.current = false
+    switchRef.current?.focus()
+  }, [confirmTurnOn])
+
+  function openTestStep() {
+    if (!partner) return
+    const turnOn = !isTest
+    setConfirmTurnOn(turnOn)
+    onStepTitle(
+      turnOn ? `Mark ${partner.name} as test sender?` : `Stop marking ${partner.name} as test sender?`,
+    )
+  }
+
+  function leaveTestStep() {
+    backToSwitchRef.current = true
+    setConfirmTurnOn(null)
+    onStepTitle(null)
+  }
 
   function set<K extends keyof PartnerFormValues>(key: K, value: PartnerFormValues[K]) {
     setValues((prev) => ({ ...prev, [key]: value }))
@@ -175,6 +277,24 @@ export default function GnetPartnerForm({ partner, onSaved, onClose }: GnetPartn
 
   const accountError = duplicate ? DUPLICATE_ERROR : errors.accountNumber
   const accountHelper = mode === 'add' ? ACCOUNT_HELPER_ADD : ACCOUNT_HELPER_EDIT
+
+  // The step replaces the form inside the same modal. The typed values live in this component's state, so they are
+  // still there when the form comes back.
+  if (partner && confirmTurnOn !== null) {
+    return (
+      <TestSenderStep
+        partnerId={partner.id}
+        turnOn={confirmTurnOn}
+        onBack={leaveTestStep}
+        onPending={onTestPending}
+        onDone={(marked) => {
+          setIsTest(confirmTurnOn)
+          onTestChanged(partner, confirmTurnOn, marked)
+          leaveTestStep()
+        }}
+      />
+    )
+  }
 
   return (
     <form onSubmit={handleSubmit} noValidate>
@@ -279,6 +399,35 @@ export default function GnetPartnerForm({ partner, onSaved, onClose }: GnetPartn
           )}
         </div>
 
+        {/* Test sender (S6): edit form only. The service record can never be one. */}
+        {partner &&
+          (partner.account_number === null ? (
+            <p style={{ ...helperStyle, margin: 0 }}>{TEST_SERVICE_RECORD}</p>
+          ) : (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
+                <input
+                  ref={switchRef}
+                  id="gnet-partner-is-test"
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={isTest}
+                  checked={isTest}
+                  onChange={openTestStep}
+                  disabled={saving}
+                  aria-describedby="gnet-partner-is-test-help"
+                  style={{ accentColor: 'var(--admin-accent)', cursor: 'pointer' }}
+                />
+                <label htmlFor="gnet-partner-is-test" style={switchLabelStyle}>
+                  {TEST_SENDER_LABEL}
+                </label>
+              </div>
+              <div id="gnet-partner-is-test-help" style={helperStyle}>
+                {isTest ? TEST_HELPER_ON : TEST_HELPER_OFF}
+              </div>
+            </div>
+          ))}
+
         {saveError && (
           <div role="alert" style={{ ...errorStyle, marginTop: 0 }}>
             {SAVE_ERROR}
@@ -297,6 +446,212 @@ export default function GnetPartnerForm({ partner, onSaved, onClose }: GnetPartn
           style={{ ...primaryButton, opacity: saving ? 0.6 : 1, cursor: saving ? 'default' : 'pointer' }}
         >
           {saving ? 'Saving...' : mode === 'add' ? 'Add partner' : 'Save changes'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+/**
+ * The confirm step (D-03). It reads the counts first; the confirm button stays disabled until they are in (T11).
+ * The server does the whole switch in one call, so the step shows either success or "Nothing was changed".
+ */
+function TestSenderStep({
+  partnerId,
+  turnOn,
+  onBack,
+  onPending,
+  onDone,
+}: {
+  partnerId: string
+  turnOn: boolean
+  onBack: () => void
+  onPending: (pending: boolean) => void
+  onDone: (marked: number) => void
+}) {
+  const [preview, setPreview] = useState<GnetPartnerTestPreview | null>(null)
+  const [countError, setCountError] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [switchError, setSwitchError] = useState<string | null>(null)
+  // A second click before React re-renders must not send a second request (T-100-73).
+  const inFlight = useRef(false)
+  const safeRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    // Default focus on the safe choice.
+    safeRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadCounts() {
+      try {
+        const res = await fetch(`${PARTNERS_API}/${partnerId}/test`)
+        if (!res.ok) throw new Error(`status ${res.status}`)
+        const json = (await res.json()) as Partial<GnetPartnerTestPreview>
+        // Without the counts there is nothing to confirm.
+        if (typeof json.reservationsTotal !== 'number' || typeof json.reservationsToMark !== 'number') {
+          throw new Error('no counts in the answer')
+        }
+        if (cancelled) return
+        setPreview({
+          isServiceRecord: json.isServiceRecord === true,
+          isTest: json.isTest === true,
+          reservationsTotal: json.reservationsTotal,
+          reservationsToMark: json.reservationsToMark,
+          withRealDriverCount: typeof json.withRealDriverCount === 'number' ? json.withRealDriverCount : 0,
+          withRealDriver: Array.isArray(json.withRealDriver) ? json.withRealDriver : [],
+        })
+      } catch {
+        if (!cancelled) setCountError(true)
+      }
+    }
+    void loadCounts()
+    return () => {
+      cancelled = true
+    }
+  }, [partnerId])
+
+  async function confirm() {
+    if (!preview || inFlight.current) return
+    inFlight.current = true
+    setPending(true)
+    onPending(true)
+    setSwitchError(null)
+    try {
+      const res = await fetch(`${PARTNERS_API}/${partnerId}/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_test: turnOn }),
+      })
+      const json = (await res.json().catch(() => ({}))) as { marked?: unknown; error?: unknown }
+      if (!res.ok) {
+        setSwitchError(res.status === 422 && json.error === 'service_record' ? TEST_SERVICE_RECORD : SWITCH_ERROR)
+        return
+      }
+      onDone(typeof json.marked === 'number' ? json.marked : 0)
+    } catch {
+      setSwitchError(SWITCH_ERROR)
+    } finally {
+      inFlight.current = false
+      setPending(false)
+      onPending(false)
+    }
+  }
+
+  const alreadyMarked = preview ? preview.reservationsTotal - preview.reservationsToMark : 0
+  const realHeading = preview && turnOn ? realDriverHeading(preview.withRealDriverCount) : null
+  const hasFinishedTrip = (preview?.withRealDriver ?? []).some(
+    (t) => isBookingStatus(t.status) && TERMINAL_BOOKING_STATUSES.has(t.status),
+  )
+  const confirmDisabled = preview === null || pending
+  const confirmLabel = turnOn
+    ? pending
+      ? 'Marking...'
+      : 'Mark as test sender'
+    : pending
+      ? 'Saving...'
+      : 'Stop marking as test'
+
+  return (
+    // A form only for the sticky action row of the modal; nothing is ever submitted through it.
+    <form noValidate onSubmit={(e) => e.preventDefault()}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        {preview === null && !countError && <p style={paragraph}>{COUNTING}</p>}
+
+        {countError && (
+          <div role="alert" style={{ ...errorStyle, marginTop: 0, fontSize: 'var(--admin-fs-body)' }}>
+            {COUNT_ERROR}
+          </div>
+        )}
+
+        {preview && turnOn && (
+          <>
+            <p style={paragraph}>{reservationCountLine(preview.reservationsTotal, preview.reservationsToMark)}</p>
+            {alreadyMarked > 0 && <p style={paragraph}>{alreadyMarkedLine(alreadyMarked)}</p>}
+            {TURN_ON_LINES.map((line) => (
+              <p key={line} style={paragraph}>
+                {line}
+              </p>
+            ))}
+          </>
+        )}
+
+        {preview && !turnOn && (
+          <>
+            <p style={paragraph}>{TURN_OFF_LINE}</p>
+            {alreadyMarked > 0 && <p style={paragraph}>{staysTestLine(alreadyMarked)}</p>}
+          </>
+        )}
+
+        {preview && realHeading && (
+          <>
+            <p style={{ ...paragraph, fontWeight: 'var(--admin-fw-strong)' }}>{realHeading}</p>
+            <div
+              style={{
+                maxHeight: '280px',
+                overflow: 'auto',
+                flexShrink: 0,
+                border: '1px solid var(--admin-border)',
+                borderRadius: 'var(--admin-radius-md)',
+              }}
+            >
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr>
+                    {['Reference', 'Pickup', 'Status'].map((c) => (
+                      <th key={c} scope="col" style={headCell}>
+                        {c}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.withRealDriver.map((t, i) => (
+                    <tr key={`${t.reference}-${i}`} style={{ borderBottom: '1px solid var(--admin-border)' }}>
+                      <td style={bodyCell}>{t.reference}</td>
+                      <td style={{ ...bodyCell, fontVariantNumeric: 'tabular-nums' }}>{t.pickupDate}</td>
+                      <td style={bodyCell}>
+                        {isBookingStatus(t.status) ? BOOKING_STATUS_LABELS[t.status] : t.status}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p style={paragraph}>{UNDER_LIST}</p>
+            {hasFinishedTrip && <p style={{ ...paragraph, color: 'var(--admin-text-muted)' }}>{FINISHED_NOTE}</p>}
+          </>
+        )}
+
+        {switchError && (
+          <div role="alert" style={{ ...errorStyle, marginTop: 0, fontSize: 'var(--admin-fs-body)' }}>
+            {switchError}
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px', paddingTop: '16px' }}>
+        <button
+          ref={safeRef}
+          type="button"
+          onClick={onBack}
+          disabled={pending}
+          style={{ ...secondaryButton, opacity: pending ? 0.6 : 1, cursor: pending ? 'default' : 'pointer' }}
+        >
+          {turnOn ? 'Keep as it is' : 'Keep as test sender'}
+        </button>
+        <button
+          type="button"
+          onClick={() => void confirm()}
+          disabled={confirmDisabled}
+          style={{
+            ...(turnOn ? dangerButton : primaryButton),
+            opacity: confirmDisabled ? 0.6 : 1,
+            cursor: confirmDisabled ? 'default' : 'pointer',
+          }}
+        >
+          {confirmLabel}
         </button>
       </div>
     </form>
@@ -356,6 +711,48 @@ const helperStyle: React.CSSProperties = {
   marginTop: '4px',
 }
 
+const switchLabelStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  minHeight: '44px',
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: 'var(--admin-fs-body)',
+  fontWeight: 400,
+  color: 'var(--admin-text)',
+  cursor: 'pointer',
+}
+
+const paragraph: React.CSSProperties = {
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: 'var(--admin-fs-body)',
+  fontWeight: 400,
+  lineHeight: 1.5,
+  color: 'var(--admin-text)',
+  margin: 0,
+  overflowWrap: 'anywhere',
+}
+
+const headCell: React.CSSProperties = {
+  position: 'sticky',
+  top: 0,
+  background: 'var(--admin-surface)',
+  borderBottom: '1px solid var(--admin-border-strong)',
+  padding: '8px 16px',
+  textAlign: 'left',
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: 'var(--admin-fs-label)',
+  fontWeight: 'var(--admin-fw-strong)',
+  lineHeight: 1.4,
+  color: 'var(--admin-text-muted)',
+}
+
+const bodyCell: React.CSSProperties = {
+  ...paragraph,
+  padding: '8px 16px',
+  textAlign: 'left',
+  verticalAlign: 'top',
+}
+
 const buttonBase: React.CSSProperties = {
   minHeight: '44px',
   padding: '0 24px',
@@ -380,4 +777,12 @@ const secondaryButton: React.CSSProperties = {
   border: '1px solid var(--admin-border)',
   fontWeight: 400,
   cursor: 'pointer',
+}
+
+const dangerButton: React.CSSProperties = {
+  ...buttonBase,
+  background: 'var(--admin-danger-solid)',
+  color: 'var(--admin-on-danger)',
+  border: 'none',
+  fontWeight: 'var(--admin-fw-strong)',
 }

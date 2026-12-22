@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, RefreshCw } from 'lucide-react'
 import { Modal } from '@/components/admin/Modal'
 import { BadgeShell } from '@/components/admin/StatusBadge'
-import GnetPartnerForm from '@/components/admin/gnet/GnetPartnerForm'
+import GnetPartnerForm, { testSenderAnnouncement } from '@/components/admin/gnet/GnetPartnerForm'
 import type { GnetPartnerRow } from '@/lib/gnet-admin-schemas'
 import { TEST_SENDER_LABEL } from '@/lib/gnet-test-flag'
 
@@ -57,6 +57,9 @@ export default function GnetPartnersPanel() {
   const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({})
   const [announcement, setAnnouncement] = useState('')
   const [focusEditId, setFocusEditId] = useState<string | null>(null)
+  // Title of the partner form's confirm step (Test sender), which lives inside the same modal.
+  const [stepTitle, setStepTitle] = useState<string | null>(null)
+  const testPendingRef = useRef(false)
   const editButtons = useRef(new Map<string, HTMLButtonElement>())
   const reviewingRef = useRef(new Set<string>())
 
@@ -95,7 +98,28 @@ export default function GnetPartnersPanel() {
     )
   }, [])
 
-  const closeForm = useCallback(() => setForm(null), [])
+  // Esc, scrim click and the corner X all arrive here: they do nothing while the Test sender request runs.
+  const closeForm = useCallback(() => {
+    if (testPendingRef.current) return
+    setStepTitle(null)
+    setForm(null)
+  }, [])
+
+  const handleStepTitle = useCallback((title: string | null) => {
+    // A new step clears the region, so the same result sentence is announced again.
+    if (title !== null) setAnnouncement('')
+    setStepTitle(title)
+  }, [])
+
+  const handleTestPending = useCallback((pending: boolean) => {
+    testPendingRef.current = pending
+  }, [])
+
+  // The server has set the flag: the row gains or loses its chip and the result is announced. No refetch.
+  const handleTestChanged = useCallback((partner: GnetPartnerRow, isTest: boolean, marked: number) => {
+    setPartners((prev) => prev.map((p) => (p.id === partner.id ? { ...p, is_test: isTest } : p)))
+    setAnnouncement(testSenderAnnouncement(partner.name, isTest, marked))
+  }, [])
 
   const markReviewed = useCallback(async (id: string) => {
     if (reviewingRef.current.has(id)) return
@@ -232,7 +256,7 @@ export default function GnetPartnersPanel() {
         </table>
       </div>
 
-      {/* Polite announcement for Mark reviewed; the chip flipping is the visual signal. */}
+      {/* Polite announcement for Mark reviewed and the Test sender switch; the chip is the visual signal. */}
       <div aria-live="polite" style={hiddenStyle}>
         {announcement}
       </div>
@@ -240,7 +264,7 @@ export default function GnetPartnersPanel() {
       <Modal
         isOpen={form !== null}
         onClose={closeForm}
-        title={form?.mode === 'edit' ? 'Edit partner' : 'Add partner'}
+        title={stepTitle ?? (form?.mode === 'edit' ? 'Edit partner' : 'Add partner')}
       >
         {form && (
           <GnetPartnerForm
@@ -248,6 +272,9 @@ export default function GnetPartnersPanel() {
             partner={form.mode === 'edit' ? form.partner : null}
             onSaved={handleSaved}
             onClose={closeForm}
+            onStepTitle={handleStepTitle}
+            onTestPending={handleTestPending}
+            onTestChanged={handleTestChanged}
           />
         )}
       </Modal>
