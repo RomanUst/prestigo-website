@@ -6,6 +6,8 @@
  * Nothing here reads a header: a Farm In trace has no header field and a push attempt has no token field (D-20).
  */
 
+import { stripUnsafeText } from '@/lib/gnet-farmin-schema'
+
 // == Kinds ===========================================================================================================
 
 export const INBOUND_EXCHANGE_KINDS = ['new', 'update', 'cancel', 'quote', 'invalid'] as const
@@ -42,14 +44,118 @@ export function outboundExchangeKind(ledgerKind: 'status' | 'update'): OutboundE
 
 // == Redaction and scrub =============================================================================================
 
-export type ScrubSide = 'request' | 'answer'
+export const REDACTED_MARKER = '[redacted]'
+export const NOT_STORED_MARKER = '[not stored]'
+export const TOO_DEEP_MARKER = '[too deep]'
+/** Containers below this many levels are replaced by TOO_DEEP_MARKER and never recursed into. */
+const MAX_DEPTH = 64
 
-export function redactCredentials(value: unknown): unknown {
-  return value
+/**
+ * Short words are compared whole, or with one word of the key (GNET_PW, gnetUid): as substrings they would catch
+ * "passengers" and "author".
+ */
+const CREDENTIAL_WORDS = new Set(['auth', 'pass', 'pw', 'pwd', 'uid'])
+const CREDENTIAL_PARTS = ['authorization', 'token', 'password', 'secret', 'apikey', 'credential']
+
+/**
+ * "Basic x" or "Bearer x" as the whole value, or at its start when x is long enough to be a token. A sentence such as
+ * "Basic transfer to the airport" is not one.
+ */
+const AUTH_VALUE = /^\s*(?:basic|bearer)\s+(?:[A-Za-z0-9._~+/=-]+\s*$|[A-Za-z0-9._~+/=-]{16,}(?=\s))/i
+
+/** Lower case without "_", "-", "." and spaces. */
+function normaliseKey(key: string): string {
+  return key.toLowerCase().replace(/[_\-.\s]/g, '')
 }
 
-export function scrubUnlinkedBody(value: unknown, _side: ScrubSide): unknown {
-  return value
+function isCredentialKey(key: string): boolean {
+  const whole = normaliseKey(key)
+  if (CREDENTIAL_PARTS.some((part) => whole.includes(part))) return true
+  const words = key.split(/[_\-.\s]+|(?<=[a-z0-9])(?=[A-Z])/).map((word) => word.toLowerCase())
+  return CREDENTIAL_WORDS.has(whole) || words.some((word) => CREDENTIAL_WORDS.has(word))
+}
+
+/** Postgres refuses U+0000 and lone surrogates; one of them in GNet's answer would lose the whole row. */
+function cleanText(text: string): string {
+  return stripUnsafeText(text) as string
+}
+
+// Object.fromEntries defines own properties, so a "__proto__" key stays a plain key and never sets a prototype.
+function redactAt(value: unknown, depth: number): unknown {
+  if (typeof value === 'string') return AUTH_VALUE.test(value) ? REDACTED_MARKER : cleanText(value)
+  if (value === null || typeof value !== 'object') return value
+  if (depth >= MAX_DEPTH) return TOO_DEEP_MARKER
+  if (Array.isArray(value)) return value.map((item) => redactAt(item, depth + 1))
+  return Object.fromEntries(
+    Object.entries(value).map(([rawKey, inner]) => {
+      const key = cleanText(rawKey)
+      return [key, isCredentialKey(key) ? REDACTED_MARKER : redactAt(inner, depth + 1)]
+    }),
+  )
+}
+
+/** D-20: a copy of `value` with every credential replaced. The key stays, so the redaction is visible. */
+export function redactCredentials(value: unknown): unknown {
+  return redactAt(value, 0)
+}
+
+export type ScrubSide = 'request' | 'answer'
+
+/**
+ * A-04: the keys of the GNet payload that carry no personal data (ids, the action, dates and times, types and counts,
+ * address and flight fields). "message" and "context" are absent on purpose: in a request they are a note's free text.
+ */
+export const UNLINKED_KEEP_KEYS_REQUEST: readonly string[] = [
+  'transactionId', 'griddID', 'requesterResNo', 'providerResNo', 'requesterId', 'providerId',
+  'action', 'reservationType', 'runType', 'totalTripDuration', 'time',
+  'preferredVehicleType', 'passengerCount', 'luggageCount',
+  'locationType', 'address', 'lat', 'lon', 'country', 'city', 'state', 'zipCode', 'landmark',
+  'airlineCode', 'flightNumber',
+]
+
+/** A-04: the keys of OUR answer. Here "message" is our own fixed text and totalAmount our own quoted price. */
+export const UNLINKED_KEEP_KEYS_ANSWER: readonly string[] = [
+  'success', 'message', 'reservationId', 'transactionId', 'totalAmount',
+]
+
+const KEEP: Record<ScrubSide, ReadonlySet<string>> = {
+  request: new Set(UNLINKED_KEEP_KEYS_REQUEST.map(normaliseKey)),
+  answer: new Set(UNLINKED_KEEP_KEYS_ANSWER.map(normaliseKey)),
+}
+
+/** Everything under such a key is replaced, keep-list or not. */
+function isPersonalKey(normalised: string): boolean {
+  return /^(?:notes?|passengers?|phones?)$|contact|booker|caller/.test(normalised)
+}
+
+type ScrubAt = { keep: ReadonlySet<string>; personal: boolean; key: string | null; depth: number }
+
+function scrubAt(value: unknown, { keep, personal, key, depth }: ScrubAt): unknown {
+  if (value === null || value === undefined) return value
+  if (typeof value === 'object') {
+    if (depth >= MAX_DEPTH) return TOO_DEEP_MARKER
+    // An array or an object never inherits the keep of the key it sits under.
+    if (Array.isArray(value)) return value.map((item) => scrubAt(item, { keep, personal, key: null, depth: depth + 1 }))
+    return Object.fromEntries(
+      Object.entries(value).map(([rawKey, inner]) => {
+        const name = cleanText(rawKey)
+        const normalised = normaliseKey(name)
+        const under = { keep, personal: personal || isPersonalKey(normalised), key: normalised, depth: depth + 1 }
+        return [name, scrubAt(inner, under)]
+      }),
+    )
+  }
+  if (value === REDACTED_MARKER || value === TOO_DEEP_MARKER) return value
+  if (personal || key === null || !keep.has(key)) return NOT_STORED_MARKER
+  return typeof value === 'string' ? cleanText(value) : value
+}
+
+/**
+ * A-04: for a body of an exchange without a booking, which neither erasure nor the purge can reach. A leaf keeps its
+ * value only when its key is on the keep-list of that side; keys and array lengths stay so the shape is readable.
+ */
+export function scrubUnlinkedBody(value: unknown, side: ScrubSide): unknown {
+  return scrubAt(value, { keep: KEEP[side], personal: false, key: null, depth: 0 })
 }
 
 // == Size cap ========================================================================================================
