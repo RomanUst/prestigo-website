@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
-current_phase: 99
-current_phase_name: Partner Updates & Cancellations
+current_phase: 100
+current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Phase 100 context gathered (assumptions mode, owner not consulted; 8 provisional decisions await the owner)
-last_updated: "2026-12-22T02:43:21.961Z"
-last_activity: 2026-12-21
-last_activity_desc: Phase 99 execution started
-state_head: c0b9798e8743d4ef9bf9533ff09b6a5e6a900077
+stopped_at: Completed 100-01-PLAN.md
+last_updated: "2026-12-22T04:55:10.472Z"
+last_activity: 2026-12-22
+last_activity_desc: Phase 100 execution started
+state_head: 4f2f40c4abcd87e0ad77403512cd43d707869bc9
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 97
-  completed_plans: 96
+  total_plans: 126
+  completed_plans: 97
   percent: 13
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 99 — Partner Updates & Cancellations
+**Current focus:** Phase 100 — Certification Tooling & Evidence
 
 ## Current Position
 
-Phase: 99 (Partner Updates & Cancellations) — EXECUTING
-Plan: 12 of 12
+Phase: 100 (Certification Tooling & Evidence) — EXECUTING
+Plan: 2 of 29
 Status: Ready to execute
-Last activity: 2026-12-21 — Phase 99 execution started
+Last activity: 2026-12-22 — Phase 100 execution started
 
 Progress: [█░░░░░░░░░] 13%
 
@@ -298,6 +298,8 @@ Recent decisions affecting current work:
 - [Phase 99]: 99-17: the driver mark shows only on an open trip whose driver is the one told; route body limit raised to 5 KB for 100 event ids
 - [Phase 99]: 99-19: partner chips use short wrapping labels, layout asserted on styles only, deploy-day check 11 stays (owner choice 9 narrowed by UWR-06, provisional)
 - [Phase 99]: 99-19: history has no badge on the Partner changes reviewed row and reads note:other as Other note (owner choices 1 and 2, provisional)
+- [Phase 100]: 100-01: the GNet test flag is stamped by a trigger on gnet_bookings that takes its own FOR KEY SHARE lock on the partner row; migration 118 is a file only, not applied
+- [Phase 100]: 100-01 (provisional, owner to confirm): sender switch ON marks all existing reservations, OFF never un-marks; test trips take only a test driver and the reverse; evidence hold on by default
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -489,9 +491,9 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T02:43:21.770Z
-Stopped at: Phase 100 context gathered (assumptions mode, owner not consulted; 8 provisional decisions await the owner)
-Resume file: .planning/phases/100-certification-tooling-evidence/100-CONTEXT.md
+Last session: 2026-12-22T04:55:10.228Z
+Stopped at: Completed 100-01-PLAN.md
+Resume file: None
 
 ## Performance Metrics
 
@@ -659,6 +661,7 @@ Resume file: .planning/phases/100-certification-tooling-evidence/100-CONTEXT.md
 | Phase 99 P16 | 6min | 2 tasks | 8 files |
 | Phase 99 P17 | 8 min | 3 tasks | 9 files |
 | Phase Phase 99 PP19 | 6min | 3 tasks | 11 files |
+| Phase 100 P01 | 5 min | 3 tasks | 2 files |
 
 ## Operator Next Steps
 
