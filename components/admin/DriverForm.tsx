@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
 import { VEHICLE_CLASSES, vehicleShortLabel, type FleetVehicleRow } from '@/lib/fleet'
+import { DRIVER_SWITCH_REFUSAL, TEST_DRIVER_HELPER, TEST_DRIVER_LABEL } from '@/lib/gnet-test-flag'
 
 // Phase 98 plan 98-10 (S4; D-01, D-02, D-04): the driver card holds one optional default vehicle picked from the fleet.
 // The old free-text vehicle_info / vehicle_plate columns are read only, as a muted hint while no default is set; this
@@ -10,6 +11,11 @@ import { VEHICLE_CLASSES, vehicleShortLabel, type FleetVehicleRow } from '@/lib/
 const FLEET_API = '/api/admin/fleet'
 const VEHICLE_HELPER = 'Pre-filled when you assign this driver. You can pick another car for each trip.'
 const FLEET_LOAD_ERROR = 'Could not load the fleet. Refresh to retry.'
+// Phase 100 (D-08, S7): the server's two refusals of the Test driver switch (A-06).
+const SWITCH_REFUSALS: Record<string, string> = {
+  driver_has_real_trips: DRIVER_SWITCH_REFUSAL.hasRealTrips,
+  driver_has_test_trips: DRIVER_SWITCH_REFUSAL.hasTestTrips,
+}
 
 const inputBaseStyle: React.CSSProperties = {
   backgroundColor: 'var(--admin-input-bg)',
@@ -53,6 +59,17 @@ const helperStyle: React.CSSProperties = {
   marginTop: '4px',
 }
 
+const switchLabelStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  minHeight: '44px',
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: '13px',
+  fontWeight: 400,
+  color: 'var(--admin-text)',
+  cursor: 'pointer',
+}
+
 export interface Driver {
   id: string
   name: string
@@ -60,6 +77,8 @@ export interface Driver {
   phone: string
   /** Phase 98: the fleet vehicle pre-filled when this driver is assigned (null = none). */
   default_vehicle_id?: string | null
+  /** Phase 100: the Test driver mark. Absent until migration 118, and then counts as not a test driver. */
+  is_test?: boolean
   /** Legacy free text (D-04): kept for the read-only hint, never written any more. */
   vehicle_info?: string | null
   vehicle_plate?: string | null
@@ -107,6 +126,8 @@ export function DriverForm({ driver, onSaved, onClose }: DriverFormProps) {
   const [email, setEmail] = useState(driver?.email ?? '')
   const [phone, setPhone] = useState(driver?.phone ?? '')
   const [vehicleId, setVehicleId] = useState(driver?.default_vehicle_id ?? '')
+  const [isTest, setIsTest] = useState(driver?.is_test === true)
+  const [testError, setTestError] = useState<string | null>(null)
   // null = loading; 'error' = the fleet could not be read (the default is then left out of the save body).
   const [fleet, setFleet] = useState<FleetOption[] | null | 'error'>(null)
   const [nameError, setNameError] = useState<string | null>(null)
@@ -127,6 +148,8 @@ export function DriverForm({ driver, onSaved, onClose }: DriverFormProps) {
     setEmail(driver?.email ?? '')
     setPhone(driver?.phone ?? '')
     setVehicleId(driver?.default_vehicle_id ?? '')
+    setIsTest(driver?.is_test === true)
+    setTestError(null)
     setNameError(null)
     setEmailError(null)
     setFormError(null)
@@ -157,6 +180,7 @@ export function DriverForm({ driver, onSaved, onClose }: DriverFormProps) {
   // A default that is no longer on offer (switched off, or unknown) reads as no default; the server clears it on switch-off.
   const selectedId = options.some((v) => v.id === vehicleId) ? vehicleId : ''
   const legacyText = selectedId === '' ? legacyVehicleText(driver) : null
+  const storedIsTest = driver?.is_test === true
 
   function validateEmail(value: string): boolean {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
@@ -168,6 +192,7 @@ export function DriverForm({ driver, onSaved, onClose }: DriverFormProps) {
     setNameError(null)
     setEmailError(null)
     setFormError(null)
+    setTestError(null)
 
     let hasError = false
     if (!name.trim()) {
@@ -187,10 +212,12 @@ export function DriverForm({ driver, onSaved, onClose }: DriverFormProps) {
       const url = isEdit ? `/api/admin/drivers/${driver!.id}` : '/api/admin/drivers'
       const method = isEdit ? 'PATCH' : 'POST'
 
-      const body: Record<string, string | null> = { name: name.trim(), email: email.trim() }
+      const body: Record<string, string | boolean | null> = { name: name.trim(), email: email.trim() }
       if (phone.trim() !== '' || isEdit) body.phone = phone.trim() || null
       // Only a loaded fleet can say what the default is: a failed read must not clear it by accident.
       if (fleetReady) body.default_vehicle_id = selectedId || null
+      // Sent only when changed: an untouched switch must not write drivers.is_test (the column comes with migration 118).
+      if (isTest !== storedIsTest) body.is_test = isTest
 
       const res = await fetch(url, {
         method,
@@ -201,6 +228,12 @@ export function DriverForm({ driver, onSaved, onClose }: DriverFormProps) {
       const json = await res.json()
 
       if (!res.ok) {
+        const refusal = res.status === 422 ? SWITCH_REFUSALS[json.error as string] : undefined
+        if (refusal) {
+          setTestError(refusal)
+          setIsTest(storedIsTest)
+          return
+        }
         setFormError(json.error ?? 'Something went wrong. Please try again.')
         return
       }
@@ -304,6 +337,30 @@ export function DriverForm({ driver, onSaved, onClose }: DriverFormProps) {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Test driver (D-08, S7): saved with the form's own button; no confirm step, it changes no booking */}
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
+            <input
+              id="driver-is-test"
+              type="checkbox"
+              role="switch"
+              aria-checked={isTest}
+              checked={isTest}
+              onChange={e => {
+                setIsTest(e.target.checked)
+                setTestError(null)
+              }}
+              aria-describedby={testError ? 'driver-is-test-help driver-is-test-error' : 'driver-is-test-help'}
+              style={{ accentColor: 'var(--admin-accent)', cursor: 'pointer' }}
+            />
+            <label htmlFor="driver-is-test" style={switchLabelStyle}>{TEST_DRIVER_LABEL}</label>
+          </div>
+          <div id="driver-is-test-help" style={helperStyle}>{TEST_DRIVER_HELPER}</div>
+          {testError && (
+            <div id="driver-is-test-error" role="alert" style={errorStyle}>{testError}</div>
+          )}
         </div>
 
         {/* Form-level error */}
