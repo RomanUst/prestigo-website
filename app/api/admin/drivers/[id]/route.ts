@@ -67,6 +67,16 @@ async function holdsLiveTrip(
   })
 }
 
+/** A-06: the refusal of the Test driver switch, the same before the write and after a write-back. */
+function refuseSwitch(turningOn: boolean): NextResponse {
+  return NextResponse.json(
+    turningOn
+      ? { error: 'driver_has_real_trips', message: DRIVER_SWITCH_REFUSAL.hasRealTrips }
+      : { error: 'driver_has_test_trips', message: DRIVER_SWITCH_REFUSAL.hasTestTrips },
+    { status: 422 },
+  )
+}
+
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -112,18 +122,14 @@ export async function PATCH(
   }
 
   // A-06: a test driver sits on no real trip, and a driver on a TEST reservation stays a test driver (T-100-45).
+  // This read and the write below are two statements, so an assignment can commit between them. The second read after
+  // the write closes that gap in both directions. An assignment that commits after the second read is still possible;
+  // for one direction (a real driver on a TEST booking) the trigger of migration 121 covers it.
   if (parsed.data.is_test !== undefined) {
     const turningOn = parsed.data.is_test
     const blocked = await holdsLiveTrip(supabase, id, !turningOn)
     if (blocked === null) return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
-    if (blocked) {
-      return NextResponse.json(
-        turningOn
-          ? { error: 'driver_has_real_trips', message: DRIVER_SWITCH_REFUSAL.hasRealTrips }
-          : { error: 'driver_has_test_trips', message: DRIVER_SWITCH_REFUSAL.hasTestTrips },
-        { status: 422 },
-      )
-    }
+    if (blocked) return refuseSwitch(turningOn)
   }
 
   const { data, error: dbError } = await supabase
@@ -133,6 +139,21 @@ export async function PATCH(
     .select()
 
   if (dbError) return NextResponse.json({ error: 'DB update failed' }, { status: 500 })
+
+  if (parsed.data.is_test !== undefined) {
+    const turningOn = parsed.data.is_test
+    // A failed second read (null) keeps the saved value: the write was allowed by the first one. holdsLiveTrip logs it.
+    if (await holdsLiveTrip(supabase, id, !turningOn)) {
+      // The form sends the switch only when it changed, so the old value is the opposite of the sent one.
+      const { error: undoError } = await supabase.from('drivers').update({ is_test: !turningOn }).eq('id', id)
+      if (undoError) {
+        console.error(`[admin-drivers] flag write-back failed driver=${id} code=${undoError.code || 'unknown'}`)
+        return NextResponse.json({ error: 'DB update failed' }, { status: 500 })
+      }
+      return refuseSwitch(turningOn)
+    }
+  }
+
   return NextResponse.json({ data })
 }
 
