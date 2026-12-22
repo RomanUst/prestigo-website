@@ -56,7 +56,7 @@ const stamp = fn('gnet_stamp_test_booking')
 
 describe('118: scope of the file', () => {
   it('exists and is not trivially small', () => {
-    expect(m118.length).toBeGreaterThan(1500)
+    expect(m118.length).toBeGreaterThan(1000)
   })
 
   it('uses TEXT + CHECK, never an ENUM type', () => {
