@@ -23,8 +23,9 @@ const TOKEN = 'abc123-def456-ghi789'
 
 const LAT = 50.087451
 const LNG = 14.420671
-const RECEIVED_AT = new Date('2026-12-23T10:15:30.789Z')
-const INPUT = { transactionId: 'TX-9001', lat: LAT, lng: LNG, receivedAt: RECEIVED_AT, renewAllowed: false }
+/** A position as the caller hands it over. Received "now": a send must not depend on the day the tests run. */
+const position = () => ({ transactionId: 'TX-9001', lat: LAT, lng: LNG, receivedAt: new Date(), renewAllowed: false })
+let INPUT: ReturnType<typeof position>
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -114,6 +115,7 @@ let world: World
 
 beforeEach(() => {
   vi.resetModules() // the token module keeps an in-memory copy
+  INPUT = position()
   world = createWorld()
   vi.stubGlobal('fetch', vi.fn((input: unknown, init?: RequestInit) => world.fetch(input, init)))
   vi.stubEnv('GNET_UID', 'test-uid')
@@ -243,7 +245,7 @@ describe('the body of a position (D-16, A-02, A-03)', () => {
 describe('the body on the wire (D-21, D-22, A-04)', () => {
   it('has exactly four keys, numbers, and the server time in UTC without milliseconds', async () => {
     const { buildPositionWireBody } = await rules()
-    const body = buildPositionWireBody(INPUT)
+    const body = buildPositionWireBody({ ...INPUT, receivedAt: new Date('2026-12-23T10:15:30.789Z') })
     expect(Object.keys(body).sort()).toEqual(['latitude', 'locationDateTime', 'longitude', 'transactionId'])
     expect(body).toEqual({
       transactionId: 'TX-9001',
@@ -536,7 +538,7 @@ function locationAnswers(...answers: Answer[]) {
 
 const sentTokens = () => world.locationCalls().map((c) => (c.init.headers as Record<string, string>).token)
 const cacheReads = () => world.commands().filter((c) => c[0] === 'GET' && c[1] === SHARED_TOKEN_KEY)
-const RENEW = { ...INPUT, renewAllowed: true }
+const renewing = () => ({ ...INPUT, renewAllowed: true })
 
 describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
   beforeEach(() => {
@@ -565,7 +567,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     locationAnswers(somebodyElseRenewed, () => json({ status: 'OK' }))
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: true, httpStatus: 200, renewed: false })
     expect(sentTokens()).toEqual([TOKEN, NEW_TOKEN])
@@ -578,7 +580,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     locationAnswers(somebodyElseRenewed, unauthorized)
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
     expect(sentTokens()).toEqual([TOKEN, NEW_TOKEN])
@@ -589,7 +591,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
   it('forces one sign-in behind the guard and does not repeat when GNet gives the same token back', async () => {
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: true })
     expect(guardCommands()).toHaveLength(1)
@@ -608,7 +610,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
       locationAnswers(unauthorized, second)
       const { sendPosition } = await sender()
 
-      const result = await sendPosition(RENEW)
+      const result = await sendPosition(renewing())
 
       expect(result).toMatchObject(expected)
       expect(sentTokens()).toEqual([TOKEN, NEW_TOKEN])
@@ -628,7 +630,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     )
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: true, renewed: true })
     expect(guardCommands()).toHaveLength(1)
@@ -645,7 +647,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     locationAnswers(unauthorized, second)
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: true })
     expect(world.locationCalls()).toHaveLength(2)
@@ -663,7 +665,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     arrange()
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', renewed: false })
     expect(world.loginCalls()).toHaveLength(0)
@@ -680,7 +682,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     const loginsBefore = world.loginCalls().length
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', renewed: false })
     expect(world.loginCalls()).toHaveLength(loginsBefore)
@@ -691,7 +693,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     world.core = () => json({ success: false, message: 'Unauthorized' }, 401)
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
     expect(world.locationCalls()).toHaveLength(1)
@@ -705,7 +707,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     world.core = login.answer
     const { sendPosition } = await sender()
 
-    const pending = sendPosition(RENEW)
+    const pending = sendPosition(renewing())
     await vi.advanceTimersByTimeAsync(8_000)
     await expect(pending).resolves.toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
 
@@ -719,7 +721,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     world.kv.delete(SHARED_TOKEN_KEY)
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', renewed: true })
     expect(guardCommands()).toHaveLength(1)
@@ -738,7 +740,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
       const { sendPosition } = await sender()
 
       for (let i = 0; i < 20; i++) {
-        expect(await sendPosition(RENEW)).toMatchObject({ delivered: false, code: 'http_401' })
+        expect(await sendPosition(renewing())).toMatchObject({ delivered: false, code: 'http_401' })
       }
 
       expect(world.coreCalls()).toHaveLength(1)
@@ -788,7 +790,7 @@ describe('the token leaves in no result and no log line (T-101-14)', () => {
     )
     const { sendPosition } = await sender()
 
-    const result = await sendPosition(RENEW)
+    const result = await sendPosition(renewing())
 
     expect(result.delivered).toBe(true)
     expect(result.answerText).toContain('[redacted]')
