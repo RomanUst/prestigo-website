@@ -21,10 +21,12 @@
 --   5. public.gnet_partner_set_test(...)            the sender switch: one locked decision
 --   6. public.driver_assignments_test_rule()        trigger of the same name: test trip and test driver go together
 --   7. public.stats_trips()                         084 plus one clause: the statistics leave test reservations out
+--   8. public.admin_search_bookings(...)            089 plus p_test: the test filter of the admin list
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
--- re-created definer function gets PUBLIC EXECUTE again). No statement of this file sets bookings.is_test to false.
+-- re-created definer function gets PUBLIC EXECUTE again). The one exception to the empty search_path is section 8.
+-- No statement of this file sets bookings.is_test to false.
 
 -- == 1. drivers.is_test ===============================================================================================
 -- D-08: a test reservation takes only a driver that carries this mark; section 6 enforces it.
@@ -323,3 +325,95 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.stats_trips() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.stats_trips() TO service_role;
+
+-- == 8. admin_search_bookings: the test filter of the admin list ======================================================
+-- D-13 and A-01. The 089 body plus one new last argument, p_test, and one clause in the WHERE that both the total
+-- count and the page read: 'hide' keeps is_test = false, 'only' keeps is_test = true, NULL or any other value filters
+-- nothing. The deployed callers name eight or nine arguments and keep resolving.
+-- A new argument is a new signature, so the nine-argument form is dropped first: leaving both would make a call
+-- ambiguous. A re-created definer function gets PUBLIC EXECUTE back, so it is revoked again.
+-- search_path is not empty here: it is kept exactly as 089 has it, because the body is copied unchanged.
+-- This section stays last in the file.
+DROP FUNCTION IF EXISTS public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean);
+
+CREATE OR REPLACE FUNCTION public.admin_search_bookings(
+  p_query      text    DEFAULT NULL::text,
+  p_start_date text    DEFAULT NULL::text,
+  p_end_date   text    DEFAULT NULL::text,
+  p_trip_type  text    DEFAULT NULL::text,
+  p_status     text    DEFAULT NULL::text,
+  p_sort       text    DEFAULT 'created_desc'::text,
+  p_offset     integer DEFAULT 0,
+  p_limit      integer DEFAULT 20,
+  p_hide_cancelled boolean DEFAULT false,
+  p_test text DEFAULT NULL
+)
+ RETURNS TABLE(rows jsonb, total_count bigint)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_like TEXT;
+BEGIN
+  IF p_limit  IS NULL OR p_limit  < 1   THEN p_limit  := 20;  END IF;
+  IF p_limit  > 100                     THEN p_limit  := 100; END IF;
+  IF p_offset IS NULL OR p_offset < 0   THEN p_offset := 0;   END IF;
+
+  IF p_query IS NULL OR length(trim(p_query)) = 0 THEN
+    v_like := NULL;
+  ELSE
+    v_like := '%' || trim(p_query) || '%';
+  END IF;
+
+  RETURN QUERY
+  WITH filtered AS (
+    SELECT b.*
+    FROM public.bookings b
+    WHERE (p_start_date IS NULL OR b.pickup_date >= p_start_date)
+      AND (p_end_date   IS NULL OR b.pickup_date <= p_end_date)
+      AND (p_trip_type  IS NULL OR b.trip_type = p_trip_type)
+      AND (p_status     IS NULL OR b.status = p_status)
+      AND (
+        NOT COALESCE(p_hide_cancelled, false)
+        OR b.status <> 'cancelled'
+        OR b.fee_case_status = 'pending'
+      )
+      AND (
+        (p_test IS DISTINCT FROM 'hide' OR b.is_test = false)
+        AND (p_test IS DISTINCT FROM 'only' OR b.is_test = true)
+      )
+      AND (
+        v_like IS NULL
+        OR b.client_first_name ILIKE v_like
+        OR b.client_last_name  ILIKE v_like
+        OR b.booking_reference ILIKE v_like
+        OR b.client_email ILIKE v_like
+      )
+  ),
+  counted AS (
+    SELECT count(*)::bigint AS c FROM filtered
+  ),
+  paged AS (
+    SELECT *
+    FROM filtered
+    ORDER BY
+      CASE WHEN p_sort = 'pickup_asc'  THEN pickup_date END ASC,
+      CASE WHEN p_sort = 'pickup_desc' THEN pickup_date END DESC,
+      created_at DESC
+    OFFSET p_offset
+    LIMIT  p_limit
+  )
+  SELECT
+    COALESCE(jsonb_agg(to_jsonb(paged.*) ORDER BY
+      CASE WHEN p_sort = 'pickup_asc'  THEN paged.pickup_date END ASC,
+      CASE WHEN p_sort = 'pickup_desc' THEN paged.pickup_date END DESC,
+      paged.created_at DESC
+    ), '[]'::jsonb) AS rows,
+    (SELECT c FROM counted) AS total_count
+  FROM paged;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean, text) TO service_role;
