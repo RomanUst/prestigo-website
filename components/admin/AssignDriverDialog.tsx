@@ -12,11 +12,14 @@ import {
   vehicleShortLabel,
   type FleetVehicleRow,
 } from '@/lib/fleet'
+import { ASSIGN_DRIVER_TEXT, ASSIGNMENT_RULE_MESSAGES, assignmentRuleError } from '@/lib/gnet-test-flag'
 import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
 
 // Phase 98 plan 11 (S5, D-01, D-06 to D-09): one dialog that assigns a driver with a vehicle, changes the driver while
 // asking about the vehicle, or changes the vehicle alone. The picker imports the same class rule the server enforces
 // (lib/fleet.ts), so a valid pick cannot be refused for its class. Theme tokens only; admin copy is English literals.
+// Phase 100 D-09: the driver list follows the Test driver rule of lib/gnet-test-flag.ts. It only filters what is
+// offered; the assign route and the database trigger are the control, and their refusals are shown.
 
 export type AssignDialogMode = 'assign' | 'change_driver' | 'change_vehicle'
 
@@ -26,6 +29,8 @@ export interface AssignDialogDriver {
   cabinet_enabled: boolean
   phone: string | null
   default_vehicle_id: string | null
+  /** Absent before migration 118: such a row is not a test driver. */
+  is_test?: boolean
 }
 
 export interface AssignDialogCurrent {
@@ -40,6 +45,8 @@ export interface AssignDriverDialogProps {
   mode: AssignDialogMode
   bookingId: string
   booking: { vehicleClass: string | null; bookingSource: string | null }
+  /** D-09: a test booking takes test drivers only, any other booking none of them. */
+  bookingIsTest?: boolean
   current: AssignDialogCurrent | null
   drivers: AssignDialogDriver[]
   vehicles: FleetVehicleRow[]
@@ -53,6 +60,9 @@ export interface AssignDriverDialogProps {
 const GENERIC_ERROR = 'Could not save. Check your connection and try again.'
 const PHONE_MISSING =
   'This driver has no phone number. Add it on the driver card before assigning a partner trip.'
+// The database trigger's refusal, when the flags changed between the route's own check and the insert.
+const TEST_RULE_REFUSED =
+  'A TEST booking takes only a test driver, and a real booking never does. Reload the page and choose again.'
 
 /** Server refusal code to the UI-SPEC sentence (S5). Anything else is the generic line. */
 export function assignRefusalMessage(code: unknown): string {
@@ -65,6 +75,12 @@ export function assignRefusalMessage(code: unknown): string {
       return 'This vehicle is a lower class than the booking. Only the booked class or an upgrade is allowed.'
     case 'driver_phone_missing':
       return PHONE_MISSING
+    case 'test_driver_required':
+      return ASSIGNMENT_RULE_MESSAGES.test_driver_required
+    case 'test_driver_not_allowed':
+      return ASSIGNMENT_RULE_MESSAGES.test_driver_not_allowed
+    case 'test_driver_rule':
+      return TEST_RULE_REFUSED
     default:
       return GENERIC_ERROR
   }
@@ -174,6 +190,7 @@ function DialogBody({
   mode,
   bookingId,
   booking,
+  bookingIsTest = false,
   current,
   drivers,
   vehicles,
@@ -195,8 +212,14 @@ function DialogBody({
   // A second click before React re-renders must not send a second request.
   const inFlight = useRef(false)
 
-  const selectableDrivers = isChangeDriver ? drivers.filter((d) => d.id !== current?.driverId) : drivers
-  const driver = drivers.find((d) => d.id === driverId) ?? null
+  const ruleDrivers = drivers.filter(
+    (d) => assignmentRuleError({ bookingIsTest, driverIsTest: d.is_test === true }) === null,
+  )
+  const selectableDrivers = isChangeDriver ? ruleDrivers.filter((d) => d.id !== current?.driverId) : ruleDrivers
+  // Empty list on a test booking: the select reads 'No test driver' (the words live in lib/gnet-test-flag.ts).
+  const noTestDriver = bookingIsTest && !loading && selectableDrivers.length === 0
+  // Only an offered driver can be sent; Change vehicle shows the current driver whatever his flag says.
+  const driver = (isVehicleOnly ? drivers : selectableDrivers).find((d) => d.id === driverId) ?? null
   const driverName = driver?.name ?? current?.driverName ?? drivers.find((d) => d.id === current?.driverId)?.name ?? ''
 
   const ordered = orderVehiclesForBooking(vehicles, booking.vehicleClass)
@@ -292,6 +315,17 @@ function DialogBody({
   const vehicleSelectId = `${uid}-vehicle`
   const errorId = `${uid}-error`
   const phoneErrorId = `${uid}-phone`
+  const testHintId = `${uid}-test-hint`
+  const noTestDriverId = `${uid}-no-test-driver`
+  // The line says that nobody is marked, so it stays away when the only test driver already has this trip.
+  const noneMarked = noTestDriver && ruleDrivers.length === 0
+  const driverDescribedBy = [
+    bookingIsTest ? testHintId : null,
+    noneMarked ? noTestDriverId : null,
+    phoneMissing ? phoneErrorId : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   function radio(value: Choice, text: string, disabled: boolean, reason?: string | null) {
     const id = `${uid}-radio-${value}`
@@ -343,8 +377,8 @@ function DialogBody({
             <select
               id={driverSelectId}
               value={driverId}
-              disabled={loading || pending}
-              aria-describedby={phoneMissing ? phoneErrorId : undefined}
+              disabled={loading || pending || noTestDriver}
+              aria-describedby={driverDescribedBy || undefined}
               onChange={(e) => {
                 setDriverId(e.target.value)
                 setError(null)
@@ -355,7 +389,11 @@ function DialogBody({
                 <option value="" disabled>Loading...</option>
               ) : (
                 <>
-                  <option value="" disabled>{selectableDrivers.length === 0 ? 'No active drivers' : 'Select driver...'}</option>
+                  <option value="" disabled>
+                    {noTestDriver
+                      ? ASSIGN_DRIVER_TEXT.noDriverOption
+                      : selectableDrivers.length === 0 ? 'No active drivers' : 'Select driver...'}
+                  </option>
                   {selectableDrivers.map((d) => {
                     const noPhone = isPartner && String(d.phone ?? '').trim() === ''
                     return (
@@ -367,6 +405,20 @@ function DialogBody({
                 </>
               )}
             </select>
+            {bookingIsTest && (
+              <div id={testHintId} style={helperStyle}>{ASSIGN_DRIVER_TEXT.hint}</div>
+            )}
+            {noneMarked && (
+              <div id={noTestDriverId} style={helperStyle}>
+                {ASSIGN_DRIVER_TEXT.noDriverLine}{' '}
+                <Link
+                  href="/admin/drivers"
+                  style={{ display: 'inline-flex', alignItems: 'center', minHeight: '44px', color: 'var(--admin-text)', textDecoration: 'underline' }}
+                >
+                  {ASSIGN_DRIVER_TEXT.openDriversLink}
+                </Link>
+              </div>
+            )}
             {driver && (
               <div style={helperStyle}>
                 {driver.cabinet_enabled
