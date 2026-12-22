@@ -7,6 +7,8 @@ import { sendClientReminderEmail, sendDriverReminderEmail } from '@/lib/email'
 import { pickCurrentAssignment, vehicleLabel } from '@/lib/fleet'
 import { enforceMaxBody } from '@/lib/request-guards'
 import { isPartnerBooking } from '@/lib/booking-status'
+import { isTestBooking } from '@/lib/gnet-test-flag'
+import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 import type { ReminderEmailBooking } from '@/lib/email'
 import { buildPolicyBlockHtml } from '@/lib/payments/emails/policy-block'
 
@@ -64,7 +66,7 @@ export async function POST(request: Request) {
       locale, cancel_policy_version, cancel_policy, trip_type, distance_km, pickup_utc, origin_lat, origin_lng,
       payment_mode, payment_amount_minor, payment_currency, amount_eur, outbound_amount_czk, return_amount_czk,
       leg, booking_source, anonymised_at, hours, tour_title, tour_extra_hours, tour_description,
-      driver_id,
+      driver_id, is_test,
       driver_assignments!left(
         id, status, driver_id, created_at, released_at,
         drivers!inner(name, email),
@@ -139,16 +141,26 @@ export async function POST(request: Request) {
   // the partner's lead address or the noreply@gnet.local placeholder. The driver branch below is unchanged.
   const skipClientMail = isPartnerBooking(booking)
 
+  // Phase 100 (D-09): a driver who is not a test driver hears nothing about a test booking. The rule is asked before
+  // logEmail, so a reminder that is never sent leaves no log row; this job is published once, so nothing retries it.
+  const driverReminder = async (driverId: string, email: string): Promise<void> => {
+    const bookingIsTest = isTestBooking(booking)
+    if (!(await mayNotifyDriver(supabase, { bookingId: booking.id, driverId, bookingIsTest }))) {
+      console.log(`[cron/reminder-2h] driver notice skipped booking=${booking.id} code=test_booking_real_driver`)
+      return
+    }
+    if (await logEmail({ bookingId: booking.id, emailType: 'reminder_2h', recipient: email })) {
+      await sendDriverReminderEmail(driverReminderBooking, '2h')
+    }
+  }
+
   // 5. Client + driver dedup-check and send in parallel
   await Promise.all([
     skipClientMail
       ? undefined
       : logEmail({ bookingId: booking.id, emailType: 'reminder_2h', recipient: booking.client_email })
           .then(ok => ok ? clientReminder() : undefined),
-    driver?.email
-      ? logEmail({ bookingId: booking.id, emailType: 'reminder_2h', recipient: driver.email })
-          .then(ok => ok ? sendDriverReminderEmail(driverReminderBooking, '2h') : undefined)
-      : undefined,
+    accepted && driver?.email ? driverReminder(accepted.driver_id, driver.email) : undefined,
   ])
 
   return NextResponse.json({ ok: true })
