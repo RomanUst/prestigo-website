@@ -28,9 +28,10 @@
 --                          the deployed code still resolve
 --   search_sort_time       the re-created function kept the pickup-time order of migration 120 inside one day: earliest
 --                          first for pickup_asc, latest first for pickup_desc, in the whole list and in a page of one
+--   restore_refused_while_on  the restore answers still_test while the sender is on and writes nothing
 --   triggers_present      sanity only: without the two triggers stamp_at_intake and assign_guard_both_ways fail first
---   grants                 anon and authenticated execute none of the six functions; service_role executes the four that
---                          the application calls
+--   grants                 anon and authenticated execute none of the seven functions; service_role executes the five
+--                          that the application calls
 -- Not proven here: the race of a reservation arriving while its sender is switched needs two sessions. The row locks
 -- are pinned by tests/migration-121.test.ts.
 DO $$
@@ -44,6 +45,7 @@ DECLARE
     'client_email', 'smoke@example.invalid', 'client_phone', '+999000000000'
   );
   actor      uuid := '00000000-0000-0000-0000-000000000099';
+  restorer   uuid := '00000000-0000-0000-0000-000000000098';
   pid        uuid;
   svc        uuid;
   bkA        uuid;
@@ -306,7 +308,21 @@ BEGIN
   END IF;
   r := r || 'search_sort_time ';
 
-  -- Step 13: triggers_present (sanity only, see the header).
+  -- The restore steps stand here because no step above may depend on a reservation they un-mark. Every restore call
+  -- uses the second actor (restorer), so the trace of a restore can be told from the trace of a switch (actor).
+
+  -- Step 13: restore_refused_while_on. The sender is on (step 8), so nothing is given back and nothing is written.
+  j := public.gnet_partner_restore_real(pid, restorer);
+  SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id = bkA AND bo.is_test = true;
+  SELECT count(*) INTO n2 FROM public.gnet_partners p
+   WHERE p.id = pid AND p.is_test = true AND p.test_changed_by = actor;
+  IF j ->> 'status' IS DISTINCT FROM 'still_test' OR (j ->> 'restored')::integer IS DISTINCT FROM 0
+     OR n <> 1 OR n2 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 restore_refused_while_on % still_test=% partner=%', j, n, n2;
+  END IF;
+  r := r || 'restore_refused_while_on ';
+
+  -- Step 14: triggers_present (sanity only, see the header).
   SELECT pg_get_triggerdef(t.oid) INTO tg
     FROM pg_trigger t
    WHERE t.tgrelid = 'public.gnet_bookings'::regclass AND t.tgname = 'gnet_bookings_stamp_test';
@@ -324,11 +340,12 @@ BEGIN
   END IF;
   r := r || 'triggers_present ';
 
-  -- Step 14: grants.
+  -- Step 15: grants.
   FOREACH s IN ARRAY ARRAY[
     'public.gnet_stamp_test_booking()',
     'public.gnet_partner_test_preview(uuid)',
     'public.gnet_partner_set_test(uuid, boolean, uuid)',
+    'public.gnet_partner_restore_real(uuid, uuid)',
     'public.driver_assignments_test_rule()',
     'public.stats_trips()',
     'public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean, text)'
@@ -340,6 +357,7 @@ BEGIN
   FOREACH s IN ARRAY ARRAY[
     'public.gnet_partner_test_preview(uuid)',
     'public.gnet_partner_set_test(uuid, boolean, uuid)',
+    'public.gnet_partner_restore_real(uuid, uuid)',
     'public.stats_trips()',
     'public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean, text)'
   ] LOOP
@@ -349,6 +367,6 @@ BEGIN
   END LOOP;
   r := r || 'grants ';
 
-  -- Step 15: roll everything back.
+  -- Step 16: roll everything back.
   RAISE EXCEPTION 'SMOKE_OK_121 %', r;
 END $$;

@@ -1,6 +1,7 @@
 -- Migration 121: gnet_test_flag
 -- Phase 100 (plans 100-01 and 100-02; CERT-01) - the database side of the test flag: a reservation of a test sender is
 -- stamped at intake, the office switch marks the existing ones, and a real driver cannot be put on a test trip.
+-- Plan 100-31 adds the repair for a sender marked test by mistake.
 -- Decisions: D-01 (the stored truth is bookings.is_test), D-02 (the source is the sender, stamped in the intake
 -- transaction), D-03 (the office switches a sender; ON marks its reservations, OFF never un-marks), D-08 and D-09 (a
 -- test trip takes a test driver only, a real trip never does), D-16 (evidence hold per sender, on by default), A-09 and
@@ -20,6 +21,8 @@
 --   3. public.gnet_stamp_test_booking()             trigger gnet_bookings_stamp_test: the intake stamp
 --   4. public.gnet_partner_test_preview(uuid)       read-only counts for the confirm step of the switch
 --   5. public.gnet_partner_set_test(...)            the sender switch: one locked decision
+--  5b. public.gnet_partner_restore_real(uuid, uuid) the repair: a sender marked test by mistake gets its reservations
+--      back as real ones, after it is switched off (refused in every doubtful case)
 --   6. public.driver_assignments_test_rule()        trigger of the same name: test trip and test driver go together
 --   7. public.stats_trips()                         084 plus one clause: the statistics leave test reservations out
 --   8. public.admin_search_bookings(...)            120 plus p_test: the test filter of the admin list
@@ -27,7 +30,7 @@
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
 -- re-created definer function gets PUBLIC EXECUTE again). The one exception to the empty search_path is section 8.
--- No statement of this file sets bookings.is_test to false.
+-- Only public.gnet_partner_restore_real (section 5b) sets bookings.is_test to false.
 
 -- == 1. drivers.is_test ===============================================================================================
 -- D-08: a test reservation takes only a driver that carries this mark; section 6 enforces it.
@@ -225,6 +228,123 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_partner_set_test(uuid, boolean, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_partner_set_test(uuid, boolean, uuid) TO service_role;
+
+-- == 5b. gnet_partner_restore_real: the repair for a sender marked test by mistake ====================================
+-- Plan 100-31 (WR-02). D-03's default is unchanged: the switch itself still un-marks nothing. This is a separate,
+-- explicit step for one whole sender; there is still no control for a single reservation (D-05).
+-- It is refused while the sender is still a test sender, so it can never race the intake stamp: the partner row is
+-- locked FOR UPDATE and the stamp of section 3 waits for it. It refuses the whole call while a test driver has the
+-- current assignment of one of the reservations, because a real trip never keeps a test driver (D-09). That refusal is
+-- no protection for a test sender's reservations without such an assignment, and a restore on the true test sender is
+-- undone by switching it on again. It never touches the service record, the evidence hold, a booking of another source
+-- or a booking that another test sender also holds.
+-- Order: the partner row, then the reservations in id order. Each restored reservation in a calendar-active status gets
+-- one calendar re-sync (the list of the switch), so its office event comes back. The trace of the switch is written only
+-- when something was restored.
+-- p_actor is the operator's auth user id, taken from the session by the admin route.
+-- Answer: {status: 'restored', restored} | {status: 'still_test', restored: 0} |
+-- {status: 'test_driver_assigned', restored: 0, with_test_driver} |
+-- {status: 'service_record' | 'not_found' | 'invalid', restored: 0}.
+CREATE OR REPLACE FUNCTION public.gnet_partner_restore_real(
+  p_partner_id uuid,
+  p_actor uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  active constant text[] := ARRAY['confirmed','assigned','en_route','on_location','on_board','completed','no_show'];
+  v_account          text;
+  v_is_test          boolean;
+  v_with_test_driver integer := 0;
+  v_restored         integer := 0;
+  r                  record;
+BEGIN
+  IF p_actor IS NULL THEN
+    RETURN jsonb_build_object('status', 'invalid', 'restored', 0);
+  END IF;
+
+  SELECT p.account_number, p.is_test INTO v_account, v_is_test
+    FROM public.gnet_partners p
+   WHERE p.id = p_partner_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'not_found', 'restored', 0);
+  END IF;
+  IF v_account IS NULL THEN
+    RETURN jsonb_build_object('status', 'service_record', 'restored', 0);
+  END IF;
+  IF v_is_test IS DISTINCT FROM false THEN
+    RETURN jsonb_build_object('status', 'still_test', 'restored', 0);
+  END IF;
+
+  PERFORM b.id
+     FROM public.bookings b
+    WHERE b.is_test = true
+      AND b.booking_source = 'gnet'
+      AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+      AND NOT EXISTS (SELECT 1
+                        FROM public.gnet_bookings o
+                        JOIN public.gnet_partners q ON q.id = o.partner_id
+                       WHERE o.booking_id = b.id
+                         AND o.partner_id <> p_partner_id
+                         AND q.is_test = true)
+    ORDER BY b.id
+      FOR UPDATE;
+
+  SELECT count(*) INTO v_with_test_driver
+    FROM public.bookings b
+   CROSS JOIN LATERAL public.gnet_current_assignment(b.id) c
+    JOIN public.drivers d ON d.id = c.driver_id
+   WHERE b.is_test = true
+     AND b.booking_source = 'gnet'
+     AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+     AND NOT EXISTS (SELECT 1
+                       FROM public.gnet_bookings o
+                       JOIN public.gnet_partners q ON q.id = o.partner_id
+                      WHERE o.booking_id = b.id
+                        AND o.partner_id <> p_partner_id
+                        AND q.is_test = true)
+     AND d.is_test = true;
+  IF v_with_test_driver > 0 THEN
+    RETURN jsonb_build_object('status', 'test_driver_assigned', 'restored', 0, 'with_test_driver', v_with_test_driver);
+  END IF;
+
+  FOR r IN
+    UPDATE public.bookings b
+       SET is_test = false
+     WHERE b.is_test = true
+       AND b.booking_source = 'gnet'
+       AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)
+       AND NOT EXISTS (SELECT 1
+                         FROM public.gnet_bookings o
+                         JOIN public.gnet_partners q ON q.id = o.partner_id
+                        WHERE o.booking_id = b.id
+                          AND o.partner_id <> p_partner_id
+                          AND q.is_test = true)
+    RETURNING b.id, b.status
+  LOOP
+    v_restored := v_restored + 1;
+    IF r.status = ANY (active) THEN
+      PERFORM public.gcal_sync_post(r.id);
+    END IF;
+  END LOOP;
+
+  IF v_restored > 0 THEN
+    UPDATE public.gnet_partners p
+       SET test_changed_at = now(),
+           test_changed_by = p_actor
+     WHERE p.id = p_partner_id;
+  END IF;
+
+  RETURN jsonb_build_object('status', 'restored', 'restored', v_restored);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_partner_restore_real(uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_partner_restore_real(uuid, uuid) TO service_role;
 
 -- == 6. driver_assignments_test_rule: a test trip takes a test driver, a real trip never does =========================
 -- D-08 and D-09, both directions. The rule is checked when an assignment is written, not when a flag changes: a real
