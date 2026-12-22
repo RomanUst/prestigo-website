@@ -1,0 +1,296 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+const { mockGetAdminUser, mockFrom, mockRpc } = vi.hoisted(() => ({
+  mockGetAdminUser: vi.fn(),
+  mockFrom: vi.fn(),
+  mockRpc: vi.fn(),
+}))
+
+vi.mock('@/lib/supabase/server', () => ({ getAdminUser: mockGetAdminUser }))
+vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: mockFrom, rpc: mockRpc }) }))
+
+import { GET, POST } from '@/app/api/admin/gnet/partners/[id]/test/route'
+import { partnerPatchSchema } from '@/lib/gnet-admin-schemas'
+
+// Phase 100 plan 16 (D-03; T-100-70, T-100-71, T-100-72, T-100-74): the Test sender switch of one GNet partner.
+// GET previews what the switch would do, POST sets it; both only through the two functions of migration 118.
+
+const ID = '11111111-1111-4111-8111-111111111111'
+const URL_ = `https://rideprestigo.com/api/admin/gnet/partners/${ID}/test`
+const params = (id = ID) => ({ params: Promise.resolve({ id }) })
+const getReq = () => new Request(URL_)
+const postReq = (init: RequestInit = {}) =>
+  new Request(URL_, { method: 'POST', body: JSON.stringify({ is_test: true }), ...init })
+/** A body with its length header, as a browser sends it: the size limit reads that header. */
+const oversized = () => postReq({ headers: { 'content-length': '2000000' }, body: 'x' })
+
+const PREVIEW = {
+  status: 'ok',
+  is_service_record: false,
+  is_test: false,
+  reservations_total: 5,
+  reservations_to_mark: 4,
+  with_real_driver_count: 1,
+  with_real_driver: [{ reference: 'PRG-1', status: 'assigned', pickup_date: '2027-01-05' }],
+}
+
+let errorSpy: ReturnType<typeof vi.spyOn>
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mockGetAdminUser.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
+  mockRpc.mockResolvedValue({ data: PREVIEW, error: null })
+  errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+function nothingTouched() {
+  expect(mockRpc).not.toHaveBeenCalled()
+  expect(mockFrom).not.toHaveBeenCalled()
+}
+
+describe('GET /api/admin/gnet/partners/[id]/test (preview)', () => {
+  it.each([
+    ['401', 401],
+    ['403', 403],
+  ])('%s from the admin guard, before anything is read', async (error, status) => {
+    mockGetAdminUser.mockResolvedValue({ user: null, error })
+    const res = await GET(getReq(), params())
+    expect(res.status).toBe(status)
+    nothingTouched()
+  })
+
+  it('400 for an id that is not a uuid', async () => {
+    const res = await GET(getReq(), params('not-a-uuid'))
+    expect(res.status).toBe(400)
+    nothingTouched()
+  })
+
+  it('calls gnet_partner_test_preview with the partner id and answers the counts and the list', async () => {
+    const res = await GET(getReq(), params())
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(mockRpc).toHaveBeenCalledWith('gnet_partner_test_preview', { p_partner_id: ID })
+    expect(mockFrom).not.toHaveBeenCalled()
+    expect(await res.json()).toEqual({
+      isServiceRecord: false,
+      isTest: false,
+      reservationsTotal: 5,
+      reservationsToMark: 4,
+      withRealDriverCount: 1,
+      withRealDriver: [{ reference: 'PRG-1', status: 'assigned', pickupDate: '2027-01-05' }],
+    })
+  })
+
+  it('gives every missing or malformed field a default', async () => {
+    mockRpc.mockResolvedValue({
+      data: { status: 'ok', reservations_total: 'many', with_real_driver: [null, { reference: 7 }] },
+      error: null,
+    })
+    const res = await GET(getReq(), params())
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      isServiceRecord: false,
+      isTest: false,
+      reservationsTotal: 0,
+      reservationsToMark: 0,
+      withRealDriverCount: 0,
+      withRealDriver: [
+        { reference: '', status: '', pickupDate: '' },
+        { reference: '', status: '', pickupDate: '' },
+      ],
+    })
+  })
+
+  it('copies named fields only: no client name, phone, e-mail or address leaves the route (T-100-74)', async () => {
+    mockRpc.mockResolvedValue({
+      data: {
+        ...PREVIEW,
+        client_name: 'Jan Novak',
+        with_real_driver: [
+          {
+            ...PREVIEW.with_real_driver[0],
+            client_first_name: 'Jan',
+            client_phone: '+420123456789',
+            client_email: 'jan@example.com',
+            origin_address: 'Vaclavske namesti 1',
+          },
+        ],
+      },
+      error: null,
+    })
+    const res = await GET(getReq(), params())
+    const text = await res.text()
+    for (const secret of ['Jan', '+420123456789', 'jan@example.com', 'Vaclavske', 'client_']) {
+      expect(text).not.toContain(secret)
+    }
+  })
+
+  it('404 when the function finds no partner', async () => {
+    mockRpc.mockResolvedValue({ data: { status: 'not_found' }, error: null })
+    const res = await GET(getReq(), params())
+    expect(res.status).toBe(404)
+  })
+
+  it.each([
+    ['an unknown status', { status: 'something' }],
+    ['no answer at all', null],
+  ])('500 for %s', async (_name, data) => {
+    mockRpc.mockResolvedValue({ data, error: null })
+    const res = await GET(getReq(), params())
+    expect(res.status).toBe(500)
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('500 on a database error, logging one line with the tag, the partner id and the code only', async () => {
+    mockRpc.mockResolvedValue({ data: null, error: { code: '42883', message: 'function with secret text' } })
+    const res = await GET(getReq(), params())
+    expect(res.status).toBe(500)
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+    const line = errorSpy.mock.calls[0].join(' ')
+    expect(line).toContain('[admin/gnet/partners/[id]/test.GET]')
+    expect(line).toContain(ID)
+    expect(line).toContain('42883')
+    expect(line).not.toContain('secret text')
+    expect(await res.text()).not.toContain('secret text')
+  })
+})
+
+describe('POST /api/admin/gnet/partners/[id]/test (switch)', () => {
+  beforeEach(() => {
+    mockRpc.mockResolvedValue({ data: { status: 'on', marked: 4 }, error: null })
+  })
+
+  it.each([
+    ['401', 401],
+    ['403', 403],
+  ])('%s from the admin guard, before the body is read (T-100-70)', async (error, status) => {
+    mockGetAdminUser.mockResolvedValue({ user: null, error })
+    const request = postReq()
+    const res = await POST(request, params())
+    expect(res.status).toBe(status)
+    expect(request.bodyUsed).toBe(false)
+    nothingTouched()
+  })
+
+  it('401, not 413, for an oversized body without a session: auth comes before the body cap', async () => {
+    mockGetAdminUser.mockResolvedValue({ user: null, error: '401' })
+    const res = await POST(oversized(), params())
+    expect(res.status).toBe(401)
+    nothingTouched()
+  })
+
+  it('413 for an oversized body from an admin', async () => {
+    const res = await POST(oversized(), params())
+    expect(res.status).toBe(413)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    nothingTouched()
+  })
+
+  it('400 for an id that is not a uuid', async () => {
+    const res = await POST(postReq(), params('1; drop'))
+    expect(res.status).toBe(400)
+    nothingTouched()
+  })
+
+  it.each([
+    ['text that is not JSON', 'is_test=true'],
+    ['an empty body', ''],
+  ])('400 for %s', async (_name, body) => {
+    const res = await POST(postReq({ body }), params())
+    expect(res.status).toBe(400)
+    nothingTouched()
+  })
+
+  it.each([
+    ['an empty object', {}],
+    ['a string flag', { is_test: 'true' }],
+    ['a null flag', { is_test: null }],
+    ['an array', [true]],
+    ['an extra confirm key', { is_test: true, confirm: true }],
+    ['a forged p_actor (T-100-71)', { is_test: true, p_actor: 'someone-else' }],
+    ['a forged actor', { is_test: true, actor: 'someone-else' }],
+    ['a forged operator', { is_test: true, operator: 'someone-else' }],
+  ])('422 for %s, and the function is never called', async (_name, body) => {
+    const res = await POST(postReq({ body: JSON.stringify(body) }), params())
+    expect(res.status).toBe(422)
+    nothingTouched()
+  })
+
+  it('turns the flag on with the operator id of the session', async () => {
+    const res = await POST(postReq(), params())
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(mockRpc).toHaveBeenCalledWith('gnet_partner_set_test', {
+      p_partner_id: ID,
+      p_is_test: true,
+      p_actor: 'admin-1',
+    })
+    expect(mockFrom).not.toHaveBeenCalled()
+    expect(await res.json()).toEqual({ status: 'on', marked: 4 })
+  })
+
+  it('turns the flag off', async () => {
+    mockRpc.mockResolvedValue({ data: { status: 'off', marked: 0 }, error: null })
+    const res = await POST(postReq({ body: JSON.stringify({ is_test: false }) }), params())
+    expect(res.status).toBe(200)
+    expect(mockRpc).toHaveBeenCalledWith('gnet_partner_set_test', {
+      p_partner_id: ID,
+      p_is_test: false,
+      p_actor: 'admin-1',
+    })
+    expect(await res.json()).toEqual({ status: 'off', marked: 0 })
+  })
+
+  it('422 service_record for the service record', async () => {
+    mockRpc.mockResolvedValue({ data: { status: 'service_record', marked: 0 }, error: null })
+    const res = await POST(postReq(), params())
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: 'service_record' })
+  })
+
+  it('404 for an unknown partner', async () => {
+    mockRpc.mockResolvedValue({ data: { status: 'not_found', marked: 0 }, error: null })
+    const res = await POST(postReq(), params())
+    expect(res.status).toBe(404)
+  })
+
+  it.each([
+    ['invalid', { status: 'invalid', marked: 0 }],
+    ['an unknown status', { status: 'maybe' }],
+    ['no answer at all', null],
+  ])('500 for %s', async (_name, data) => {
+    mockRpc.mockResolvedValue({ data, error: null })
+    const res = await POST(postReq(), params())
+    expect(res.status).toBe(500)
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('500 on a database error, logging one line with the tag, the partner id and the code only', async () => {
+    mockRpc.mockResolvedValue({ data: null, error: { code: '57014', message: 'canceled with secret text' } })
+    const res = await POST(postReq(), params())
+    expect(res.status).toBe(500)
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+    const line = errorSpy.mock.calls[0].join(' ')
+    expect(line).toContain('[admin/gnet/partners/[id]/test.POST]')
+    expect(line).toContain(ID)
+    expect(line).toContain('57014')
+    expect(line).not.toContain('secret text')
+    expect(await res.text()).not.toContain('secret text')
+  })
+})
+
+describe('the generic partner save stays closed to the flag (T-100-72)', () => {
+  it.each([[{ is_test: true }], [{ name: 'Acme', is_test: true }], [{ name: 'Acme', is_test: false }]])(
+    'partnerPatchSchema refuses %o',
+    (body) => {
+      expect(partnerPatchSchema.safeParse(body).success).toBe(false)
+    },
+  )
+})
