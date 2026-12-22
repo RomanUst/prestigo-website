@@ -19,8 +19,8 @@ vi.mock('next/server', () => ({
 
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: mockCreateClient }))
 
-import { recordInboundExchange } from '@/lib/gnet-exchange-writer'
-import { buildInboundRow, newFarmInTrace, type FarmInTrace } from '@/lib/gnet-exchange-log'
+import { recordInboundExchange, recordOutboundExchanges } from '@/lib/gnet-exchange-writer'
+import { buildInboundRow, buildOutboundRow, newFarmInTrace, type ExchangeAttempt, type FarmInTrace } from '@/lib/gnet-exchange-log'
 
 const RECEIVED_AT = new Date('2026-12-22T10:00:00.123Z')
 const BOOKING_ID = '3b0f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
@@ -231,6 +231,145 @@ describe('recordInboundExchange: never throws', () => {
     recordInboundExchange(trace(), res)
     await expect(flushAfter()).resolves.toBeUndefined()
     expect(mockInsert).not.toHaveBeenCalled()
+    expectOneCodeLine('exception')
+  })
+})
+
+// == Outbound (plan 100-14, D-19, D-21) ==============================================================================
+
+const SENT = {
+  status: 'ASSIGNED',
+  transactionId: 'tx-001',
+  chauffeur: { firstName: 'Karel', phoneNumber: '+420777000333' },
+  totalAmount: '88.84',
+}
+
+function attempt(over: Partial<ExchangeAttempt> = {}): ExchangeAttempt {
+  return { startedAt: RECEIVED_AT, body: SENT, httpStatus: 200, ok: true, responseText: '{"success":true}', ...over }
+}
+
+function outbound(attempts: ExchangeAttempt[]) {
+  return { bookingId: BOOKING_ID, transactionId: 'tx-001', kind: 'status' as const, code: 'ASSIGNED', attempts }
+}
+
+/** The rows of the one insert call. */
+function insertedRows(): Array<Record<string, unknown>> {
+  expect(mockInsert).toHaveBeenCalledTimes(1)
+  return mockInsert.mock.calls[0][0] as Array<Record<string, unknown>>
+}
+
+describe('recordOutboundExchanges: one row per attempt', () => {
+  it('inserts all attempts in one call, each built by buildOutboundRow', async () => {
+    const attempts = [
+      attempt({ httpStatus: 401, ok: false, responseText: 'Unauthorized' }),
+      attempt({ startedAt: new Date('2026-12-22T10:00:01.000Z') }),
+    ]
+    await recordOutboundExchanges(outbound(attempts))
+
+    expect(mockFrom.mock.calls).toEqual([['gnet_exchange_log']])
+    const rows = insertedRows()
+    expect(rows).toEqual(
+      attempts.map((a) =>
+        buildOutboundRow({ bookingId: BOOKING_ID, transactionId: 'tx-001', kind: 'status', code: 'ASSIGNED', attempt: a }),
+      ),
+    )
+    expect(rows.map((r) => r.created_at)).toEqual(['2026-12-22T10:00:00.123Z', '2026-12-22T10:00:01.000Z'])
+    expect(logged).toEqual([])
+  })
+
+  it('stores what we sent, the answer as JSON or as text, the status and the outcome', async () => {
+    await recordOutboundExchanges(
+      outbound([
+        attempt(),
+        attempt({ httpStatus: 400, ok: false, responseText: 'Reservation not found' }),
+        attempt({ httpStatus: null, ok: false, responseText: null }),
+      ]),
+    )
+    expect(insertedRows().map((r) => [r.request_body, r.response_body, r.http_status, r.success])).toEqual([
+      [SENT, { success: true }, 200, true],
+      [SENT, 'Reservation not found', 400, false],
+      [SENT, null, null, false],
+    ])
+  })
+
+  it('a credential in the body or in the answer is stored redacted', async () => {
+    await recordOutboundExchanges(
+      outbound([attempt({ body: { ...SENT, token: 'secret-tok' }, responseText: '{"token":"secret-tok"}' })]),
+    )
+    expect(JSON.stringify(insertedRows())).not.toContain('secret-tok')
+  })
+
+  it('a status_update row for a ledger row of kind update', async () => {
+    await recordOutboundExchanges({ ...outbound([attempt()]), kind: 'update', code: 'UPDATE' })
+    expect(insertedRows()[0]).toMatchObject({ kind: 'status_update', direction: 'out', message: 'UPDATE OK' })
+  })
+
+  it('an empty list of attempts makes no database call', async () => {
+    await expect(recordOutboundExchanges(outbound([]))).resolves.toBeUndefined()
+    expect(mockCreateClient).not.toHaveBeenCalled()
+    expect(logged).toEqual([])
+  })
+})
+
+describe('recordOutboundExchanges: bounded and never rejecting', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function expectOneCodeLine(code: string): void {
+    expect(logged).toEqual([['error', `[gnet/exchange-log] write failed code=${code}`]])
+  }
+
+  async function settledAfter(ms: number, run: Promise<void>): Promise<boolean> {
+    let settled = false
+    void run.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(ms)
+    return settled
+  }
+
+  it('gives up on an insert that never settles after 2 seconds, with one line', async () => {
+    vi.useFakeTimers()
+    mockInsert.mockReturnValue(new Promise(() => {}))
+    const run = recordOutboundExchanges(outbound([attempt()]))
+
+    expect(await settledAfter(1999, run)).toBe(false)
+    expect(logged).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(run).resolves.toBeUndefined()
+    expectOneCodeLine('timeout')
+  })
+
+  it('an insert that fails after the 2 seconds adds no second line', async () => {
+    vi.useFakeTimers()
+    mockInsert.mockReturnValue(new Promise((_, reject) => setTimeout(() => reject(new Error('late Karel')), 5000)))
+    const run = recordOutboundExchanges(outbound([attempt()]))
+
+    await vi.advanceTimersByTimeAsync(6000)
+    await expect(run).resolves.toBeUndefined()
+    expectOneCodeLine('timeout')
+  })
+
+  it('leaves no timer behind when the insert answers in time', async () => {
+    vi.useFakeTimers()
+    await recordOutboundExchanges(outbound([attempt()]))
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('resolves on an insert error, with the code only', async () => {
+    mockInsert.mockResolvedValue({ error: { code: '23514', message: 'row contains Karel' } })
+    await expect(recordOutboundExchanges(outbound([attempt()]))).resolves.toBeUndefined()
+    expectOneCodeLine('23514')
+  })
+
+  it('resolves on a thrown insert, with a code only', async () => {
+    mockInsert.mockRejectedValue(new Error('fetch failed: +420777000333'))
+    await expect(recordOutboundExchanges(outbound([attempt()]))).resolves.toBeUndefined()
+    expectOneCodeLine('exception')
+  })
+
+  it('resolves when the client cannot be created', async () => {
+    mockCreateClient.mockImplementation(() => { throw new Error('missing env') })
+    await expect(recordOutboundExchanges(outbound([attempt()]))).resolves.toBeUndefined()
     expectOneCodeLine('exception')
   })
 })
