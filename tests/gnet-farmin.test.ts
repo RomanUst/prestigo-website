@@ -2590,3 +2590,147 @@ describe('POST /api/gnet/farmin exchange record: the wrapper (100-13, D-19, D-21
     expect(source).toContain('handleFarmIn(')
   })
 })
+
+/** Sends one authenticated request and returns what the recorder was given, checked to be the caller's Response. */
+async function recorded(body: unknown) {
+  const res = await POST(makeReq(body, authed))
+  expect(mockRecordInbound).toHaveBeenCalledTimes(1)
+  expect(mockRecordInbound.mock.calls[0][1]).toBe(res)
+  return { trace: recordedTrace(), answer: await res.json() }
+}
+
+describe('POST /api/gnet/farmin exchange record: what each request leaves (100-13, D-19, D-22)', () => {
+  it('401 (missing or wrong Basic Auth) and 413 (size guard) are not recorded', async () => {
+    expect((await POST(makeReq(validBookingPayload))).status).toBe(401)
+    const wrong = 'Basic ' + Buffer.from('wrong:wrong').toString('base64')
+    expect((await POST(makeReq(validBookingPayload, { authorization: wrong }))).status).toBe(401)
+    const oversize = await POST(makeReq(validBookingPayload, { ...authed, 'content-length': '50001' }))
+    expect(oversize.status).toBe(413)
+    expect(mockRecordInbound).not.toHaveBeenCalled()
+  })
+
+  it('the GET health check is not recorded', () => {
+    const url = 'http://localhost/api/gnet/farmin'
+    expect(GET(new Request(url, { headers: authed })).status).toBe(200)
+    expect(GET(new Request(url)).status).toBe(401)
+    expect(mockRecordInbound).not.toHaveBeenCalled()
+  })
+
+  it('a body that is not JSON: kind invalid, no request body, no transaction id', async () => {
+    const { trace, answer } = await recorded('{not json')
+    expect(answer.message).toBe('Invalid JSON payload')
+    expect(trace).toMatchObject({ kind: 'invalid', transactionId: null, bookingId: null })
+    expect(trace.requestBody).toBeUndefined()
+  })
+
+  it('a payload that fails validation: kind invalid with the parsed body', async () => {
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+    const { trace, answer } = await recorded({ transactionId: 'tx-only' })
+    expect(answer.message).toBe('Invalid payload schema')
+    expect(trace).toMatchObject({ kind: 'invalid', transactionId: null, bookingId: null, requestBody: { transactionId: 'tx-only' } })
+  })
+
+  it('an unknown griddID keeps the kind and the transaction id of the valid payload', async () => {
+    const { trace, answer } = await recorded({ ...validQuotePayload, griddID: 'WRONG' })
+    expect(answer.message).toBe('Unknown griddID')
+    expect(trace).toMatchObject({ kind: 'quote', transactionId: 'tx-quote-001', bookingId: null })
+  })
+
+  it('QUOTE: kind quote with the transaction id and no booking id', async () => {
+    const { trace, answer } = await recorded(validQuotePayload)
+    expect(answer.success).toBe(true)
+    expect(trace).toMatchObject({ kind: 'quote', transactionId: 'tx-quote-001', bookingId: null })
+    expect(trace.requestBody).toEqual(validQuotePayload)
+  })
+
+  it('NEW accepted: kind new with the transaction id and the new booking id', async () => {
+    rpcCreated()
+    const { trace, answer } = await recorded(validBookingPayload)
+    expect(answer.success).toBe(true)
+    expect(trace).toMatchObject({ kind: 'new', transactionId: 'tx-001', bookingId: 'b1' })
+  })
+
+  it('a replay of a NEW: kind new with the booking id of the first intake', async () => {
+    serveReplay({ hit: { bookingId: 'b-first', reference: 'PRG-FIRST' } })
+    const { trace, answer } = await recorded(validBookingPayload)
+    expect(answer.reservationId).toBe('PRG-FIRST')
+    expect(trace).toMatchObject({ kind: 'new', bookingId: 'b-first' })
+  })
+
+  it('a replay of a NEW whose reservation is cancelled is still linked to it', async () => {
+    serveReplay({ hit: { bookingId: 'b-first', reference: 'PRG-FIRST', status: 'cancelled' } })
+    const { trace, answer } = await recorded(validBookingPayload)
+    expect(answer.success).toBe(false)
+    expect(trace).toMatchObject({ kind: 'new', bookingId: 'b-first' })
+  })
+
+  it('a NEW that meets its own intake under the lock is linked to that booking', async () => {
+    mockRpc.mockResolvedValue({
+      data: { status: 'duplicate', booking_id: 'b-dup', booking_reference: 'PRG-DUP', booking_status: 'pending' },
+      error: null,
+    })
+    const { trace, answer } = await recorded(validBookingPayload)
+    expect(answer.reservationId).toBe('PRG-DUP')
+    expect(trace).toMatchObject({ kind: 'new', bookingId: 'b-dup' })
+  })
+
+  it('a NEW refused before a booking exists: kind new, the transaction id, no booking id', async () => {
+    const { trace, answer } = await recorded({ ...validBookingPayload, preferredVehicleType: 'HELICOPTER' })
+    expect(answer.message).toBe('Vehicle type HELICOPTER is not offered')
+    expect(trace).toMatchObject({ kind: 'new', transactionId: 'tx-001', bookingId: null })
+  })
+
+  it('UPDATE applied: kind update with the booking id', async () => {
+    serveUpdate()
+    const { trace, answer } = await recorded(updatePayload)
+    expect(answer.success).toBe(true)
+    expect(trace).toMatchObject({ kind: 'update', transactionId: 'tx-upd-1', bookingId: 'b-upd-1' })
+  })
+
+  it('UPDATE refused: kind update with the booking id', async () => {
+    serveUpdate({ answer: refusedUpdate('too_close') })
+    const { trace, answer } = await recorded(updatePayload)
+    expect(answer.success).toBe(false)
+    expect(trace).toMatchObject({ kind: 'update', transactionId: 'tx-upd-1', bookingId: 'b-upd-1' })
+  })
+
+  it('UPDATE for a reservation we do not have: kind update with the booking the intake created', async () => {
+    serveUpdate({ gnetRow: null })
+    const { trace, answer } = await recorded(updatePayload)
+    expect(answer.success).toBe(true)
+    expect(trace).toMatchObject({ kind: 'update', bookingId: 'b1' })
+  })
+
+  it('CANCEL accepted: kind cancel with the booking id', async () => {
+    wireCancel()
+    const { trace, answer } = await recorded(cancelRequest)
+    expect(answer.success).toBe(true)
+    expect(trace).toMatchObject({ kind: 'cancel', transactionId: 'tx-001', bookingId: 'b-c-1' })
+  })
+
+  it('CANCEL refused: kind cancel with the booking id', async () => {
+    wireCancel(() => ({ data: refusedAnswer('too_close'), error: null }))
+    const { trace, answer } = await recorded(cancelRequest)
+    expect(answer.success).toBe(false)
+    expect(trace).toMatchObject({ kind: 'cancel', bookingId: 'b-c-1' })
+  })
+
+  it('CANCEL of a reservation we do not have: kind cancel without a booking id', async () => {
+    mockRpc.mockResolvedValue({ data: null, error: null })
+    const { trace, answer } = await recorded(cancelRequest)
+    expect(answer.message).toBe('No matching reservation')
+    expect(trace).toMatchObject({ kind: 'cancel', transactionId: 'tx-001', bookingId: null })
+  })
+
+  it('the trace has no field for a header or a credential', async () => {
+    rpcCreated()
+    const { trace } = await recorded(validBookingPayload)
+    expect(Object.keys(trace).sort()).toEqual(
+      ['authenticated', 'bookingId', 'kind', 'receivedAt', 'requestBody', 'transactionId'],
+    )
+    const text = JSON.stringify(trace)
+    for (const secret of [validAuth.slice('Basic '.length), 'test-secret', 'test-key', 'authorization']) {
+      expect(text).not.toContain(secret)
+    }
+  })
+})
