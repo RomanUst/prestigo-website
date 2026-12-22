@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-04-PLAN.md
-last_updated: "2026-12-22T05:36:10.837Z"
+stopped_at: Completed 100-09-PLAN.md
+last_updated: "2026-12-22T05:42:46.321Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: fa555fee393e93cf6d19aca8edefd98949b168c1
+state_head: 6ee3ae104af87afb3b36d859c87a485912d45706
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 103
+  completed_plans: 104
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 8 of 29
+Plan: 9 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -308,6 +308,8 @@ Recent decisions affecting current work:
 - [Phase 100]: Migration 118 re-creates stats_trips (084 plus is_test = false) and admin_search_bookings (089 plus p_test: hide or only, anything else filters nothing); text-tested only, smoke 100-02 runs at the live apply
 - [Phase 100]: 100-04: the purge scan and listing are STABLE; a booking with GNet rows of several senders is judged by all of them (non-test sender excludes it, held sender keeps it)
 - [Phase 100]: 100-04: only a completed erasure request counts as finished; previewed, confirmed, running or failed ones block the purge
+- [Phase 100]: 100-09: mayNotifyDriver reads drivers.is_test only for a test booking; a failed flag read allows the notice, while the assignment of a test booking is then refused
+- [Phase 100]: 100-09: the refusal of the 118 trigger is answered 422 test_driver_rule only for code 23514 with the rule name; its office sentence is provisional (not in the UI contract)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -499,8 +501,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T05:36:10.644Z
-Stopped at: Completed 100-04-PLAN.md
+Last session: 2026-12-22T05:42:46.130Z
+Stopped at: Completed 100-09-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -676,6 +678,7 @@ Resume file: None
 | Phase 100 P08 | 4 min | 3 tasks | 4 files |
 | Phase 100 P02 | 5 min | 3 tasks | 3 files |
 | Phase 100 P04 | 5 min | 3 tasks | 2 files |
+| Phase 100 P09 | 4 min | 3 tasks | 9 files |
 
 ## Operator Next Steps
 
