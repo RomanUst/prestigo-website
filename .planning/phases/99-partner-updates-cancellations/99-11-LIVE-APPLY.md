@@ -9,7 +9,7 @@ decision=hold
 Recorded 2026-12-22. During the Phase 99 run on 2026-12-21 the owner said the migrations will be done later
 ("миграции сделаем позже"). Migrations 116 and 117 therefore stay files only and stay editable: a SQL defect found
 by code review or verification is fixed in `116_gnet_partner_changes.sql` / `117_gnet_partner_update.sql`, not in
-a new 118.
+a new migration.
 
 ## Numbering (checked 2026-12-22, must be re-checked right before the apply)
 

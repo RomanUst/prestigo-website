@@ -46,9 +46,9 @@ apply. The comparison line that `100-26-PLAN.md` Task 2 asks for is written only
   a driver's trips, both exchange-log writers and the partner switch routes have never met the real database.
 - No screen was opened in a browser. No phone, mailbox, office calendar or robot check was run.
 - The purge script has only run against a fake `curl`. It has never reached a real project.
-- When the status at the top of `99-11-LIVE-APPLY.md` changes, check its **Status** and **decision** lines. Do not test
-  for the apply by searching that file for the names of the success lines: it already mentions them while it says
-  NOT APPLIED. The precondition of `100-26-PLAN.md` Task 2 means a real apply.
+- The precondition of `100-26-PLAN.md` Task 2 means a real apply of 116 and 117: check the **Status** and
+  **decision** lines of `99-11-LIVE-APPLY.md`. Since 2026-12-23 that hold file no longer names the success lines,
+  so a text search for them fails until the real apply adds them.
 
 ## Deploy order (binding)
 
