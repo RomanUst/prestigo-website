@@ -34,7 +34,14 @@ vi.mock('next/link', () => ({
 
 import GnetPartnersPanel from '@/components/admin/gnet/GnetPartnersPanel'
 import AdminSidebar from '@/components/admin/AdminSidebar'
-import { validatePartnerFields } from '@/components/admin/gnet/GnetPartnerForm'
+import {
+  validatePartnerFields,
+  reservationCountLine,
+  alreadyMarkedLine,
+  realDriverHeading,
+  staysTestLine,
+  testSenderAnnouncement,
+} from '@/components/admin/gnet/GnetPartnerForm'
 import { PARTNER_LIMITS } from '@/lib/gnet-admin-schemas'
 import GnetTabs from '@/components/admin/gnet/GnetTabs'
 import GnetLayout from '@/app/(internal)/admin/(dashboard)/gnet/layout'
@@ -624,5 +631,390 @@ describe('Mark reviewed (Task 3)', () => {
     expect(within(row).getByText('New partner')).toBeInTheDocument()
     expect(within(row).getByRole('button', { name: 'Mark reviewed' })).not.toBeDisabled()
     expect(screen.queryByText('Partner marked as reviewed.')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// Phase 100 plan 16 (D-03; T11, T12, T-100-72, T-100-73, T-100-75): the Test sender switch and its confirm step
+// ---------------------------------------------------------------------------------------------
+
+const HELPER_OFF =
+  "Turn on for GNet's robot or another test account. Its reservations are marked TEST and stay out of statistics, the office calendar and real drivers' notices."
+const HELPER_ON =
+  'On. New reservations from this partner arrive marked TEST. Turning it off does not unmark reservations that are already TEST.'
+const SERVICE_RECORD_TEXT = 'The service record cannot be a test sender.'
+const COUNTING = 'Counting the reservations of this partner...'
+const COUNT_ERROR = 'Could not count the reservations. Go back and try again.'
+const SWITCH_ERROR = 'Could not change the test sender setting. Nothing was changed. Try again.'
+const FIXED_LINES = [
+  'New reservations from this partner arrive marked TEST.',
+  'TEST reservations stay out of statistics. Their events are removed from the office calendar.',
+  'Only a driver marked Test driver can be assigned to them.',
+  'GNet still receives every answer and every status as usual.',
+  'This cannot be undone here. Turning the switch off later only affects new reservations.',
+]
+const UNDER_LIST =
+  'These drivers stay assigned and get no more notices about these trips. Change each of them to a test driver.'
+const FINISHED_NOTE = 'Completed, cancelled and no-show trips need no change.'
+
+const bot = partner({ id: 'bot', name: 'Robot Co', account_number: 'ACC-BOT', contact_name: 'Ops' })
+const flagged = partner({ id: 'bot', name: 'Robot Co', account_number: 'ACC-BOT', is_test: true })
+
+function preview(over: Record<string, unknown> = {}) {
+  return {
+    isServiceRecord: false,
+    isTest: false,
+    reservationsTotal: 5,
+    reservationsToMark: 3,
+    withRealDriverCount: 2,
+    withRealDriver: [
+      { reference: 'PRG-A', status: 'assigned', pickupDate: '2027-01-05' },
+      { reference: 'PRG-B', status: 'en_route', pickupDate: '2027-01-06' },
+    ],
+    ...over,
+  }
+}
+
+function openEdit(name = 'Robot Co') {
+  fireEvent.click(screen.getByRole('button', { name: `Edit partner ${name}` }))
+  return screen.getByRole('dialog')
+}
+
+const testSwitch = (dialog: HTMLElement) => within(dialog).getByRole('switch', { name: 'Test sender' }) as HTMLInputElement
+const button = (dialog: HTMLElement, name: string) =>
+  within(dialog).getByRole('button', { name }) as HTMLButtonElement
+
+/** Opens the edit form of `row`, presses the switch and waits for the counts. */
+async function openStep(row: GnetPartnerRow, counts: Record<string, unknown> = preview()) {
+  await renderLoaded([row])
+  fetchMock.mockResolvedValueOnce(jsonResponse(counts))
+  const dialog = openEdit(row.name)
+  fireEvent.click(testSwitch(dialog))
+  await waitFor(() => expect(within(dialog).queryByText(COUNTING)).toBeNull())
+  return dialog
+}
+
+describe('Test sender switch in the partner form (S6)', () => {
+  it('is a labelled switch with its helper, after every other field of the edit form', async () => {
+    await renderLoaded([bot])
+    const dialog = openEdit()
+    const control = testSwitch(dialog)
+    expect(control.type).toBe('checkbox')
+    expect(control.checked).toBe(false)
+    expect(control.getAttribute('aria-checked')).toBe('false')
+    const help = document.getElementById(control.getAttribute('aria-describedby') as string)
+    expect(help?.textContent).toBe(HELPER_OFF)
+    const note = within(dialog).getByLabelText('Note')
+    expect(note.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const save = button(dialog, 'Save changes')
+    expect(control.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows the on state and its helper for a test sender', async () => {
+    await renderLoaded([flagged])
+    const dialog = openEdit()
+    expect(testSwitch(dialog).checked).toBe(true)
+    expect(testSwitch(dialog).getAttribute('aria-checked')).toBe('true')
+    expect(within(dialog).getByText(HELPER_ON)).toBeInTheDocument()
+  })
+
+  it('offers the service record no switch, only the sentence (T12)', async () => {
+    await renderLoaded([partner({ id: 'svc', account_number: null, name: 'GNet - no account' })])
+    const dialog = openEdit('GNet - no account')
+    expect(within(dialog).queryByRole('switch')).toBeNull()
+    expect(within(dialog).getByText(SERVICE_RECORD_TEXT)).toBeInTheDocument()
+  })
+
+  it('offers the add form neither a switch nor the sentence', async () => {
+    await renderLoaded([])
+    const dialog = openAdd()
+    expect(within(dialog).queryByRole('switch')).toBeNull()
+    expect(within(dialog).queryByText(SERVICE_RECORD_TEXT)).toBeNull()
+  })
+})
+
+describe('Test sender confirm step (S6)', () => {
+  it('replaces the form inside the same modal, asks for the counts once and keeps the confirm disabled (T11)', async () => {
+    await renderLoaded([bot])
+    fetchMock.mockReturnValueOnce(new Promise(() => {}))
+    const dialog = openEdit()
+    fireEvent.click(testSwitch(dialog))
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(within(dialog).getByRole('heading', { name: 'Mark Robot Co as test sender?' })).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Name')).toBeNull()
+    expect(within(dialog).queryByRole('switch')).toBeNull()
+    expect(within(dialog).getByText(COUNTING)).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/admin/gnet/partners/bot/test')
+    expect(fetchMock.mock.calls[1][1]?.method ?? 'GET').toBe('GET')
+
+    expect(button(dialog, 'Mark as test sender')).toBeDisabled()
+    expect(button(dialog, 'Keep as it is')).toHaveFocus()
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['an error answer', () => Promise.resolve(jsonResponse({ error: 'DB read failed' }, 500))],
+    ['a network failure', () => Promise.reject(new Error('offline'))],
+    ['an answer without counts', () => Promise.resolve(jsonResponse({}))],
+  ])('a failed count (%s) shows the alert and keeps the confirm disabled', async (_name, answer) => {
+    await renderLoaded([bot])
+    fetchMock.mockImplementationOnce(answer)
+    const dialog = openEdit()
+    fireEvent.click(testSwitch(dialog))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(COUNT_ERROR)
+    expect(button(dialog, 'Mark as test sender')).toBeDisabled()
+    expect(within(dialog).queryByText(COUNTING)).toBeNull()
+  })
+
+  it('turning on shows the counts, the fixed lines and the trips with a real driver', async () => {
+    const dialog = await openStep(bot)
+    const texts = [
+      '3 existing reservations of this partner will be marked TEST.',
+      '2 are already marked TEST.',
+      ...FIXED_LINES,
+      '2 of these reservations have a driver who is not a test driver:',
+      UNDER_LIST,
+    ]
+    const nodes = texts.map((t) => within(dialog).getByText(t))
+    nodes.reduce((a, b) => {
+      expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      return b
+    })
+
+    const table = within(dialog).getByRole('table')
+    const heads = Array.from(table.querySelectorAll('th'))
+    expect(heads.map((h) => h.textContent)).toEqual(['Reference', 'Pickup', 'Status'])
+    expect(heads.every((h) => h.getAttribute('scope') === 'col')).toBe(true)
+    const rows = Array.from(table.querySelectorAll('tbody tr')).map((tr) =>
+      Array.from(tr.querySelectorAll('td')).map((td) => td.textContent),
+    )
+    expect(rows).toEqual([
+      ['PRG-A', '2027-01-05', 'Assigned'],
+      ['PRG-B', '2027-01-06', 'En Route'],
+    ])
+    expect((table.parentElement as HTMLElement).style.maxHeight).toBe('280px')
+    expect(heads[0].style.position).toBe('sticky')
+    expect(within(dialog).queryByText(FINISHED_NOTE)).toBeNull()
+
+    const confirm = button(dialog, 'Mark as test sender')
+    expect(confirm).not.toBeDisabled()
+    expect(confirm.style.background).toBe('var(--admin-danger-solid)')
+  })
+
+  it('adds a line for finished trips in the list, so the advice does not apply to them', async () => {
+    const dialog = await openStep(
+      bot,
+      preview({
+        withRealDriverCount: 1,
+        withRealDriver: [{ reference: 'PRG-C', status: 'completed', pickupDate: '2026-12-01' }],
+      }),
+    )
+    expect(within(dialog).getByText('1 of these reservations has a driver who is not a test driver:')).toBeInTheDocument()
+    expect(within(dialog).getByText(UNDER_LIST)).toBeInTheDocument()
+    expect(within(dialog).getByText(FINISHED_NOTE)).toBeInTheDocument()
+  })
+
+  it('leaves out the heading, the list and the sentence under it when no driver is affected', async () => {
+    const dialog = await openStep(
+      bot,
+      preview({ reservationsTotal: 1, reservationsToMark: 1, withRealDriverCount: 0, withRealDriver: [] }),
+    )
+    expect(within(dialog).getByText('1 existing reservation of this partner will be marked TEST.')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/already marked TEST/)).toBeNull()
+    expect(within(dialog).queryByRole('table')).toBeNull()
+    expect(within(dialog).queryByText(/not a test driver/)).toBeNull()
+    expect(within(dialog).queryByText(UNDER_LIST)).toBeNull()
+  })
+
+  it('says so when the partner has no reservations, and the confirm stays available', async () => {
+    const dialog = await openStep(
+      bot,
+      preview({ reservationsTotal: 0, reservationsToMark: 0, withRealDriverCount: 0, withRealDriver: [] }),
+    )
+    expect(within(dialog).getByText('This partner has no reservations yet.')).toBeInTheDocument()
+    expect(button(dialog, 'Mark as test sender')).not.toBeDisabled()
+  })
+
+  it('shows a reference or a status containing markup as text (T-100-75)', async () => {
+    const dialog = await openStep(
+      bot,
+      preview({
+        withRealDriverCount: 1,
+        withRealDriver: [{ reference: '<img src=x onerror=alert(1)>', status: '<b>x</b>', pickupDate: '<i>d</i>' }],
+      }),
+    )
+    expect(within(dialog).getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument()
+    expect(within(dialog).getByText('<b>x</b>')).toBeInTheDocument()
+    expect(dialog.querySelector('img, b, i')).toBeNull()
+  })
+
+  it('turning off shows the two lines and the accent button', async () => {
+    const dialog = await openStep(flagged, preview({ isTest: true, reservationsTotal: 5, reservationsToMark: 1 }))
+    expect(within(dialog).getByRole('heading', { name: 'Stop marking Robot Co as test sender?' })).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'New reservations from this partner will count as real: statistics, office calendar and real drivers.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('4 reservations already marked TEST stay TEST.')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('table')).toBeNull()
+    expect(button(dialog, 'Keep as test sender')).toHaveFocus()
+    expect(button(dialog, 'Stop marking as test').style.background).toBe('var(--admin-accent)')
+    expect(button(dialog, 'Stop marking as test')).not.toBeDisabled()
+  })
+
+  it('turning off leaves the second line out when nothing is marked', async () => {
+    const dialog = await openStep(flagged, preview({ isTest: true, reservationsTotal: 0, reservationsToMark: 0 }))
+    expect(within(dialog).queryByText(/already marked TEST/)).toBeNull()
+  })
+
+  it('sends one request, locks both buttons and the modal while it runs (T11)', async () => {
+    const dialog = await openStep(bot)
+    let resolve: (r: Response) => void = () => {}
+    fetchMock.mockReturnValueOnce(new Promise<Response>((r) => (resolve = r)))
+    const confirm = button(dialog, 'Mark as test sender')
+    act(() => {
+      confirm.click()
+      confirm.click()
+    })
+    fireEvent.click(confirm)
+
+    expect(fetchMock).toHaveBeenCalledTimes(3) // list, counts, one switch
+    const [url, init] = fetchMock.mock.calls[2]
+    expect(url).toBe('/api/admin/gnet/partners/bot/test')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ is_test: true })
+    expect(button(dialog, 'Marking...')).toBeDisabled()
+    expect(button(dialog, 'Keep as it is')).toBeDisabled()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    fireEvent.click(dialog) // the scrim
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await act(async () => resolve(jsonResponse({ status: 'on', marked: 3 })))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('after turning on: the form again, the switch on and focused, the chip and one polite announcement', async () => {
+    const dialog = await openStep(bot)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'on', marked: 3 }))
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+
+    await waitFor(() => expect(within(dialog).queryByRole('button', { name: 'Keep as it is' })).toBeNull())
+    expect(within(dialog).getByRole('heading', { name: 'Edit partner' })).toBeInTheDocument()
+    expect(testSwitch(dialog).checked).toBe(true)
+    expect(testSwitch(dialog)).toHaveFocus()
+    expect(within(screen.getByTestId('gnet-partner-row-bot')).getByTestId('gnet-partner-test-bot')).toBeInTheDocument()
+    const live = screen.getByText('Robot Co is now a test sender. 3 reservations marked TEST.')
+    expect(live.getAttribute('aria-live')).toBe('polite')
+    expect(document.querySelectorAll('[aria-live]')).toHaveLength(1)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(3) // no refetch of the list
+  })
+
+  it('after turning off: the chip goes and the announcement says so; reopening shows the switch off', async () => {
+    const dialog = await openStep(flagged, preview({ isTest: true }))
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'off', marked: 0 }))
+    fireEvent.click(button(dialog, 'Stop marking as test'))
+
+    expect(await screen.findByText('Robot Co is no longer a test sender.')).toBeInTheDocument()
+    expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+    expect(testSwitch(dialog).checked).toBe(false)
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ is_test: false })
+
+    fireEvent.click(button(dialog, 'Cancel'))
+    expect(testSwitch(openEdit()).checked).toBe(false)
+  })
+
+  it.each([
+    ['an error answer', () => Promise.resolve(jsonResponse({ error: 'DB update failed' }, 500)), SWITCH_ERROR],
+    ['a network failure', () => Promise.reject(new Error('offline')), SWITCH_ERROR],
+    [
+      'the service record refusal',
+      () => Promise.resolve(jsonResponse({ error: 'service_record' }, 422)),
+      SERVICE_RECORD_TEXT,
+    ],
+  ])('a failed switch (%s) shows its sentence, frees the buttons and changes nothing', async (_name, answer, text) => {
+    const dialog = await openStep(bot)
+    fetchMock.mockImplementationOnce(answer)
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(text)
+    expect(button(dialog, 'Mark as test sender')).not.toBeDisabled()
+    expect(button(dialog, 'Keep as it is')).not.toBeDisabled()
+    expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+
+    fireEvent.click(button(dialog, 'Keep as it is'))
+    expect(testSwitch(dialog).checked).toBe(false)
+    expect(testSwitch(dialog)).toHaveFocus()
+  })
+
+  it('keeps what was typed, and Save changes never carries a test field (T12)', async () => {
+    await renderLoaded([bot])
+    const dialog = openEdit()
+    fill(dialog, 'Name', 'Robot Renamed')
+    fill(dialog, 'Note', 'typed before the step')
+    fetchMock.mockResolvedValueOnce(jsonResponse(preview()))
+    fireEvent.click(testSwitch(dialog))
+    // The title names the stored partner, not the unsaved input.
+    expect(within(dialog).getByRole('heading', { name: 'Mark Robot Co as test sender?' })).toBeInTheDocument()
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'on', marked: 1 }))
+    await waitFor(() => expect(button(dialog, 'Mark as test sender')).not.toBeDisabled())
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+    expect(await screen.findByText('Robot Co is now a test sender. 1 reservation marked TEST.')).toBeInTheDocument()
+
+    expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('Robot Renamed')
+    expect((within(dialog).getByLabelText('Note') as HTMLTextAreaElement).value).toBe('typed before the step')
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ partner: { ...bot, name: 'Robot Renamed', is_test: true } }))
+    fireEvent.click(button(dialog, 'Save changes'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const [url, init] = fetchMock.mock.calls[3]
+    expect(url).toBe('/api/admin/gnet/partners/bot')
+    expect(init.method).toBe('PATCH')
+    expect(Object.keys(JSON.parse(init.body)).sort()).toEqual([
+      'contact_email',
+      'contact_name',
+      'contact_phone',
+      'name',
+      'note',
+    ])
+    expect(screen.getByTestId('gnet-partner-test-bot')).toBeInTheDocument()
+  })
+})
+
+describe('Test sender sentences (plural forms)', () => {
+  it('counts the reservations to mark', () => {
+    expect(reservationCountLine(0, 0)).toBe('This partner has no reservations yet.')
+    expect(reservationCountLine(1, 1)).toBe('1 existing reservation of this partner will be marked TEST.')
+    expect(reservationCountLine(9, 7)).toBe('7 existing reservations of this partner will be marked TEST.')
+    // Repair path: reservations exist but all of them are marked already.
+    expect(reservationCountLine(2, 0)).toBe('0 existing reservations of this partner will be marked TEST.')
+  })
+
+  it('counts the marked, the staying and the affected ones', () => {
+    expect([0, 1, 4].map(alreadyMarkedLine)).toEqual([null, '1 is already marked TEST.', '4 are already marked TEST.'])
+    expect([0, 1, 4].map(staysTestLine)).toEqual([
+      null,
+      '1 reservation already marked TEST stays TEST.',
+      '4 reservations already marked TEST stay TEST.',
+    ])
+    expect([0, 1, 4].map(realDriverHeading)).toEqual([
+      null,
+      '1 of these reservations has a driver who is not a test driver:',
+      '4 of these reservations have a driver who is not a test driver:',
+    ])
+  })
+
+  it('announces the result', () => {
+    expect(testSenderAnnouncement('Robot Co', true, 0)).toBe('Robot Co is now a test sender.')
+    expect(testSenderAnnouncement('Robot Co', true, 1)).toBe('Robot Co is now a test sender. 1 reservation marked TEST.')
+    expect(testSenderAnnouncement('Robot Co', true, 2)).toBe('Robot Co is now a test sender. 2 reservations marked TEST.')
+    expect(testSenderAnnouncement('Robot Co', false, 0)).toBe('Robot Co is no longer a test sender.')
   })
 })
