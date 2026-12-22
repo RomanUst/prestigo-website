@@ -1,6 +1,7 @@
 /**
- * Sends one driver position to GNet's location service (Phase 101, D-19..D-22). SERVER ONLY: it reads the token
- * module, so no client component may ever import it.
+ * Sends one driver position to GNet's location service and records what came of it (Phase 101, D-19..D-29). SERVER
+ * ONLY: it reads the token module and uses the service client, so no client component may ever import it. sendPosition
+ * is the send; relayPosition is the send, its record and its evidence.
  *
  * The location service is another host than the status API (GNET_LOCATION_URL, default
  * https://location.grdd.net/api/GGPS.svc). The time on the wire is OUR clock at the moment the position arrived
@@ -27,8 +28,8 @@
  * What a taken guard costs: positions are dropped until a token is in the cache again (the status push puts one there
  * whenever it signs in). The status push itself is never affected.
  *
- * A refused token (401, D-19, A-01). A sign-in needs TWO permissions: the assignment's (renewAllowed, an input - this
- * module does not know the assignment) and the account's (the guard). The cache is read again first, because the status
+ * A refused token (401, D-19, A-01). A sign-in needs TWO permissions: the assignment's (renewAllowed, an input - the
+ * sender does not know the assignment) and the account's (the guard). The cache is read again first, because the status
  * push may have renewed the token a moment ago: a different token is used for the one repeat and nobody signs in. GNet
  * gives the same legacy token back to a user who already has one, so a renewal that returns the refused token is not
  * followed by a repeat. At most one repeat and one sign-in per call. Whatever happens after a 401 - a failed renewal,
@@ -47,7 +48,26 @@
  * not apply to the one repeat after a 401: it starts before the 8 second deadline and has its own 3 second cut-off.
  *
  * Nothing is retried (D-19): a 4xx is http_ plus the status, a 5xx is http_5xx, a request with no answer is network or
- * timeout. Only the 4xx codes are refusals by GNet. This file writes no log line: the caller logs a failed position.
+ * timeout. Only the 4xx codes are refusals by GNet. sendPosition writes no log line.
+ *
+ * The relay (D-26, D-29, A-07). After the send, ONE call of public.driver_position_result under a 2 second budget, then
+ * a masked exchange-log row only when the database answers that this was the first delivery or the first refusal of the
+ * assignment AND GNet answered the send (there is an HTTP status): at most two rows per assignment. The database decides
+ * which code is a refusal. A lost outcome write costs one fact and one log line: nothing is tried again and no sign-in
+ * can follow from it, because the account's guard is taken before a sign-in.
+ *
+ * WHAT THE RELAY RECORDS (A-01). The database starts the assignment's 15 minute renewal pause on a stored http_401.
+ *   (a) not delivered and GNet answered 401: a failure with http_401;
+ *   (b) delivered, GNet answered 401 and a sign-in was made: a delivery WITH http_401, so the pause starts although the
+ *       repeat succeeded;
+ *   (c) delivered, GNet answered 401 and no sign-in was made (the repeat used a token the status push had just
+ *       renewed): a plain delivery;
+ *   (d) delivered without a 401 (a sign-in only because the cache was empty, too): a plain delivery.
+ * Every other failure is recorded with its own code. The flags do not say what a sign-in was for: a sign-in for an empty
+ * cache whose fresh token is then refused, with a repeat on a token renewed by someone else, counts as (b).
+ *
+ * The relay writes one log line when a position was not delivered or its outcome was not recorded: codes and the booking
+ * id, never a coordinate, a credential, GNet's text or another id (D-27). A recorded delivery writes none.
  */
 import { getGnetToken, readCachedGnetToken } from '@/lib/gnet-token'
 import { REDACTED_MARKER } from '@/lib/gnet-exchange-log'
@@ -80,7 +100,7 @@ export interface PositionSendInput {
   lng: number
   /** When our server received the position. */
   receivedAt: Date
-  /** The per-assignment permission to renew a refused token (A-01). This module does not know the assignment. */
+  /** The per-assignment permission to renew a refused token (A-01). The sender does not know the assignment. */
   renewAllowed: boolean
 }
 
@@ -312,10 +332,7 @@ export interface PositionRelayInput extends PositionSendInput {
   bookingId: string
 }
 
-/**
- * The code stored with the outcome, null for a plain delivery (A-01). Stored http_401 starts the assignment's 15 minute
- * renewal pause, so a delivery carries it only when a sign-in was really spent because GNet refused the token.
- */
+/** The code stored with the outcome, null for a plain delivery: cases (a) to (d) of the header. */
 function recordedCode(sent: PositionSendResult): PositionFailureCode | null {
   if (!sent.delivered) return sent.unauthorized ? 'http_401' : sent.code
   return sent.unauthorized && sent.renewed ? 'http_401' : null
@@ -354,12 +371,18 @@ async function recordOutcome(assignmentId: string, delivered: boolean, code: str
  * worthless after a minute and GNet keeps only the latest (D-19, D-23).
  */
 export async function relayPosition(input: PositionRelayInput): Promise<void> {
+  const { assignmentId, bookingId } = input
   try {
     const sent = await sendPosition(input)
-    const outcome = await recordOutcome(input.assignmentId, sent.delivered, recordedCode(sent))
-    if ('firstOfKind' in outcome && outcome.firstOfKind) {
+    const code = recordedCode(sent)
+    const outcome = await recordOutcome(assignmentId, sent.delivered, code)
+    const lost = 'failure' in outcome ? `record=${outcome.failure} ` : ''
+    if (!sent.delivered) console.error(`[gnet/position] not delivered code=${code} ${lost}booking=${bookingId}`)
+    else if (lost) console.error(`[gnet/position] delivered, not recorded ${lost}booking=${bookingId}`)
+    // A row only for an answer of GNet (an HTTP status), and only for the first of its kind.
+    if (sent.httpStatus !== null && 'firstOfKind' in outcome && outcome.firstOfKind) {
       await recordPositionExchange({
-        bookingId: input.bookingId,
+        bookingId,
         transactionId: input.transactionId,
         locationDateTime: buildPositionWireBody(input).locationDateTime,
         startedAt: sent.startedAt,
