@@ -376,3 +376,73 @@ describe('Upstash calls are bounded', () => {
     expect(fetchStub).toHaveBeenCalledTimes(4)
   })
 })
+
+// ── Phase 101 (101-03, A-15): the cache-only read the position path uses ─────────────────────────────────────────
+
+describe('readCachedGnetToken never signs in and never writes', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.stubGlobal('fetch', mockFetch)
+  })
+
+  async function freshModule(upstash: { url: string; token: string } = { url: 'https://test.upstash.io', token: 'test-upstash-token' }) {
+    vi.resetModules()
+    vi.stubEnv('GNET_UID', 'test-uid')
+    vi.stubEnv('GNET_PW', 'test-pw')
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', upstash.url)
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', upstash.token)
+    return import('@/lib/gnet-token')
+  }
+
+  /** Every request the stub saw is a cache read: no login address, no write. */
+  function expectReadsOnly(fetchStub: ReturnType<typeof vi.fn>) {
+    for (const [url, init] of fetchStub.mock.calls as [string, RequestInit | undefined][]) {
+      expect(url).toBe('https://test.upstash.io/get/prestigo%3Agnet%3Atoken')
+      expect(init?.method).toBeUndefined()
+    }
+  }
+
+  it('returns the Upstash value on a hit', async () => {
+    const fetchStub = vi.fn(async () => upstashGetHit('cached-1234'))
+    vi.stubGlobal('fetch', fetchStub)
+    const { readCachedGnetToken } = await freshModule()
+
+    await expect(readCachedGnetToken()).resolves.toBe('cached-1234')
+    expect(fetchStub).toHaveBeenCalledTimes(1)
+    expectReadsOnly(fetchStub)
+  })
+
+  it.each([
+    ['holds nothing', async () => upstashGetMiss()],
+    ['answers 500', async () => new Response('down', { status: 500 })],
+    ['times out', async () => { throw new DOMException('The operation timed out.', 'TimeoutError') }],
+  ])('returns null when Upstash %s and there is no copy in memory', async (_name, answer) => {
+    const fetchStub = vi.fn(answer)
+    vi.stubGlobal('fetch', fetchStub)
+    const { readCachedGnetToken } = await freshModule()
+
+    await expect(readCachedGnetToken()).resolves.toBeNull()
+    expect(fetchStub).toHaveBeenCalledTimes(1)
+    expectReadsOnly(fetchStub)
+  })
+
+  it('returns the in-memory copy while it has not expired, and null afterwards', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // Upstash not configured: the sign-in below keeps its token in memory only.
+    const fetchStub = vi.fn(async () => gnetAuthOk('mem-1234'))
+    vi.stubGlobal('fetch', fetchStub)
+    const { getGnetToken, readCachedGnetToken } = await freshModule({ url: '', token: '' })
+
+    await expect(readCachedGnetToken()).resolves.toBeNull()
+    expect(fetchStub).not.toHaveBeenCalled()
+    await getGnetToken()
+    fetchStub.mockClear()
+
+    await expect(readCachedGnetToken()).resolves.toBe('mem-1234')
+    vi.setSystemTime(Date.now() + 3_500_000)
+    await expect(readCachedGnetToken()).resolves.toBeNull()
+    expect(fetchStub).not.toHaveBeenCalled()
+  })
+})
