@@ -269,9 +269,9 @@ describe('listing mode', () => {
 
   // sender_off_count (plan 100-32): test reservations of a switched-off sender are in none of the three lists
   const SEVERAL =
-    'Not listed: 3 test reservations of senders that are switched off. They cannot be removed. Switch the sender on to list them, or restore them to real in the admin.'
+    'Not listed: 3 test reservations of senders that are switched off. They cannot be removed. Switch the sender on to list them. Restore them to real in the admin only if that sender was marked test by mistake, never for the certification test sender.'
   const ONE =
-    'Not listed: 1 test reservation of a sender that is switched off. It cannot be removed. Switch the sender on to list it, or restore it to real in the admin.'
+    'Not listed: 1 test reservation of a sender that is switched off. It cannot be removed. Switch the sender on to list it. Restore it to real in the admin only if that sender was marked test by mistake, never for the certification test sender.'
 
   function listed(overrides: Record<string, unknown>) {
     canned('list', { body: listing(overrides) })
@@ -286,6 +286,17 @@ describe('listing mode', () => {
     expect(r.code).toBe(0)
     expect(r.stdout.split('\n')).toContain(sentence)
     expect(r.stdout).toContain(`Removable count: 2\n${sentence}\n`)
+  })
+
+  // The restore is the one thing the owner must never do to the certification sender: never advise it bare.
+  it.each([3, 1])('mentions a restore for %i only together with its limit', (count) => {
+    const restore = listed({ sender_off_count: count })
+      .stdout.split('\n')
+      .filter((line) => /restore/i.test(line))
+    expect(restore).toHaveLength(1)
+    expect(restore[0]).toContain('only if that sender was marked test by mistake')
+    expect(restore[0]).toContain('never for the certification test sender')
+    expect(restore[0]).not.toContain('or restore')
   })
 
   it.each<[string, unknown]>([
