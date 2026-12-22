@@ -346,6 +346,45 @@ describe('117 threshold: judged under the locks, before any write (D-06)', () =>
   })
 })
 
+describe('117 a pickup in the past: answered after the refusal rule, before the write (WR-01, D-06, D-07)', () => {
+  const pastBlock =
+    "IF p_snapshot -> 'pickup_in_past' = 'true'::jsonb THEN " +
+    "RETURN jsonb_build_object('status', 'past', 'booking_reference', v_ref, 'booking_status', v_status); END IF;"
+  const refusalEnd = "'event_id', v_event_id, 'changes', v_changes ); END IF;"
+
+  it('answers past with exactly three keys when the flag is the JSON true', () => {
+    expect(update).toContain(pastBlock)
+    expect(update.match(/'status', 'past'/g)).toHaveLength(1)
+  })
+
+  it('compares jsonb with jsonb, so no value of the key can raise and a missing key continues', () => {
+    expect(update).toContain("p_snapshot -> 'pickup_in_past' = 'true'::jsonb")
+    expect(update.match(/pickup_in_past/g)).toHaveLength(1)
+  })
+
+  it('comes after the closed answer and the whole refusal branch, and before the first statement of the applied one', () => {
+    expect(positions(update, [
+      "IF NOT FOUND OR v_status IN ('cancelled', 'completed', 'no_show') THEN",
+      'IF v_reason IS NOT NULL THEN',
+      "RETURN jsonb_build_object( 'status', 'refused'",
+      pastBlock,
+      'v_before := public.gnet_change_snapshot(p_booking_id);',
+      'PERFORM public.gnet_update_write(',
+    ])).not.toContain(-1)
+    // Nothing else stands between the end of the refusal branch and the applied branch, so no row is written before it.
+    const end = update.indexOf(refusalEnd)
+    expect(end).toBeGreaterThan(0)
+    expect(update.slice(end + refusalEnd.length, appliedAt).trim()).toBe(pastBlock)
+  })
+
+  it('is read by the decision only: the writer and the snapshot do not name the key', () => {
+    for (const body of [snapshot, write]) {
+      expect(body).not.toBe('')
+      expect(body).not.toContain('pickup_in_past')
+    }
+  })
+})
+
 describe('117 refused UPDATE: dry run, nothing applied, the request stored (D-06, D-07)', () => {
   it('runs the writer and the after-snapshot in a sub-transaction rolled back by its own SQLSTATE', () => {
     expect(refused).toContain(
