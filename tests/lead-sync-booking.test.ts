@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { createFakeEspoCRM, type FakeEspoOptions } from './helpers/fake-espocrm'
 import { dispatchOutboxKey, type DispatchDeps } from '@/lib/lead-sync'
 import { createSiteEspoClient } from '@/lib/espocrm-client'
-import type { BookingRecord, OutboxRow, OutboxStore } from '@/lib/outbox-store'
+import { createOutboxStore, type BookingRecord, type OutboxRow, type OutboxStore } from '@/lib/outbox-store'
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -408,6 +408,59 @@ describe('dispatchOutboxKey - sources (D-08) and gnet ghosts', () => {
     expect(result).toEqual({ outcome: 'skipped', code: 'source_missing' })
     expect(h.fake.requests).toHaveLength(0)
     expect(h.rows.get(keyOf(ID_A, 'converted'))?.status).toBe('skipped')
+  })
+})
+
+describe('dispatchOutboxKey - test reservations create no Lead (A-05)', () => {
+  const gnet = (over: Partial<BookingRecord> = {}) =>
+    booking(ID_A, {
+      booking_source: 'gnet',
+      status: 'confirmed',
+      client_email: 'robot.passenger@example.com',
+      ...over,
+    })
+
+  it('a test booking is skipped test_booking with zero CRM requests', async () => {
+    const h = harness({ rows: [outboxRow(ID_A, 'converted')], bookings: [gnet({ is_test: true })] })
+
+    const result = await dispatchOutboxKey(keyOf(ID_A, 'converted'), deps(h))
+
+    expect(result).toEqual({ outcome: 'skipped', code: 'test_booking' })
+    expect(h.fake.requests).toHaveLength(0)
+    expect(leads(h)).toHaveLength(0)
+    expect(h.rows.get(keyOf(ID_A, 'converted'))?.status).toBe('skipped')
+    expect(h.rows.get(keyOf(ID_A, 'converted'))?.last_error).toBe('test_booking')
+  })
+
+  it('a booking with is_test false is delivered as before', async () => {
+    const h = harness({ rows: [outboxRow(ID_A, 'converted')], bookings: [gnet({ is_test: false })] })
+
+    const result = await dispatchOutboxKey(keyOf(ID_A, 'converted'), deps(h))
+
+    expect(result).toEqual({ outcome: 'sent' })
+    expect(leads(h)).toHaveLength(1)
+  })
+
+  it('a booking row without the is_test field counts as not test and is delivered', async () => {
+    const row = gnet()
+    expect(row).not.toHaveProperty('is_test')
+    const h = harness({ rows: [outboxRow(ID_A, 'converted')], bookings: [row] })
+
+    const result = await dispatchOutboxKey(keyOf(ID_A, 'converted'), deps(h))
+
+    expect(result).toEqual({ outcome: 'sent' })
+    expect(leads(h)).toHaveLength(1)
+  })
+
+  it('the outbox booking read selects is_test', async () => {
+    const select = vi.fn((_columns: string) => ({
+      eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+    }))
+    const client = { from: () => ({ select }) } as unknown as NonNullable<Parameters<typeof createOutboxStore>[0]>
+
+    await createOutboxStore(client).readBooking(ID_A)
+
+    expect(select.mock.calls[0][0].split(',')).toContain('is_test')
   })
 })
 
