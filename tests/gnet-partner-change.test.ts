@@ -21,6 +21,7 @@ import {
   formatReferenceAmount,
   type PartnerEventRow,
 } from '@/lib/gnet-partner-change'
+import { parseOutboxKey } from '@/lib/outbox'
 import { noteCaption } from '@/lib/reservation-display'
 
 // Phase 99, plan 99-02. The answer shapes are the ones gnet_apply_cancel (migration 116) and gnet_apply_update v2
@@ -68,6 +69,7 @@ const updated = {
   driver_notice: true,
   release: null,
   price_job: null,
+  price_key: null,
   price_check: false,
   pickup_moved_inside_hour: false,
 }
@@ -191,7 +193,10 @@ describe('parseCancelAnswer (gnet_apply_cancel)', () => {
   })
 })
 
+const BOOKING_UUID = '3b0f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
+
 describe('parseUpdateAnswer (gnet_apply_update v2)', () => {
+  const unchanged = { status: 'unchanged', booking_reference: 'PRG-1', booking_status: 'pending' }
   it('reads an updated answer with its changes in the order given', () => {
     expect(parseUpdateAnswer(updated)).toEqual({
       status: 'updated',
@@ -206,6 +211,7 @@ describe('parseUpdateAnswer (gnet_apply_update v2)', () => {
       driverNotice: true,
       release: null,
       priceJob: null,
+      priceKey: null,
       priceCheck: false,
       pickupMovedInsideHour: false,
     })
@@ -229,10 +235,13 @@ describe('parseUpdateAnswer (gnet_apply_update v2)', () => {
     })
   })
 
-  it.each(['reprice', 'reference'])('keeps price_job %s and the two flags', job => {
+  it.each([
+    ['reprice', `gnet.price:${BOOKING_UUID}:u1766361600`],
+    ['reference', `gnet.price:${BOOKING_UUID}:c1766361600`],
+  ])('keeps price_job %s, its price_key and the two flags', (job, key) => {
     expect(
-      parseUpdateAnswer({ ...updated, price_job: job, price_check: true, pickup_moved_inside_hour: true }),
-    ).toMatchObject({ priceJob: job, priceCheck: true, pickupMovedInsideHour: true })
+      parseUpdateAnswer({ ...updated, price_job: job, price_key: key, price_check: true, pickup_moved_inside_hour: true }),
+    ).toMatchObject({ priceJob: job, priceKey: key, priceCheck: true, pickupMovedInsideHour: true })
   })
 
   it('reads a refused answer with what was asked for', () => {
@@ -252,7 +261,75 @@ describe('parseUpdateAnswer (gnet_apply_update v2)', () => {
       status: 'unchanged',
       reference: 'PRG-1',
       bookingStatus: 'pending',
+      priceKey: null,
     })
+  })
+
+  // The job still open for the booking may be the first one, of the NEW: its key has no suffix.
+  it.each([
+    ['the key of the NEW', `gnet.price:${BOOKING_UUID}`],
+    ['a re-price key', `gnet.price:${BOOKING_UUID}:u1766361600`],
+    ['a reference key', `gnet.price:${BOOKING_UUID}:c1766361600`],
+  ])('unchanged carries %s as priceKey', (_label, key) => {
+    expect(parseUpdateAnswer({ ...unchanged, price_key: key })).toEqual({
+      status: 'unchanged',
+      reference: 'PRG-1',
+      bookingStatus: 'pending',
+      priceKey: key,
+    })
+  })
+
+  // Lenient on purpose: a 503 on an unchanged answer would be answered unchanged again, for ever.
+  it.each([
+    ['null', null],
+    ['a number', 7],
+    ['empty text', ''],
+    ['a key of another event type', `gnet.push:${BOOKING_UUID}:s1766361600`],
+    ['a malformed key', 'gnet.price:not-a-uuid'],
+  ])('unchanged with price_key %s is still unchanged, with no key', (_label, key) => {
+    expect(parseUpdateAnswer({ ...unchanged, price_key: key })).toEqual({
+      status: 'unchanged',
+      reference: 'PRG-1',
+      bookingStatus: 'pending',
+      priceKey: null,
+    })
+  })
+
+  it('reads as a price key exactly what parseOutboxKey reads as gnet.price', () => {
+    const candidates = [
+      `gnet.price:${BOOKING_UUID}`,
+      `gnet.price:${BOOKING_UUID}:u123456789`,
+      `gnet.price:${BOOKING_UUID}:c123456789012`,
+      `gnet.price:${BOOKING_UUID}:u12345678`,
+      `gnet.price:${BOOKING_UUID}:u1234567890123`,
+      `gnet.price:${BOOKING_UUID}:x1766361600`,
+      `gnet.price:${BOOKING_UUID}:u1766361600:extra`,
+      `gnet.price:${BOOKING_UUID.toUpperCase()}`,
+      `gnet.price:${BOOKING_UUID} `,
+      ` gnet.price:${BOOKING_UUID}`,
+      `gnet.price:${BOOKING_UUID}\n`,
+      'gnet.price:b1',
+      `gnet.push:${BOOKING_UUID}:s1766361600`,
+      `lead.inquiry:${BOOKING_UUID}`,
+    ]
+    for (const candidate of candidates) {
+      const outcome = parseUpdateAnswer({ ...unchanged, price_key: candidate })
+      const expected = parseOutboxKey(candidate)?.eventType === 'gnet.price' ? candidate : null
+      expect(outcome, candidate).toMatchObject({ status: 'unchanged', priceKey: expected })
+    }
+  })
+
+  // Strict on updated: an unknown answer is a 503, and the retry is answered unchanged with the open key.
+  it.each([
+    ['price_job set and price_key null', { price_job: 'reprice', price_key: null }],
+    ['price_job set and no price_key', { price_job: 'reference', price_key: undefined }],
+    ['a price_key of another event type', { price_job: 'reprice', price_key: `gnet.push:${BOOKING_UUID}:s1766361600` }],
+    ['a malformed price_key', { price_job: 'reprice', price_key: 'gnet.price:b1:u1' }],
+    ['a numeric price_key', { price_job: 'reprice', price_key: 5 }],
+    ['price_job null and a price_key set', { price_job: null, price_key: `gnet.price:${BOOKING_UUID}:u1766361600` }],
+    ['price_job null and no price_key', { price_job: null, price_key: undefined }],
+  ])('updated with %s is unknown', (_label, over) => {
+    expect(parseUpdateAnswer({ ...updated, ...over })).toBeNull()
   })
 
   it.each([

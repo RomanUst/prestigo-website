@@ -1790,13 +1790,17 @@ type UpdateWorld = {
   answer?: Record<string, unknown>
   /** Status the function reports for the updated booking (default 'pending'). */
   bookingStatus?: string
-  /** The gnet_bookings update that marks the price state 'failed' answers an error. */
-  markError?: boolean
   /** Answer of gnet_intake_new when an UPDATE falls through to the intake. */
   intake?: { data: unknown; error: unknown }
 }
 
 const PICKUP_CHANGE = { field: 'pickup_time', old: '14:00', new: '14:30', driver_visible: true }
+
+/** Price keys as the database answers them (migration 117): the job it queued, or the one still open. */
+const UPD_UUID = '3b0f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
+const NEW_KEY = `gnet.price:${UPD_UUID}`
+const REPRICE_KEY = `gnet.price:${UPD_UUID}:u1766361600`
+const REFERENCE_KEY = `gnet.price:${UPD_UUID}:c1766361600`
 
 /** The 'updated' answer of gnet_apply_update (migration 117), every key present. */
 function updatedAnswer(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -1810,6 +1814,7 @@ function updatedAnswer(over: Record<string, unknown> = {}): Record<string, unkno
     driver_notice: false,
     release: null,
     price_job: 'reprice',
+    price_key: REPRICE_KEY,
     price_check: false,
     pickup_moved_inside_hour: false,
     ...over,
@@ -1833,6 +1838,7 @@ function serveUpdate(world: UpdateWorld = {}) {
   const tables: string[] = []
   const order: string[] = []
   mockEnqueueOutbox.mockImplementation(async () => { order.push('enqueue'); return true })
+  mockDispatchAfterResponse.mockImplementation(() => { order.push('dispatch') })
   mockRpc.mockImplementation(async (fn: string, args: Record<string, unknown>) => {
     if (fn === 'gnet_intake_new') {
       order.push('intake')
@@ -1847,8 +1853,13 @@ function serveUpdate(world: UpdateWorld = {}) {
     if (world.apply === 'bad_answer') return { data: { status: 'something-else' }, error: null }
     if (world.answer) return { data: world.answer, error: null }
     // Like the function: an unlocked booking is re-priced exactly when the route says a price is needed.
+    const needs = Boolean(args.p_needs_price)
     return {
-      data: updatedAnswer({ booking_status: world.bookingStatus ?? 'pending', price_job: args.p_needs_price ? 'reprice' : null }),
+      data: updatedAnswer({
+        booking_status: world.bookingStatus ?? 'pending',
+        price_job: needs ? 'reprice' : null,
+        price_key: needs ? REPRICE_KEY : null,
+      }),
       error: null,
     }
   })
@@ -1866,7 +1877,7 @@ function serveUpdate(world: UpdateWorld = {}) {
         update: (payload: Record<string, unknown>) => {
           gnetUpdates.push(payload)
           order.push('mark')
-          return { eq: async () => ({ error: world.markError ? { code: 'XX000' } : null }) }
+          return { eq: async () => ({ error: null }) }
         },
       }
     }
@@ -1950,20 +1961,15 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     expect(world.gnetUpdates).toEqual([])
   })
 
-  it('update (WR-06): the answer is HTTP 200 with the stored reference, no amount, and the re-price job is queued and dispatched after the call', async () => {
+  it('update (CR-01): the answer is HTTP 200 with the stored reference, no amount, and the route publishes the key the database returned', async () => {
     const world = serveUpdate()
     const res = await POST(makeReq(updatePayload, authed))
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ success: true, reservationId: 'PRG-UPD-1', totalAmount: '', transactionId: 'tx-upd-1' })
-    expect(world.order).toEqual(['apply', 'enqueue'])
-    expect(mockEnqueueOutbox).toHaveBeenCalledTimes(1)
-    const job = mockEnqueueOutbox.mock.calls[0][0] as { eventType: string; aggregateType: string; aggregateId: string; idempotencyKey: string }
-    expect(job.eventType).toBe('gnet.price')
-    expect(job.aggregateType).toBe('booking')
-    expect(job.aggregateId).toBe('b-upd-1')
-    expect(job.idempotencyKey).toMatch(/^gnet\.price:b-upd-1:u\d+$/)
+    expect(world.order).toEqual(['apply', 'dispatch'])
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
     expect(mockDispatchAfterResponse).toHaveBeenCalledTimes(1)
-    expect(mockDispatchAfterResponse).toHaveBeenCalledWith(job.idempotencyKey)
+    expect(mockDispatchAfterResponse).toHaveBeenCalledWith(REPRICE_KEY)
   })
 
   it('update (WR-06, T-96-68): a database error from the call is HTTP 503, queues nothing, and the log holds the code only (T-96-69)', async () => {
@@ -2047,30 +2053,28 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     expect(world.apply().p_booking).toMatchObject({ vehicle_class: 'business_van' })
   })
 
-  it('update: a failed enqueue never refuses the update, dispatches nothing and marks the price state failed', async () => {
-    const world = serveUpdate()
-    mockEnqueueOutbox.mockResolvedValue(false)
-    const body = await (await POST(makeReq(updatePayload, authed))).json()
-    expect(body.success).toBe(true)
-    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
-    expect(world.gnetUpdates).toEqual([{ price_calc_state: 'failed' }])
+  it('update (CR-01, IN-02): the route never enqueues for an UPDATE and never writes the price state', async () => {
+    for (const answer of [
+      updatedAnswer(),
+      updatedAnswer({ price_job: 'reference', price_key: REFERENCE_KEY, price_check: true }),
+      updatedAnswer({ price_job: null, price_key: null }),
+      { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'pending', price_key: NEW_KEY },
+    ]) {
+      mockRpc.mockReset()
+      mockEnqueueOutbox.mockClear()
+      const world = serveUpdate({ answer })
+      const body = await (await POST(makeReq(updatePayload, authed))).json()
+      expect(body.success).toBe(true)
+      expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+      expect(world.gnetUpdates).toEqual([])
+    }
   })
 
-  it('update: a failed price state mark still answers success', async () => {
-    serveUpdate({ markError: true })
-    mockEnqueueOutbox.mockResolvedValue(false)
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('update: a confirmed booking publishes whatever key the database queued (the database decides about the price)', async () => {
+    serveUpdate({ answer: updatedAnswer({ booking_status: 'confirmed', price_job: 'reference', price_key: REFERENCE_KEY }) })
     const body = await (await POST(makeReq(updatePayload, authed))).json()
     expect(body.success).toBe(true)
-    vi.restoreAllMocks()
-  })
-
-  it('update (WR-01): an already confirmed booking is still re-priced in the background (the function keeps its amount)', async () => {
-    const world = serveUpdate({ bookingStatus: 'confirmed' })
-    const body = await (await POST(makeReq(updatePayload, authed))).json()
-    expect(body.success).toBe(true)
-    expect(world.apply().p_needs_price).toBe(true)
-    expect(mockEnqueueOutbox).toHaveBeenCalledTimes(1)
+    expect(mockDispatchAfterResponse.mock.calls).toEqual([[REFERENCE_KEY]])
   })
 
   it('update (CR-01): a failed lookup of the stored booking is refused, never taken as "no booking"', async () => {
@@ -2090,10 +2094,10 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     })
     const body = await (await POST(makeReq(updatePayload, authed))).json()
     expect(body).toEqual({ success: true, reservationId: 'PRG-UPD-1', totalAmount: '', transactionId: 'tx-upd-1' })
-    expect(world.order).toEqual(['intake', 'apply', 'enqueue'])
+    expect(world.order).toEqual(['intake', 'apply', 'dispatch'])
     expect(world.apply().p_booking).toMatchObject({ pickup_date: '2099-05-10', pickup_time: '14:30', luggage: 3 })
     expect(world.apply().p_snapshot).toHaveProperty('raw_payload')
-    expect(mockEnqueueOutbox).toHaveBeenCalledTimes(1)
+    expect(mockDispatchAfterResponse).toHaveBeenCalledWith(REPRICE_KEY)
     await runAfter()
     expect(mockNotifyPartnerUpdate).toHaveBeenCalledTimes(1)
   })
@@ -2186,11 +2190,10 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     const fn = source.slice(start, end)
     expect(fn).toContain("rpc('gnet_apply_update'")
     expect(fn).not.toContain("from('bookings')")
-    // The only gnet_bookings write left is the price state mark after a failed enqueue.
-    expect(fn.match(/\.update\(/g)).toHaveLength(1)
-    expect(fn).toContain("update({ price_calc_state: 'failed' })")
-    expect(fn.match(/\.from\('/g)).toEqual([".from('"])
-    expect(fn).toContain(".from('gnet_bookings')")
+    // No table write at all: the price job and the price state belong to the database (CR-01, IN-02).
+    expect(fn.match(/\.update\(/g)).toBeNull()
+    expect(fn.match(/\.from\('/g)).toBeNull()
+    expect(source).not.toContain('price_calc_state')
   })
 
   it('update: the route holds no Google or pricing code for UPDATE and no own Google helper', () => {
@@ -2208,42 +2211,38 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
   }
   const success = { success: true, reservationId: 'PRG-UPD-1', totalAmount: '', transactionId: 'tx-upd-1' }
 
-  it("price_job 'reference' queues the c-tagged reference job, dispatches it and writes no price state", async () => {
-    const world = serveUpdate({ answer: updatedAnswer({ price_job: 'reference', price_check: true }) })
+  it("price_job 'reference' publishes the c-tagged key the database returned", async () => {
+    const world = serveUpdate({ answer: updatedAnswer({ price_job: 'reference', price_key: REFERENCE_KEY, price_check: true }) })
     expect(await answerUpdate()).toEqual({ status: 200, body: success })
-    expect(mockEnqueueOutbox).toHaveBeenCalledTimes(1)
-    const job = mockEnqueueOutbox.mock.calls[0][0] as { eventType: string; aggregateId: string; idempotencyKey: string }
-    expect(job.eventType).toBe('gnet.price')
-    expect(job.aggregateId).toBe('b-upd-1')
-    expect(job.idempotencyKey).toMatch(/^gnet\.price:b-upd-1:c\d+$/)
-    expect(mockDispatchAfterResponse).toHaveBeenCalledWith(job.idempotencyKey)
+    expect(mockDispatchAfterResponse.mock.calls).toEqual([[REFERENCE_KEY]])
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
     expect(world.gnetUpdates).toEqual([])
   })
 
-  it('price_job null queues nothing, even when the route asked for a price: the database holds the lock (D-18)', async () => {
-    const world = serveUpdate({ answer: updatedAnswer({ price_job: null }) })
+  it('price_job null publishes nothing, even when the route asked for a price: the database holds the lock (D-18)', async () => {
+    const world = serveUpdate({ answer: updatedAnswer({ price_job: null, price_key: null }) })
     expect(await answerUpdate()).toEqual({ status: 200, body: success })
     expect(world.apply().p_needs_price).toBe(true)
-    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
     expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
     expect(world.gnetUpdates).toEqual([])
   })
 
-  it('a reference job that cannot be queued is logged only: success, no write, price state untouched', async () => {
-    const world = serveUpdate({ answer: updatedAnswer({ price_job: 'reference' }) })
-    mockEnqueueOutbox.mockResolvedValue(false)
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it.each([
+    ['the job of the NEW', NEW_KEY],
+    ['a re-price job', REPRICE_KEY],
+    ['a reference job', REFERENCE_KEY],
+  ])('unchanged publishes the open price key (%s), with the same success and no notice (CR-01)', async (_label, key) => {
+    serveUpdate({ answer: { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'confirmed', price_key: key } })
     expect(await answerUpdate()).toEqual({ status: 200, body: success })
-    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
-    expect(world.gnetUpdates).toEqual([])
-    expect(warn.mock.calls).toEqual([['[gnet-farmin] reference price job not queued']])
-    warn.mockRestore()
+    expect(mockDispatchAfterResponse.mock.calls).toEqual([[key]])
+    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(0)
   })
 
-  it('unchanged: the same success, no job and no notice', async () => {
-    serveUpdate({ answer: { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'confirmed' } })
+  it('unchanged with no open job publishes nothing', async () => {
+    serveUpdate({ answer: { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'confirmed', price_key: null } })
     expect(await answerUpdate()).toEqual({ status: 200, body: success })
-    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
     expect(afterCallbacks).toHaveLength(0)
   })
 
@@ -2307,6 +2306,7 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
         driverNotice: true,
         release: null,
         priceJob: 'reprice',
+        priceKey: REPRICE_KEY,
         priceCheck: false,
         pickupMovedInsideHour: false,
       },
@@ -2336,7 +2336,8 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
     const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
     expect(source).toContain('parseUpdateAnswer(')
     expect(source).toContain('UPDATE_REFUSED_TEXT[')
-    expect(source).toContain('gnetPriceCheckKey(')
+    expect(source).toContain('dispatchAfterResponse(outcome.priceKey)')
+    expect(source).not.toContain('enqueueOutboxEvent')
     expect(source).not.toMatch(/^import[^\n]*gnet-partner-notify/m)
   })
 })
