@@ -618,3 +618,85 @@ describe('AssignDriverDialog - the driver list could not be read', () => {
     expect(lastBody()).toEqual({ vehicle_id: 'v-s1' })
   })
 })
+
+// Phase 100 plan 41 (UIN-05): after a refusal by the rule the list the office chooses from is read again.
+describe('AssignDriverDialog - a fresh list after a refusal by the rule', () => {
+  function refuse(status: number, error: string) {
+    fetchMock.mockResolvedValue({ ok: false, status, json: async () => ({ error }) })
+  }
+  async function assignAnna(over: Partial<AssignDriverDialogProps>) {
+    const user = userEvent.setup()
+    const view = setup(over)
+    await user.selectOptions(driverSelect(), 'd-anna')
+    await user.click(primary('Assign driver'))
+    await screen.findByRole('alert')
+    return { user, ...view }
+  }
+
+  it.each([
+    ['test_driver_required', 'This is a test booking. Choose a driver marked Test driver.'],
+    ['test_driver_not_allowed', 'This driver is a test driver and cannot take a real booking.'],
+  ])('%s shows its sentence and asks for a fresh list once', async (code, text) => {
+    refuse(422, code)
+    const onStale = vi.fn()
+    await assignAnna({ onStale })
+    expect(screen.getByRole('alert').textContent).toBe(text)
+    expect(onStale).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [422, 'driver_phone_missing'],
+    [422, 'test_driver_rule'],
+    [422, 'vehicle_inactive'],
+    [500, 'Server error'],
+  ])('a %s %s does not ask for a fresh list', async (status, code) => {
+    refuse(status, code)
+    const onStale = vi.fn()
+    await assignAnna({ onStale })
+    expect(onStale).not.toHaveBeenCalled()
+  })
+
+  it('takes a driver who is no longer offered out of the selection and keeps the error line', async () => {
+    refuse(422, 'test_driver_not_allowed')
+    const props: AssignDriverDialogProps = {
+      mode: 'assign',
+      bookingId: 'b1',
+      booking: { vehicleClass: 'business', bookingSource: 'website' },
+      current: null,
+      drivers: DRIVERS,
+      vehicles: VEHICLES,
+      onClose: () => {},
+      onSaved: () => {},
+    }
+    const user = userEvent.setup()
+    const view = render(<AssignDriverDialog {...props} />)
+    await user.selectOptions(driverSelect(), 'd-anna')
+    await user.click(primary('Assign driver'))
+    await screen.findByRole('alert')
+    view.rerender(<AssignDriverDialog {...props} drivers={[{ ...ANNA, is_test: true }, BORIS, CARL]} />)
+    // nobody else is selected in his place
+    expect(driverSelect().value).toBe('')
+    expect(driverSelect().selectedOptions[0].textContent).toBe('Select driver...')
+    expect(primary('Assign driver').disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toBe('This driver is a test driver and cannot take a real booking.')
+  })
+
+  it('keeps a driver who is still offered', async () => {
+    const props: AssignDriverDialogProps = {
+      mode: 'assign',
+      bookingId: 'b1',
+      booking: { vehicleClass: 'business', bookingSource: 'website' },
+      current: null,
+      drivers: DRIVERS,
+      vehicles: VEHICLES,
+      onClose: () => {},
+      onSaved: () => {},
+    }
+    const user = userEvent.setup()
+    const view = render(<AssignDriverDialog {...props} />)
+    await user.selectOptions(driverSelect(), 'd-boris')
+    view.rerender(<AssignDriverDialog {...props} drivers={[BORIS, CARL]} />)
+    expect(driverSelect().value).toBe('d-boris')
+    expect(primary('Assign driver').disabled).toBe(false)
+  })
+})

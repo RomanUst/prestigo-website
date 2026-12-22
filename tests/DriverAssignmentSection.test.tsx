@@ -605,3 +605,76 @@ describe('DriverAssignmentSection - the driver list could not be read', () => {
     expect(within(dialog).getByText('No driver is marked Test driver.')).toBeTruthy()
   })
 })
+
+// Phase 100 plan 41 (UIN-05): the section reads the drivers again when the dialog says its list is old.
+describe('DriverAssignmentSection - a fresh driver list after a refusal by the rule', () => {
+  let originalFetch: typeof fetch
+  beforeEach(() => {
+    originalFetch = global.fetch
+  })
+  afterEach(() => {
+    global.fetch = originalFetch
+    vi.clearAllMocks()
+  })
+
+  const REFUSAL = 'This driver is a test driver and cannot take a real booking.'
+  const ANN = { id: 'd-ann', name: 'Ann', active: true, phone: '+420111', default_vehicle_id: null }
+  const BOB = { id: 'd-bob', name: 'Bob', active: true, phone: '+420222', default_vehicle_id: null }
+  const list = (data: unknown[]) => () => Promise.resolve({ ok: true, json: async () => ({ data }) })
+
+  // The first read of the drivers answers Ann and Bob; `second` answers every later one.
+  async function refusedAssignment(second: () => Promise<unknown>) {
+    stubRoutes({
+      assignment: null,
+      vehicles: [E_CLASS],
+      post: { ok: false, status: 422, json: async () => ({ error: 'test_driver_not_allowed' }) },
+    })
+    const routed = global.fetch
+    let reads = 0
+    global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url !== '/api/admin/drivers') return routed(url, init)
+      reads += 1
+      return reads === 1 ? list([ANN, BOB])() : second()
+    }) as unknown as typeof fetch
+    render(<DriverAssignmentSection bookingId="b1" bookingStatus="confirmed" />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Assign driver' }))
+    const dialog = screen.getByRole('dialog')
+    await waitFor(() => expect(within(dialog).queryByText('Loading...')).toBeNull())
+    await userEvent.selectOptions(within(dialog).getByLabelText('Driver'), 'd-ann')
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Choose another vehicle' }))
+    await userEvent.selectOptions(within(dialog).getByLabelText('Vehicle', { selector: 'select' }), 'v-e1')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Assign driver' }))
+    await within(dialog).findByText(REFUSAL)
+    await waitFor(() => expect(reads).toBe(2))
+    return dialog
+  }
+
+  function offered(dialog: HTMLElement) {
+    const select = within(dialog).getByLabelText('Driver') as HTMLSelectElement
+    return { select, ids: Array.from(select.options).map((o) => o.value).filter(Boolean) }
+  }
+
+  it('reads the drivers again and keeps the dialog, its vehicle choice and its error line', async () => {
+    const dialog = await refusedAssignment(list([{ ...ANN, is_test: true }, BOB]))
+    await waitFor(() => expect(offered(dialog).ids).toEqual(['d-bob']))
+    expect(offered(dialog).select.value).toBe('')
+    expect(screen.getByRole('dialog')).toBe(dialog)
+    expect(within(dialog).getByText(REFUSAL)).toBeTruthy()
+    expect((within(dialog).getByLabelText('Vehicle', { selector: 'select' }) as HTMLSelectElement).value).toBe('v-e1')
+    expect((within(dialog).getByRole('button', { name: 'Assign driver' }) as HTMLButtonElement).disabled).toBe(true)
+    // only the drivers are read again
+    expect(fetchCalls().filter((c) => c.url.endsWith('/assign'))).toHaveLength(1)
+  })
+
+  it.each([
+    ['answers 500', () => Promise.resolve({ ok: false, status: 500, json: async () => ({}) })],
+    ['throws', () => Promise.reject(new Error('offline'))],
+  ])('a second read that %s keeps the list that was on screen', async (_name, second) => {
+    const dialog = await refusedAssignment(second)
+    expect(offered(dialog).ids).toEqual(['d-ann', 'd-bob'])
+    expect(offered(dialog).select.value).toBe('d-ann')
+    expect(offered(dialog).select.disabled).toBe(false)
+    expect(within(dialog).queryByText('Drivers unavailable')).toBeNull()
+    expect(within(dialog).queryByText(/Could not load the drivers/)).toBeNull()
+  })
+})
