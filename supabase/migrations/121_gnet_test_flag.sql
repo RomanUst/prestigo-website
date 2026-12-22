@@ -10,8 +10,8 @@
 -- of plan 100-02 run right after. Applied after 116, 117 and the live 120.
 -- "121" is a working number, checked again at apply time.
 -- Additive for the deployed code: new columns with constant defaults, new functions and new triggers, and two live
--- functions re-created verbatim plus one clause each (sections 7 and 8). 104-117, 120 and the files of those two
--- functions (084, 089) are not edited.
+-- functions re-created verbatim plus one clause each (sections 7 and 8). Their bases are 084 for the statistics
+-- function and 120 for the list function. 104-117, 120 and 084 are not edited.
 --
 -- What this file adds:
 --   1. drivers.is_test                              the "Test driver" mark
@@ -22,7 +22,7 @@
 --   5. public.gnet_partner_set_test(...)            the sender switch: one locked decision
 --   6. public.driver_assignments_test_rule()        trigger of the same name: test trip and test driver go together
 --   7. public.stats_trips()                         084 plus one clause: the statistics leave test reservations out
---   8. public.admin_search_bookings(...)            089 plus p_test: the test filter of the admin list
+--   8. public.admin_search_bookings(...)            120 plus p_test: the test filter of the admin list
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
@@ -328,12 +328,14 @@ REVOKE EXECUTE ON FUNCTION public.stats_trips() FROM PUBLIC, anon, authenticated
 GRANT EXECUTE ON FUNCTION public.stats_trips() TO service_role;
 
 -- == 8. admin_search_bookings: the test filter of the admin list ======================================================
--- D-13 and A-01. The 089 body plus one new last argument, p_test, and one clause in the WHERE that both the total
--- count and the page read: 'hide' keeps is_test = false, 'only' keeps is_test = true, NULL or any other value filters
--- nothing. The deployed callers name eight or nine arguments and keep resolving.
+-- D-13 and A-01. The base is the LIVE definition of migration 120 (089 plus the pickup-time order inside a day). To it
+-- are added one new last argument, p_test, and one clause in the WHERE that both the total count and the page read:
+-- 'hide' keeps is_test = false, 'only' keeps is_test = true, NULL or any other value filters nothing. The deployed
+-- callers name eight or nine arguments and keep resolving.
 -- A new argument is a new signature, so the nine-argument form is dropped first: leaving both would make a call
 -- ambiguous. A re-created definer function gets PUBLIC EXECUTE back, so it is revoked again.
--- search_path is not empty here: it is kept exactly as 089 has it, because the body is copied unchanged.
+-- search_path is not empty here: it is kept exactly as 120 has it, because the body is copied unchanged.
+-- A later migration that re-defines this function must start from this text, never from 120 or an older file.
 -- This section stays last in the file.
 DROP FUNCTION IF EXISTS public.admin_search_bookings(text, text, text, text, text, text, integer, integer, boolean);
 
@@ -400,7 +402,9 @@ BEGIN
     FROM filtered
     ORDER BY
       CASE WHEN p_sort = 'pickup_asc'  THEN pickup_date END ASC,
+      CASE WHEN p_sort = 'pickup_asc'  THEN pickup_time END ASC,
       CASE WHEN p_sort = 'pickup_desc' THEN pickup_date END DESC,
+      CASE WHEN p_sort = 'pickup_desc' THEN pickup_time END DESC,
       created_at DESC
     OFFSET p_offset
     LIMIT  p_limit
@@ -408,7 +412,9 @@ BEGIN
   SELECT
     COALESCE(jsonb_agg(to_jsonb(paged.*) ORDER BY
       CASE WHEN p_sort = 'pickup_asc'  THEN paged.pickup_date END ASC,
+      CASE WHEN p_sort = 'pickup_asc'  THEN paged.pickup_time END ASC,
       CASE WHEN p_sort = 'pickup_desc' THEN paged.pickup_date END DESC,
+      CASE WHEN p_sort = 'pickup_desc' THEN paged.pickup_time END DESC,
       paged.created_at DESC
     ), '[]'::jsonb) AS rows,
     (SELECT c FROM counted) AS total_count
