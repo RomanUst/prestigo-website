@@ -375,6 +375,14 @@ describe('redactText: the credentials of a text', () => {
       `Bearer ${REDACTED_MARKER} in the middle token=${REDACTED_MARKER}`,
     ],
     ['token=inv3nted and Basic abcdefghijkl', `token=${REDACTED_MARKER} and Basic ${REDACTED_MARKER}`],
+    [
+      'passphrase=a1x private_key: b2x accessKey=c3x webhook-key=d4x secretKey=e5x',
+      `passphrase=${REDACTED_MARKER} private_key: ${REDACTED_MARKER} accessKey=${REDACTED_MARKER} ` +
+        `webhook-key=${REDACTED_MARKER} secretKey=${REDACTED_MARKER}`,
+    ],
+    ['Set-Cookie: inv3nted; Path=/', `Set-Cookie: ${REDACTED_MARKER}; Path=/`],
+    ['sessionId=inv3nted&jwt=inv3nted', `sessionId=${REDACTED_MARKER}&jwt=${REDACTED_MARKER}`],
+    ['"signature": "inv3nted"', `"signature": "${REDACTED_MARKER}"`],
   ])('cleans %s', (text, cleaned) => {
     expect(redactText(text)).toBe(cleaned)
   })
@@ -489,23 +497,67 @@ describe('redactCredentials: keys that name a credential', () => {
     })
   })
 
+  // SIN-01: the names a credential usually has.
   it.each([
-    'Basic dXNlcjpwYXNz',
-    'Bearer abc.def.ghi',
-    'bearer abc',
-    '  BASIC dXNlcjpwYXNz  ',
-    'Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig was refused',
-  ])('redacts the value %s whatever its key', (value) => {
-    expect(redactCredentials({ note: value, list: [value] })).toEqual({ note: REDACTED_MARKER, list: [REDACTED_MARKER] })
-    expect(redactCredentials(value)).toBe(REDACTED_MARKER)
+    'passwd', 'PassWd', 'passphrase', 'PASS_PHRASE', 'privateKey', 'Private Key', 'accessKey', 'access_key',
+    'signature', 'X-Signature', 'cookie', 'Set-Cookie', 'session', 'sessionId', 'sessions', 'X.Session.Id', 'jwt', 'JWT',
+    'bearer', 'username', 'userName', 'user_name', 'GNET_USERNAME', 'login', 'loginCount', 'key', 'KEY', 'webhookKey',
+    'GNET_WEBHOOK_KEY', 'apiKey', 'APIKey', 'GNETPW', 'GNETUID', 'DBPWD', 'HTTPAuth',
+  ])('replaces the value of the credential key %s', (key) => {
+    expect(redactCredentials({ [key]: 'inv3nted' })).toEqual({ [key]: REDACTED_MARKER })
   })
 
-  it.each(['Basic transfer to the airport', 'Bearer of this voucher', 'Basic', 'We need a basic sedan'])(
-    'keeps the sentence "%s"',
-    (value) => {
-      expect(redactCredentials({ note: value })).toEqual({ note: value })
-    },
-  )
+  it.each([
+    'passengers', 'passengerCount', 'author', 'monkey', 'keyboard', 'keynote', 'transactionId', 'griddID', 'guid', 'uuid',
+    'requesterId', 'providerId', 'status', 'action',
+  ])('is not a credential key: %s', (key) => {
+    expect(redactCredentials({ [key]: 'inv3nted' })).toEqual({ [key]: 'inv3nted' })
+  })
+
+  // SIN-02: a credential shape is needed, it may stand anywhere, and only the credential is replaced.
+  it.each([
+    'Basic sedan', 'Basic transfer', 'basic  package', 'Bearer of good news', 'Basic transfer to the airport',
+    'Bearer of this voucher', 'Basic', 'We need a basic sedan', 'bearer abc',
+  ])('keeps the value "%s"', (value) => {
+    expect(redactCredentials({ note: value })).toEqual({ note: value })
+  })
+
+  it.each([
+    ['Basic dXNlcjpwYXNzd29yZA==', `Basic ${REDACTED_MARKER}`],
+    ['  BASIC dXNlcjpwYXNz  ', `  BASIC ${REDACTED_MARKER}  `],
+    ['Authorization: Basic dXNlcjpwYXNzd29yZA==', `Authorization: Basic ${REDACTED_MARKER}`],
+    ['x Basic dXNlcjpwYXNzd29yZA==', `x Basic ${REDACTED_MARKER}`],
+    ['Bearer abcdefghijkl.mnopqrstuvwx', `Bearer ${REDACTED_MARKER}`],
+    ['Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig was refused', `Bearer ${REDACTED_MARKER} was refused`],
+    [
+      'Basic dXNlcjpwYXNzd29yZA== then Bearer abcdefghijklmnop end',
+      `Basic ${REDACTED_MARKER} then Bearer ${REDACTED_MARKER} end`,
+    ],
+  ])('cuts the credential out of "%s" whatever its key', (value, cleaned) => {
+    expect(redactCredentials({ note: value, list: [value] })).toEqual({ note: cleaned, list: [cleaned] })
+    expect(redactCredentials(value)).toBe(cleaned)
+  })
+
+  // SIN-04: jsonb keeps every digit of these, so the writer's cap would not see their real size.
+  it.each([
+    [1e308, '1e+308'],
+    [-1e300, '-1e+300'],
+    [1e21, '1e+21'],
+    [1e-300, '1e-300'],
+    [-5e-7, '-5e-7'],
+  ])('stores the number %s as its short text form', (value, text) => {
+    expect(redactCredentials({ n: value, list: [value] })).toEqual({ n: text, list: [text] })
+  })
+
+  it.each([0, 12, 1.5, -12, 123456789012, 0.001, 0.000001, 1e20])('keeps %s a number', (value) => {
+    expect(redactCredentials({ n: value })).toEqual({ n: value })
+  })
+
+  it('a body of 430 huge numbers is stored and stays far below the database limit', () => {
+    const row = buildInboundRow(trace({ requestBody: { values: new Array(430).fill(1e308) } }), OK_ANSWER)
+    expect((row.request_body as { values: unknown[] }).values).toHaveLength(430)
+    expect(JSON.stringify(row.request_body).length).toBeLessThan(10000)
+  })
 })
 
 // == The no-booking scrub (A-04) =====================================================================================
