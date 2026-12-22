@@ -263,3 +263,62 @@ The owner was not consulted. Each item below was decided with the recommended op
 
 *Phase: 100-Certification Tooling & Evidence*
 *Context gathered: 2026-12-22 (assumptions mode, owner not consulted)*
+
+---
+
+## Orchestrator addendum after research (2026-12-22)
+
+Decisions taken by the orchestrator on the open questions and contradictions of `100-RESEARCH.md`. The owner was
+not consulted; every item is `(provisional — owner to confirm)` and belongs to the owner's list.
+
+- **A-01 (corrects Reusable Assets):** the bookings list reads the RPC `admin_search_bookings`, so the D-13 filter
+  (All / Hide test / Only test) is an SQL change: one more defaulted argument, as migration 089 did.
+- **A-02 (refines D-19):** outbound capture is two places: an observer hook on `GnetPushDetails` in
+  `lib/gnet-client.ts` (the wire body and every HTTP attempt exist only there) and the write in `drainGnetPushes`.
+  No new positional argument on existing functions.
+- **A-03 (D-20, `griddID`):** kept in stored bodies. It is an identifier already present in `raw_payload`, not a
+  credential.
+- **A-04 (closes the unsafe gap of D-22 + D-23 + D-24):** an exchange row that has NO booking (refused NEW, QUOTE,
+  invalid payload) is stored with passenger and contact values replaced by a fixed marker, so no personal data is
+  kept in rows that neither erasure nor purge can reach. Rows with a booking keep full bodies and follow D-23/D-24.
+  Alternative: keep full bodies and add a cleanup by age. Cost to change later: low.
+- **A-05 (identity registry, CRM, Chatwoot):** in scope only as two skip guards, so a NEW test reservation creates
+  no identity-registry link, no CRM lead and no chat contact. Records that the 27 existing bookings may already have
+  created stay as they are and are listed for the owner (counts by the read-only queries of the research). The
+  purge removes only the booking's own link rows, never an identity (D-17 stays as corrected by the research).
+- **A-06 (D-09, order on deploy day):** the rule is two-sided but the switch is not blocked by history. A driver can
+  be switched to "Test driver" only while he holds no live real trip; a sender can be switched to "Test sender" at
+  any time, and an assignment of a real driver that already exists on one of its reservations stays, with the
+  send-time guard keeping him silent and the office shown that the assignment no longer fits the rule. Deploy-day
+  order therefore stays: sender first, then the test driver.
+- **A-07 (D-27):** the evidence endpoint reads ALL partner events of the booking itself; the loaded partner-change
+  summary holds only unreviewed ones.
+- **A-08 (D-26 item 5):** notes are shown by the scopes that exist (`name_sign` and the others of Phase 96); there
+  is no `other` scope.
+- **A-09 (migrations):** two new migrations on top of the unapplied 116 / 117, working numbers 118 (test flag) and
+  119 (purge, exchange log, erasure). Numbers are re-checked on production and origin/main at apply time.
+  116 / 117 are not edited from this phase; if Phase 99 edits them again, this phase's text tests are re-run.
+  Apply and deploy order: 116, 117, 118, 119, then the code the same day. New columns stay out of
+  `GNET_INFO_SELECT` so the code does not break before the apply.
+- **A-10 (intake stamp):** the flag is stamped by a trigger on `gnet_bookings` insert in the same transaction; the
+  intake functions are not re-created.
+- **A-11 ("Needs review"):** one line is added to the GNet support e-mail of `99-OWNER-ACTIONS.md` asking what turns
+  "Needs review" into Pass. GNet's public certification page asks for request / response / callback examples, so
+  the exchange list gets a copy control.
+
+### Production facts read by the orchestrator on 2026-12-22 (read-only)
+
+- Two partner records hold all reservations (23 and 4), both with an account number, `is_test = false`,
+  `review_state = 'reviewed'`, `source = 'migration'`. No reservation sits on a record without an account number.
+  No booking has `is_test = true`. `gnet_exchange_log` is empty.
+- Foreign keys that point at `bookings` (child → ON DELETE): `booking_change_requests` c, `booking_edit_audit_log` c,
+  `booking_extra_charges` RESTRICT, `booking_fee_cases` c, `booking_identity` c, `booking_location_parts` c,
+  `booking_manage_tokens` c, `booking_notes` c, `booking_passengers` c, `booking_payment_consents` RESTRICT,
+  `booking_payment_events` RESTRICT, `booking_payment_notes` c, `booking_status_log` c, `booking_stop_marks` c,
+  `booking_stops` c, `bookings.linked_booking_id` SET NULL, `driver_assignments` SET NULL, `email_log` SET NULL,
+  `gnet_bookings` RESTRICT, `gnet_close_versions` c, `gnet_exchange_log` SET NULL, `gnet_status_pushes` c
+  (c = CASCADE). At `driver_assignments`: `booking_stop_marks.assignment_id` SET NULL. Nothing points at
+  `gnet_bookings`. Migrations 116 / 117 (not applied) add their own tables on top of this list.
+- Triggers: `bookings`: `bookings_crm_sync`, `bookings_gcal_sync`, `bookings_lead_outbox` (row, after),
+  `bookings_status_log`; `driver_assignments`: `driver_assignments_gcal_sync`. None on `gnet_bookings`.
+  The purge must account for what these triggers do on DELETE (calendar webhook, CRM and lead outbox).
