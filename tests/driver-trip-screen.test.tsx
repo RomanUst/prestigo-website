@@ -13,9 +13,14 @@ const { refreshMock, openHelpPageMock, routeMapProbe } = vi.hoisted(() => ({
       onRouteInfo?: (km: number, min: number) => void
       onRouteError?: () => void
       stops?: ReadonlyArray<{ lat: number; lng: number }>
+      origin?: { lat: number; lng: number } | null
+      destination?: { lat: number; lng: number } | null
     },
   },
 }))
+
+// The address lookup of a booking stored without coordinates; by default it finds nothing.
+const resolveEndpointsMock = vi.hoisted(() => vi.fn())
 
 // RouteMap loads Google Maps; the screen tests only need its props contract.
 vi.mock('@/components/booking/RouteMap', () => ({
@@ -23,6 +28,7 @@ vi.mock('@/components/booking/RouteMap', () => ({
     routeMapProbe.props = props
     return <div data-testid="route-map" role="img" aria-label="Route map" />
   },
+  resolveRouteEndpoints: (...args: unknown[]) => resolveEndpointsMock(...args),
 }))
 
 const routerPushMock = vi.fn()
@@ -104,6 +110,8 @@ let fetchMock: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   routeMapProbe.props = null
+  resolveEndpointsMock.mockReset()
+  resolveEndpointsMock.mockResolvedValue(null)
   refreshMock.mockClear()
   openHelpPageMock.mockClear()
   routerPushMock.mockClear()
@@ -456,6 +464,14 @@ describe('TripCompleted and InvalidTripLinkView', () => {
       />,
     )
     expect(screen.getByRole('link', { name: 'Call the office' })).toHaveAttribute('href', BUSINESS_TEL_URL)
+  })
+
+  it('the cabinet gets a way back to the ride list; the token page has none', () => {
+    const { unmount } = render(<TripCompleted variant="reopened" backHref="/driver/rides" />)
+    expect(screen.getByRole('link', { name: 'Back to my rides' })).toHaveAttribute('href', '/driver/rides')
+    unmount()
+    render(<TripCompleted variant="reopened" />)
+    expect(screen.queryByRole('link', { name: 'Back to my rides' })).not.toBeInTheDocument()
   })
 
   it('ended view has both lines and the office phone link', () => {
@@ -1137,14 +1153,71 @@ describe('TripScreen: passenger card, map and navigation (D-18)', () => {
   it.each([
     ['origin', { origin: null }],
     ['destination', { destination: null }],
-  ])('a missing %s coordinate shows the placeholder and does not mount RouteMap', (_n, patch) => {
+  ])('a missing %s coordinate that the address lookup cannot find shows the placeholder and does not mount RouteMap', async (_n, patch) => {
     const props = makeProps()
     props.trip = { ...props.trip, ...patch }
     render(<TripScreen {...props} />)
-    expect(screen.getByText('Map unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Loading map…')).toBeInTheDocument()
+    expect(await screen.findByText('Map unavailable')).toBeInTheDocument()
     expect(screen.getByText('Use the pickup and drop-off addresses below, or tap Navigate.')).toBeInTheDocument()
     expect(screen.queryByTestId('route-map')).not.toBeInTheDocument()
     expect(routeMapProbe.props).toBeNull()
+  })
+
+  it('a booking without coordinates gets its map from the addresses (one lookup, kept across refreshes)', async () => {
+    resolveEndpointsMock.mockResolvedValue({ origin: { lat: 50.08, lng: 14.45 }, destination: { lat: 50.1, lng: 14.26 } })
+    const props = makeProps()
+    props.trip = { ...props.trip, origin: null, destination: null }
+    const { rerender } = render(<TripScreen {...props} />)
+    expect(await screen.findByTestId('route-map')).toBeInTheDocument()
+    expect(resolveEndpointsMock).toHaveBeenCalledWith(props.trip.originAddress, props.trip.destinationAddress)
+    expect(routeMapProbe.props?.origin).toMatchObject({ lat: 50.08, lng: 14.45 })
+    expect(routeMapProbe.props?.destination).toMatchObject({ lat: 50.1, lng: 14.26 })
+    expect(screen.queryByText('Map unavailable')).not.toBeInTheDocument()
+    rerender(<TripScreen {...props} trip={{ ...props.trip }} />)
+    expect(resolveEndpointsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a known coordinate pair is kept and only the missing end is looked up by address', async () => {
+    resolveEndpointsMock.mockResolvedValue({ origin: { lat: 1, lng: 2 }, destination: { lat: 50.1, lng: 14.26 } })
+    const props = makeProps()
+    const known = props.trip.origin!
+    props.trip = { ...props.trip, destination: null }
+    render(<TripScreen {...props} />)
+    await screen.findByTestId('route-map')
+    expect(resolveEndpointsMock).toHaveBeenCalledWith(known, props.trip.destinationAddress)
+    expect(routeMapProbe.props?.origin).toMatchObject(known)
+    expect(routeMapProbe.props?.destination).toMatchObject({ lat: 50.1, lng: 14.26 })
+  })
+
+  it('no coordinates and no address: the placeholder at once, no lookup', () => {
+    const props = makeProps()
+    props.trip = { ...props.trip, destination: null, destinationAddress: '' }
+    render(<TripScreen {...props} />)
+    expect(screen.getByText('Map unavailable')).toBeInTheDocument()
+    expect(resolveEndpointsMock).not.toHaveBeenCalled()
+  })
+
+  it('a lookup that never answers gives up after 12 s; a late answer still draws the map', async () => {
+    vi.useFakeTimers()
+    let answer: (v: unknown) => void = () => undefined
+    resolveEndpointsMock.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const props = makeProps()
+    props.trip = { ...props.trip, origin: null }
+    render(<TripScreen {...props} />)
+    expect(screen.getByText('Loading map…')).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(12_000) })
+    expect(screen.getByText('Map unavailable')).toBeInTheDocument()
+    await act(async () => { answer({ origin: { lat: 50.08, lng: 14.45 }, destination: { lat: 50.1, lng: 14.26 } }) })
+    expect(screen.getByTestId('route-map')).toBeInTheDocument()
+  })
+
+  it('a failed Maps load ends in the placeholder', async () => {
+    resolveEndpointsMock.mockRejectedValue(new Error('maps'))
+    const props = makeProps()
+    props.trip = { ...props.trip, origin: null }
+    render(<TripScreen {...props} />)
+    expect(await screen.findByText('Map unavailable')).toBeInTheDocument()
   })
 
   it('Navigate buttons open a chooser whose Google Maps link goes to the coordinates in a new tab', async () => {
@@ -1429,18 +1502,58 @@ describe('TripScreen: sheet handle, details and driver note (D-21)', () => {
     expect(handle()).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('a downward drag while the page is scrolled scrolls, it does not close the details', () => {
+  it('a swipe down on the sheet head closes the details wherever the content is scrolled', () => {
     render(<TripScreen {...makeProps()} />)
     swipe(handle(), 400, 340)
     expect(handle()).toHaveAttribute('aria-expanded', 'true')
-    const prev = window.scrollY
-    Object.defineProperty(window, 'scrollY', { value: 200, configurable: true })
-    try {
-      swipe(handle(), 340, 400)
-      expect(handle()).toHaveAttribute('aria-expanded', 'true')
-    } finally {
-      Object.defineProperty(window, 'scrollY', { value: prev, configurable: true })
-    }
+    screen.getByTestId('driver-trip-scroll').scrollTop = 200
+    swipe(handle(), 340, 400)
+    expect(handle()).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('collapsed: a swipe up anywhere on the sheet opens the details, decided while the finger moves', () => {
+    render(<TripScreen {...makeProps()} />)
+    const address = screen.getByText('Pickup')
+    fireEvent.touchStart(address, { touches: [{ clientX: 100, clientY: 500 }] })
+    fireEvent.touchMove(address, { touches: [{ clientX: 102, clientY: 470 }] })
+    expect(handle()).toHaveAttribute('aria-expanded', 'true')
+    // Lifting the finger further up or back down does not decide a second time.
+    fireEvent.touchEnd(address, { changedTouches: [{ clientX: 102, clientY: 520 }] })
+    expect(handle()).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('expanded: a drag on the details below the head scrolls, it does not close them', () => {
+    render(<TripScreen {...makeProps()} />)
+    swipe(handle(), 400, 340)
+    swipe(screen.getByText('Passengers'), 300, 400)
+    expect(handle()).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('the browser never takes the swipe for a scroll: touch-action none on the collapsed sheet and on the head', () => {
+    render(<TripScreen {...makeProps()} />)
+    const sheet = screen.getByRole('region', { name: 'Trip' })
+    expect(sheet).toHaveStyle({ touchAction: 'none' })
+    expect(handle()).toHaveStyle({ touchAction: 'none' })
+    swipe(handle(), 400, 340)
+    expect(sheet).toHaveStyle({ touchAction: 'auto' })
+    expect(handle()).toHaveStyle({ touchAction: 'none' })
+  })
+
+  it('the step control is the last row of a one-viewport screen, outside the scrolling content', () => {
+    const { container } = render(<TripScreen {...makeProps()} />)
+    const main = container.querySelector('main')!
+    expect(main).toHaveStyle({ height: '100dvh', overflow: 'hidden' })
+    const bar = screen.getByTestId('driver-step-bar')
+    const scroll = screen.getByTestId('driver-trip-scroll')
+    expect(bar.parentElement).toBe(main)
+    expect(scroll.parentElement).toBe(main)
+    expect(scroll).toHaveStyle({ overflowY: 'auto' })
+    expect(scroll.contains(bar)).toBe(false)
+    expect(bar.style.position).toBe('')
+    expect(scroll.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Still the last row with the details open.
+    swipe(handle(), 400, 340)
+    expect(screen.getByTestId('driver-trip-scroll').contains(screen.getByTestId('driver-step-bar'))).toBe(false)
   })
 
   it('a movement under the threshold does nothing, and the click after a swipe does not undo it', () => {
