@@ -308,6 +308,29 @@ describe('GnetEvidenceSection: could not read is not "none"', () => {
     open()
   }
 
+  const VEHICLE_UNREAD = 'Could not read the assigned vehicle. Reload the bookings list.'
+  const PARTS_NOT_READ =
+    'Could not read the structured address parts of the pickup and drop-off. Reload the bookings list.'
+
+  it('item 4 says the assigned vehicle could not be read, not that none was chosen', () => {
+    show(booking({ trip_vehicle: null, trip_vehicle_unread: true }))
+    expect(itemText(4)).toContain(VEHICLE_UNREAD)
+    expect(itemText(4)).not.toContain('not chosen')
+    expect(itemText(4)).not.toContain('Assigned vehicle:')
+  })
+
+  it('item 2 without the content keeps the flat addresses and says the parts could not be read', () => {
+    show(unread())
+    expect(itemText(2)).toContain('Prague Airport, Terminal 2')
+    expect(itemText(2)).toContain('Namesti Svobody 1, Brno')
+    expect(itemText(2)).toContain(PARTS_NOT_READ)
+  })
+
+  it('item 2 with the content says nothing about unread parts', () => {
+    show(booking())
+    expect(itemText(2)).not.toContain('Could not read')
+  })
+
   it('item 3 without the content says it could not be read and keeps the count and the lead name', () => {
     show(unread())
     expect(itemText(3)).toContain(NOT_READ)

@@ -193,6 +193,31 @@ describe('attachTripVehicles', () => {
     expect((await attachTripVehicles(rows))[0].trip_vehicle).toBeNull()
   })
 
+  it('marks the rows with a driver when their vehicle could not be read, so "none" and "not read" differ', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rows = [{ id: 'b1', driver_id: 'd1' }, { id: 'b2', driver_id: null }]
+    // A row without a driver is not asked about, so it carries no mark.
+    const expected = [
+      { id: 'b1', driver_id: 'd1', trip_vehicle: null, trip_vehicle_unread: true },
+      { id: 'b2', driver_id: null, trip_vehicle: null },
+    ]
+
+    wire({ data: null, error: null }, { data: null, error: { message: 'x' } })
+    expect(await attachTripVehicles(rows)).toStrictEqual(expected)
+
+    vi.mocked(createSupabaseServiceClient).mockImplementationOnce(() => {
+      throw new Error('no env')
+    })
+    expect(await attachTripVehicles(rows)).toStrictEqual(expected)
+  })
+
+  it('carries no mark when the read worked and no vehicle was chosen', async () => {
+    wire({ data: null, error: null }, { data: [], error: null })
+    expect(await attachTripVehicles([{ id: 'b1', driver_id: 'd1' }])).toStrictEqual([
+      { id: 'b1', driver_id: 'd1', trip_vehicle: null },
+    ])
+  })
+
   it('returns an empty list for no rows', async () => {
     expect(await attachTripVehicles([])).toEqual([])
   })
