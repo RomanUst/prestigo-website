@@ -9,7 +9,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
  * The token module is NOT mocked: `fetch` is the only double. It plays Upstash (a small key store), the two GNet
  * login addresses (with every request counted) and the location service, so the number of sign-ins a position call
  * causes is what the real module would do. No request leaves the machine.
+ *
+ * The relay (101-14) adds two doubles of its own, which the sender never touches: the service client, with an rpc
+ * function, and the writer of the exchange log. No database is reached.
  */
+
+const relayDoubles = vi.hoisted(() => ({ rpc: vi.fn(), createClient: vi.fn(), writeRow: vi.fn() }))
+vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: relayDoubles.createClient }))
+vi.mock('@/lib/gnet-exchange-writer', () => ({ recordPositionExchange: relayDoubles.writeRow }))
 
 const UPSTASH = 'https://test.upstash.io'
 const GATEWAY_LOGIN = 'https://api.grdd.net/Platform.svc/getToken2'
@@ -1309,5 +1316,160 @@ describe('static pins of the two new modules', () => {
     const imports = source('lib/gnet-position-rules.ts').match(/from '[^']+'/g)
     expect(imports).toEqual(["from 'zod'"])
     expect(source('lib/gnet-position-rules.ts')).not.toMatch(/fetch\(/)
+  })
+})
+
+// ── 101-14 Task 1: the relay, send then record then the first log row ───────────
+
+const BOOKING_ID = '6f1c2a9e-0b7d-4c53-9a41-2d8e7f3b5c10'
+const ASSIGNMENT_ID = 'c4b8d2f6-51a3-4e09-8b7c-9f0e1d2a3b4c'
+
+type RpcAnswer = { data: unknown; error: { code?: string; message?: string } | null }
+
+/** What the outcome function answers in a case. */
+let outcome: () => Promise<RpcAnswer>
+/** The abort signals the relay put on its database call. */
+let signals: AbortSignal[]
+
+const answered = (data: unknown) => () => Promise.resolve({ data, error: null })
+const recorded = (flags: Partial<Record<'first_delivered' | 'first_refused', boolean>> = {}) =>
+  answered({ status: 'recorded', first_delivered: false, first_refused: false, ...flags })
+
+function arrangeRelay() {
+  signals = []
+  outcome = recorded()
+  // As the real builder: nothing runs until it is awaited, and the double is only awaitable through abortSignal.
+  relayDoubles.rpc.mockReset().mockImplementation(() => ({
+    abortSignal: (signal: AbortSignal) => {
+      signals.push(signal)
+      return outcome()
+    },
+  }))
+  relayDoubles.createClient.mockReset().mockImplementation(() => ({ rpc: relayDoubles.rpc }))
+  relayDoubles.writeRow.mockReset().mockResolvedValue(undefined)
+  vi.spyOn(console, 'info').mockImplementation(() => {})
+  world.put(SHARED_TOKEN_KEY, TOKEN)
+}
+
+const relayInput = (over: Partial<ReturnType<typeof position>> = {}) => ({
+  ...INPUT,
+  assignmentId: ASSIGNMENT_ID,
+  bookingId: BOOKING_ID,
+  ...over,
+})
+
+const relay = async (over: Partial<ReturnType<typeof position>> = {}) =>
+  (await sender()).relayPosition(relayInput(over))
+
+/** The one call of the outcome function, as its name and arguments. */
+const outcomeCall = (delivered: boolean, error: string | null) => [
+  'driver_position_result',
+  { p_assignment_id: ASSIGNMENT_ID, p_delivered: delivered, p_error: error },
+]
+
+describe('relayPosition: a delivered position (D-19, D-22, D-26, D-29)', () => {
+  beforeEach(arrangeRelay)
+
+  it('sends the position with the arrival time and records a plain delivery, without a log line', async () => {
+    const logged = captureConsole()
+    const receivedAt = new Date(Date.now() - 3_000)
+
+    await expect(relay({ receivedAt })).resolves.toBeUndefined()
+
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(JSON.parse(String(world.locationCalls()[0].init.body))).toEqual({
+      transactionId: 'TX-9001',
+      latitude: LAT,
+      longitude: LNG,
+      locationDateTime: `${receivedAt.toISOString().slice(0, 19)}Z`,
+    })
+    expect(relayDoubles.rpc.mock.calls).toEqual([outcomeCall(true, null)])
+    expect(logged()).toEqual([])
+  })
+
+  it('gives the outcome call an abort signal of 2 seconds', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+
+    await relay()
+
+    const call = timeout.mock.calls.findIndex(([ms]) => ms === 2_000)
+    expect(call).toBeGreaterThanOrEqual(0)
+    expect(signals).toHaveLength(1)
+    expect(signals[0]).toBe(timeout.mock.results[call].value)
+  })
+
+  it('writes the log row of the first delivery, with the facts of the send and no coordinate', async () => {
+    outcome = recorded({ first_delivered: true })
+    const receivedAt = new Date(Date.now() - 3_000)
+
+    await relay({ receivedAt })
+
+    expect(relayDoubles.writeRow.mock.calls).toEqual([
+      [
+        {
+          bookingId: BOOKING_ID,
+          transactionId: 'TX-9001',
+          locationDateTime: `${receivedAt.toISOString().slice(0, 19)}Z`,
+          startedAt: expect.any(Date),
+          httpStatus: 200,
+          ok: true,
+          answerText: '{"status":"OK"}',
+        },
+      ],
+    ])
+    const [[row]] = relayDoubles.writeRow.mock.calls
+    expect(row.startedAt.getTime()).toBeGreaterThan(receivedAt.getTime())
+    expect(JSON.stringify(row)).not.toContain(String(LAT))
+    expect(JSON.stringify(row)).not.toContain(String(LNG))
+  })
+
+  it('writes no row when the database says it was not the first', async () => {
+    await relay()
+    expect(relayDoubles.rpc).toHaveBeenCalledTimes(1)
+    expect(relayDoubles.writeRow).not.toHaveBeenCalled()
+  })
+
+  // The four cases of what a send that met a 401, or needed a sign-in, is recorded as (A-01).
+  it('records a failed send that met a 401 as http_401', async () => {
+    world.location = unauthorized
+
+    await relay()
+
+    expect(relayDoubles.rpc.mock.calls).toEqual([outcomeCall(false, 'http_401')])
+  })
+
+  it('records a delivery after a sign-in spent on a refused token WITH http_401', async () => {
+    world.core = () => json({ success: true, legacy: NEW_TOKEN })
+    locationAnswers(unauthorized, () => json({ status: 'OK' }))
+
+    await relay({ renewAllowed: true })
+
+    expect(world.coreCalls()).toHaveLength(1)
+    expect(relayDoubles.rpc.mock.calls).toEqual([outcomeCall(true, 'http_401')])
+  })
+
+  it('records a plain delivery when the repeat used a token the status push had renewed: no sign-in was made', async () => {
+    locationAnswers(
+      () => {
+        world.put(SHARED_TOKEN_KEY, NEW_TOKEN)
+        return unauthorized()
+      },
+      () => json({ status: 'OK' }),
+    )
+
+    await relay({ renewAllowed: true })
+
+    expect(world.loginCalls()).toHaveLength(0)
+    expect(world.locationCalls()).toHaveLength(2)
+    expect(relayDoubles.rpc.mock.calls).toEqual([outcomeCall(true, null)])
+  })
+
+  it('records a plain delivery after a sign-in caused only by an empty cache', async () => {
+    world.kv.delete(SHARED_TOKEN_KEY)
+
+    await relay({ renewAllowed: true })
+
+    expect(world.coreCalls()).toHaveLength(1)
+    expect(relayDoubles.rpc.mock.calls).toEqual([outcomeCall(true, null)])
   })
 })
