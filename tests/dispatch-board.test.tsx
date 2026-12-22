@@ -15,7 +15,8 @@ import {
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { overCapacityHelper } from '@/lib/reservation-display'
-import { FlagRow, flagsOf, type CardFlag } from '@/components/admin/dispatch/BoardCard'
+import { BoardCardOverlay, FlagRow, flagsOf, type CardFlag } from '@/components/admin/dispatch/BoardCard'
+import { TEST_MARK_TITLE } from '@/lib/gnet-test-flag'
 
 interface BoardOpts {
   truncated?: boolean
@@ -1057,5 +1058,86 @@ describe('DispatchBoard - assigned vehicle (Phase 98 plan 16)', () => {
 
     expect(screen.queryByTestId('board-no-vehicle-v6')).toBeNull()
     expect(within(card('PRE-V6')).getByTestId('board-driver-line').textContent).toBe('Jan · E-Class · 1AB 2345')
+  })
+})
+
+// Phase 100 plan 18 (D-12, A-12, T8): a test reservation says TEST on a row of its own, outside the flag budget.
+describe('DispatchBoard - TEST mark (Phase 100 plan 18)', () => {
+  const card = (reference: string) => {
+    const found = screen.getAllByTestId('board-card').find(el => el.getAttribute('data-reference') === reference)
+    if (!found) throw new Error(`no card ${reference}`)
+    return found
+  }
+  // no-show, cash, gnet, substitution and no-vehicle: five flags.
+  const fiveFlags = (over: Partial<AdminBooking> = {}) =>
+    makeBooking({
+      id: 't5',
+      booking_reference: 'PRE-T5',
+      booking_source: 'gnet',
+      status: 'on_location',
+      no_show_requested_at: '2027-10-31T07:00:00Z',
+      payment_mode: 'cash_guarantee',
+      payment_state: 'card_saved',
+      driver_id: 'd1',
+      trip_vehicle: null,
+      vehicle_class: 'business_van',
+      gnet: {
+        requested_vehicle_type: 'SUV',
+        mapped_vehicle_class: 'business_van',
+        mapping_exact: false,
+        price_calc_state: 'done',
+        partner: { id: 'p1', name: 'Acme', account_number: 'A-1', review_state: 'to_review', is_service_record: false },
+      },
+      ...over,
+    })
+
+  it('puts TEST on its own row directly under the reference, above the route line and the flags', async () => {
+    await renderBoard([makeBooking({ id: 't1', booking_reference: 'PRE-T1', is_test: true, booking_source: 'gnet' })])
+    const c = card('PRE-T1')
+    const mark = within(c).getByTestId('board-test-t1')
+    expect(mark.textContent).toBe('TEST')
+    expect(mark.querySelector('[title]')?.getAttribute('title')).toBe(TEST_MARK_TITLE)
+    // A direct child of the card, between the header block (time, reference) and the route line.
+    expect(mark.parentElement).toBe(c)
+    expect(mark.previousElementSibling?.textContent).toContain('PRE-T1')
+    expect(mark.nextElementSibling?.textContent).toBe('Prague Airport to Old Town Square')
+    const flags = within(c).getByTestId('board-flags')
+    expect(mark.compareDocumentPosition(flags) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(flags.textContent).not.toContain('TEST')
+  })
+
+  it('flagsOf has no key for the mark (T8)', () => {
+    const keys = flagsOf(fiveFlags()).map(f => f.key)
+    expect(keys).toHaveLength(5)
+    expect(flagsOf(fiveFlags({ is_test: true })).map(f => f.key)).toEqual(keys)
+    expect(flagsOf(makeBooking({ is_test: true }))).toEqual([])
+  })
+
+  it('a card with five flags still shows the mark, three flags and one +N (T8)', async () => {
+    await renderBoard([fiveFlags({ is_test: true })])
+    const c = card('PRE-T5')
+    expect(within(c).getByTestId('board-test-t5').textContent).toBe('TEST')
+    const more = within(c).getAllByTestId('board-flag-more')
+    expect(more).toHaveLength(1)
+    expect(more[0].textContent).toBe('+2')
+    expect(more[0].getAttribute('title')).not.toContain('TEST')
+    // Three flags and the +N chip.
+    expect(within(c).getByTestId('board-flags').children).toHaveLength(4)
+  })
+
+  it('renders a booking that is not test exactly like one without the field', async () => {
+    await renderBoard([fiveFlags()])
+    const without = card('PRE-T5').innerHTML
+    expect(screen.queryByTestId('board-test-t5')).toBeNull()
+    cleanup()
+    await renderBoard([fiveFlags({ is_test: false })])
+    expect(screen.queryByTestId('board-test-t5')).toBeNull()
+    expect(card('PRE-T5').innerHTML).toBe(without)
+    expect(card('PRE-T5').textContent).not.toContain('TEST')
+  })
+
+  it('the drag overlay copy carries the mark too', () => {
+    render(<BoardCardOverlay booking={makeBooking({ id: 't2', is_test: true })} driverName={null} />)
+    expect(within(screen.getByTestId('board-card-overlay')).getByTestId('board-test-t2').textContent).toBe('TEST')
   })
 })
