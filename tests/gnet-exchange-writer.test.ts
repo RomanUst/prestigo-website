@@ -742,3 +742,48 @@ describe('recordPositionExchange: one masked row', () => {
     expect(logged).toEqual([])
   })
 })
+
+describe('recordPositionExchange: bounded, never rejecting and nothing else touched', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('schedules no after() and reads no booking row', async () => {
+    mockMaybeSingle.mockResolvedValue(erased)
+    await recordPositionExchange(positionInput())
+    expect(afterCallbacks).toEqual([])
+    expect(mockFrom.mock.calls).toEqual([['gnet_exchange_log']])
+    expect(mockSelect).not.toHaveBeenCalled()
+  })
+
+  it('replaces our own credential values in the stored answer', async () => {
+    vi.stubEnv('GNET_PW', 'pw-Invented-0004')
+    await recordPositionExchange(positionInput({ ok: false, httpStatus: 401, answerText: '{"error":"no pw-Invented-0004"}' }))
+    expect(insertedRow().response_body).toEqual({ error: 'no [redacted]' })
+  })
+
+  it.each([
+    ['an insert that answers an error', () => mockInsert.mockResolvedValue({ error: { code: '23514', message: 'tx-001' } }), '23514'],
+    ['an insert that throws', () => mockInsert.mockRejectedValue(new Error('fetch failed: tx-001')), 'exception'],
+    ['a client that cannot be created', () => mockCreateClient.mockImplementation(() => { throw new Error('missing env') }), 'exception'],
+  ])('%s ends without a rejection, with one code line', async (_name, arrange, code) => {
+    arrange()
+    await expect(recordPositionExchange(positionInput())).resolves.toBeUndefined()
+    expect(logged).toEqual([writeFailedLine(code)])
+  })
+
+  it('gives up on an insert that never settles after 2 seconds, with one timeout line', async () => {
+    vi.useFakeTimers()
+    mockInsert.mockReturnValue(new Promise(() => {}))
+    let settled = false
+    const run = recordPositionExchange(positionInput()).then(() => { settled = true })
+
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(settled).toBe(false)
+    expect(logged).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(run).resolves.toBeUndefined()
+    expect(logged).toEqual([writeFailedLine('timeout')])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

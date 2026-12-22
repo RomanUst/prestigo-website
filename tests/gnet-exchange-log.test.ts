@@ -1367,3 +1367,126 @@ describe('buildPositionRow: one call to the location service, without the positi
     expect(() => buildPositionRow(positionInput({ startedAt: new Date('nonsense') }))).not.toThrow()
   })
 })
+
+const positionKept = (answerText: string | null, secrets?: string[]) =>
+  buildPositionRow(positionInput({ ok: false, httpStatus: 400, answerText }), { secrets })
+
+describe('buildPositionRow: what stays of GNet\'s answer', () => {
+  const stored = (answer: unknown) => positionKept(JSON.stringify(answer)).response_body
+  const unknown = { [UNKNOWN_KEY_PLACEHOLDER]: NOT_STORED_MARKER }
+
+  it('keeps the error text', () => {
+    expect(stored({ error: 'Trip not found' })).toEqual({ error: 'Trip not found' })
+  })
+
+  it('keeps the status word and no part of another key', () => {
+    const row = positionKept(JSON.stringify({ status: 'OK', extra: { latitude: 50.123456 } }))
+    expect(row.response_body).toEqual({ status: 'OK', ...unknown })
+    expect(JSON.stringify(row)).not.toContain('50.123456')
+    expect(JSON.stringify(row)).not.toContain('extra')
+  })
+
+  it('stores no name of an unknown key, so a key cannot carry a position either', () => {
+    const row = positionKept(JSON.stringify({ '50.123456': '14.654321', Status: 'OK', latitude: 50.765432 }))
+    expect(row.response_body).toEqual(unknown)
+    for (const number of ['50.123456', '14.654321', '50.765432']) expect(JSON.stringify(row)).not.toContain(number)
+  })
+
+  it.each([
+    ['latitude 50.123456 is invalid', `latitude ${REDACTED_MARKER} is invalid`],
+    ['bad point -33.8688,151.2093.', `bad point ${REDACTED_MARKER},${REDACTED_MARKER}.`],
+    ['bad point 50,123456', `bad point ${REDACTED_MARKER}`],
+    ['lat=50.1 lon=14.4', `lat=${REDACTED_MARKER} lon=${REDACTED_MARKER}`],
+    ['point .500001 rejected', `point ${REDACTED_MARKER} rejected`],
+    ['code 403 for trip 7', 'code 403 for trip 7'],
+  ])('masks every decimal number in the error text: %s', (error, kept) => {
+    expect(stored({ error })).toEqual({ error: kept })
+  })
+
+  it('cuts a long error text to 200 characters, by code points', () => {
+    const { error } = stored({ error: '😀'.repeat(300) }) as { error: string }
+    expect(Array.from(error)).toHaveLength(200)
+    expect(error).toBe('😀'.repeat(200))
+  })
+
+  it('masks before it cuts, so no part of a number at the cut survives', () => {
+    const { error } = stored({ error: `${'x'.repeat(196)}50.123456` }) as { error: string }
+    expect(error).not.toContain('50')
+    expect(Array.from(error)).toHaveLength(200)
+  })
+
+  it('keeps no character the database refuses', () => {
+    expect(stored({ error: 'no\u0000pe' })).toEqual({ error: 'nope' })
+  })
+
+  it.each([
+    ['a sentence', 'Accepted at the pickup'],
+    ['a number', 50.123456],
+    ['an object', { latitude: 50.123456 }],
+    ['a text with a decimal number', '50.123456'],
+    ['51 characters', 'A'.repeat(51)],
+  ])('does not keep a status that is %s', (_name, status) => {
+    expect(stored({ status })).toEqual({ status: NOT_STORED_MARKER })
+  })
+
+  it.each([
+    ['a number', 50.123456],
+    ['an object', { latitude: 50.123456 }],
+    ['a list', [50.123456]],
+  ])('does not keep an error that is %s', (_name, error) => {
+    expect(stored({ error })).toEqual({ error: NOT_STORED_MARKER })
+  })
+
+  it.each([
+    ['plain text', 'Bad Request: 50.123456'],
+    ['an HTML page', '<html><body>50.123456</body></html>'],
+    ['a JSON array', '[{"latitude":50.123456}]'],
+    ['a number', '50.123456'],
+    ['a boolean', 'true'],
+    ['a JSON text', '"50.123456"'],
+    ['a cut answer', '{"error":"latitude 50.1234'],
+  ])('does not store an answer that is %s', (_name, answerText) => {
+    expect(positionKept(answerText).response_body).toBe(NOT_STORED_MARKER)
+  })
+
+  it.each([null, '', 'null'])('stores no answer for %j', (answerText) => {
+    expect(positionKept(answerText).response_body).toBeNull()
+  })
+
+  it('reads an answer held in a JSON text like the object it is', () => {
+    const wrapped = JSON.stringify(JSON.stringify({ error: 'Trip not found', latitude: 50.123456 }))
+    expect(positionKept(wrapped).response_body).toEqual({ error: 'Trip not found', ...unknown })
+  })
+
+  it('replaces a value of our own credentials and a credential written out in the error', () => {
+    const secret = 'uid-Invented-0003'
+    const row = positionKept(JSON.stringify({ status: secret, error: `user ${secret} refused, password=inv3nted-pw` }), [
+      secret,
+    ])
+    expect(row.response_body).toEqual({
+      status: NOT_STORED_MARKER,
+      error: `user ${REDACTED_MARKER} refused, password=${REDACTED_MARKER}`,
+    })
+    expect(JSON.stringify(row)).not.toContain(secret)
+    expect(JSON.stringify(row)).not.toContain('inv3nted-pw')
+  })
+
+  it.each(['2026-12-22T09:15:30', '2026-12-22T09:15:30.123Z', '2026-12-22T09:15:30+01:00', '50.123456', ''])(
+    'does not keep a locationDateTime of the form %j',
+    (locationDateTime) => {
+      const row = buildPositionRow(positionInput({ locationDateTime }))
+      expect(row.request_body).toMatchObject({ locationDateTime: NOT_STORED_MARKER })
+    },
+  )
+
+  it('stays under the body cap and holds no key of ours', () => {
+    const huge = JSON.stringify({ error: 'x'.repeat(100_000), [TOO_LARGE_MARKER_KEY]: true, [`k${'y'.repeat(70_000)}`]: 1 })
+    const row = buildPositionRow(positionInput({ transactionId: 't'.repeat(300), answerText: huge }))
+    for (const body of [row.request_body, row.response_body]) {
+      expect(capBody(body)).toBe(body)
+      expect(JSON.stringify(body)).not.toContain(RESERVED_KEY_PREFIX)
+    }
+    expect(row.transaction_id).toBeNull()
+    expect(row.request_body).toMatchObject({ transactionId: null })
+  })
+})
