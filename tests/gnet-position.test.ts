@@ -17,6 +17,7 @@ const CORE_LOGIN = 'https://core.grdd.net/api/token'
 const LOCATION = 'https://location.grdd.net/api/GGPS.svc/saveGPScache'
 
 const SHARED_TOKEN_KEY = 'prestigo:gnet:token'
+const SLOT_KEY = 'prestigo:gnet:position:slot'
 
 // Digits, letters and dashes: the shape of a real token.
 const TOKEN = 'abc123-def456-ghi789'
@@ -63,6 +64,12 @@ function createWorld() {
     core: (() => json({ success: true, legacy: TOKEN })) as Answer,
     location: (() => json({ status: 'OK' })) as Answer,
 
+    /**
+     * The account slot of a send is answered OK by default, so that positions sent right after each other are not
+     * dropped. A case about the slot itself sets this to false and gets the real SET NX PX of the key store.
+     */
+    slotFree: true,
+
     /** Replaces one Upstash command when it returns a value; undefined means "answer as usual". */
     upstash: (_command: unknown[], _init: RequestInit): Response | Promise<Response> | undefined => undefined,
 
@@ -79,6 +86,7 @@ function createWorld() {
         if (replaced) return replaced
         const [name, key, value, ...flags] = command as [string, string, string, ...unknown[]]
         if (name !== 'SET') return json({ error: `unexpected command ${name}` }, 400)
+        if (key === SLOT_KEY && world.slotFree) return json({ result: 'OK' })
         if (flags.includes('NX') && read(key) !== null) return json({ result: null })
         const ex = flags.indexOf('EX')
         const px = flags.indexOf('PX')
@@ -285,8 +293,8 @@ describe('sendPosition with the shared token in the cache (D-19, D-20)', () => {
     expect(request.init.signal).toBeInstanceOf(AbortSignal)
     expect(timeout).toHaveBeenCalledWith(3000)
     expect(world.loginCalls()).toHaveLength(0)
-    // One cache read and nothing written.
-    expect(world.commands()).toEqual([['GET', SHARED_TOKEN_KEY]])
+    // The slot, one cache read and nothing else written.
+    expect(world.commands()).toEqual([SLOT_COMMAND, ['GET', SHARED_TOKEN_KEY]])
   })
 
   it.each(['ok', 'Ok'])('takes the status %j as a delivery', async (status) => {
@@ -405,10 +413,6 @@ describe('sendPosition with no cached token (A-15)', () => {
     ['Upstash answers not ok', onGuard(() => json({ result: 'OK' }, 500))],
     ['Upstash answers with an error', onGuard(() => json({ error: 'ERR max requests limit exceeded' }))],
     ['the answer is not JSON', onGuard(() => new Response('<html>', { status: 200 }))],
-    ['Upstash is not configured', () => {
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
-      vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
-    }],
   ] as [string, () => void][])('does not sign in when %s', async (_name, arrange) => {
     arrange()
     const { sendPosition } = await sender()
@@ -417,6 +421,17 @@ describe('sendPosition with no cached token (A-15)', () => {
 
     expect(result).toMatchObject({ delivered: false, code: 'token_wait', httpStatus: null, renewed: false })
     expect(world.gnetCalls()).toHaveLength(0)
+  })
+
+  it('neither signs in nor sends when Upstash is not configured: there is no slot', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: false, code: 'slot_unavailable', httpStatus: null, renewed: false })
+    expect(world.calls).toHaveLength(0)
   })
 
   it('does not sign in when the guard command has not answered after one second', async () => {
@@ -553,7 +568,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     const result = await sendPosition(INPUT)
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
-    expect(world.commands()).toEqual([['GET', SHARED_TOKEN_KEY]])
+    expect(world.commands()).toEqual([SLOT_COMMAND, ['GET', SHARED_TOKEN_KEY]])
     expect(world.loginCalls()).toHaveLength(0)
     expect(world.locationCalls()).toHaveLength(1)
   })
@@ -673,7 +688,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     expect(world.read(SHARED_TOKEN_KEY)).toBe(TOKEN)
   })
 
-  it('signs in nowhere after a 401 when Upstash is not configured', async () => {
+  it('sends nothing and signs in nowhere without Upstash, with a token in memory', async () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
     // The status push of this instance left its token in memory.
@@ -684,9 +699,9 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
 
     const result = await sendPosition(renewing())
 
-    expect(result).toMatchObject({ delivered: false, code: 'http_401', renewed: false })
+    expect(result).toMatchObject({ delivered: false, code: 'slot_unavailable', renewed: false })
     expect(world.loginCalls()).toHaveLength(loginsBefore)
-    expect(world.locationCalls()).toHaveLength(1)
+    expect(world.locationCalls()).toHaveLength(0)
   })
 
   it('ends as http_401 when the forced sign-in fails, and leaves the cached token', async () => {
@@ -809,15 +824,135 @@ describe('the token leaves in no result and no log line (T-101-14)', () => {
   })
 })
 
+// ── 101-13 Task 1: one position per second for the whole account (D-24, A-05) ───
+
+/** The one command that takes the slot (a declaration the earlier cases use too). */
+const SLOT_COMMAND = ['SET', SLOT_KEY, expect.any(String), 'NX', 'PX', 1000]
+
+/** The answer of a send that stopped before anything went to GNet. */
+const notSent = (code: string) => ({
+  delivered: false,
+  code,
+  httpStatus: null,
+  renewed: false,
+  answerText: null,
+  startedAt: expect.any(Date),
+})
+
+describe('the account slot (D-24, A-05)', () => {
+  beforeEach(() => world.put(SHARED_TOKEN_KEY, TOKEN))
+
+  /** Replaces the answer to the slot command only. */
+  const onSlot = (answer: (init: RequestInit) => Response | Promise<Response>) => {
+    world.upstash = (command, init) => (command[1] === SLOT_KEY ? answer(init) : undefined)
+  }
+
+  /** The slot command was all that happened: no cache read, no guard, nothing at GNet. */
+  function expectOnlyTheSlot() {
+    expect(world.commands()).toEqual([SLOT_COMMAND])
+    expect(world.gnetCalls()).toHaveLength(0)
+  }
+
+  it('is the first command of a send, one SET NX PX 1000, and an OK lets the position go', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result.delivered).toBe(true)
+    expect(world.calls[0].url).toBe(UPSTASH)
+    expect(world.commands()[0]).toEqual(SLOT_COMMAND)
+    expect(world.calls[0].init.signal).toBeInstanceOf(AbortSignal)
+    expect(timeout).toHaveBeenCalledWith(1000)
+  })
+
+  it('a taken slot ends as slot_busy and nothing else happens', async () => {
+    onSlot(() => json({ result: null }))
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toEqual(expect.objectContaining(notSent('slot_busy')))
+    expectOnlyTheSlot()
+  })
+
+  it.each([
+    ['Upstash answers not ok', () => json({ result: 'OK' }, 500)],
+    ['the request rejects', () => Promise.reject(new TypeError('fetch failed'))],
+    ['Upstash answers with an error', () => json({ error: 'ERR max requests limit exceeded' })],
+    ['the answer is not JSON', () => new Response('<html>', { status: 200 })],
+    ['the answer is JSON null', () => json(null)],
+    ['the command has not answered after one second', hangUntilAborted],
+  ] as [string, Answer][])('ends as slot_unavailable and does nothing else when %s', async (_name, answer) => {
+    onSlot(answer)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toEqual(expect.objectContaining(notSent('slot_unavailable')))
+    expectOnlyTheSlot()
+  })
+
+  it('ends as slot_unavailable without any request when Upstash is not configured', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toEqual(expect.objectContaining(notSent('slot_unavailable')))
+    expect(world.calls).toHaveLength(0)
+  })
+
+  it('lets one of two positions of the same second through, and the next one after 1001 ms', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    INPUT = position()
+    world.slotFree = false
+    const { sendPosition } = await sender()
+
+    expect(await sendPosition(INPUT)).toMatchObject({ delivered: true })
+    expect(await sendPosition(INPUT)).toMatchObject({ delivered: false, code: 'slot_busy' })
+    expect(world.locationCalls()).toHaveLength(1)
+
+    vi.setSystemTime(Date.now() + 1001)
+    expect(await sendPosition(position())).toMatchObject({ delivered: true })
+    expect(world.locationCalls()).toHaveLength(2)
+  })
+
+  it('is asked for once per call, also when a 401 leads to a repeat', async () => {
+    locationAnswers(
+      () => {
+        world.put(SHARED_TOKEN_KEY, NEW_TOKEN)
+        return unauthorized()
+      },
+      () => json({ status: 'OK' }),
+    )
+    const { sendPosition } = await sender()
+
+    expect(await sendPosition(renewing())).toMatchObject({ delivered: true })
+
+    expect(world.locationCalls()).toHaveLength(2)
+    expect(world.commands().filter((c) => c[1] === SLOT_KEY)).toEqual([SLOT_COMMAND])
+  })
+})
+
 describe('static pins of the two new modules', () => {
   const source = (file: string) => readFileSync(path.resolve(__dirname, '..', file), 'utf8')
 
-  it('the sender names the guard key as its only key, and no shared token key or delete', () => {
+  it('the sender names the slot and guard keys as its only keys, and no shared token key or delete', () => {
     const text = source('lib/gnet-position.ts')
     expect(text).not.toContain(SHARED_TOKEN_KEY)
     expect(text).not.toMatch(/\b(DEL|GETDEL|UNLINK)\b/)
     expect(text).not.toMatch(/\/del\//)
-    expect([...new Set(text.match(/prestigo:[a-z:]+/g))]).toEqual([GUARD_KEY])
+    expect([...new Set(text.match(/prestigo:[a-z:]+/g))].sort()).toEqual([GUARD_KEY, SLOT_KEY])
+  })
+
+  it('the slot key is a literal of its own, outside the prefix of the rate limiter', () => {
+    const limiterPrefix = source('lib/rate-limit.ts').match(/`(prestigo:[a-z]+:)\$\{/)?.[1]
+    expect(limiterPrefix).toBe('prestigo:rl:')
+    const literal = source('lib/gnet-position.ts').match(/const SLOT_KEY = '([^']+)'/)?.[1]
+    expect(literal).toBe(SLOT_KEY)
+    expect(literal?.startsWith(limiterPrefix!)).toBe(false)
   })
 
   it('the sender imports neither the status client nor the push engine', () => {
