@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import ts from 'typescript'
 import {
   ASSIGNMENT_RULE_MESSAGES,
   ASSIGN_DRIVER_TEXT,
@@ -184,5 +185,125 @@ describe('D-04: nothing GNet receives depends on the flag', () => {
     expect(body).toContain('providerNote')
     expect(body).not.toContain('is_test')
     expect(body).not.toContain('isTest')
+  })
+})
+
+// == D-09: every driver sender is on the list and calls the rule =====================================================
+
+/** The files that send a driver push or a driver e-mail about a booking. */
+const GUARDED_SENDERS = [
+  'app/api/admin/bookings/[id]/assign/route.ts',
+  'app/api/admin/bookings/[id]/vehicle/route.ts',
+  'app/api/cron/reminder-24h/route.ts',
+  'app/api/cron/reminder-2h/route.ts',
+  'lib/driver-accept-email.ts',
+  'lib/driver-cabinet/offer-notify.ts',
+  'lib/fleet-release-notify.ts',
+  'lib/gnet-partner-notify.ts',
+  'lib/payments/cancel.ts',
+]
+
+/** Names the scan would take for a sender that may be used anywhere, each with the reason. */
+const ALLOWED_ANYWHERE = [
+  // The sign-in code a driver asked for: not about a booking.
+  'sendDriverLoginCodeEmail',
+  // The invitation into the cabinet: not about a booking.
+  'sendDriverCabinetInviteEmail',
+  // Tells the office that a driver declined; no driver receives it.
+  'sendDriverDeclineNotification',
+  // Asks the rule itself (lib/driver-accept-email.ts, on the list), so its callers need not.
+  'sendDriverAcceptedTripEmail',
+]
+
+/**
+ * A driver sender by name. notifyCabinetDriverOfOffer is one too: its rule works only when the caller passes the two
+ * flags. A sender added under another kind of name is not seen: name it sendDriver... .
+ */
+const SENDER_NAME = /^(sendDriver[A-Za-z0-9]*|notifyCabinetDriverOfOffer)$/
+
+function parse(source: string): ts.SourceFile {
+  return ts.createSourceFile('source.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+}
+
+function walk(node: ts.Node, visit: (n: ts.Node) => void): void {
+  visit(node)
+  ts.forEachChild(node, (child) => walk(child, visit))
+}
+
+/** Every sender a file imports, calls or passes on. Comments, strings and a function's own definition do not count. */
+function senderNames(source: string): string[] {
+  const names = new Set<string>()
+  walk(parse(source), (node) => {
+    if (!ts.isIdentifier(node) || !SENDER_NAME.test(node.text)) return
+    if (ts.isFunctionDeclaration(node.parent) && node.parent.name === node) return
+    if (!ALLOWED_ANYWHERE.includes(node.text)) names.add(node.text)
+  })
+  return [...names].sort()
+}
+
+function callsTheRule(source: string): boolean {
+  let found = false
+  walk(parse(source), (node) => {
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return
+    if (node.expression.text === 'canNotifyDriver' || node.expression.text === 'mayNotifyDriver') found = true
+  })
+  return found
+}
+
+function importsWebPush(source: string): boolean {
+  let found = false
+  walk(parse(source), (node) => {
+    if (ts.isStringLiteral(node) && node.text === 'web-push') found = true
+  })
+  return found
+}
+
+describe('D-09: static coverage of the driver senders', () => {
+  const root = process.cwd()
+  const read = (path: string) => readFileSync(join(root, path), 'utf8')
+  const sources = ['lib', 'app'].flatMap((dir) =>
+    (readdirSync(join(root, dir), { recursive: true }) as string[])
+      .map((file) => `${dir}/${String(file).replaceAll('\\', '/')}`)
+      .filter((file) => /\.(ts|tsx|js|jsx|mjs)$/.test(file)),
+  )
+
+  it('the scan sees imports, aliases and calls, and not comments, strings or definitions', () => {
+    const source = [
+      "import { sendDriverPush as tell } from 'x'",
+      '// sendDriverReminderEmail(booking)',
+      "const label = 'sendDriverCancelledEmail'",
+      'export async function sendDriverFooEmail() {}',
+      '/* mayNotifyDriver(supabase) */',
+      'await mail.sendDriverBarEmail()',
+    ].join('\n')
+    expect(senderNames(source)).toEqual(['sendDriverBarEmail', 'sendDriverPush'])
+    expect(callsTheRule(source)).toBe(false)
+    expect(callsTheRule('if (await mayNotifyDriver(supabase, input)) send()')).toBe(true)
+  })
+
+  // Proves "the file knows the rule", not "every send in it is guarded" (lib/gnet-partner-notify.ts has several). The
+  // proof for each send is in the behaviour cases of the sender's own tests (plans 100-09, 100-11, 100-12, 100-15).
+  it('every listed file calls canNotifyDriver or mayNotifyDriver', () => {
+    const offenders = GUARDED_SENDERS.filter((file) => !callsTheRule(read(file)))
+    expect(offenders, 'a listed driver sender does not call the rule').toEqual([])
+  })
+
+  it('no file outside the list uses a driver sender, and every listed file uses one', () => {
+    expect(sources.length).toBeGreaterThan(100)
+    const users = new Map<string, string[]>()
+    const webPush: string[] = []
+    for (const file of sources) {
+      const source = read(file)
+      const names = senderNames(source)
+      if (names.length > 0) users.set(file, names)
+      if (importsWebPush(source)) webPush.push(file)
+    }
+    const offenders = [...users]
+      .filter(([file]) => !GUARDED_SENDERS.includes(file))
+      .map(([file, names]) => `${file}: ${names.join(', ')}`)
+    expect(offenders, 'a driver sender outside GUARDED_SENDERS: guard it with the rule, then list it').toEqual([])
+    expect(GUARDED_SENDERS.filter((file) => !users.has(file)), 'a listed file sends nothing').toEqual([])
+    // A push sent past lib/driver-cabinet/push.ts would be invisible to the scan above.
+    expect(webPush).toEqual(['lib/driver-cabinet/push.ts'])
   })
 })
