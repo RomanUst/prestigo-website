@@ -117,7 +117,15 @@ function calls(): Call[] {
   return out
 }
 
-function run(args: string[], input = `${KEY}\n`, extraEnv: Record<string, string> = {}) {
+// The test-only switch of delete mode: the harness has no terminal, so it pipes the key and the phrase. The script
+// honours it only for a host that cannot be a real project, such as PROJECT_URL. Listing runs never get it by default.
+const PIPED_INPUT: Record<string, string> = { GNET_TEST_PURGE_PIPED_INPUT: 'only-in-the-test-harness' }
+
+function run(
+  args: string[],
+  input = `${KEY}\n`,
+  extraEnv: Record<string, string> = args.includes('--delete') ? PIPED_INPUT : {},
+) {
   const env = {
     NODE_ENV: 'test' as const,
     PATH: [binDir, dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
@@ -275,6 +283,62 @@ describe('listing mode', () => {
     expect(r.out).not.toContain(KEY)
     expect(r.stderr.trim().split('\n')).toHaveLength(1)
     expect(r.stderr).toContain('Nothing was removed.')
+  })
+})
+
+describe('delete mode needs a terminal', () => {
+  const REFUSAL = 'Delete mode must be run from a terminal. Nothing was removed.\n'
+  const piped = `${KEY}\nDELETE 2 TEST RESERVATIONS\n`
+
+  function expectRefused(url: string, env: Record<string, string>) {
+    canned('list', { body: listing() })
+    canned('delete', { body: { status: 'purged', count: 2, run_id: 'x' } })
+    const r = run([url, '--delete'], piped, env)
+    expect(r.code).toBe(1)
+    // the one line and nothing else: not even the line end that follows the key prompt
+    expect(r.stderr).toBe(REFUSAL)
+    expect(r.stdout).toBe('')
+    expect(calls()).toHaveLength(0)
+  }
+
+  it('refuses a piped --delete before it asks for the key or calls anything', () => {
+    expectRefused(PROJECT_URL, {})
+  })
+
+  it.each([
+    'https://abcdefghijklmnopqrst.supabase.co',
+    'https://not-a-real-projectx.supabase.co',
+    'https://my-not-a-real-project-1.supabase.co',
+  ])('refuses %s even with the switch set', (url) => {
+    expectRefused(url, PIPED_INPUT)
+  })
+
+  it.each(['', '1', 'true', 'Only-In-The-Test-Harness', 'only-in-the-test-harness '])(
+    'refuses the test host when the switch holds "%s"',
+    (value) => {
+      expectRefused(PROJECT_URL, { GNET_TEST_PURGE_PIPED_INPUT: value })
+    },
+  )
+
+  it('lists with a piped key, with or without the switch', () => {
+    canned('list', { body: listing() })
+    for (const env of [{}, PIPED_INPUT]) {
+      const r = run(['https://abcdefghijklmnopqrst.supabase.co'], `${KEY}\n`, env)
+      expect(r.code).toBe(0)
+      expect(r.stdout).toContain('Nothing was removed.')
+    }
+    expect(calls()).toHaveLength(2)
+  })
+
+  it('tests standard input for a terminal before the key is asked and documents the switch as test-only', () => {
+    const refusal = text.indexOf('fail "Delete mode must be run from a terminal."')
+    expect(refusal).toBeGreaterThan(-1)
+    expect(refusal).toBeLessThan(text.indexOf('read -rs'))
+    expect(text).toContain('[ ! -t 0 ]')
+    const header = text.slice(0, text.indexOf('set -euo pipefail'))
+    expect(header).toContain('the key and the phrase cannot be piped in')
+    expect(header).toContain('Test-only switch')
+    expect(header).toContain('GNET_TEST_PURGE_PIPED_INPUT')
   })
 })
 
