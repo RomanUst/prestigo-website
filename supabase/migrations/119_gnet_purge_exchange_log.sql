@@ -499,6 +499,19 @@ REVOKE ALL ON public.gnet_test_purge_runs FROM anon, authenticated;
 --                        a failed one counts) or bookings.linked_booking_id, in either direction. None of the three is
 --                        handled by a cascade, so removing the booking would leave a record pointing at nothing.
 --   too_many             more than 500 removable bookings. The set is all or nothing: there is no partial batch.
+--
+-- Before any row is read, three catalogue checks refuse a database whose shape this function does not fully know
+-- (D-17). The first failure ends the scan: status blocked, nothing removable.
+--   unknown_dependent       a foreign key to bookings, gnet_bookings or driver_assignments from a table outside the list
+--                           of that parent. Half of the known dependants cascade, so without this check a new cascading
+--                           table would be emptied without anyone knowing.
+--   unknown_booking_column  a column named like a booking id that is not a listed table.column. Without this check a
+--                           table that holds a booking id with no foreign key would be left with orphans.
+--   unknown_delete_trigger  a trigger that fires on DELETE on one of the three tables. Every trigger there fires on
+--                           insert or update today: the delete of plan 100-05 queues the calendar call and removes the
+--                           outbox jobs itself, and a DELETE trigger would change what a purge does.
+-- The lists are literal: what production had on 2026-12-22 plus gnet_partner_events of migration 116. A table added to
+-- them must either block a run above or be deleted by the delete of plan 100-05. Catalogue answers carry names only.
 CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -517,7 +530,125 @@ DECLARE
   v_status      text := 'ok';
   v_reason      text;
   v_detail      text;
+  v_refused     jsonb;
+  v_booking_children    text[] := ARRAY[
+    'booking_change_requests',
+    'booking_edit_audit_log',
+    'booking_extra_charges',
+    'booking_fee_cases',
+    'booking_identity',
+    'booking_location_parts',
+    'booking_manage_tokens',
+    'booking_notes',
+    'booking_passengers',
+    'booking_payment_consents',
+    'booking_payment_events',
+    'booking_payment_notes',
+    'booking_status_log',
+    'booking_stop_marks',
+    'booking_stops',
+    'bookings',
+    'driver_assignments',
+    'email_log',
+    'gnet_bookings',
+    'gnet_close_versions',
+    'gnet_exchange_log',
+    'gnet_status_pushes',
+    'gnet_partner_events'
+  ];
+  v_assignment_children text[] := ARRAY['booking_stop_marks', 'gnet_partner_events'];
+  v_gnet_children       text[] := ARRAY[]::text[];
+  v_booking_columns     text[] := ARRAY[
+    'booking_change_requests.booking_id',
+    'booking_edit_audit_log.booking_id',
+    'booking_extra_charges.booking_id',
+    'booking_fee_cases.booking_id',
+    'booking_identity.booking_id',
+    'booking_location_parts.booking_id',
+    'booking_manage_tokens.booking_id',
+    'booking_notes.booking_id',
+    'booking_passengers.booking_id',
+    'booking_payment_consents.booking_id',
+    'booking_payment_events.booking_id',
+    'booking_payment_notes.booking_id',
+    'booking_status_log.booking_id',
+    'booking_stop_marks.booking_id',
+    'booking_stops.booking_id',
+    'bookings.linked_booking_id',
+    'chat_leads.converted_booking_id',
+    'driver_assignments.booking_id',
+    'email_log.booking_id',
+    'erasure_requests.booking_ids',
+    'gnet_bookings.booking_id',
+    'gnet_close_versions.booking_id',
+    'gnet_exchange_log.booking_id',
+    'gnet_status_pushes.booking_id',
+    'gnet_partner_events.booking_id'
+  ];
 BEGIN
+  v_refused := jsonb_build_object(
+    'status', 'blocked',
+    'removable', '[]'::jsonb,
+    'kept_as_evidence', '[]'::jsonb,
+    'blocked', '[]'::jsonb,
+    'count', 0,
+    'fingerprint', md5(''),
+    'ids', '[]'::jsonb,
+    'partner_ids', '[]'::jsonb
+  );
+
+  SELECT CASE WHEN n.nspname = 'public' THEN child.relname::text
+              ELSE n.nspname::text || '.' || child.relname::text END
+    INTO v_detail
+    FROM pg_catalog.pg_constraint f
+    JOIN pg_catalog.pg_class child ON child.oid = f.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = child.relnamespace
+   WHERE f.contype = 'f'
+     AND (
+          (f.confrelid = 'public.bookings'::regclass
+            AND NOT (n.nspname = 'public' AND child.relname::text = ANY (v_booking_children)))
+       OR (f.confrelid = 'public.driver_assignments'::regclass
+            AND NOT (n.nspname = 'public' AND child.relname::text = ANY (v_assignment_children)))
+       OR (f.confrelid = 'public.gnet_bookings'::regclass
+            AND NOT (n.nspname = 'public' AND child.relname::text = ANY (v_gnet_children)))
+     )
+   ORDER BY 1
+   LIMIT 1;
+  IF v_detail IS NOT NULL THEN
+    RETURN v_refused || jsonb_build_object('reason', 'unknown_dependent', 'detail', v_detail);
+  END IF;
+
+  SELECT c.relname::text || '.' || a.attname::text
+    INTO v_detail
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public'
+     AND c.relkind IN ('r', 'p')
+     AND a.attnum > 0
+     AND NOT a.attisdropped
+     AND a.attname::text ~ '(^|_)booking_ids?$'
+     AND NOT ((c.relname::text || '.' || a.attname::text) = ANY (v_booking_columns))
+   ORDER BY 1
+   LIMIT 1;
+  IF v_detail IS NOT NULL THEN
+    RETURN v_refused || jsonb_build_object('reason', 'unknown_booking_column', 'detail', v_detail);
+  END IF;
+
+  SELECT t.tgname::text
+    INTO v_detail
+    FROM pg_catalog.pg_trigger t
+   WHERE NOT t.tgisinternal
+     AND (t.tgtype::integer & 8) <> 0
+     AND (t.tgrelid = 'public.bookings'::regclass
+          OR t.tgrelid = 'public.gnet_bookings'::regclass
+          OR t.tgrelid = 'public.driver_assignments'::regclass)
+   ORDER BY 1
+   LIMIT 1;
+  IF v_detail IS NOT NULL THEN
+    RETURN v_refused || jsonb_build_object('reason', 'unknown_delete_trigger', 'detail', v_detail);
+  END IF;
+
   WITH candidate AS (
     SELECT DISTINCT ON (b.id)
            b.id,
