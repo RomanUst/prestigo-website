@@ -11,7 +11,7 @@ import { GNET_TYPE_RE } from '@/lib/gnet-admin-schemas'
 import { generateBookingReference } from '@/lib/booking-reference'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { lookupReplay, runIntake, intakeSuccess, findBookingForCancel, isClosedBookingStatus } from '@/lib/gnet-intake'
-import { dispatchAfterResponse, enqueueOutboxEvent, gnetPriceKey, gnetPriceCheckKey } from '@/lib/outbox'
+import { dispatchAfterResponse, gnetPriceKey } from '@/lib/outbox'
 import { isPickupInPast, resolvePickupTimezone } from '@/lib/gnet-pickup-timezone'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal } from '@/lib/server-pricing'
@@ -402,9 +402,9 @@ export async function POST(req: Request): Promise<Response> {
 
   // 10a. UPDATE branch — affiliateReservation.action === 'UPDATE' (Phase 99, D-06..D-10, D-18). Never waits on Google
   // (RECV-02, D-15). The database decides in one locked call: applied, unchanged, refused (from 1 hour before pickup or
-  // once the driver has left, D-06) or closed, and the answer is built from what the database did. The price job follows
-  // its price_job: a locked price only ever gets a reference figure (D-18). With no stored booking the UPDATE is taken
-  // as a NEW.
+  // once the driver has left, D-06) or closed, and the answer is built from what the database did. The database also
+  // queues the price job in the transaction of the UPDATE (a locked price only ever gets a reference figure, D-18);
+  // the route only publishes the key it is given. With no stored booking the UPDATE is taken as a NEW.
   type StoredGnet = { booking_id: string; agreed_amount_eur?: unknown }
 
   // A failed read is NOT "no stored booking": the caller must refuse, never fall through to the intake (CR-01).
@@ -484,42 +484,12 @@ export async function POST(req: Request): Promise<Response> {
       return businessFailure(UPDATE_REFUSED_TEXT[outcome.reason])
     }
 
-    // 'unchanged' (a repeated UPDATE): the same success, with no job and no notice.
-    if (outcome.status === 'updated') {
-      if (outcome.priceJob === 'reprice') {
-        const key = gnetPriceKey(stored.booking_id, Date.now())
-        const queued = await enqueueOutboxEvent({
-          eventType: 'gnet.price',
-          aggregateType: 'booking',
-          aggregateId: stored.booking_id,
-          idempotencyKey: key,
-        })
-        if (queued) {
-          dispatchAfterResponse(key)
-        } else {
-          // No job will price this booking: say so instead of leaving it "pending" for ever. The update stands.
-          console.warn('[gnet-farmin] re-price job not queued')
-          const { error: markErr } = await supabase
-            .from('gnet_bookings')
-            .update({ price_calc_state: 'failed' })
-            .eq('booking_id', stored.booking_id)
-          if (markErr) console.error(`[gnet-farmin] price state not marked code=${markErr.code ?? 'unknown'}`)
-        }
-      } else if (outcome.priceJob === 'reference') {
-        // D-18: the price is locked. The job only computes a figure for the office and never touches the booking's
-        // price or its price state, so a failed enqueue is logged and nothing else.
-        const key = gnetPriceCheckKey(stored.booking_id, Date.now())
-        const queued = await enqueueOutboxEvent({
-          eventType: 'gnet.price',
-          aggregateType: 'booking',
-          aggregateId: stored.booking_id,
-          idempotencyKey: key,
-        })
-        if (queued) dispatchAfterResponse(key)
-        else console.warn('[gnet-farmin] reference price job not queued')
-      }
-      schedulePartnerUpdateNotice(stored.booking_id, outcome)
-    }
+    // The job is already queued, in the transaction of the write (CR-01): publishing it is all that is left. A repeated
+    // UPDATE is answered 'unchanged' with the key of the job that is still open, so a lost answer or a lost publish is
+    // made good by GNet's retry. Publishing a key twice is harmless to the dispatcher.
+    if (outcome.priceKey) dispatchAfterResponse(outcome.priceKey)
+    // 'unchanged' is the same success with no notice.
+    if (outcome.status === 'updated') schedulePartnerUpdateNotice(stored.booking_id, outcome)
 
     return Response.json(
       {

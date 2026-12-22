@@ -84,7 +84,8 @@ export type PartnerCancelOutcome =
 
 export type PartnerUpdateOutcome =
   | { status: 'closed' }
-  | { status: 'unchanged'; reference: string; bookingStatus: string }
+  /** priceKey: the outbox key of the price job that is still open for the booking, or null. */
+  | { status: 'unchanged'; reference: string; bookingStatus: string; priceKey: string | null }
   | {
       status: 'refused'
       reason: PartnerRefusalReason
@@ -103,6 +104,8 @@ export type PartnerUpdateOutcome =
       driverNotice: boolean
       release: PartnerRelease | null
       priceJob: 'reprice' | 'reference' | null
+      /** The outbox key of the job this UPDATE queued; null exactly when priceJob is null. */
+      priceKey: string | null
       priceCheck: boolean
       pickupMovedInsideHour: boolean
     }
@@ -127,6 +130,17 @@ function isTextOrNull(v: unknown): v is string | null {
 
 function isReason(v: unknown): v is PartnerRefusalReason {
   return (PARTNER_REFUSAL_REASONS as ReadonlyArray<unknown>).includes(v)
+}
+
+/**
+ * The grammar of a gnet.price outbox key: the key of the NEW has no suffix, a re-price run has :u and a reference run
+ * :c. It repeats GNET_PRICE_KEY of lib/outbox.ts because this module is imported by client components and that one
+ * imports next/server and the QStash client; tests/gnet-partner-change.test.ts keeps the two equal.
+ */
+const PRICE_KEY = /^gnet\.price:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?::[uc]\d{9,12})?$/
+
+function isPriceKey(v: unknown): v is string {
+  return typeof v === 'string' && PRICE_KEY.test(v)
 }
 
 function parseAssignment(raw: unknown): PartnerAssignment | null | undefined {
@@ -211,7 +225,10 @@ export function parseUpdateAnswer(raw: unknown): PartnerUpdateOutcome | null {
   const reference = a.booking_reference
   const bookingStatus = a.booking_status
   if (!isFilled(reference) || !isFilled(bookingStatus)) return null
-  if (a.status === 'unchanged') return { status: 'unchanged', reference, bookingStatus }
+  // Lenient about the key: a 503 here would loop, because the retry is answered unchanged again with the same value.
+  if (a.status === 'unchanged') {
+    return { status: 'unchanged', reference, bookingStatus, priceKey: isPriceKey(a.price_key) ? a.price_key : null }
+  }
 
   const eventId = a.event_id
   const changes = parseChanges(a.changes)
@@ -226,9 +243,13 @@ export function parseUpdateAnswer(raw: unknown): PartnerUpdateOutcome | null {
   const assignment = parseAssignment(a.assignment)
   const release = parseRelease(a.release)
   const priceJob = a.price_job
+  const priceKey = a.price_key
   const { driver_notice: driverNotice, price_check: priceCheck, pickup_moved_inside_hour: movedInsideHour } = a
   if (assignment === undefined || release === undefined) return null
   if (priceJob !== null && priceJob !== 'reprice' && priceJob !== 'reference') return null
+  // Strict about the key: the change is committed and its job queued, so a 503 is safe here. The retry is answered
+  // unchanged, with the key of that job.
+  if (priceJob === null ? priceKey !== null : !isPriceKey(priceKey)) return null
   if (typeof driverNotice !== 'boolean' || typeof priceCheck !== 'boolean' || typeof movedInsideHour !== 'boolean') {
     return null
   }
@@ -242,6 +263,7 @@ export function parseUpdateAnswer(raw: unknown): PartnerUpdateOutcome | null {
     driverNotice,
     release,
     priceJob,
+    priceKey: isPriceKey(priceKey) ? priceKey : null,
     priceCheck,
     pickupMovedInsideHour: movedInsideHour,
   }

@@ -536,6 +536,7 @@ const updatedOutcome = (over: Partial<Updated> = {}): Updated => ({
   driverNotice: true,
   release: null,
   priceJob: null,
+  priceKey: null,
   priceCheck: false,
   pickupMovedInsideHour: false,
   ...over,
@@ -629,7 +630,7 @@ describe('notifyPartnerUpdate: the assigned driver (D-08, D-11, D-12)', () => {
   it('a refused update and the answers that changed nothing tell the driver nothing', async () => {
     const outcomes: PartnerUpdateOutcome[] = [
       { status: 'refused', reason: 'too_close', reference: 'PRG-U-1', bookingStatus: 'assigned', eventId: 'ev-u-2', changes: [change('pickup_time', '14:30', '15:00', true)] },
-      { status: 'unchanged', reference: 'PRG-U-1', bookingStatus: 'assigned' },
+      { status: 'unchanged', reference: 'PRG-U-1', bookingStatus: 'assigned', priceKey: null },
       { status: 'closed' },
     ]
     for (const outcome of outcomes) await notifyPartnerUpdate({ bookingId: 'b-1', outcome })
@@ -856,7 +857,7 @@ describe('notifyPartnerUpdate: the office (D-07, D-09, D-14, D-16, D-18)', () =>
   })
 
   it('unchanged and closed tell the office nothing', async () => {
-    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: { status: 'unchanged', reference: 'PRG-U-1', bookingStatus: 'assigned' } })
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome: { status: 'unchanged', reference: 'PRG-U-1', bookingStatus: 'assigned', priceKey: null } })
     await notifyPartnerUpdate({ bookingId: 'b-1', outcome: { status: 'closed' } })
     expect(mockOfficeAlert).not.toHaveBeenCalled()
     expect(mockLogEmail).not.toHaveBeenCalled()
