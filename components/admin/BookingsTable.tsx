@@ -747,7 +747,7 @@ export default function BookingsTable({
 
         <div style={{ width: '1px', height: '20px', background: 'var(--anthracite-light)' }} />
 
-        {/* Test reservations (D-13): 'With test' is the default and sends nothing */}
+        {/* The 'Test bookings' group (D-13): 'With test' is the default and sends nothing */}
         <div
           role="group"
           aria-label={TEST_FILTER_GROUP_LABEL}
