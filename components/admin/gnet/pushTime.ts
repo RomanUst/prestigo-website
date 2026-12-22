@@ -48,6 +48,20 @@ export function formatExchangeDate(iso: string): string {
   return `${p.day} ${p.month} ${p.year}`
 }
 
+// en-CA writes a date as YYYY-MM-DD.
+const dayFormat = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Prague',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+/** "2026-12-22", the Prague calendar day, for comparing days; the input as given when it is not a date. */
+export function pragueDay(iso: string): string {
+  const t = Date.parse(iso)
+  return Number.isNaN(t) ? iso : dayFormat.format(new Date(t))
+}
+
 /** "18 Dec, 11:00" in Prague time; the input as given when it is not a date. */
 export function formatPushTime(iso: string): string {
   const t = Date.parse(iso)

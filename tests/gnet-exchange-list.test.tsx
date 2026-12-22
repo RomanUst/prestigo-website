@@ -200,6 +200,11 @@ describe('GnetExchangeList: empty and failure states', () => {
     expect(screen.queryByText(/this booking is older/)).toBeNull()
   })
 
+  it('compares the two days in September too, whose short name no date parser has to know', () => {
+    list([], '2026-09-01', '2026-09-30T23:00:00+00:00')
+    expect(screen.getByText('No exchange recorded for this booking.')).toBeTruthy()
+  })
+
   it('says nothing is recorded yet when the log has no row', () => {
     list([], null)
     expect(

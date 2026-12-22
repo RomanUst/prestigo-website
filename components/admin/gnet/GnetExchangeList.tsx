@@ -1,10 +1,14 @@
 'use client'
-import React from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import { BadgeShell, type BadgeFamily } from '../StatusBadge'
-import { formatExchangeDate, formatExchangeTime } from './pushTime'
+import { formatExchangeDate, formatExchangeTime, pragueDay } from './pushTime'
 import {
   exchangeKindLabel,
   exchangeResult,
+  NOT_STORED_MARKER,
+  REDACTED_MARKER,
+  type BodyView,
   type ExchangeDirection,
   type ExchangeResult,
   type ExchangeRow,
@@ -23,7 +27,27 @@ const LOG_EMPTY = 'No exchange has been recorded yet. The log starts with the fi
 const BOOKING_EMPTY = 'No exchange recorded for this booking.'
 const BEST_EFFORT = 'Recording is best effort. What was delivered is in GNet status delivery above.'
 
+const SHOW = 'Show JSON'
+const HIDE = 'Hide JSON'
+const LOADING = 'Loading JSON...'
+const LOAD_ERROR = 'Could not load this JSON.'
+const TRY_AGAIN = 'Try again'
+const NO_BODY = 'No body recorded.'
+const COPY_LABELS = { idle: 'Copy JSON', copied: 'Copied', failed: 'Copy failed' } as const
+const LEGENDS = [
+  [REDACTED_MARKER, `${REDACTED_MARKER} is a value that looked like a credential. It was not stored.`],
+  [
+    NOT_STORED_MARKER,
+    `${NOT_STORED_MARKER} is a passenger or contact value. It is not kept for a request that did not become a booking.`,
+  ],
+] as const
+
 type Side = 'request' | 'answer'
+
+/** What the one-exchange route answers once a JSON was asked for. */
+type Bodies =
+  | { status: 'idle' | 'loading' | 'error' }
+  | { status: 'loaded'; request: BodyView; answer: BodyView }
 
 const LINE_LABELS: Record<ExchangeDirection, Record<Side, string>> = {
   in: { request: 'Received', answer: 'We answered' },
@@ -50,6 +74,101 @@ const mutedText: React.CSSProperties = { ...textStyle, color: 'var(--admin-text-
 const mutedLabel: React.CSSProperties = { ...mutedText, fontSize: 'var(--admin-fs-label)' }
 const lineStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }
 
+const buttonStyle: React.CSSProperties = {
+  minHeight: '44px',
+  minWidth: '44px',
+  padding: '0 16px',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '8px',
+  background: 'transparent',
+  border: '1px solid var(--admin-border)',
+  borderRadius: 'var(--admin-radius-md)',
+  color: 'var(--admin-text)',
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: 'var(--admin-fs-body)',
+  cursor: 'pointer',
+}
+const jsonStyle: React.CSSProperties = {
+  alignSelf: 'stretch',
+  margin: 0,
+  padding: '16px',
+  maxHeight: '320px',
+  overflow: 'auto',
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+  fontFamily: 'monospace',
+  fontSize: 'var(--admin-fs-label)',
+  lineHeight: 1.5,
+  color: 'var(--admin-text)',
+  background: 'var(--admin-input-bg)',
+  border: '1px solid var(--admin-border)',
+  borderRadius: 'var(--admin-radius-md)',
+}
+const boxStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }
+
+const BODY_STATES: readonly string[] = ['json', 'none', 'too_large', 'erased'] satisfies BodyView['state'][]
+
+function isBodyView(value: unknown): value is BodyView {
+  return !!value && typeof value === 'object' && BODY_STATES.includes((value as { state?: unknown }).state as string)
+}
+
+function CopyButton({ text, subject }: { text: string; subject: string }) {
+  const [state, setState] = useState<keyof typeof COPY_LABELS>('idle')
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  async function copy() {
+    let next: 'copied' | 'failed' = 'copied'
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      next = 'failed'
+    }
+    setState(next)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setState('idle'), 2000)
+  }
+
+  const Icon = state === 'copied' ? Check : Copy
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      aria-label={`${COPY_LABELS[state]}: ${subject}`}
+      style={buttonStyle}
+    >
+      <Icon size={16} aria-hidden="true" />
+      {COPY_LABELS[state]}
+    </button>
+  )
+}
+
+/** One body of an exchange. The only way a stored body reaches the page is as the text child of the pre (T-100-94). */
+function BodyBox({ view, testId, subject }: { view: BodyView; testId: string; subject: string }) {
+  if (view.state === 'none') return <p style={mutedText}>{NO_BODY}</p>
+  if (view.state === 'too_large') {
+    return <p style={mutedText}>{`Too large to store (${view.bytes} bytes). Not recorded.`}</p>
+  }
+  if (view.state === 'erased') return <p style={mutedText}>{ERASED_TEXT}</p>
+
+  // A long answer of GNet is stored as cut text, not as JSON: it is shown as it is.
+  const text = typeof view.value === 'string' ? view.value : JSON.stringify(view.value, null, 2)
+  return (
+    <>
+      <pre data-testid={testId} tabIndex={0} aria-label={`JSON: ${subject}`} style={jsonStyle}>
+        {text}
+      </pre>
+      <CopyButton text={text} subject={subject} />
+      {LEGENDS.filter(([marker]) => text.includes(marker)).map(([marker, legend]) => (
+        <p key={marker} style={mutedLabel}>
+          {legend}
+        </p>
+      ))}
+    </>
+  )
+}
+
 function byTimeThenId(a: ExchangeRow, b: ExchangeRow): number {
   const byTime = Date.parse(a.at) - Date.parse(b.at)
   if (byTime) return byTime
@@ -60,14 +179,78 @@ function byTimeThenId(a: ExchangeRow, b: ExchangeRow): number {
 
 export interface GnetExchangeEntryProps {
   row: ExchangeRow
+  /** Both boxes open on mount and the bodies are asked for at once (the row detail of the log tab). */
+  defaultOpen?: boolean
 }
 
 /** One stored exchange. An `li`: the caller provides the list around it. */
-export function GnetExchangeEntry({ row }: GnetExchangeEntryProps) {
+export function GnetExchangeEntry({ row, defaultOpen = false }: GnetExchangeEntryProps) {
   const labels = LINE_LABELS[row.direction]
   const result = exchangeResult(row)
+  const kind = exchangeKindLabel(row.kind)
+  const time = formatExchangeTime(row.at)
+  const [open, setOpen] = useState<Record<Side, boolean>>({ request: defaultOpen, answer: defaultOpen })
+  const [bodies, setBodies] = useState<Bodies>({ status: 'idle' })
+  // One request at a time; a second press before React re-renders must not send another.
+  const inFlight = useRef(false)
+
+  // One request brings both bodies of the row, so a run of exchanges stays light until a JSON is asked for.
+  const load = useCallback(async () => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setBodies({ status: 'loading' })
+    try {
+      const res = await fetch(`/api/admin/gnet/exchange-log/${encodeURIComponent(row.id)}`, { cache: 'no-store' })
+      if (!res.ok) throw new Error('exchange_fetch_failed')
+      const data = await res.json()
+      if (!isBodyView(data?.request) || !isBodyView(data?.answer)) throw new Error('exchange_shape')
+      setBodies({ status: 'loaded', request: data.request, answer: data.answer })
+    } catch {
+      setBodies({ status: 'error' })
+    } finally {
+      inFlight.current = false
+    }
+  }, [row.id])
+
+  useEffect(() => {
+    if (defaultOpen && !row.erased) void load()
+  }, [defaultOpen, row.erased, load])
+
+  function toggle(side: Side) {
+    const next = !open[side]
+    setOpen((o) => ({ ...o, [side]: next }))
+    if (next && bodies.status === 'idle') void load()
+  }
+
+  function subject(side: Side) {
+    return `${labels[side]}, ${kind}, ${time}`
+  }
+
+  const boxId = (side: Side) => `gnet-exchange-box-${row.id}-${side}`
+
+  function content(side: Side) {
+    if (bodies.status === 'loaded') {
+      return (
+        <BodyBox view={bodies[side]} testId={`gnet-exchange-json-${row.id}-${side}`} subject={subject(side)} />
+      )
+    }
+    if (bodies.status === 'error') {
+      return (
+        <>
+          <p role="alert" style={{ ...mutedText, color: 'var(--status-danger-fg)' }}>
+            {LOAD_ERROR}
+          </p>
+          <button type="button" onClick={() => void load()} style={buttonStyle}>
+            {TRY_AGAIN}
+          </button>
+        </>
+      )
+    }
+    return <p style={mutedText}>{LOADING}</p>
+  }
 
   function line(side: Side) {
+    const action = open[side] ? HIDE : SHOW
     return (
       <div style={lineStyle}>
         <span>{labels[side]}</span>
@@ -79,7 +262,29 @@ export function GnetExchangeEntry({ row }: GnetExchangeEntryProps) {
             <BadgeShell family={RESULT_FAMILY[result]} label={result} />
           </>
         )}
-        {row.erased && <span style={mutedText}>{ERASED_TEXT}</span>}
+        {row.erased ? (
+          <span style={mutedText}>{ERASED_TEXT}</span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => toggle(side)}
+            aria-expanded={open[side]}
+            aria-controls={boxId(side)}
+            aria-label={`${action}: ${subject(side)}`}
+            style={buttonStyle}
+          >
+            {action}
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  function box(side: Side) {
+    if (row.erased) return null
+    return (
+      <div id={boxId(side)} hidden={!open[side]}>
+        {open[side] && <div style={boxStyle}>{content(side)}</div>}
       </div>
     )
   }
@@ -98,13 +303,15 @@ export function GnetExchangeEntry({ row }: GnetExchangeEntryProps) {
     >
       <div style={{ ...lineStyle, alignItems: 'baseline' }}>
         <time dateTime={row.at} style={{ ...mutedLabel, fontVariantNumeric: 'tabular-nums' }}>
-          {formatExchangeTime(row.at)}
+          {time}
         </time>
-        <span style={{ fontWeight: 'var(--admin-fw-strong)' }}>{exchangeKindLabel(row.kind)}</span>
+        <span style={{ fontWeight: 'var(--admin-fw-strong)' }}>{kind}</span>
       </div>
       {line('request')}
+      {box('request')}
       {line('answer')}
       {!row.erased && row.message && <p style={mutedText}>{row.message}</p>}
+      {box('answer')}
     </li>
   )
 }
@@ -123,9 +330,7 @@ export interface GnetExchangeListProps {
 function emptyText(logStartsOn: string | null, bookingCreatedAt: string | null | undefined) {
   if (logStartsOn === null) return <p style={mutedText}>{LOG_EMPTY}</p>
   // A booking made on the first day of the log or later is not called older than the log.
-  const madeSince =
-    !!bookingCreatedAt && Date.parse(formatExchangeDate(bookingCreatedAt)) >= Date.parse(formatExchangeDate(logStartsOn))
-  if (!madeSince) {
+  if (!bookingCreatedAt || pragueDay(bookingCreatedAt) < logStartsOn) {
     return (
       <p style={mutedText}>
         {`No exchange recorded. The log starts on ${formatExchangeDate(logStartsOn)}; this booking is older.`}
