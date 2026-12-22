@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 9/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 10/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -438,7 +438,7 @@ Plans:
 - [x] 100-04-PLAN.md — Migration 119, part 2: purge run table, the scan (five-part match, hold, money trace, catalogue checks, fingerprint) and the listing
 - [x] 100-09-PLAN.md — Assignment rule in the assign route (both ways), tolerant flag readers, send-time guard for the offer
 - [x] 100-10-PLAN.md — "Test driver" switch: driver routes with the A-06 rule, driver form, Drivers table chip
-- [ ] 100-13-PLAN.md — Exchange log, inbound: Farm In wrapper and the writer that records after the answer
+- [x] 100-13-PLAN.md — Exchange log, inbound: Farm In wrapper and the writer that records after the answer
 - [ ] 100-16-PLAN.md — "Test sender" switch: guarded route over the 118 RPCs, Partners chip, confirm step in the partner form
 - [ ] 100-20-PLAN.md — Driver cabinet: TEST mark on offers, rides and the closed ride summary
 - [ ] 100-22-PLAN.md — Admin read APIs: booking evidence, paged exchange log, one exchange with bodies
@@ -624,7 +624,7 @@ Plans:
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
-| 100. Certification Tooling & Evidence | v6.0 | 9/29 | In Progress|  |
+| 100. Certification Tooling & Evidence | v6.0 | 10/29 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 

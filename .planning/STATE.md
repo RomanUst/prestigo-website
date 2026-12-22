@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-10-PLAN.md
-last_updated: "2026-12-22T05:48:34.645Z"
+stopped_at: Completed 100-13-PLAN.md
+last_updated: "2026-12-22T05:55:12.706Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 88b4d3f33a127e967897c3c7f539b4d8fd1bbca4
+state_head: c9a7c71b42e39ab185f3a825725990789206793f
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 105
+  completed_plans: 106
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 10 of 29
+Plan: 11 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -312,6 +312,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-09: the refusal of the 118 trigger is answered 422 test_driver_rule only for code 23514 with the rule name; its office sentence is provisional (not in the UI contract)
 - [Phase 100]: 100-10: A-06 is enforced in both directions by the driver update route (422 driver_has_real_trips / driver_has_test_trips); live trip = pickTripAssignment on an unfinished booking; a failed read writes nothing
 - [Phase 100]: 100-10: drivers.is_test is written only when the request carries it, so the Test driver switch needs migration 118 and untouched saves work before it
+- [Phase 100]: 100-13: the inbound exchange record kind follows the handler branch order (cancel, quote, update, new, else invalid)
+- [Phase 100]: 100-13: no extra lookup for the log; an UPDATE refused before the stored booking is read is stored by transaction id only (scrubbed) - provisional owner choice
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -503,8 +505,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T05:48:34.446Z
-Stopped at: Completed 100-10-PLAN.md
+Last session: 2026-12-22T05:55:12.494Z
+Stopped at: Completed 100-13-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -682,6 +684,7 @@ Resume file: None
 | Phase 100 P04 | 5 min | 3 tasks | 2 files |
 | Phase 100 P09 | 4 min | 3 tasks | 9 files |
 | Phase 100 P10 | 5 min | 3 tasks | 6 files |
+| Phase 100 P13 | 5min | 3 tasks | 4 files |
 
 ## Operator Next Steps
 
