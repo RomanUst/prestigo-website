@@ -755,7 +755,9 @@ function makeFullAssignMock(
   stubSupabaseFrom.mockImplementation((table: string) => {
     if (table === 'drivers') {
       const singleFn = vi.fn().mockResolvedValue({ data: mockDriver, error: null })
-      return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
+      // drivers.is_test, read on its own (100-09)
+      const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+      return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn, maybeSingle: maybeSingleFn }) }) }
     }
     if (table === 'bookings') {
       const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
@@ -795,7 +797,7 @@ function makeFullAssignMock(
 }
 
 describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, D-07)', () => {
-  // Call order: 1=drivers(5a) 2=bookings-email+status(5b) 3=insert(5c) 4=bookings-update(5c-bis) 5+=nf/gnet
+  // Call order: 1=drivers(5a) 2=bookings-email+status(5b) 3=drivers.is_test 4=insert(5c) 5=bookings-update(5c-bis) 6+=nf/gnet
 
   it('Test A: confirmed → assigned transition writes driver_id + status through the compare-and-set RPC', async () => {
     const mockDriver = { id: driverId, name: 'John Driver', email: 'driver@example.com' }
@@ -818,6 +820,10 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
         const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
         return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }) }
+      } else if (callCount === 4) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         return { insert: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else {
@@ -866,9 +872,13 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
         const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
         return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }) }
+      } else if (callCount === 4) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         return { insert: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }
-      } else if (callCount === 4) {
+      } else if (callCount === 5) {
         // 5c-bis: bookings update for reassign — capture args
         const eqFn = vi.fn().mockResolvedValue({ data: null, error: null })
         const updateFn = vi.fn().mockImplementation((args) => { updateArgs = [args]; return { eq: eqFn } })
@@ -976,6 +986,10 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
         const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
         return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }) }
+      } else if (callCount === 4) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         return { insert: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else {

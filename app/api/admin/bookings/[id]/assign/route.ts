@@ -11,12 +11,18 @@ import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/b
 import { advanceBookingStatus } from '@/lib/booking-status-service'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 import { isVehicleAllowedForBooking } from '@/lib/fleet'
+import { ASSIGNMENT_RULE_MESSAGES, assignmentRuleError, isTestBooking } from '@/lib/gnet-test-flag'
+import { loadDriverIsTest } from '@/lib/gnet-test-flag-read'
 
 // Phase 98 (D-01, D-09): vehicle_id absent = the driver's default vehicle, explicit null = no vehicle.
 const assignSchema = z.object({
   driver_id: z.string().uuid(),
   vehicle_id: z.string().uuid().nullable().optional(),
 })
+
+// Phase 100: the office sentence for a refusal of the database trigger of migration 118.
+const TEST_DRIVER_RULE_MESSAGE =
+  'A TEST booking takes only a test driver, and a real booking never does. Reload the page and choose again.'
 
 export async function POST(
   request: Request,
@@ -65,7 +71,7 @@ export async function POST(
   // 5b. Verify booking exists and get trip details for email (blocking — required for email)
   const { data: booking, error: bookingError } = await supabase
     .from('bookings')
-    .select('id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, status, booking_source, amount_eur, amount_czk, driver_price_czk, landing_date, landing_time, pickup_offset_min, vehicle_class, trip_type, tour_title')
+    .select('id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, status, booking_source, amount_eur, amount_czk, driver_price_czk, landing_date, landing_time, pickup_offset_min, vehicle_class, trip_type, tour_title, is_test')
     .eq('id', bookingId)
     .single()
 
@@ -135,6 +141,16 @@ export async function POST(
     )
   }
 
+  // D-09, A-06 (Phase 100): a test trip takes a test driver and a real trip never does. drivers.is_test exists only after
+  // migration 118, so it is read on its own and never added to the driver select above: a failed read counts as "not a
+  // test driver" and a real booking is assigned as before. The trigger of 118 is the second layer.
+  const bookingIsTest = isTestBooking(booking)
+  const { isTest: driverIsTest } = await loadDriverIsTest(supabase, driverId)
+  const ruleError = assignmentRuleError({ bookingIsTest, driverIsTest })
+  if (ruleError) {
+    return NextResponse.json({ error: ruleError, message: ASSIGNMENT_RULE_MESSAGES[ruleError] }, { status: 422 })
+  }
+
   // 5c. Insert assignment (DB generates token + token_expires_at). The vehicle is written in the same insert.
   const { data: assignment, error: insertError } = await supabase
     .from('driver_assignments')
@@ -143,6 +159,11 @@ export async function POST(
     .single()
 
   if (insertError || !assignment) {
+    // Only the trigger's own refusal is the rule: any other check violation stays an insert error.
+    if (insertError?.code === '23514' && insertError.message?.includes('test_driver_rule')) {
+      console.error(`[assign] insert refused booking=${bookingId} driver=${driverId} code=23514`)
+      return NextResponse.json({ error: 'test_driver_rule', message: TEST_DRIVER_RULE_MESSAGE }, { status: 422 })
+    }
     console.error('[assign] insert error:', insertError?.message)
     return NextResponse.json({ error: 'Failed to create assignment' }, { status: 500 })
   }
