@@ -328,8 +328,150 @@ describe('123: the window of driver_position_report (D-10, D-11, A-10)', () => {
   })
 })
 
+// -- the outcome of one send (plan 101-02, task 1) ---------------------------------------------------------------------
+
+const result = fn('driver_position_result')
+
+/** The pause of A-01: a young stored http_401 is kept against every other code; anything else is replaced. */
+const KEEPS_A_YOUNG_401 =
+  "WHEN v_code <> 'http_401' AND COALESCE(a.gps_last_error = 'http_401' " +
+  "AND a.gps_last_error_at > now() - interval '15 minutes', false) THEN"
+
+describe('123: driver_position_result, one send recorded (D-26, D-29, A-07)', () => {
+  it('takes the assignment, the outcome and a code, and runs hardened with a one second lock timeout', () => {
+    expect(result).toContain(
+      'CREATE OR REPLACE FUNCTION public.driver_position_result(p_assignment_id uuid, p_delivered boolean, ' +
+        "p_error text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' " +
+        "SET lock_timeout = '1s' AS $$",
+    )
+  })
+
+  it('has no coordinate parameter', () => {
+    const args = /driver_position_result\(([^)]*)\)/.exec(result)?.[1] ?? ''
+    expect(args).toBe('p_assignment_id uuid, p_delivered boolean, p_error text')
+  })
+
+  it('writes nothing without an outcome', () => {
+    expectInOrder(result, [
+      "IF p_delivered IS NULL THEN RETURN jsonb_build_object('status', 'invalid');",
+      'FROM public.driver_assignments a',
+      'UPDATE public.driver_assignments a',
+    ])
+  })
+
+  it('reads its own row by primary key under a row lock and answers not_found without raising', () => {
+    expectInOrder(result, [
+      'SELECT a.gps_first_delivered_at, a.gps_first_refused_at INTO v_first_delivered_at, v_first_refused_at ' +
+        'FROM public.driver_assignments a WHERE a.id = p_assignment_id FOR UPDATE;',
+      "IF NOT FOUND THEN RETURN jsonb_build_object('status', 'not_found', 'first_delivered', false, " +
+        "'first_refused', false);",
+      'UPDATE public.driver_assignments a',
+    ])
+    expect(result).not.toMatch(/\bRAISE\b/i)
+  })
+
+  it('keeps a code of fixed shape and stores anything else, or a missing code of a failure, as unknown', () => {
+    expect(result).toContain(
+      "IF p_error ~ '^[a-z0-9_]{1,40}$' THEN v_code := p_error; " +
+        "ELSIF p_error IS NOT NULL OR NOT p_delivered THEN v_code := 'unknown'; END IF;",
+    )
+    expect(result).toContain('v_code text;')
+    // the parameter itself never reaches a column
+    expect(result).not.toMatch(/gps_\w+ = p_error/)
+  })
+
+  it('records a delivery: both stamps, the first one kept, the count by one', () => {
+    for (const part of [
+      'gps_last_delivered_at = CASE WHEN p_delivered THEN now() ELSE a.gps_last_delivered_at END',
+      'gps_first_delivered_at = CASE WHEN p_delivered THEN COALESCE(a.gps_first_delivered_at, now()) ' +
+        'ELSE a.gps_first_delivered_at END',
+      'gps_delivered_count = a.gps_delivered_count + CASE WHEN p_delivered THEN 1 ELSE 0 END',
+    ]) {
+      expect(result).toContain(part)
+    }
+  })
+
+  it('stores the code and its time when there is one, also with a delivery (the renewed token of A-01)', () => {
+    expect(result).toContain(
+      `gps_last_error = CASE WHEN v_code IS NULL THEN a.gps_last_error ${KEEPS_A_YOUNG_401} a.gps_last_error ` +
+        'ELSE v_code END',
+    )
+    expect(result).toContain(
+      `gps_last_error_at = CASE WHEN v_code IS NULL THEN a.gps_last_error_at ${KEEPS_A_YOUNG_401} ` +
+        'a.gps_last_error_at ELSE now() END',
+    )
+  })
+
+  it('does not erase the pause: a young http_401 stands against every other code, an http_401 or an old one do not', () => {
+    // one rule for the code and for its time, with no list of codes and no condition on the outcome
+    expect(result.split(KEEPS_A_YOUNG_401)).toHaveLength(3)
+    expect(result.match(/interval '15 minutes'/g)).toHaveLength(2)
+    expect(result.match(/\bUPDATE public\./g)).toHaveLength(1)
+  })
+
+  it('counts only a 4xx of a failed send as a refusal', () => {
+    expect(result).toContain("v_refused := NOT p_delivered AND v_code ~ '^http_4[0-9][0-9]$';")
+    expect(result).toContain(
+      'gps_first_refused_at = CASE WHEN v_refused THEN COALESCE(a.gps_first_refused_at, now()) ' +
+        'ELSE a.gps_first_refused_at END',
+    )
+    expect(result.match(/SET gps_first_refused_at|, gps_first_refused_at =/g)).toHaveLength(1)
+  })
+
+  it.each([
+    'slot_busy',
+    'slot_unavailable',
+    'token_wait',
+    'late',
+    'timeout',
+    'network',
+    'token',
+    'config',
+    'bad_answer',
+    'http_500',
+    'unknown',
+  ])('%s is not a refusal', (code) => {
+    const pattern = /v_refused := NOT p_delivered AND v_code ~ '([^']+)';/.exec(result)?.[1]
+    expect(pattern).toBeDefined()
+    expect(new RegExp(pattern as string).test(code)).toBe(false)
+    expect(new RegExp(pattern as string).test('http_403')).toBe(true)
+  })
+
+  it('decides first under the lock, before it writes', () => {
+    expectInOrder(result, [
+      'FOR UPDATE;',
+      'UPDATE public.driver_assignments a',
+      "RETURN jsonb_build_object( 'status', 'recorded', " +
+        "'first_delivered', p_delivered AND v_first_delivered_at IS NULL, " +
+        "'first_refused', v_refused AND v_first_refused_at IS NULL );",
+    ])
+  })
+
+  it('writes only its assignment row and never the pacing stamp or the phone state', () => {
+    expect(result).not.toBe('')
+    expect([...result.matchAll(/\bUPDATE\s+(public\.\w+)/g)].map((m) => m[1])).toEqual(['public.driver_assignments'])
+    expect([...result.matchAll(/\bFROM\s+(public\.\w+)/g)].map((m) => m[1])).toEqual(['public.driver_assignments'])
+    expect(result).not.toMatch(/\bINSERT\b/i)
+    expect(result).not.toMatch(/\bDELETE\b/i)
+    expect(result).not.toContain('public.bookings')
+    for (const column of ['gps_last_received_at', 'gps_phone_state', 'gps_phone_state_at']) {
+      expect(result, column).not.toContain(column)
+    }
+  })
+
+  it('is executable by the service role only', () => {
+    expectHardened('driver_position_result', 'driver_position_result(uuid, boolean, text)')
+    expectServiceRoleOnly('driver_position_result(uuid, boolean, text)')
+  })
+})
+
 describe('123: guards around the new file', () => {
   const functionNames = [...flat.matchAll(/CREATE (?:OR REPLACE )?FUNCTION (?:public\.)?(\w+)\s*\(/gi)].map((m) => m[1])
+
+  it('creates exactly the gate and the outcome function', () => {
+    expect(functionNames).toEqual(['driver_position_report', 'driver_position_result'])
+    expect(latestFunctionDefinition('driver_position_result').file).toBe(FILE)
+  })
 
   it('creates only functions that no earlier migration created (D-34)', () => {
     const earlier = readdirSync(join(process.cwd(), 'supabase', 'migrations'))
