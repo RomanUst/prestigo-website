@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { loadMigration } from './helpers/latest-migration'
+import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
 
 // Phase 100, plan 100-01: comment-stripped text contract of migration 118 (the GNet test flag).
 // A reservation of a test sender is stamped in its own intake transaction (D-01, D-02, A-10), the office switch marks the
@@ -52,7 +52,20 @@ function expectHardened(name: string, signature: string) {
   expect(revoked, name).toBeGreaterThan(created)
 }
 
+/** The full GRANT of a service_role RPC, with the same argument list as its REVOKE. */
+function expectServiceRoleOnly(signature: string) {
+  expect(flat).toContain(`GRANT EXECUTE ON FUNCTION public.${signature} TO service_role;`)
+}
+
+/** Quoted words of the first ARRAY[...] of a function body. */
+function arrayWords(body: string): string[] {
+  const list = /ARRAY\[([^\]]*)\]/.exec(body)?.[1] ?? ''
+  return [...list.matchAll(/'([a-z_]+)'/g)].map((m) => m[1])
+}
+
 const stamp = fn('gnet_stamp_test_booking')
+const preview = fn('gnet_partner_test_preview')
+const setTest = fn('gnet_partner_set_test')
 
 describe('118: scope of the file', () => {
   it('exists and is not trivially small', () => {
@@ -71,7 +84,11 @@ describe('118: scope of the file', () => {
 
   it('creates exactly the functions of plan 100-01', () => {
     const names = [...m118.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
-    expect(names.sort()).toEqual(['gnet_stamp_test_booking'])
+    expect(names.sort()).toEqual([
+      'gnet_partner_set_test',
+      'gnet_partner_test_preview',
+      'gnet_stamp_test_booking',
+    ])
   })
 
   it('does not name the intake function outside comments (A-10)', () => {
@@ -146,5 +163,137 @@ describe('118 gnet_stamp_test_booking: the intake stamp (D-02, A-10)', () => {
     expect(flat).toContain(
       'CREATE TRIGGER gnet_bookings_stamp_test AFTER INSERT ON public.gnet_bookings FOR EACH ROW EXECUTE FUNCTION public.gnet_stamp_test_booking();',
     )
+  })
+})
+
+describe('118 gnet_partner_test_preview: what the confirm step shows (D-03)', () => {
+  it('is a hardened jsonb function for service_role only', () => {
+    expect(preview).toContain('public.gnet_partner_test_preview(p_partner_id uuid) RETURNS jsonb')
+    expect(preview).toContain('STABLE')
+    expectHardened('gnet_partner_test_preview', 'gnet_partner_test_preview(uuid)')
+    expectServiceRoleOnly('gnet_partner_test_preview(uuid)')
+  })
+
+  it('is read-only', () => {
+    expect(preview).not.toBe('')
+    expect(preview).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/)
+    expect(preview).not.toContain('PERFORM')
+  })
+
+  it('answers not_found for an unknown id and the counts otherwise', () => {
+    expect(preview).toContain("RETURN jsonb_build_object('status', 'not_found');")
+    for (const key of [
+      "'status', 'ok'",
+      "'is_service_record', v_account IS NULL",
+      "'is_test', v_is_test",
+      "'reservations_total', v_total",
+      "'reservations_to_mark', v_to_mark",
+      "'with_real_driver_count', v_real",
+      "'with_real_driver', v_list",
+    ]) {
+      expect(preview, key).toContain(key)
+    }
+    expect(preview).toContain('count(*) FILTER (WHERE b.is_test = false)')
+  })
+
+  it('takes "live assignment" from gnet_current_assignment of 116, for a driver who is not a test driver', () => {
+    expect(preview).toContain('CROSS JOIN LATERAL public.gnet_current_assignment(b.id) c')
+    expect(preview).toContain('JOIN public.drivers d ON d.id = c.driver_id')
+    expect(preview).toContain('d.is_test = false')
+    expect(preview).not.toContain('driver_assignments')
+    expect(preview).not.toContain('released_at')
+  })
+
+  it('lists at most 200 entries of reference, status and pickup date, by reference', () => {
+    expect(preview).toContain(
+      "jsonb_build_object('reference', h.booking_reference, 'status', h.status, 'pickup_date', h.pickup_date) ORDER BY h.booking_reference",
+    )
+    expect(preview).toContain('FILTER (WHERE h.rn <= 200)')
+  })
+
+  it('names no personal data column', () => {
+    expect(preview).not.toBe('')
+    for (const column of [
+      'client_first_name',
+      'client_last_name',
+      'client_phone',
+      'client_email',
+      'origin_address',
+      'destination_address',
+    ]) {
+      expect(preview, column).not.toContain(column)
+    }
+  })
+})
+
+describe('118 gnet_partner_set_test: the sender switch (D-03, D-07)', () => {
+  it('is a hardened jsonb function for service_role only', () => {
+    expect(setTest).toContain(
+      'public.gnet_partner_set_test( p_partner_id uuid, p_is_test boolean, p_actor uuid ) RETURNS jsonb',
+    )
+    expectHardened('gnet_partner_set_test', 'gnet_partner_set_test(uuid, boolean, uuid)')
+    expectServiceRoleOnly('gnet_partner_set_test(uuid, boolean, uuid)')
+  })
+
+  it('answers invalid for a NULL flag or actor before any read', () => {
+    const at = positions(setTest, [
+      "IF p_is_test IS NULL OR p_actor IS NULL THEN RETURN jsonb_build_object('status', 'invalid', 'marked', 0);",
+      'FROM public.gnet_partners',
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+  })
+
+  it('locks the partner row FOR UPDATE before it writes anything', () => {
+    expect(setTest).toContain('FROM public.gnet_partners p WHERE p.id = p_partner_id FOR UPDATE;')
+    const at = positions(setTest, ['FOR UPDATE;', 'UPDATE public.gnet_partners', 'UPDATE public.bookings'])
+    expect(at.every((p) => p >= 0)).toBe(true)
+  })
+
+  it('refuses an unknown id and the service record without a write', () => {
+    const at = positions(setTest, [
+      "RETURN jsonb_build_object('status', 'not_found', 'marked', 0);",
+      "IF v_account IS NULL THEN RETURN jsonb_build_object('status', 'service_record', 'marked', 0);",
+      'UPDATE public.gnet_partners',
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+  })
+
+  it('writes the partner row with who switched it and when', () => {
+    expect(setTest).toContain(
+      'UPDATE public.gnet_partners p SET is_test = p_is_test, test_changed_at = now(), test_changed_by = p_actor WHERE p.id = p_partner_id;',
+    )
+  })
+
+  it('OFF answers before any statement on bookings', () => {
+    const at = positions(setTest, [
+      'UPDATE public.gnet_partners',
+      "IF NOT p_is_test THEN RETURN jsonb_build_object('status', 'off', 'marked', 0); END IF;",
+      'UPDATE public.bookings',
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+    expect(setTest.slice(0, at[1])).not.toContain('public.bookings')
+  })
+
+  it('ON marks the unmarked reservations of this partner and counts them', () => {
+    expect(setTest).toContain(
+      'UPDATE public.bookings b SET is_test = true WHERE b.is_test = false AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id) RETURNING b.id, b.status',
+    )
+    expect(setTest).toContain('v_marked := v_marked + 1;')
+    expect(setTest).toContain("RETURN jsonb_build_object('status', 'on', 'marked', v_marked);")
+  })
+
+  it('queues one calendar re-sync per marked calendar-active reservation (D-07)', () => {
+    expect(setTest).toContain('IF r.status = ANY (active) THEN PERFORM public.gcal_sync_post(r.id); END IF;')
+  })
+
+  it('uses the calendar-active list of the live booking trigger', () => {
+    const live = arrayWords(latestFunctionBody('notify_booking_gcal_sync'))
+    expect(live).toContain('confirmed')
+    expect(arrayWords(setTest)).toEqual(live)
+  })
+
+  it('never writes the evidence hold', () => {
+    expect(setTest).not.toBe('')
+    expect(setTest).not.toContain('evidence_hold')
   })
 })
