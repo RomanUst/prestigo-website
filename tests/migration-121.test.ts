@@ -69,6 +69,16 @@ const stamp = fn('gnet_stamp_test_booking')
 const preview = fn('gnet_partner_test_preview')
 const setTest = fn('gnet_partner_set_test')
 const rule = fn('driver_assignments_test_rule')
+const restore = fn('gnet_partner_restore_real')
+
+// Plan 100-31: which reservations a restore gives back, written once and used with this exact text by the restore (its
+// lock, its test-driver count, its UPDATE) and by the two preview counts.
+const CANDIDATE = [
+  "b.is_test = true AND b.booking_source = 'gnet'",
+  'AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)',
+  'AND NOT EXISTS (SELECT 1 FROM public.gnet_bookings o JOIN public.gnet_partners q ON q.id = o.partner_id',
+  'WHERE o.booking_id = b.id AND o.partner_id <> p_partner_id AND q.is_test = true)',
+].join(' ')
 
 const m084 = tryLoad('084_booking_statuses_status_log.sql')
 const stats = bodyIn(m121, 'stats_trips')
@@ -104,11 +114,12 @@ describe('121: scope of the file', () => {
     expect(m121).not.toMatch(/GRANT [^;]* TO (PUBLIC|anon|authenticated)/)
   })
 
-  it('creates exactly the functions of plans 100-01 and 100-02', () => {
+  it('creates exactly the functions of plans 100-01, 100-02 and 100-31', () => {
     const names = [...m121.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
     expect(names.sort()).toEqual([
       'admin_search_bookings',
       'driver_assignments_test_rule',
+      'gnet_partner_restore_real',
       'gnet_partner_set_test',
       'gnet_partner_test_preview',
       'gnet_stamp_test_booking',
@@ -137,13 +148,20 @@ describe('121: scope of the file', () => {
     expect(m121).not.toMatch(/ALTER\s+COLUMN|DELETE\s+FROM|TRUNCATE/i)
   })
 
-  it('every UPDATE of bookings sets is_test to true, never to false (D-03)', () => {
+  it('sets is_test to false in one statement only, inside the restore: stamp and switch only set true (D-03)', () => {
     const updates = [...flat.matchAll(/UPDATE public\.bookings\b[^;]*;/g)].map((m) => m[0])
-    expect(updates.length).toBeGreaterThan(0)
-    for (const statement of updates) {
+    const back = updates.filter((statement) => statement.includes('SET is_test = false'))
+    expect(back).toHaveLength(1)
+    expect(restore).toContain(back[0])
+    const others = updates.filter((statement) => statement !== back[0])
+    expect(others).toHaveLength(2)
+    for (const statement of others) {
       expect(statement).toContain('SET is_test = true')
       expect(statement).not.toMatch(/SET is_test = (false|p_is_test)/)
     }
+    expect(stamp).not.toContain('SET is_test = false')
+    expect(setTest).not.toContain('SET is_test = false')
+    expect(flat.match(/SET is_test = false/g)).toHaveLength(1)
   })
 })
 
@@ -321,6 +339,97 @@ describe('121 gnet_partner_set_test: the sender switch (D-03, D-07)', () => {
   it('never writes the evidence hold', () => {
     expect(setTest).not.toBe('')
     expect(setTest).not.toContain('evidence_hold')
+  })
+})
+
+describe('121 gnet_partner_restore_real: the way back for a sender marked test by mistake (WR-02)', () => {
+  const LOCK = `PERFORM b.id FROM public.bookings b WHERE ${CANDIDATE} ORDER BY b.id FOR UPDATE;`
+  const refusal = (status: string) => `RETURN jsonb_build_object('status', '${status}', 'restored', 0);`
+
+  it('is a hardened plpgsql jsonb function for service_role only, granted after its definition', () => {
+    expect(restore).toContain(
+      'public.gnet_partner_restore_real( p_partner_id uuid, p_actor uuid ) RETURNS jsonb LANGUAGE plpgsql',
+    )
+    expectHardened('gnet_partner_restore_real', 'gnet_partner_restore_real(uuid, uuid)')
+    expectServiceRoleOnly('gnet_partner_restore_real(uuid, uuid)')
+    expect(flat.indexOf('GRANT EXECUTE ON FUNCTION public.gnet_partner_restore_real(uuid, uuid)')).toBeGreaterThan(
+      flat.indexOf('CREATE OR REPLACE FUNCTION public.gnet_partner_restore_real('),
+    )
+  })
+
+  it('answers invalid for a NULL actor before any read', () => {
+    const at = positions(restore, [`IF p_actor IS NULL THEN ${refusal('invalid')} END IF;`, 'FROM public.gnet_partners'])
+    expect(at.every((p) => p >= 0)).toBe(true)
+  })
+
+  it('reads the partner row FOR UPDATE and refuses an unknown id, the service record and a sender still on', () => {
+    const at = positions(restore, [
+      'SELECT p.account_number, p.is_test INTO v_account, v_is_test FROM public.gnet_partners p WHERE p.id = p_partner_id FOR UPDATE;',
+      `IF NOT FOUND THEN ${refusal('not_found')} END IF;`,
+      `IF v_account IS NULL THEN ${refusal('service_record')} END IF;`,
+      `IF v_is_test IS DISTINCT FROM false THEN ${refusal('still_test')} END IF;`,
+      'public.bookings',
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+    // none of the three refusals is preceded by a statement on bookings
+    expect(restore.indexOf('public.bookings')).toBe(at[4])
+  })
+
+  it('locks the candidate reservations in id order', () => {
+    expect(restore).toContain(LOCK)
+  })
+
+  it('refuses the whole call while one of them has a current assignment to a test driver (D-09)', () => {
+    expect(restore).toContain(
+      `SELECT count(*) INTO v_with_test_driver FROM public.bookings b CROSS JOIN LATERAL public.gnet_current_assignment(b.id) c JOIN public.drivers d ON d.id = c.driver_id WHERE ${CANDIDATE} AND d.is_test = true;`,
+    )
+    expect(restore).toContain(
+      "IF v_with_test_driver > 0 THEN RETURN jsonb_build_object('status', 'test_driver_assigned', 'restored', 0, 'with_test_driver', v_with_test_driver); END IF;",
+    )
+  })
+
+  it('un-marks exactly the candidates in one statement and returns their id and status', () => {
+    expect(restore).toContain(
+      `UPDATE public.bookings b SET is_test = false WHERE ${CANDIDATE} RETURNING b.id, b.status`,
+    )
+    expect(restore).toContain('v_restored := v_restored + 1;')
+    expect(restore.match(/UPDATE public\.bookings/g)).toHaveLength(1)
+  })
+
+  it('queues one calendar re-sync per restored calendar-active reservation, with the list of the switch', () => {
+    expect(restore).toContain('IF r.status = ANY (active) THEN PERFORM public.gcal_sync_post(r.id); END IF;')
+    expect(arrayWords(restore)).toEqual(arrayWords(setTest))
+    expect(arrayWords(restore)).toEqual(arrayWords(latestFunctionBody('notify_booking_gcal_sync')))
+  })
+
+  it('writes who restored and when only if a row was restored, and neither is_test nor the hold', () => {
+    expect(restore).toContain(
+      'IF v_restored > 0 THEN UPDATE public.gnet_partners p SET test_changed_at = now(), test_changed_by = p_actor WHERE p.id = p_partner_id; END IF;',
+    )
+    const partnerWrites = [...restore.matchAll(/UPDATE public\.gnet_partners\b[^;]*;/g)].map((m) => m[0])
+    expect(partnerWrites).toHaveLength(1)
+    expect(partnerWrites[0]).not.toContain('is_test')
+    expect(restore).not.toContain('evidence_hold')
+  })
+
+  it('answers restored with the count', () => {
+    expect(restore).toContain("RETURN jsonb_build_object('status', 'restored', 'restored', v_restored);")
+  })
+
+  it('keeps the order: partner lock, three refusals, booking lock, test-driver count, bookings, partner', () => {
+    const at = positions(restore, [
+      'FOR UPDATE;',
+      refusal('not_found'),
+      refusal('service_record'),
+      refusal('still_test'),
+      LOCK,
+      'SELECT count(*) INTO v_with_test_driver',
+      "'test_driver_assigned'",
+      'UPDATE public.bookings',
+      'UPDATE public.gnet_partners',
+      "'status', 'restored'",
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
   })
 })
 
