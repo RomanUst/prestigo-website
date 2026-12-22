@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import { CircleCheck, Info } from 'lucide-react'
 import DriverBackLink from '@/components/driver/DriverBackLink'
 import type { RideSummary } from '@/lib/driver-cabinet/ride-detail'
+import { DRIVER_SCREEN_TEXT } from '@/lib/gnet-test-flag'
 
 // Phase 94 plan 94-07 (DCAB-05; UI-SPEC "Ride states in the cabinet", "Ride summary card"): a completed, cancelled or
 // no-show ride of the cabinet. The state block reproduces the Phase 87 TripCompleted visuals (TripCompleted itself is
@@ -66,6 +67,9 @@ export default function ClosedRideView({
 }) {
   const copy = STATE_COPY[state]
   const completed = state === 'completed'
+  const reference = summary.isTest
+    ? `${summary.bookingReference}${DRIVER_SCREEN_TEXT.bookingSuffix}`
+    : summary.bookingReference
 
   return (
     <main
@@ -165,7 +169,7 @@ export default function ClosedRideView({
           textAlign: 'left',
         }}
       >
-        <SummaryRow caption="Booking" value={summary.bookingReference} tabular />
+        <SummaryRow caption="Booking" value={reference} tabular />
         <SummaryRow caption="Date" value={summary.dateLabel} />
         <SummaryRow caption="Pickup time" value={summary.pickupTime} tabular />
         <SummaryRow caption="Pickup" value={summary.pickup} />
