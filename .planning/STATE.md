@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-21-PLAN.md
-last_updated: "2026-12-22T15:50:19.499Z"
+stopped_at: Completed 100-23-PLAN.md
+last_updated: "2026-12-22T15:57:09.444Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 57cc6dcc33c22dcdce8be3f1c205196062633e7c
+state_head: 983ff66d432bdf34c7cfd6dd396da1267ae81251
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 115
+  completed_plans: 116
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 20 of 29
+Plan: 21 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -329,6 +329,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-14: exchange rows of a push are written after the ledger record, also when the record is stale or throws; the drain waits at most 2 s
 - [Phase 100]: Plan 17: the list route sends p_test only for hide and only and retries once without it while migration 118 is not applied; the KPI cards always ask test=hide, so before the apply they still count test rows
 - [Phase 100]: 100-21: the trip sheet and the response page mark a test trip; the cancelled view of the old trip link is not marked (provisional, owner to confirm)
+- [Phase 100]: 100-23: one exchange viewer (GnetExchangeList, GnetExchangeEntry); a stored body reaches the page only as text in a pre; a body kept as a string is shown as received
+- [Phase 100]: 100-23: the exchange list takes bookingCreatedAt so a booking made since the log started is not called older than the log; 100-29 must pass it
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -520,8 +522,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T15:50:19.209Z
-Stopped at: Completed 100-21-PLAN.md
+Last session: 2026-12-22T15:57:09.146Z
+Stopped at: Completed 100-23-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -709,6 +711,7 @@ Resume file: None
 | Phase 100 P14 | 8 min | 3 tasks | 6 files |
 | Phase 100 P17 | 6 min | 3 tasks | 9 files |
 | Phase 100 P21 | 5 min | 3 tasks | 7 files |
+| Phase 100 P23 | 4 min | 2 tasks | 3 files |
 
 ## Operator Next Steps
 
