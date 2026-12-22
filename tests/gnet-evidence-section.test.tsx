@@ -2,9 +2,11 @@ import React from 'react'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, within, waitFor, act } from '@testing-library/react'
 import { GnetEvidenceSection } from '@/components/admin/gnet/GnetEvidenceSection'
 import type { AdminBooking, AdminLocationParts, AdminReservationContent } from '@/components/admin/bookingTypes'
+import type { BookingEvidence, EvidencePartnerEvent } from '@/lib/gnet-exchange-read'
+import type { ExchangeRow } from '@/lib/gnet-exchange-log'
 
 // Phase 100 plan 29 (CERT-02, D-26, D-27, A-07, A-08): the "GNet evidence" section of the booking view.
 
@@ -311,5 +313,267 @@ describe('GnetEvidenceSection: read only and quiet', () => {
   it('uses no raw-HTML prop (T21)', () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../components/admin/gnet/GnetEvidenceSection.tsx'), 'utf8')
     expect(source).not.toContain('dangerouslySetInnerHTML')
+  })
+})
+
+// == Items 6 to 8: one request ==========================================================================================
+
+// 13:30 UTC on 22 December is 14:30 in Prague. The strings carry microseconds, as PostgREST prints them.
+const APPLIED_AT = '2026-12-22T13:30:00.000001+00:00'
+const REFUSED_AT = '2026-12-23T08:00:00.000002+00:00'
+const CANCEL_REFUSED_AT = '2026-12-24T09:00:00.000003+00:00'
+const CANCELLED_AT = '2026-12-25T10:00:00.000004+00:00'
+const UPDATE_REASON = 'Change refused: pickup is less than 1 hour away. Please contact Prestigo dispatch.'
+const CANCEL_REASON = 'Cancellation refused: the driver is on the way or the trip is in progress. Please contact Prestigo dispatch.'
+const VALUES_UNREADABLE = 'Old and new values could not be read. See Change history above.'
+const LOAD_ERROR =
+  'Could not load the partner requests and the exchange. The fields above come from the booking and are complete.'
+const POINTER = 'The exact answer is in the exchange below.'
+const CHANGED_HELPER =
+  'The partner has changed this reservation since the first request. Earlier values are under Partner changes below.'
+
+const partnerEvent = (over: Partial<EvidencePartnerEvent>): EvidencePartnerEvent => ({
+  id: 'e1',
+  at: APPLIED_AT,
+  kind: 'update',
+  outcome: 'applied',
+  reasonCode: null,
+  fields: ['pickup_time'],
+  reasonText: null,
+  ...over,
+})
+
+const exchange = (over: Partial<ExchangeRow> = {}): ExchangeRow => ({
+  id: 'x1',
+  at: APPLIED_AT,
+  direction: 'in',
+  kind: 'update',
+  transactionId: 'T-1',
+  httpStatus: 200,
+  success: true,
+  message: 'UPDATED',
+  erased: false,
+  ...over,
+})
+
+const evidence = (over: Partial<BookingEvidence> = {}): BookingEvidence => ({
+  logStartsOn: '2026-12-01',
+  exchanges: [exchange(), exchange({ id: 'x2', at: CANCELLED_AT, kind: 'cancel' })],
+  partnerEvents: [
+    partnerEvent({ id: 'e1', fields: ['pickup_time', 'luggage'] }),
+    partnerEvent({ id: 'e2', at: REFUSED_AT, outcome: 'refused', reasonCode: 'too_close', reasonText: UPDATE_REASON, fields: ['passengers'] }),
+    partnerEvent({ id: 'e3', at: CANCEL_REFUSED_AT, kind: 'cancel', outcome: 'refused', reasonCode: 'in_progress', reasonText: CANCEL_REASON, fields: [] }),
+    partnerEvent({ id: 'e4', at: CANCELLED_AT, kind: 'cancel', outcome: 'cancelled', fields: [] }),
+  ],
+  partnerValues: [
+    { at: APPLIED_AT, field: 'pickup_time', oldValue: '10:00:00', newValue: '10:05:00' },
+    { at: APPLIED_AT, field: 'luggage', oldValue: null, newValue: '2' },
+    { at: APPLIED_AT, field: 'fleet_release', oldValue: 'assigned', newValue: 'Driver and vehicle removed' },
+    { at: REFUSED_AT, field: 'partner_request:passengers', oldValue: '2', newValue: '4' },
+    { at: CANCELLED_AT, field: 'partner_cancel', oldValue: 'confirmed', newValue: 'cancelled' },
+  ],
+  ...over,
+})
+
+const respond = (body: unknown, ok = true) => async () => ({ ok, status: ok ? 200 : 500, json: async () => body })
+const loaded = () => waitFor(() => expect(screen.queryByText('Loading...')).toBeNull())
+
+async function openWith(body: unknown = evidence(), bk: AdminBooking = booking()) {
+  fetchMock.mockImplementation(respond(body))
+  render(<GnetEvidenceSection booking={bk} />)
+  open()
+  await loaded()
+}
+
+const eventRows = (n: number) =>
+  [...item(n).querySelectorAll(':scope > ol > li')].map((li) => [...li.children].map((c) => c.textContent))
+
+describe('GnetEvidenceSection: one request', () => {
+  it('asks once on opening, shows the loading line in items 6 to 8, then the eight items in order (T16)', async () => {
+    let answer: (value: unknown) => void = () => {}
+    fetchMock.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    render(<GnetEvidenceSection booking={booking()} />)
+    open()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0]).toEqual([EVIDENCE_URL])
+    for (const n of [6, 7, 8]) expect(itemText(n)).toContain('Loading...')
+
+    await act(async () => answer({ ok: true, json: async () => evidence() }))
+    await loaded()
+
+    const headings = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => item(n).querySelector('h4')?.textContent)
+    expect(headings.slice(5)).toEqual(['Partner changes FI-20', 'Partner cancel FI-23', 'Exchange'])
+    for (let n = 1; n < 8; n++) {
+      expect(item(n).compareDocumentPosition(item(n + 1)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('item 6 lists every update oldest first with the values of its own instant', async () => {
+    await openWith()
+    expect(eventRows(6)).toEqual([
+      ['Applied22 Dec 2026, 14:30:00', 'Pickup time: 10:00:00 → 10:05:00', 'Luggage: - → 2'],
+      ['Refused23 Dec 2026, 09:00:00', 'Reason sent to the partner:', UPDATE_REASON, 'Passenger count: 2 → 4'],
+    ])
+    expect(item(6).querySelector('time')?.getAttribute('dateTime')).toBe(APPLIED_AT)
+    expect(itemText(6)).not.toContain(VALUES_UNREADABLE)
+    expect(itemText(6)).not.toContain('Driver and vehicle removed')
+  })
+
+  it('item 6 shows the field names alone when no value row shares the instant, and says so once', async () => {
+    await openWith(evidence({ partnerValues: [{ at: '2026-12-01T00:00:00+00:00', field: 'pickup_time', oldValue: 'a', newValue: 'b' }] }))
+    expect(eventRows(6)[0]).toEqual(['Applied22 Dec 2026, 14:30:00', 'Pickup time', 'Luggage'])
+    expect(screen.getAllByText(VALUES_UNREADABLE)).toHaveLength(1)
+  })
+
+  it('item 6 shows the field names when the values could not be read', async () => {
+    await openWith(evidence({ partnerValues: null }))
+    expect(eventRows(6)[1]).toEqual(['Refused23 Dec 2026, 09:00:00', 'Reason sent to the partner:', UPDATE_REASON, 'Passenger count'])
+    expect(itemText(6)).toContain(VALUES_UNREADABLE)
+  })
+
+  it('item 1 says the partner changed the reservation after an applied change only', async () => {
+    await openWith()
+    expect(itemText(1)).toContain(CHANGED_HELPER)
+    cleanup()
+    await openWith(evidence({ partnerEvents: [partnerEvent({ outcome: 'refused', reasonCode: 'too_close', reasonText: UPDATE_REASON })] }))
+    expect(itemText(1)).not.toContain(CHANGED_HELPER)
+  })
+
+  it('item 7 lists every cancel oldest first with its outcome and the reason', async () => {
+    await openWith()
+    expect(eventRows(7)).toEqual([
+      ['Refused24 Dec 2026, 10:00:00', 'Reason sent to the partner:', CANCEL_REASON],
+      ['Cancelled25 Dec 2026, 11:00:00', 'We answered: cancelled.', 'Status before the cancel: Confirmed.'],
+    ])
+    expect(itemText(7)).toContain(POINTER)
+  })
+
+  it('item 7 points at no exchange when there is no row, and omits a status it does not know', async () => {
+    await openWith(evidence({ exchanges: [], partnerValues: [] }))
+    expect(eventRows(7)[1]).toEqual(['Cancelled25 Dec 2026, 11:00:00', 'We answered: cancelled.'])
+    expect(itemText(7)).not.toContain(POINTER)
+  })
+
+  it('item 8 mounts the exchange list with the rows', async () => {
+    await openWith()
+    const list = within(item(8)).getByTestId('gnet-exchange-list-b1')
+    expect(list.querySelectorAll(':scope > li')).toHaveLength(2)
+    expect(within(list).getByTestId('gnet-exchange-x1')).toBeDefined()
+  })
+
+  it('item 8 hands the list the log start day and the day the booking was made', async () => {
+    await openWith(evidence({ exchanges: [], logStartsOn: '2026-12-23' }))
+    expect(itemText(8)).toContain('The log starts on 23 Dec 2026; this booking is older.')
+    cleanup()
+    await openWith(evidence({ exchanges: [], logStartsOn: '2026-12-01' }))
+    expect(itemText(8)).toContain('No exchange recorded for this booking.')
+  })
+
+  it('shows the empty sentence of each part', async () => {
+    await openWith(evidence({ exchanges: [], partnerEvents: [], partnerValues: [] }))
+    expect(itemText(6)).toContain('The partner has not sent a change for this reservation.')
+    expect(itemText(7)).toContain('The partner has not asked to cancel this reservation.')
+    expect(itemText(7)).not.toContain(POINTER)
+    expect(itemText(8)).toContain('No exchange recorded for this booking.')
+  })
+
+  it('shows its own line in the items of a part that could not be read', async () => {
+    await openWith(evidence({ partnerEvents: null }))
+    expect(itemText(6)).toContain('Could not read the partner requests.')
+    expect(itemText(7)).toContain('Could not read the partner requests.')
+    expect(within(item(8)).getByTestId('gnet-exchange-list-b1')).toBeDefined()
+    cleanup()
+
+    await openWith(evidence({ exchanges: null }))
+    expect(itemText(8)).toContain('Could not read the exchange log.')
+    expect(eventRows(6)).toHaveLength(2)
+    expect(itemText(7)).not.toContain(POINTER)
+  })
+
+  it('treats a part of the wrong shape as not read and does not throw', async () => {
+    await openWith({ logStartsOn: 5, exchanges: 'x', partnerValues: {} })
+    expect(itemText(6)).toContain('Could not read the partner requests.')
+    expect(itemText(8)).toContain('Could not read the exchange log.')
+  })
+
+  it.each([
+    ['a 500', respond({ error: 'DB read failed' }, false)],
+    ['a lost connection', () => Promise.reject(new Error('offline'))],
+    ['a body that is not an object', respond(null)],
+  ])('keeps items 1 to 5 and offers Try again after %s (T19)', async (_name, failure) => {
+    fetchMock.mockImplementationOnce(failure)
+    render(<GnetEvidenceSection booking={booking()} />)
+    open()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain(LOAD_ERROR)
+    for (const n of [1, 2, 3, 4, 5]) expect(item(n)).toBeDefined()
+    for (const n of [6, 7, 8]) expect(screen.queryByTestId(`gnet-evidence-item-${n}-b1`)).toBeNull()
+
+    fetchMock.mockImplementation(respond(evidence()))
+    const retry = within(alert).getByRole('button', { name: 'Try again' })
+    expect(retry.style.minHeight).toBe('44px')
+    fireEvent.click(retry)
+    await loaded()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(eventRows(6)).toHaveLength(2)
+  })
+
+  it('Reload evidence asks again without closing', async () => {
+    await openWith()
+    const reload = screen.getByRole('button', { name: 'Reload evidence' })
+    expect(reload.style.minHeight).toBe('44px')
+    fetchMock.mockImplementation(respond(evidence({ partnerEvents: [] })))
+    fireEvent.click(reload)
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    await loaded()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(itemText(6)).toContain('The partner has not sent a change for this reservation.')
+  })
+
+  it('asks again on every opening', async () => {
+    await openWith()
+    open()
+    open()
+    await loaded()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends nothing while a request runs', () => {
+    render(<GnetEvidenceSection booking={booking()} />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload evidence' }))
+    open()
+    open()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(itemText(6)).toContain('Loading...')
+  })
+
+  it('renders partner values, field names and reasons as text only', async () => {
+    const attack = '<img src=x onerror=alert(1)><script>alert(2)</script>'
+    await openWith(
+      evidence({
+        partnerEvents: [
+          partnerEvent({ fields: [attack] }),
+          partnerEvent({ id: 'e2', at: CANCEL_REFUSED_AT, kind: 'cancel', outcome: 'refused', reasonCode: 'too_close', reasonText: attack }),
+        ],
+        partnerValues: [{ at: APPLIED_AT, field: attack, oldValue: attack, newValue: attack }],
+        exchanges: [exchange({ message: attack })],
+      }),
+    )
+    const section = screen.getByTestId('gnet-evidence-b1')
+    expect(section.querySelector('img')).toBeNull()
+    expect(section.querySelector('script')).toBeNull()
+    expect(itemText(6)).toContain(`${attack}: ${attack} → ${attack}`)
+    expect(itemText(7)).toContain(attack)
+  })
+
+  it('stays quiet and read only with the evidence loaded (T17, T18)', async () => {
+    await openWith()
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(0)
+    const ids = [...document.querySelectorAll('[id]')].map((el) => el.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(screen.getByTestId('gnet-evidence-b1').querySelector('input, select, textarea')).toBeNull()
   })
 })
