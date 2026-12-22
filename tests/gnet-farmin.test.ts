@@ -8,8 +8,9 @@ let afterShouldThrow = false
 const {
   mockGetPricingConfig, mockSupabaseFrom, mockPublicFrom, mockFetch, mockRpc, mockSendPartnerAlert, mockDispatchAfterResponse,
   mockPushGnetStatus, mockAdvanceBookingStatus, mockPushGnetForTransition, mockEnqueueOutbox, mockNotifyPartnerCancel,
-  mockNotifyPartnerUpdate, mockNotifyPending,
+  mockNotifyPartnerUpdate, mockNotifyPending, mockRecordInbound,
 } = vi.hoisted(() => ({
+  mockRecordInbound: vi.fn(),
   mockNotifyPending: vi.fn(),
   mockEnqueueOutbox: vi.fn(),
   mockNotifyPartnerCancel: vi.fn(),
@@ -66,6 +67,9 @@ vi.mock('@/lib/gnet-partner-notify', () => ({
 }))
 // Phase 99 (CR-01): the catch-up of notices a lost answer never sent, imported lazily the same way.
 vi.mock('@/lib/gnet-partner-notice-catchup', () => ({ notifyPendingPartnerEvents: mockNotifyPending }))
+// Phase 100 (D-19, D-21): the exchange log is written by its own module, which owns its after(); the double records
+// what the route hands over, so the after() counts below stay the route's own.
+vi.mock('@/lib/gnet-exchange-writer', () => ({ recordInboundExchange: mockRecordInbound }))
 
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient:    () => ({ from: mockSupabaseFrom, rpc: mockRpc }),
@@ -196,6 +200,7 @@ beforeEach(() => {
   mockNotifyPartnerCancel.mockReset()
   mockNotifyPartnerUpdate.mockReset()
   mockNotifyPending.mockReset()
+  mockRecordInbound.mockReset()
   mockRpc.mockReset()
   mockDispatchAfterResponse.mockReset()
   mockEnqueueOutbox.mockReset()
@@ -2499,5 +2504,89 @@ describe('POST /api/gnet/farmin cancel through the intake lock (RECV-01, Pitfall
     expect(await findBookingForCancel(client({ data: null, error: { code: '57014' } }), 'tx')).toEqual({ ok: false })
     expect(await findBookingForCancel(client({ data: { booking_reference: 'R1' }, error: null }), 'tx')).toEqual({ ok: false })
     expect(await findBookingForCancel(({ rpc: vi.fn().mockRejectedValue(new Error('x')) }) as never, 'tx')).toEqual({ ok: false })
+  })
+})
+// == Phase 100 (100-13): the inbound exchange record around the handler (D-19, D-21) ==================================
+
+/** An UPDATE world in which the stored-booking read throws, so the handler itself throws after Basic Auth. */
+function wireThrowingUpdate(failure: Error) {
+  serveUpdate()
+  const served = mockSupabaseFrom.getMockImplementation() as (table: string) => unknown
+  mockSupabaseFrom.mockImplementation((table: string) => {
+    if (table === 'gnet_bookings') throw failure
+    return served(table)
+  })
+}
+
+const recordedTrace = () => mockRecordInbound.mock.calls[0][0] as Record<string, unknown>
+
+describe('POST /api/gnet/farmin exchange record: the wrapper (100-13, D-19, D-21)', () => {
+  it('records an authenticated request once, with the Response the caller gets', async () => {
+    rpcCreated()
+    const res = await POST(makeReq(validBookingPayload, authed))
+
+    expect(mockRecordInbound).toHaveBeenCalledTimes(1)
+    expect(mockRecordInbound.mock.calls[0]).toHaveLength(2)
+    expect(mockRecordInbound.mock.calls[0][1]).toBe(res)
+    expect(recordedTrace()).toEqual({
+      authenticated: true,
+      kind: 'new',
+      transactionId: 'tx-001',
+      bookingId: 'b1',
+      requestBody: validBookingPayload,
+      receivedAt: expect.any(Date),
+    })
+  })
+
+  it('when the handler throws, records the request without an answer and rethrows the same error', async () => {
+    const failure = new Error('boom')
+    wireThrowingUpdate(failure)
+
+    await expect(POST(makeReq(updatePayload, authed))).rejects.toBe(failure)
+    expect(mockRecordInbound).toHaveBeenCalledTimes(1)
+    expect(mockRecordInbound.mock.calls[0][1]).toBeNull()
+    expect(recordedTrace()).toMatchObject({ authenticated: true, kind: 'update', transactionId: 'tx-upd-1' })
+  })
+
+  it('a throw before Basic Auth is rethrown and records nothing', async () => {
+    const failure = new Error('no headers')
+    const req = { headers: { get: () => { throw failure } } } as unknown as Request
+
+    await expect(POST(req)).rejects.toBe(failure)
+    expect(mockRecordInbound).not.toHaveBeenCalled()
+  })
+
+  it('a recorder that throws changes nothing of the answer and logs a code only', async () => {
+    rpcCreated()
+    const plain = await POST(makeReq(validBookingPayload, authed))
+    const expected = { status: plain.status, headers: [...plain.headers], body: await plain.text() }
+
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockRecordInbound.mockImplementation(() => { throw new Error('boom about Test Passenger') })
+    const res = await POST(makeReq(validBookingPayload, authed))
+
+    expect({ status: res.status, headers: [...res.headers], body: await res.text() }).toEqual(expected)
+    expect(error.mock.calls).toEqual([['[gnet-farmin] exchange record failed code=exception']])
+    error.mockRestore()
+  })
+
+  it('a recorder that throws does not replace the error of a handler that threw', async () => {
+    const failure = new Error('boom')
+    wireThrowingUpdate(failure)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockRecordInbound.mockImplementation(() => { throw new Error('recorder') })
+
+    await expect(POST(makeReq(updatePayload, authed))).rejects.toBe(failure)
+    error.mockRestore()
+  })
+
+  it('the route schedules no after() for the log: the writer module owns it', () => {
+    const source = readFileSync(join(process.cwd(), 'app/api/gnet/farmin/route.ts'), 'utf8')
+    const scheduled = source.match(/after\(async \(\) => \{[\s\S]*?\n\s*\}\)\n/g) ?? []
+    expect(scheduled).toHaveLength(source.split('after(async').length - 1)
+    for (const block of scheduled) expect(block).not.toMatch(/exchange/i)
+    expect(source).not.toContain('gnet_exchange_log')
+    expect(source).toContain('recordInboundExchange(')
+    expect(source).toContain('handleFarmIn(')
   })
 })
