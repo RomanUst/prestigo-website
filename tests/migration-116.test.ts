@@ -325,11 +325,28 @@ describe('116 gnet_vehicle_class_allows: the SQL mirror of lib/fleet.ts (D-09, 9
 })
 
 describe('116 gnet_partner_mark_reviewed: one press, one audited transaction (D-16)', () => {
-  it('stamps every unreviewed event of the booking', () => {
+  it('takes the ids of the events that were on screen', () => {
     expect(reviewed).toContain(
-      'UPDATE public.gnet_partner_events e SET reviewed_at = now(), reviewed_by = p_operator_id WHERE e.booking_id = p_booking_id AND e.reviewed_at IS NULL;',
+      'public.gnet_partner_mark_reviewed( p_booking_id uuid, p_operator_id uuid, p_event_ids uuid[] ) RETURNS jsonb',
     )
+  })
+
+  it('stamps only the listed unreviewed events of that booking', () => {
+    expect(reviewed).toContain(
+      'UPDATE public.gnet_partner_events e SET reviewed_at = now(), reviewed_by = p_operator_id WHERE e.booking_id = p_booking_id AND e.reviewed_at IS NULL AND e.id = ANY (p_event_ids);',
+    )
+    expect(reviewed.match(/UPDATE /g)).toHaveLength(1)
     expect(reviewed).toContain('GET DIAGNOSTICS v_count = ROW_COUNT;')
+  })
+
+  it('answers nothing for a NULL or empty array before any write', () => {
+    const at = positions(reviewed, [
+      'BEGIN',
+      "IF p_event_ids IS NULL OR cardinality(p_event_ids) = 0 THEN RETURN jsonb_build_object('status', 'nothing', 'count', 0); END IF;",
+      'UPDATE public.gnet_partner_events',
+      'INSERT INTO public.booking_edit_audit_log',
+    ])
+    expect(at).not.toContain(-1)
   })
 
   it('writes one audit row only when something was stamped, with no source', () => {
@@ -351,11 +368,18 @@ describe('116 gnet_partner_mark_reviewed: one press, one audited transaction (D-
     expect(reviewed).not.toContain('EXCEPTION')
   })
 
-  it('is callable by the service role only', () => {
+  it('is callable by the service role only, under the three-argument signature', () => {
     expect(flat).toContain(
-      'REVOKE EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid) FROM PUBLIC, anon, authenticated;',
+      'REVOKE EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid, uuid[]) FROM PUBLIC, anon, authenticated;',
     )
-    expect(flat).toContain('GRANT EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid) TO service_role;')
+    expect(flat).toContain(
+      'GRANT EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid, uuid[]) TO service_role;',
+    )
+  })
+
+  it('leaves no line for a two-argument version', () => {
+    expect(flat).not.toContain('gnet_partner_mark_reviewed(uuid, uuid)')
+    expect(flat.match(/CREATE OR REPLACE FUNCTION public\.gnet_partner_mark_reviewed\(/g)).toHaveLength(1)
   })
 })
 
@@ -382,6 +406,13 @@ describe('116 functions: owner rights, empty search_path and grants', () => {
         new RegExp(`REVOKE EXECUTE ON FUNCTION public\\.${name}\\([^)]*\\) FROM PUBLIC, anon, authenticated[;,]`),
       )
     }
+  })
+
+  it('gnet_partner_mark_reviewed is granted to the service role and to no other role', () => {
+    const grants = flat.match(/GRANT EXECUTE ON FUNCTION public\.gnet_partner_mark_reviewed\([^)]*\) TO [^;]+;/g)
+    expect(grants).toEqual([
+      'GRANT EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid, uuid[]) TO service_role;',
+    ])
   })
 
   it('gnet_apply_cancel is callable by the service role only', () => {
