@@ -11,6 +11,10 @@
 //
 // Env: GOOGLE_CALENDAR_ID, GOOGLE_CALENDAR_SA_EMAIL, GOOGLE_CALENDAR_SA_KEY
 // (PEM private key; literal "\n" sequences are accepted).
+// Optional: GOOGLE_CALENDAR_TEST_ID, a second calendar shared with the same
+// service account. A test reservation (bookings.is_test) is never an event in
+// the operator's calendar; it is mirrored to this one when set, else nowhere.
+// A missing booking row is removed from both, since it may have been a test one.
 
 import { createSign } from 'crypto'
 import { createSupabaseServiceClient } from '@/lib/supabase'
@@ -44,6 +48,8 @@ const TIME_ZONE = 'Europe/Prague'
 
 interface CalendarConfig {
   calendarId: string
+  /** Phase 100 (D-07): the calendar of test reservations; null when not set, blank, or the office calendar itself. */
+  testCalendarId: string | null
   email: string
   privateKey: string
 }
@@ -53,7 +59,10 @@ function getConfig(): CalendarConfig | null {
   const email = process.env.GOOGLE_CALENDAR_SA_EMAIL
   const key = process.env.GOOGLE_CALENDAR_SA_KEY
   if (!calendarId || !email || !key) return null
-  return { calendarId, email, privateKey: key.replace(/\\n/g, '\n') }
+  const testId = process.env.GOOGLE_CALENDAR_TEST_ID?.trim() || null
+  // The office calendar named as the test calendar would put robot bookings into it, so it counts as not set.
+  const testCalendarId = testId && testId.toLowerCase() !== calendarId.trim().toLowerCase() ? testId : null
+  return { calendarId, testCalendarId, email, privateKey: key.replace(/\\n/g, '\n') }
 }
 
 export function isCalendarSyncConfigured(): boolean {
@@ -306,6 +315,15 @@ export function buildCalendarEvent(b: CalendarBooking) {
 export type CalendarSyncResult =
   | { action: 'upserted' | 'deleted' | 'skipped'; reason?: string }
 
+/** Deletes one event. 404 (never created) and 410 (already deleted) count as done, and give false. */
+async function deleteEvent(url: string, headers: Record<string, string>): Promise<boolean> {
+  const res = await fetch(url, { method: 'DELETE', headers })
+  if (!res.ok && res.status !== 404 && res.status !== 410) {
+    throw new Error(`Calendar delete failed: ${res.status}`)
+  }
+  return res.ok
+}
+
 export async function syncBookingToCalendar(bookingId: string): Promise<CalendarSyncResult> {
   const cfg = getConfig()
   if (!cfg) return { action: 'skipped', reason: 'not_configured' }
@@ -328,7 +346,9 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
   if (error) throw new Error(`Booking lookup failed: ${error.message}`)
 
   const token = await getAccessToken(cfg)
-  const eventUrl = `${API_BASE}/calendars/${encodeURIComponent(cfg.calendarId)}/events`
+  const eventsUrlOf = (calendarId: string) => `${API_BASE}/calendars/${encodeURIComponent(calendarId)}/events`
+  const officeEventsUrl = eventsUrlOf(cfg.calendarId)
+  const testEventsUrl = cfg.testCalendarId ? eventsUrlOf(cfg.testCalendarId) : null
   const eventId = calendarEventId(bookingId)
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
 
@@ -337,21 +357,22 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
   const isActive =
     row && CALENDAR_ACTIVE_STATUSES.has(row.status as BookingStatus) && row.pickup_utc
 
+  // The calendar this booking's event lives in. For a test reservation the office event is removed first, and the rest
+  // of the sync works on the test calendar only, or ends here when there is none.
+  let eventUrl = officeEventsUrl
+  let removed = false
   if (isTest) {
-    const res = await fetch(`${eventUrl}/${eventId}`, { method: 'DELETE', headers })
-    if (!res.ok && res.status !== 404 && res.status !== 410) {
-      throw new Error(`Calendar delete failed: ${res.status}`)
-    }
-    return { action: res.ok ? 'deleted' : 'skipped', reason: 'test_booking' }
+    removed = await deleteEvent(`${officeEventsUrl}/${eventId}`, headers)
+    if (!testEventsUrl) return { action: removed ? 'deleted' : 'skipped', reason: 'test_booking' }
+    eventUrl = testEventsUrl
   }
 
   if (!isActive) {
-    const res = await fetch(`${eventUrl}/${eventId}`, { method: 'DELETE', headers })
-    // 404 = never created, 410 = already deleted
-    if (!res.ok && res.status !== 404 && res.status !== 410) {
-      throw new Error(`Calendar delete failed: ${res.status}`)
-    }
-    return { action: res.ok ? 'deleted' : 'skipped', reason: res.ok ? undefined : 'no_event' }
+    if (await deleteEvent(`${eventUrl}/${eventId}`, headers)) removed = true
+    // A missing row (purged) may have been a test reservation, so the test calendar is cleaned too.
+    if (!row && testEventsUrl && (await deleteEvent(`${testEventsUrl}/${eventId}`, headers))) removed = true
+    const reason = isTest ? 'test_booking' : removed ? undefined : 'no_event'
+    return { action: removed ? 'deleted' : 'skipped', reason }
   }
 
   const assignments = (row.driver_assignments ?? []) as Array<{
@@ -443,13 +464,15 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
     reservation,
   })
 
+  const upserted: CalendarSyncResult = isTest ? { action: 'upserted', reason: 'test_calendar' } : { action: 'upserted' }
+
   // PUT restores a previously deleted (cancelled) event with the same ID too.
   const put = await fetch(`${eventUrl}/${eventId}`, {
     method: 'PUT',
     headers,
     body: JSON.stringify(body),
   })
-  if (put.ok) return { action: 'upserted' }
+  if (put.ok) return upserted
   if (put.status !== 404) throw new Error(`Calendar update failed: ${put.status}`)
 
   const insert = await fetch(eventUrl, {
@@ -458,5 +481,5 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
     body: JSON.stringify({ id: eventId, ...body }),
   })
   if (!insert.ok) throw new Error(`Calendar insert failed: ${insert.status}`)
-  return { action: 'upserted' }
+  return upserted
 }
