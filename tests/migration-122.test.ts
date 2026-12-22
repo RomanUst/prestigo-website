@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { readFileSync } from 'fs'
+import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { describe, it, expect } from 'vitest'
-import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
+import { latestFunctionBody, latestFunctionDefinition, loadMigration } from './helpers/latest-migration'
 
 // Phase 100, plan 100-03: text contract of migration 122 (the exchange log: size caps, time index, erasure).
 // Plan 100-04 adds the purge scan and its listing; plan 100-05 adds the delete to the same file (the last block here).
@@ -509,6 +509,7 @@ describe('122 scan: a blocked row stops the whole run, and the run is bounded', 
 
 // -- The catalogue checks: a database whose shape the scan does not fully know is refused (D-17) -----------------------
 // The lists below are the facts the scan was built on. Plan 100-05 checks DELETED_BY_PURGE against its delete body.
+// The guard at the end of the parity cases reads every later migration, so these lists cannot fall behind unseen.
 
 // Tables with a foreign key to public.bookings: production, read 2026-12-22, plus gnet_partner_events of migration 116.
 const BOOKING_FK_CHILDREN = [
@@ -623,27 +624,6 @@ describe('122 scan: allow-list parity (D-17)', () => {
     expect(new Set(BOOKING_ID_COLUMNS_PRODUCTION).size).toBe(24)
   })
 
-  it('adds exactly the booking id columns that migrations 116, 117, 121 and 122 create', () => {
-    const added: string[] = []
-    for (const file of [
-      '116_gnet_partner_changes.sql',
-      '117_gnet_partner_update.sql',
-      '121_gnet_test_flag.sql',
-      FILE,
-    ]) {
-      const sql = loadMigration(file)
-      for (const t of sql.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\n\);/g)) {
-        for (const c of t[2].matchAll(/^\s+((?:\w+_)?booking_ids?)\s/gm)) added.push(`${t[1]}.${c[1]}`)
-      }
-      for (const a of sql.matchAll(/ALTER TABLE public\.(\w+)\s+([^;]*);/g)) {
-        for (const c of a[2].matchAll(/ADD COLUMN (?:IF NOT EXISTS )?((?:\w+_)?booking_ids?)\s/g)) {
-          added.push(`${a[1]}.${c[1]}`)
-        }
-      }
-    }
-    expect(added.sort()).toEqual(sorted(BOOKING_ID_COLUMNS_ADDED))
-  })
-
   it('gives every allow-listed table a treatment: it blocks or plan 100-05 deletes it', () => {
     const allowed = new Set([
       ...(literalArray('v_booking_children') ?? []),
@@ -664,6 +644,141 @@ describe('122 scan: allow-list parity (D-17)', () => {
     expect(referenceBlock).toContain('FROM public.chat_leads l WHERE l.converted_booking_id = c.id')
     expect(referenceBlock).toContain('FROM public.erasure_requests e WHERE c.id = ANY (e.booking_ids)')
     expect(referenceBlock).toContain('FROM public.bookings o WHERE o.linked_booking_id = c.id')
+  })
+})
+
+// -- The guard over later migrations (WR-01) ---------------------------------------------------------------------------
+// The scan refuses a database with a booking reference it does not know. These cases make the migration that creates
+// such a reference fail here, on the day it is written, and not on the day the owner runs the purge.
+
+type BookingReferences = { columns: string[]; foreignKeys: { child: string; parent: string }[] }
+
+/** What a migration text creates that the scan has to know. */
+function bookingReferencesIn(_sql: string): BookingReferences {
+  return { columns: [], foreignKeys: [] }
+}
+
+describe('the detector of new booking references', () => {
+  const nothing = { columns: [], foreignKeys: [] }
+
+  it('reports a column named like a booking id, with or without a foreign key', () => {
+    expect(
+      bookingReferencesIn(`CREATE TABLE IF NOT EXISTS public.gps_points (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        trip_booking_id uuid NOT NULL, -- a comment, with a comma and a ) bracket
+        lat numeric(9, 6)
+      );`),
+    ).toEqual({ columns: ['gps_points.trip_booking_id'], foreignKeys: [] })
+  })
+
+  it('reports a foreign key to bookings whatever the column is called', () => {
+    expect(
+      bookingReferencesIn(`CREATE TABLE public.rides (
+        id uuid PRIMARY KEY,
+        ride uuid REFERENCES public.bookings(id) ON DELETE CASCADE
+      );`),
+    ).toEqual({ columns: [], foreignKeys: [{ child: 'rides', parent: 'bookings' }] })
+  })
+
+  it('reports a column added by ALTER TABLE as both', () => {
+    expect(
+      bookingReferencesIn(`ALTER TABLE public.driver_positions
+        ADD COLUMN IF NOT EXISTS speed integer,
+        ADD COLUMN IF NOT EXISTS booking_id uuid REFERENCES public.bookings(id);`),
+    ).toEqual({
+      columns: ['driver_positions.booking_id'],
+      foreignKeys: [{ child: 'driver_positions', parent: 'bookings' }],
+    })
+  })
+
+  it('reports a reference to an assignment or a GNet row under that parent, also as a table constraint', () => {
+    expect(
+      bookingReferencesIn(`CREATE TABLE public.gps_tracks (
+        id uuid PRIMARY KEY,
+        leg uuid REFERENCES public.driver_assignments(id),
+        partner_row uuid,
+        CONSTRAINT gps_tracks_partner_fk FOREIGN KEY (partner_row) REFERENCES public.gnet_bookings(id)
+      );
+      DO $$ BEGIN
+        ALTER TABLE public.gps_alerts
+          ADD CONSTRAINT gps_alerts_trip_fk FOREIGN KEY (trip) REFERENCES public.bookings (id);
+      END $$;`).foreignKeys,
+    ).toEqual([
+      { child: 'gps_tracks', parent: 'driver_assignments' },
+      { child: 'gps_tracks', parent: 'gnet_bookings' },
+      { child: 'gps_alerts', parent: 'bookings' },
+    ])
+  })
+
+  it('reports nothing for a table without either, and nothing from a comment or a function signature', () => {
+    expect(
+      bookingReferencesIn(`-- CREATE TABLE public.old (booking_id uuid REFERENCES public.bookings(id));
+      /* ALTER TABLE public.old ADD COLUMN booking_id uuid; */
+      CREATE TABLE public.settings (
+        key text PRIMARY KEY CHECK (key <> 'booking_id'),
+        booking_count integer,
+        driver uuid REFERENCES public.drivers(id)
+      );
+      ALTER TABLE public.settings ADD CONSTRAINT settings_key_check CHECK (key <> '');
+      CREATE OR REPLACE FUNCTION public.f() RETURNS TABLE (booking_id uuid) LANGUAGE sql AS $$ SELECT NULL::uuid $$;`),
+    ).toEqual(nothing)
+  })
+})
+
+describe('122 scan: the allow-list guard reads every migration from 116 on (WR-01)', () => {
+  // Booking id columns that a migration written AFTER the apply of 122 creates. Such a migration re-creates the scan
+  // with a longer list; the parity cases above stay on the text of 122.
+  const BOOKING_ID_COLUMNS_AFTER_APPLY: string[] = []
+
+  const files = readdirSync(join(process.cwd(), 'supabase', 'migrations'))
+    .filter((f) => f.endsWith('.sql') && Number(f.split('_')[0]) >= 116)
+    .sort()
+  const found = files.map((file) => ({ file, ...bookingReferencesIn(loadMigration(file)) }))
+  const columns = found.flatMap((f) => f.columns.map((column) => ({ file: f.file, column })))
+  const foreignKeys = found.flatMap((f) => f.foreignKeys.map((key) => ({ file: f.file, ...key })))
+
+  // The lists of the LAST definition of the scan, so that a migration written after the apply can extend them.
+  const listed = (variable: string): string[] => {
+    const text = norm(latestFunctionDefinition('gnet_test_purge_scan').text)
+    const array = new RegExp(`${variable} text\\[\\] := ARRAY\\[([^\\]]*)\\]`).exec(text)
+    return array ? [...array[1].matchAll(/'([a-z0-9_.]+)'/g)].map((m) => m[1]) : []
+  }
+
+  const whatToDo = (name: string, file: string) =>
+    `${file} creates a booking reference the purge does not know: ${name}. Add it to the lists of gnet_test_purge_scan ` +
+    'and give it a treatment (it blocks a run, or gnet_test_purge_delete removes it): in migration 122 while that is a ' +
+    'file, in a new migration after the apply. Until then every purge run is refused.'
+
+  it('reads the files, so that it cannot pass by reading nothing', () => {
+    const numbers = files.map((f) => Number(f.split('_')[0]))
+    expect(numbers).toEqual(expect.arrayContaining([116, 117, 120, 121, 122]))
+    expect(Math.min(...numbers)).toBe(116)
+  })
+
+  it('knows every booking id column those files create', () => {
+    const list = listed('v_booking_columns')
+    for (const { file, column } of columns) expect(list, whatToDo(column, file)).toContain(column)
+  })
+
+  it('knows every child of bookings, of an assignment and of a GNet row those files create', () => {
+    const lists: Record<string, string[]> = {
+      bookings: listed('v_booking_children'),
+      driver_assignments: listed('v_assignment_children'),
+      gnet_bookings: listed('v_gnet_children'),
+    }
+    for (const { file, child, parent } of foreignKeys) {
+      expect(lists[parent], whatToDo(`${child} (foreign key to ${parent})`, file)).toContain(child)
+    }
+    // The one table of these files that the detector must see today (116 section 3).
+    expect(foreignKeys.map((k) => `${k.child} -> ${k.parent}`)).toEqual(
+      expect.arrayContaining(['gnet_partner_events -> bookings', 'gnet_partner_events -> driver_assignments']),
+    )
+  })
+
+  it('finds exactly the columns added on top of the production list, so a removed one is noticed too', () => {
+    expect([...new Set(columns.map((c) => c.column))].sort()).toEqual(
+      sorted([...BOOKING_ID_COLUMNS_ADDED, ...BOOKING_ID_COLUMNS_AFTER_APPLY]),
+    )
   })
 })
 
