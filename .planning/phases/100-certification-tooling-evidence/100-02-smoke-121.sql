@@ -26,7 +26,9 @@
 --   stats_excludes         stats_trips() leaves confirmed test reservations out and keeps a confirmed real one
 --   search_filter          p_test NULL, 'only', 'hide' and another word; the nine-argument form is gone and the calls of
 --                          the deployed code still resolve
---   triggers_present       sanity only: without the two triggers stamp_at_intake and assign_guard_both_ways fail first
+--   search_sort_time       the re-created function kept the pickup-time order of migration 120 inside one day: earliest
+--                          first for pickup_asc, latest first for pickup_desc, in the whole list and in a page of one
+--   triggers_present      sanity only: without the two triggers stamp_at_intake and assign_guard_both_ways fail first
 --   grants                 anon and authenticated execute none of the six functions; service_role executes the four that
 --                          the application calls
 -- Not proven here: the race of a reservation arriving while its sender is switched needs two sessions. The row locks
@@ -64,8 +66,9 @@ DECLARE
   ok         boolean;
   queue_on   boolean;
 BEGIN
-  -- Step 1: stamp_off_partner. Reservation A of a new throwaway account.
-  j := public.gnet_intake_new('SMOKE-100-02-A', 'SMOKE-RES-100-02-A', 'PRG-SMK102A', bk, '{}'::jsonb,
+  -- Step 1: stamp_off_partner. Reservation A of a new throwaway account. It picks up late, for search_sort_time.
+  j := public.gnet_intake_new('SMOKE-100-02-A', 'SMOKE-RES-100-02-A', 'PRG-SMK102A',
+         bk || jsonb_build_object('pickup_time', '18:00'), '{}'::jsonb,
          'SMOKE-100-02', 'Smoke Account', 'REQ-100-02', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
   bkA := (j ->> 'booking_id')::uuid;
   pid := (j ->> 'partner_id')::uuid;
@@ -97,8 +100,9 @@ BEGIN
   IF ok IS NOT TRUE THEN RAISE EXCEPTION 'SMOKE_FAIL_121 hold_default %', ok; END IF;
   r := r || 'hold_default ';
 
-  -- Step 4: stamp_at_intake. B arrives for the same account.
-  j := public.gnet_intake_new('SMOKE-100-02-B', 'SMOKE-RES-100-02-B', 'PRG-SMK102B', bk, '{}'::jsonb,
+  -- Step 4: stamp_at_intake. B arrives for the same account. It picks up early, for search_sort_time.
+  j := public.gnet_intake_new('SMOKE-100-02-B', 'SMOKE-RES-100-02-B', 'PRG-SMK102B',
+         bk || jsonb_build_object('pickup_time', '08:00'), '{}'::jsonb,
          'SMOKE-100-02', 'Smoke Account', 'REQ-100-02', 'SEDAN', 'business', true, 'Europe/Prague', 'default');
   bkB := (j ->> 'booking_id')::uuid;
   SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id = bkB AND bo.is_test = true;
@@ -273,7 +277,36 @@ BEGIN
   IF total IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_121 search_filter eight names total=%', total; END IF;
   r := r || 'search_filter ';
 
-  -- Step 12: triggers_present (sanity only, see the header).
+  -- Step 12: search_sort_time. All five smoke reservations are on one date: B at 08:00, C, D and E at 10:00, A at
+  -- 18:00, and one transaction gives them one created_at, so only the time key can put them in order. The whole list
+  -- checks the order of the answer, the page of one checks the order in which the page is cut.
+  SELECT q.total_count, q.rows INTO total, j
+    FROM public.admin_search_bookings(p_query => 'PRG-SMK102', p_sort => 'pickup_asc') q;
+  IF total IS DISTINCT FROM 5 OR (j -> 0 ->> 'pickup_time') IS DISTINCT FROM '08:00'
+     OR (j -> 4 ->> 'pickup_time') IS DISTINCT FROM '18:00' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 search_sort_time asc total=% first=% last=%',
+      total, j -> 0 ->> 'pickup_time', j -> 4 ->> 'pickup_time';
+  END IF;
+  SELECT q.total_count, q.rows INTO total, j
+    FROM public.admin_search_bookings(p_query => 'PRG-SMK102', p_sort => 'pickup_desc') q;
+  IF total IS DISTINCT FROM 5 OR (j -> 0 ->> 'pickup_time') IS DISTINCT FROM '18:00'
+     OR (j -> 4 ->> 'pickup_time') IS DISTINCT FROM '08:00' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 search_sort_time desc total=% first=% last=%',
+      total, j -> 0 ->> 'pickup_time', j -> 4 ->> 'pickup_time';
+  END IF;
+  SELECT q.rows INTO j
+    FROM public.admin_search_bookings(p_query => 'PRG-SMK102', p_sort => 'pickup_asc', p_limit => 1) q;
+  IF (j -> 0 ->> 'pickup_time') IS DISTINCT FROM '08:00' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 search_sort_time asc page of one=%', j -> 0 ->> 'pickup_time';
+  END IF;
+  SELECT q.rows INTO j
+    FROM public.admin_search_bookings(p_query => 'PRG-SMK102', p_sort => 'pickup_desc', p_limit => 1) q;
+  IF (j -> 0 ->> 'pickup_time') IS DISTINCT FROM '18:00' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_121 search_sort_time desc page of one=%', j -> 0 ->> 'pickup_time';
+  END IF;
+  r := r || 'search_sort_time ';
+
+  -- Step 13: triggers_present (sanity only, see the header).
   SELECT pg_get_triggerdef(t.oid) INTO tg
     FROM pg_trigger t
    WHERE t.tgrelid = 'public.gnet_bookings'::regclass AND t.tgname = 'gnet_bookings_stamp_test';
@@ -291,7 +324,7 @@ BEGIN
   END IF;
   r := r || 'triggers_present ';
 
-  -- Step 13: grants.
+  -- Step 14: grants.
   FOREACH s IN ARRAY ARRAY[
     'public.gnet_stamp_test_booking()',
     'public.gnet_partner_test_preview(uuid)',
@@ -316,6 +349,6 @@ BEGIN
   END LOOP;
   r := r || 'grants ';
 
-  -- Step 14: roll everything back.
+  -- Step 15: roll everything back.
   RAISE EXCEPTION 'SMOKE_OK_121 %', r;
 END $$;
