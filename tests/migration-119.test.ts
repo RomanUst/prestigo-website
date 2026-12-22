@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
 
 // Phase 100, plan 100-03: text contract of migration 119 (the exchange log: size caps, time index, erasure).
-// Plan 100-04 adds the purge scan and its listing; plan 100-05 adds the delete to the same file and extends these tests.
+// Plan 100-04 adds the purge scan and its listing; plan 100-05 adds the delete to the same file (the last block here).
 // Nothing here touches a database; the live proof is the rolled-back smoke of plan 100-05.
 
 const FILE = '119_gnet_purge_exchange_log.sql'
@@ -67,6 +67,7 @@ describe('119: header', () => {
   it('numbers what the file adds and states the rules', () => {
     expect(header).toContain('What this file adds:')
     expect(header).toMatch(/1\. /)
+    expect(header).toContain('public.gnet_test_purge_delete(integer, text, text)')
     expect(header).toContain('Rules kept here:')
   })
 })
@@ -91,7 +92,12 @@ describe('119: scope of the file', () => {
 
   it('creates exactly the functions of this file', () => {
     const names = [...m119.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
-    expect(names.sort()).toEqual(['erasure_anonymise_person', 'gnet_test_purge_list', 'gnet_test_purge_scan'])
+    expect(names.sort()).toEqual([
+      'erasure_anonymise_person',
+      'gnet_test_purge_delete',
+      'gnet_test_purge_list',
+      'gnet_test_purge_scan',
+    ])
   })
 })
 
@@ -349,10 +355,13 @@ describe('119 gnet_test_purge_scan: the five-part match and the hold (D-14, D-16
     for (const column of PERSONAL) expect(scan, column).not.toContain(column)
   })
 
-  it('is the only place the hold is read, and nothing in the file writes it (D-16)', () => {
+  it('is read only by the scan and by the locks of the delete, and nothing in the file writes it (D-16)', () => {
     const uses = (t: string) => t.match(/evidence_hold/g)?.length ?? 0
+    const del = bodyIn(m119, 'gnet_test_purge_delete')
     expect(uses(scan)).toBeGreaterThan(0)
-    expect(uses(m119)).toBe(uses(scan))
+    expect(uses(m119)).toBe(uses(scan) + uses(del))
+    // In the delete the hold only ever narrows a lock to the released senders.
+    expect(uses(del)).toBe(del.match(/p\.evidence_hold = false/g)?.length ?? 0)
     expect(m119).not.toMatch(/UPDATE\s+public\.gnet_partners/i)
     expect(m119).not.toMatch(/INSERT\s+INTO\s+public\.gnet_partners/i)
   })
@@ -734,5 +743,177 @@ describe('119 scan: the three catalogue checks fail closed (D-17)', () => {
   it('raises nothing: an answer carries catalogue names, references and reasons only', () => {
     expect(scan).not.toBe('')
     expect(scan).not.toContain('RAISE')
+  })
+})
+
+// -- The delete (plan 100-05): tied to the listing, limited to the scanned ids ------------------------------------------
+
+const del = bodyIn(m119, 'gnet_test_purge_delete')
+const delFlat = norm(del)
+
+/** Every marker is in the text, and they appear in this order. */
+function expectInOrder(text: string, markers: string[]) {
+  const at = markers.map((marker) => text.indexOf(marker))
+  for (const [i, marker] of markers.entries()) expect(at[i], marker).toBeGreaterThanOrEqual(0)
+  expect(at).toEqual([...at].sort((a, b) => a - b))
+}
+
+const ADVISORY = "PERFORM pg_advisory_xact_lock(hashtextextended('gnet:test-purge', 0));"
+const PARTNER_LOCK =
+  'PERFORM p.id FROM public.gnet_partners p WHERE p.is_test = true AND p.evidence_hold = false ORDER BY p.id FOR UPDATE;'
+const GNET_LOCK =
+  'PERFORM g.id FROM public.gnet_bookings g JOIN public.gnet_partners p ON p.id = g.partner_id WHERE p.is_test = true AND p.evidence_hold = false ORDER BY g.booking_id FOR UPDATE OF g;'
+const BOOKING_LOCK =
+  'PERFORM b.id FROM public.bookings b WHERE b.is_test = true AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g JOIN public.gnet_partners p ON p.id = g.partner_id WHERE p.is_test = true AND p.evidence_hold = false) ORDER BY b.id FOR UPDATE;'
+const SCAN_CALL = 'v_scan := public.gnet_test_purge_scan();'
+
+const INVALID =
+  "IF p_expected_count IS NULL OR p_fingerprint IS NULL OR p_actor IS NULL OR btrim(p_actor) = '' OR char_length(p_actor) > 200 THEN RETURN jsonb_build_object('status', 'invalid'); END IF;"
+const BLOCKED =
+  "IF v_scan ->> 'status' IS DISTINCT FROM 'ok' THEN RETURN jsonb_build_object('status', 'blocked', 'reason', v_scan ->> 'reason', 'detail', v_scan ->> 'detail'); END IF;"
+const NOTHING = "IF v_count = 0 THEN RETURN jsonb_build_object('status', 'nothing'); END IF;"
+const MISMATCH =
+  "IF v_count IS DISTINCT FROM p_expected_count OR (v_scan ->> 'fingerprint') IS DISTINCT FROM p_fingerprint THEN RETURN jsonb_build_object('status', 'mismatch', 'count', v_count); END IF;"
+
+const byBooking = (table: string, alias: string) =>
+  `DELETE FROM public.${table} ${alias} WHERE ${alias}.booking_id = ANY (v_ids);`
+
+// Every DELETE statement of the function, word for word and in order. A statement that is wider than the scanned ids, a
+// new one or a moved one fails here.
+const DELETE_STATEMENTS = [
+  'DELETE FROM public.gnet_exchange_log x WHERE x.booking_id = ANY (v_ids) OR (x.booking_id IS NULL AND x.transaction_id = ANY (v_tx));',
+  "DELETE FROM public.integration_outbox o WHERE o.aggregate_type = 'booking' AND o.aggregate_id = ANY (v_ids);",
+  byBooking('email_log', 'l'),
+  byBooking('gnet_partner_events', 'pe'),
+  byBooking('booking_stop_marks', 'm'),
+  byBooking('driver_assignments', 'd'),
+  byBooking('gnet_close_versions', 'cv'),
+  byBooking('gnet_status_pushes', 'sp'),
+  byBooking('booking_passengers', 'bp'),
+  byBooking('booking_location_parts', 'lp'),
+  byBooking('booking_notes', 'bn'),
+  byBooking('booking_stops', 'bs'),
+  byBooking('booking_status_log', 'sl'),
+  byBooking('booking_edit_audit_log', 'a'),
+  byBooking('booking_identity', 'bi'),
+  byBooking('booking_manage_tokens', 'mt'),
+  "DELETE FROM public.booking_change_requests r WHERE r.booking_id = ANY ($1)' USING v_ids;",
+  byBooking('gnet_bookings', 'g'),
+  'DELETE FROM public.bookings b WHERE b.id = ANY (v_ids);',
+]
+
+const deletes = delFlat.match(/DELETE FROM [^;]*;/g) ?? []
+const firstDelete = () => delFlat.indexOf('DELETE FROM ')
+
+describe('119 gnet_test_purge_delete: locked, re-scanned and tied to the listing (D-14)', () => {
+  it('is the latest definition: plpgsql, SECURITY DEFINER, empty search_path, three arguments', () => {
+    expect(del).not.toBe('')
+    expect(latestFunctionBody('gnet_test_purge_delete')).toBe(del)
+    expect(delFlat).toContain(
+      "CREATE OR REPLACE FUNCTION public.gnet_test_purge_delete( p_expected_count integer, p_fingerprint text, p_actor text ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''",
+    )
+  })
+
+  it('answers invalid for a NULL argument or a blank or over-long actor, before any lock', () => {
+    expectInOrder(delFlat, [INVALID, ADVISORY])
+    expect(delFlat.slice(0, delFlat.indexOf(INVALID))).not.toContain('public.gnet_partners')
+  })
+
+  it('locks in order: one fixed key, released test senders, their GNet rows, their test bookings by id; then scans', () => {
+    expectInOrder(delFlat, [ADVISORY, PARTNER_LOCK, GNET_LOCK, BOOKING_LOCK, SCAN_CALL])
+  })
+
+  it('reads the scan once, and the count, the ids and the partner ids from that one answer', () => {
+    expect(delFlat.match(/gnet_test_purge_scan\(\)/g)).toHaveLength(1)
+    expect(delFlat).toContain("v_count := (v_scan ->> 'count')::integer;")
+    expect(delFlat).toContain("v_ids := ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(v_scan -> 'ids') AS x);")
+    expect(delFlat).toContain(
+      "v_partner_ids := ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(v_scan -> 'partner_ids') AS x);",
+    )
+    expect(delFlat).toContain(
+      "v_refs := ARRAY(SELECT e ->> 'reference' FROM jsonb_array_elements(v_scan -> 'removable') AS e);",
+    )
+  })
+
+  it('removes nothing unless the scan is ok, has something, and matches the count and the fingerprint passed in', () => {
+    expectInOrder(delFlat, [SCAN_CALL, BLOCKED, NOTHING, MISMATCH, 'DELETE FROM '])
+    const before = delFlat.slice(0, firstDelete())
+    expect(before).not.toMatch(/\b(INSERT INTO|DELETE FROM|TRUNCATE)\b|UPDATE public\.|gcal_sync_post/)
+  })
+})
+
+describe('119 gnet_test_purge_delete: one ordered delete, only the scanned ids (D-17, D-23)', () => {
+  it('holds exactly these DELETE statements, in this order', () => {
+    expect(deletes).toEqual(DELETE_STATEMENTS)
+  })
+
+  it('restricts every one of them by the scanned ids', () => {
+    expect(deletes.length).toBe(19)
+    for (const statement of deletes) {
+      expect(statement, statement).toMatch(/= ANY \((v_ids|v_tx)\)|= ANY \(\$1\)' USING v_ids;$/)
+    }
+  })
+
+  it('deletes exactly the tables of DELETED_BY_PURGE, in that order', () => {
+    expect(deletes.map((statement) => /^DELETE FROM public\.(\w+) /.exec(statement)?.[1])).toEqual(DELETED_BY_PURGE)
+  })
+
+  it('writes nothing else than those deletes and the run record', () => {
+    expect(del).not.toBe('')
+    expect(delFlat).not.toMatch(/UPDATE public\.|TRUNCATE/)
+    expect(delFlat.match(/INSERT INTO [\w.]+/g)).toEqual(['INSERT INTO public.gnet_test_purge_runs'])
+  })
+
+  it('reads the transaction ids of the bookings before any delete', () => {
+    expectInOrder(delFlat, [
+      'v_tx := ARRAY(SELECT g.transaction_id FROM public.gnet_bookings g WHERE g.booking_id = ANY (v_ids));',
+      'DELETE FROM public.gnet_exchange_log ',
+      'DELETE FROM public.gnet_bookings ',
+    ])
+  })
+
+  it('reaches booking_change_requests only where the table exists', () => {
+    expect(delFlat).toContain(
+      "IF to_regclass('public.booking_change_requests') IS NOT NULL THEN EXECUTE 'DELETE FROM public.booking_change_requests r WHERE r.booking_id = ANY ($1)' USING v_ids; END IF;",
+    )
+    expect(delFlat.match(/booking_change_requests/g)).toHaveLength(2)
+  })
+
+  it('never deletes from a money table, an identity, a chat lead or a partner (A-05)', () => {
+    expect(del).not.toBe('')
+    for (const table of [...MONEY_TABLES, 'contact_identities', 'chat_leads', 'gnet_partners']) {
+      expect(delFlat, table).not.toContain(`DELETE FROM public.${table} `)
+    }
+  })
+})
+
+describe('119 gnet_test_purge_delete: drift, run record, calendar and grants (D-17)', () => {
+  it('raises purge_count_drift right after the bookings delete when the number differs, and catches nothing', () => {
+    expect(delFlat).toContain(
+      "DELETE FROM public.bookings b WHERE b.id = ANY (v_ids); GET DIAGNOSTICS v_deleted = ROW_COUNT; IF v_deleted IS DISTINCT FROM v_count THEN RAISE EXCEPTION 'purge_count_drift'; END IF;",
+    )
+    expect(delFlat.match(/RAISE /g)).toHaveLength(1)
+    expect(delFlat).not.toContain('EXCEPTION WHEN')
+  })
+
+  it('writes one run record, queues one calendar call per removed booking and answers purged', () => {
+    expectInOrder(delFlat, [
+      "RAISE EXCEPTION 'purge_count_drift';",
+      "INSERT INTO public.gnet_test_purge_runs (actor, partner_ids, booking_count, booking_references, fingerprint) VALUES (p_actor, v_partner_ids, v_count, v_refs, v_scan ->> 'fingerprint') RETURNING id INTO v_run_id;",
+      'FOREACH v_id IN ARRAY v_ids LOOP PERFORM public.gcal_sync_post(v_id); END LOOP;',
+      "RETURN jsonb_build_object('status', 'purged', 'count', v_count, 'run_id', v_run_id);",
+    ])
+  })
+
+  it('is callable by the service role only', () => {
+    const revoke =
+      'REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_delete(integer, text, text) FROM PUBLIC, anon, authenticated;'
+    expect(m119).toContain(revoke)
+    expect(m119.indexOf(revoke)).toBeGreaterThan(
+      m119.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_delete('),
+    )
+    expect(m119).toContain(
+      'GRANT EXECUTE ON FUNCTION public.gnet_test_purge_delete(integer, text, text) TO service_role;',
+    )
   })
 })
