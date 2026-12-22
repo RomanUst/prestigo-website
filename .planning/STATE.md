@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-15-PLAN.md
-last_updated: "2026-12-22T16:19:27.416Z"
+stopped_at: Completed 100-18-PLAN.md
+last_updated: "2026-12-22T16:25:01.605Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: a2b4fcbf811f24f0a0e31ba96245dd2b0c77a6d8
+state_head: aba1f872bab5f071faa2e0ae491768f71c9dbb11
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 118
+  completed_plans: 119
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 23 of 29
+Plan: 24 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -334,6 +334,7 @@ Recent decisions affecting current work:
 - [Phase 100]: Purge script: list by default; --delete needs the typed phrase with the count; exit 3 when the outcome of a delete is unknown. Run only against a fake curl so far
 - [Phase 100]: 100-15: a partner notice held back by the test-driver rule counts as handled (stamped, never re-sent) and the office 'Changed by partner' mail says the driver was not told
 - [Phase 100]: 100-15: the new GNet partner account mail is never prefixed with [TEST] (the account cannot be a test sender yet) - provisional owner choice
+- [Phase 100]: 100-18: a test calendar block carries the month-item aria-label of the UI contract; blocks that are not test stay without an aria-label. UI choices 5 and 6 are provisional (owner review).
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -525,8 +526,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T16:19:27.198Z
-Stopped at: Completed 100-15-PLAN.md
+Last session: 2026-12-22T16:25:01.374Z
+Stopped at: Completed 100-18-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -717,6 +718,7 @@ Resume file: None
 | Phase 100 P23 | 4 min | 2 tasks | 3 files |
 | Phase 100 P25 | 8 min | 3 tasks | 2 files |
 | Phase 100 P15 | 9min | 3 tasks | 7 files |
+| Phase 100 P18 | 5 min | 3 tasks | 7 files |
 
 ## Operator Next Steps
 
