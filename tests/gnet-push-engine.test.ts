@@ -26,7 +26,7 @@ import {
   type GnetSendContext,
 } from '@/lib/gnet-push'
 import { buildCloseLines, closeVersionToFees } from '@/lib/gnet-close-lines'
-import { GnetClientError } from '@/lib/gnet-client'
+import { GnetClientError, type GnetHttpAttempt, type GnetPushDetails } from '@/lib/gnet-client'
 import { GnetTokenError } from '@/lib/gnet-token'
 import {
   DECLINE_REASON_CODES,
@@ -38,6 +38,10 @@ import {
 } from '@/lib/gnet-push-state'
 import { CLOSE_CORRECTION_WINDOW_MS, createLedgerDouble, LEDGER_STATES, type LedgerDouble } from './helpers/gnet-ledger-double'
 import { latestCheckValues, loadMigration } from './helpers/latest-migration'
+
+// The default writer of the exchange rows; setup() passes its own no-op, so only the case about the default sees this.
+const { mockRecordOutbound } = vi.hoisted(() => ({ mockRecordOutbound: vi.fn() }))
+vi.mock('@/lib/gnet-exchange-writer', () => ({ recordOutboundExchanges: mockRecordOutbound }))
 
 const TAG = '[test-engine]'
 
@@ -55,15 +59,17 @@ function setup(d: LedgerDouble, over: Partial<GnetPushEngineDeps> = {}) {
   const send = vi.fn().mockResolvedValue(undefined)
   const sleep = vi.fn().mockResolvedValue(undefined)
   const publish = vi.fn().mockResolvedValue(true)
+  const recordExchanges = vi.fn().mockResolvedValue(undefined)
   const deps: GnetPushEngineDeps = {
     ledger: d.ledger,
     send,
     sleep,
     publish,
     loadContext: d.loadContext,
+    recordExchanges,
     ...over,
   }
-  return { deps, send, sleep, publish }
+  return { deps, send, sleep, publish, recordExchanges }
 }
 
 function push(
@@ -687,11 +693,20 @@ describe('what goes on the wire (STAT-03, D-08, D-18, D-21)', () => {
     await deliverPlannedGnetPushes(d.bookingId, plan.watchdogKey, 'manual', deps)
 
     expect(send).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledWith('RES-1', 'REJECT', null, {
-      transactionId: 'TX-1',
-      providerResNo: 'PR-0001',
-      providerNote: declineProviderNote('no_vehicle', 'Sorry about this'),
-    })
+    expect(send).toHaveBeenCalledWith(
+      'RES-1',
+      'REJECT',
+      null,
+      expect.objectContaining({
+        transactionId: 'TX-1',
+        providerResNo: 'PR-0001',
+        providerNote: declineProviderNote('no_vehicle', 'Sorry about this'),
+      }),
+    )
+    // Nothing else is handed over besides the observer: no chauffeur, vehicle or price lines.
+    expect(Object.keys(send.mock.calls[0][3]).sort()).toEqual([
+      'onAttempt', 'providerNote', 'providerResNo', 'transactionId',
+    ])
     expect(d.gnet.exchangeClosedCode).toBe('REJECT')
   })
 })
@@ -1623,5 +1638,201 @@ describe('review WR-03 (migration 112): the record is tied to its claim', () => 
 
     expect(send).not.toHaveBeenCalled()
     expect(result.stop).toMatchObject({ reason: 'error', error: 'claim_without_lease' })
+  })
+})
+
+// == Phase 100: the HTTP attempts of a push are written to the exchange log (D-19, D-21, D-29, A-02) ==================
+
+describe('exchange rows: the drain writes the HTTP attempts of a push after the ledger record', () => {
+  const attempt = (over: Partial<GnetHttpAttempt> = {}): GnetHttpAttempt => ({
+    startedAt: new Date('2026-12-22T10:00:00.000Z'),
+    body: { status: 'CONFIRMED' },
+    httpStatus: 200,
+    ok: true,
+    responseText: '"OK"',
+    ...over,
+  })
+
+  /** A client double: reports the attempts to the observer of the details, then answers or throws. */
+  function sendReporting(attempts: GnetHttpAttempt[], error?: Error) {
+    return vi.fn(async (_resNo: string, _status: string, _amount: string | null, details: GnetPushDetails) => {
+      for (const a of attempts) details.onAttempt?.(a)
+      if (error) throw error
+    })
+  }
+
+  const confirmed = () => createLedgerDouble({ gnet: { agreedAmountEur: 120 } })
+
+  async function planned(d: LedgerDouble) {
+    await d.ledger.plan({ bookingId: d.bookingId, target: 'CONFIRMED', kind: 'status' })
+  }
+
+  const drain = (d: LedgerDouble, deps: GnetPushEngineDeps) =>
+    drainGnetPushes(d.bookingId, { source: 'retry', deps })
+
+  it('a delivered push is recorded once, with the booking, the transaction, the row and the reported attempts', async () => {
+    const d = confirmed()
+    await planned(d)
+    const attempts = [attempt({ httpStatus: 401, ok: false }), attempt()]
+    const { deps, recordExchanges } = setup(d, { send: sendReporting(attempts) })
+
+    const result = await drain(d, deps)
+
+    expect(result.sent).toEqual(['CONFIRMED'])
+    expect(recordExchanges).toHaveBeenCalledTimes(1)
+    expect(recordExchanges).toHaveBeenCalledWith({
+      bookingId: d.bookingId,
+      transactionId: 'TX-1',
+      kind: 'status',
+      code: 'CONFIRMED',
+      attempts,
+    })
+  })
+
+  it('writes directly after ledger.record and before the next claim: the lease never waits for the log', async () => {
+    const d = confirmed()
+    await planned(d)
+    const events: string[] = []
+    const ledger: GnetPushLedger = {
+      ...d.ledger,
+      claim: async (...args) => { events.push('claim'); return d.ledger.claim(...args) },
+      record: async (...args) => { events.push('record'); return d.ledger.record(...args) },
+    }
+    const recordExchanges = vi.fn(async () => { events.push('exchanges') })
+    const { deps } = setup(d, { ledger, recordExchanges, send: sendReporting([attempt()]) })
+
+    await drain(d, deps)
+
+    expect(events).toEqual(['claim', 'record', 'exchanges', 'claim'])
+  })
+
+  it('a push whose ledger record comes back stale is still recorded', async () => {
+    const d = confirmed()
+    await planned(d)
+    const record = vi.fn(async (...args: Parameters<GnetPushLedger['record']>) => ({
+      ...(await d.ledger.record(...args)),
+      stale: true,
+    }))
+    const { deps, recordExchanges } = setup(d, { ledger: { ...d.ledger, record }, send: sendReporting([attempt()]) })
+
+    const result = await drain(d, deps)
+
+    expect(result.sent).toEqual([])
+    expect(recordExchanges).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed push that made HTTP attempts is recorded once, after the ledger recorded the failure', async () => {
+    const d = confirmed()
+    await planned(d)
+    const attempts = [attempt({ httpStatus: 500, ok: false, responseText: 'server error' })]
+    const seen: string[] = []
+    const recordExchanges = vi.fn(async () => { seen.push(d.rows[0].state) })
+    const error = new GnetClientError('API_ERROR', 'GNet returned 500', 500)
+    const { deps } = setup(d, { recordExchanges, send: sendReporting(attempts, error) })
+
+    const result = await drain(d, deps)
+
+    expect(result.stop.reason).toBe('failed')
+    expect(seen).toEqual(['failed'])
+    expect(recordExchanges).toHaveBeenCalledWith(expect.objectContaining({ code: 'CONFIRMED', attempts }))
+  })
+
+  it('a push that failed before any HTTP call is not recorded (D-29)', async () => {
+    const signedOut = confirmed()
+    await planned(signedOut)
+    const noSignIn = setup(signedOut, {
+      send: vi.fn().mockRejectedValue(new GnetTokenError('MISSING_CREDENTIALS', 'no credentials')),
+      alerts: { signin: vi.fn().mockResolvedValue(true) },
+    })
+    await drain(signedOut, noSignIn.deps)
+
+    const noContext = confirmed()
+    await planned(noContext)
+    const gone = setup(noContext, { loadContext: vi.fn().mockResolvedValue(null) })
+    await drain(noContext, gone.deps)
+
+    expect(signedOut.rows[0].state).toBe('failed')
+    expect(noContext.rows[0].state).toBe('failed')
+    expect(noSignIn.recordExchanges).not.toHaveBeenCalled()
+    expect(gone.recordExchanges).not.toHaveBeenCalled()
+  })
+
+  it('each push of one drain is recorded with its own attempts only, and an update row keeps its kind', async () => {
+    const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
+    let calls = 0
+    const send = vi.fn(async (_r: string, _s: string, _a: string | null, details: GnetPushDetails) => {
+      calls += 1
+      details.onAttempt?.(attempt({ body: { call: calls } }))
+    })
+    const { deps, recordExchanges } = setup(d, { send })
+
+    await push(d, deps, 'en_route')
+    await push(d, deps, 'en_route', { kind: 'update' })
+
+    expect(recordExchanges.mock.calls.map(([input]) => [input.kind, input.code, input.attempts.map((a: GnetHttpAttempt) => a.body)]))
+      .toEqual([
+        ['status', 'ASSIGNED', [{ call: 1 }]],
+        ['status', 'EN_ROUTE', [{ call: 2 }]],
+        ['update', expect.any(String), [{ call: 3 }]],
+      ])
+  })
+
+  it('a ledger record that throws still leaves the attempts, and the drain ends as it does today', async () => {
+    const d = confirmed()
+    await planned(d)
+    const record = vi.fn().mockRejectedValue(new Error('db down'))
+    const { deps, recordExchanges } = setup(d, { ledger: { ...d.ledger, record }, send: sendReporting([attempt()]) })
+
+    const result = await drain(d, deps)
+
+    expect(result).toEqual({ sent: [], stop: { reason: 'error', error: 'Error' } })
+    expect(recordExchanges).toHaveBeenCalledTimes(1)
+  })
+
+  describe('a failing writer changes nothing', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const signinError = new GnetClientError('AUTH_FAILED', 'GNet auth rejected after token refresh', 401)
+    const writers: Array<[string, GnetPushEngineDeps['recordExchanges']]> = [
+      ['rejects', () => Promise.reject(new Error('insert failed'))],
+      ['throws', () => { throw new Error('insert failed') }],
+    ]
+
+    async function outcome(recordExchanges: GnetPushEngineDeps['recordExchanges'], error?: Error) {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'))
+      const d = confirmed()
+      await planned(d)
+      const signin = vi.fn().mockResolvedValue(true)
+      const send = sendReporting([attempt({ ok: !error })], error)
+      const { deps } = setup(d, { recordExchanges, send, alerts: { signin } })
+      const result = await drain(d, deps)
+      return { result, record: d.calls.record, claims: d.calls.claim.length, alerts: signin.mock.calls }
+    }
+
+    it.each(writers)('a writer that %s: same result, ledger calls and alerts', async (_name, writer) => {
+      for (const error of [undefined, signinError]) {
+        const without = await outcome(async () => {}, error)
+        const withFailing = await outcome(writer, error)
+        expect(withFailing).toEqual(without)
+      }
+      expect((await outcome(writer)).result.sent).toEqual(['CONFIRMED'])
+      expect((await outcome(writer, signinError)).alerts).toHaveLength(1)
+    })
+  })
+
+  it('without the dependency the default writer is recordOutboundExchanges', async () => {
+    mockRecordOutbound.mockReset()
+    mockRecordOutbound.mockResolvedValue(undefined)
+    const d = confirmed()
+    await planned(d)
+    const { deps } = setup(d, { recordExchanges: undefined, send: sendReporting([attempt()]) })
+
+    await drain(d, deps)
+
+    expect(mockRecordOutbound).toHaveBeenCalledTimes(1)
+    expect(mockRecordOutbound).toHaveBeenCalledWith(expect.objectContaining({ bookingId: d.bookingId }))
   })
 })
