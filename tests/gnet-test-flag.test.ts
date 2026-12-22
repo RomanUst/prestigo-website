@@ -294,6 +294,8 @@ describe('D-09: static coverage of the driver senders', () => {
     const webPush: string[] = []
     for (const file of sources) {
       const source = read(file)
+      // Parsing every file takes longer than a test may under load: only a file whose text holds one of the names is.
+      if (!/sendDriver|notifyCabinetDriverOfOffer|web-push/.test(source)) continue
       const names = senderNames(source)
       if (names.length > 0) users.set(file, names)
       if (importsWebPush(source)) webPush.push(file)
