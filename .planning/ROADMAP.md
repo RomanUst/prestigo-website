@@ -373,7 +373,7 @@ Plans:
   3. A CANCEL is answered explicitly — cancelled, or refused with a reason — and the answer always matches the booking's state in dispatch; a trip already in progress is never cancelled silently (FI-22 and FI-23 Pass).
   4. On an accepted cancel the assigned driver is notified and the ops calendar event is removed (FI-23).
 
-**Plans**: 11/20 plans executed (11/12 executed, 99-11 open by owner decision; 8 gap-closure plans 99-13..99-20 from 99-REVIEW.md and 99-REVIEW-UI.md, not yet executed)
+**Plans**: 12/20 plans executed (11/12 executed, 99-11 open by owner decision; 8 gap-closure plans 99-13..99-20 from 99-REVIEW.md and 99-REVIEW-UI.md, not yet executed)
 
 Plans:
 **Wave 1**
@@ -399,7 +399,7 @@ Plans:
 - [x] 99-12-PLAN.md — Owner actions: GNet support question (FI-20/FI-23, refused UPDATE reply), robot pass FI-19..FI-24, reminder decision, deploy-day checks
 
 **Gap closure** *(from code review, see 99-REVIEW-DISPOSITION.md; one executor at a time; SQL fixes go into the unapplied 116 and 117, no migration 118; none depends on 99-11)*
-- [ ] 99-13-PLAN.md — Migration 116 (wave 1): Reviewed by event ids, notified_at, reference state columns, one event per repeated refused cancel, cheap zone check, smoke cases (WR-05, WR-06, IN-05, IN-06)
+- [x] 99-13-PLAN.md — Migration 116 (wave 1): Reviewed by event ids, notified_at, reference state columns, one event per repeated refused cancel, cheap zone check, smoke cases (WR-05, WR-06, IN-05, IN-06)
 - [ ] 99-18-PLAN.md — Driver side (wave 1, no SQL): Seen stamps only what was shown, dead link refreshes, truthful "Trip removed" e-mail, no "(Prague)" label on partner trips (UWR-03, UIN-03, UIN-06)
 - [ ] 99-14-PLAN.md — Migration 117, price (wave 2): price job queued in the transaction, price locked once the office confirmed, gnet_apply_price re-created, smoke cases (CR-01, WR-02, WR-03, IN-02, IN-04, IN-06)
 - [ ] 99-20-PLAN.md — Migration 117, decisions (wave 3, split from 99-14): past answer, one event per repeated refused update, pickup zone in the history, timestamp pins, smoke cases (WR-01, WR-06, IN-01, IN-06)
@@ -574,7 +574,7 @@ Plans:
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
-| 99. Partner Updates & Cancellations | v6.0 | 11/20 | In Progress|  |
+| 99. Partner Updates & Cancellations | v6.0 | 12/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
