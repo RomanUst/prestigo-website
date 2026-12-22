@@ -14,7 +14,9 @@ import { GET, POST } from '@/app/api/admin/gnet/partners/[id]/test/route'
 import { partnerPatchSchema } from '@/lib/gnet-admin-schemas'
 
 // Phase 100 plan 16 (D-03; T-100-70, T-100-71, T-100-72, T-100-74): the Test sender switch of one GNet partner.
-// GET previews what the switch would do, POST sets it; both only through the two functions of migration 121.
+// GET previews what the switch would do, POST sets it; both only through the functions of migration 121.
+// Plan 37 (WR-02, SIN-09): POST { restore: true } gives a wrongly marked sender its reservations back as real, and the
+// switch answers how many reservations are test.
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const URL_ = `https://rideprestigo.com/api/admin/gnet/partners/${ID}/test`
@@ -33,6 +35,8 @@ const PREVIEW = {
   reservations_to_mark: 4,
   with_real_driver_count: 1,
   with_real_driver: [{ reference: 'PRG-1', status: 'assigned', pickup_date: '2027-01-05' }],
+  reservations_to_restore: 1,
+  with_test_driver_count: 1,
 }
 
 let errorSpy: ReturnType<typeof vi.spyOn>
@@ -84,7 +88,17 @@ describe('GET /api/admin/gnet/partners/[id]/test (preview)', () => {
       reservationsToMark: 4,
       withRealDriverCount: 1,
       withRealDriver: [{ reference: 'PRG-1', status: 'assigned', pickupDate: '2027-01-05' }],
+      reservationsToRestore: 1,
+      withTestDriverCount: 1,
     })
+  })
+
+  it('answers 0 for the two new counts when the database answer has no such keys', async () => {
+    const { reservations_to_restore: _r, with_test_driver_count: _d, ...older } = PREVIEW
+    mockRpc.mockResolvedValue({ data: older, error: null })
+    const res = await GET(getReq(), params())
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ reservationsTotal: 5, reservationsToRestore: 0, withTestDriverCount: 0 })
   })
 
   it('gives every missing or malformed field a default', async () => {
@@ -104,6 +118,8 @@ describe('GET /api/admin/gnet/partners/[id]/test (preview)', () => {
         { reference: '', status: '', pickupDate: '' },
         { reference: '', status: '', pickupDate: '' },
       ],
+      reservationsToRestore: 0,
+      withTestDriverCount: 0,
     })
   })
 
@@ -163,7 +179,7 @@ describe('GET /api/admin/gnet/partners/[id]/test (preview)', () => {
 
 describe('POST /api/admin/gnet/partners/[id]/test (switch)', () => {
   beforeEach(() => {
-    mockRpc.mockResolvedValue({ data: { status: 'on', marked: 4 }, error: null })
+    mockRpc.mockResolvedValue({ data: { status: 'on', marked: 4, test_total: 4 }, error: null })
   })
 
   it.each([
@@ -216,6 +232,11 @@ describe('POST /api/admin/gnet/partners/[id]/test (switch)', () => {
     ['a forged p_actor (T-100-71)', { is_test: true, p_actor: 'someone-else' }],
     ['a forged actor', { is_test: true, actor: 'someone-else' }],
     ['a forged operator', { is_test: true, operator: 'someone-else' }],
+    ['restore false', { restore: false }],
+    ['a restore as a string', { restore: 'true' }],
+    ['a restore together with the switch', { restore: true, is_test: false }],
+    ['a restore with a forged actor', { restore: true, actor: 'someone-else' }],
+    ['a restore with a forged p_actor', { restore: true, p_actor: 'someone-else' }],
   ])('422 for %s, and the function is never called', async (_name, body) => {
     const res = await POST(postReq({ body: JSON.stringify(body) }), params())
     expect(res.status).toBe(422)
@@ -233,7 +254,22 @@ describe('POST /api/admin/gnet/partners/[id]/test (switch)', () => {
       p_actor: 'admin-1',
     })
     expect(mockFrom).not.toHaveBeenCalled()
-    expect(await res.json()).toEqual({ status: 'on', marked: 4 })
+    expect(await res.json()).toEqual({ status: 'on', marked: 4, testTotal: 4 })
+  })
+
+  it('answers the true total when the switch is repeated and marks nothing (SIN-09)', async () => {
+    mockRpc.mockResolvedValue({ data: { status: 'on', marked: 0, test_total: 23 }, error: null })
+    const res = await POST(postReq(), params())
+    expect(await res.json()).toEqual({ status: 'on', marked: 0, testTotal: 23 })
+  })
+
+  it.each([
+    ['no test_total', { status: 'on', marked: 4 }],
+    ['a test_total that is not a number', { status: 'on', marked: 4, test_total: '4' }],
+  ])('answers testTotal 0 for %s', async (_name, data) => {
+    mockRpc.mockResolvedValue({ data, error: null })
+    const res = await POST(postReq(), params())
+    expect(await res.json()).toEqual({ status: 'on', marked: 4, testTotal: 0 })
   })
 
   it('turns the flag off', async () => {
@@ -245,7 +281,7 @@ describe('POST /api/admin/gnet/partners/[id]/test (switch)', () => {
       p_is_test: false,
       p_actor: 'admin-1',
     })
-    expect(await res.json()).toEqual({ status: 'off', marked: 0 })
+    expect(await res.json()).toEqual({ status: 'off', marked: 0, testTotal: 0 })
   })
 
   it('422 service_record for the service record', async () => {
@@ -282,6 +318,96 @@ describe('POST /api/admin/gnet/partners/[id]/test (switch)', () => {
     expect(line).toContain(ID)
     expect(line).toContain('57014')
     expect(line).not.toContain('secret text')
+    expect(await res.text()).not.toContain('secret text')
+  })
+})
+
+describe('POST /api/admin/gnet/partners/[id]/test { restore: true } (WR-02)', () => {
+  const restoreReq = (init: RequestInit = {}) => postReq({ body: JSON.stringify({ restore: true }), ...init })
+  const answer = (data: unknown) => mockRpc.mockResolvedValue({ data, error: null })
+
+  beforeEach(() => {
+    answer({ status: 'restored', restored: 4 })
+  })
+
+  it.each([
+    ['401', 401],
+    ['403', 403],
+  ])('%s from the admin guard, before the body is read (T-100-149)', async (error, status) => {
+    mockGetAdminUser.mockResolvedValue({ user: null, error })
+    const request = restoreReq()
+    const res = await POST(request, params())
+    expect(res.status).toBe(status)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(request.bodyUsed).toBe(false)
+    nothingTouched()
+  })
+
+  it('400 for an id that is not a uuid', async () => {
+    const res = await POST(restoreReq(), params('not-a-uuid'))
+    expect(res.status).toBe(400)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    nothingTouched()
+  })
+
+  it('calls gnet_partner_restore_real once, with the operator id of the session, and nothing else', async () => {
+    const res = await POST(restoreReq(), params())
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(mockRpc).toHaveBeenCalledWith('gnet_partner_restore_real', { p_partner_id: ID, p_actor: 'admin-1' })
+    expect(mockFrom).not.toHaveBeenCalled()
+    expect(await res.json()).toEqual({ status: 'restored', restored: 4 })
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['still_test', { status: 'still_test', restored: 0 }, 409, { error: 'still_test' }],
+    [
+      'test_driver_assigned',
+      { status: 'test_driver_assigned', restored: 0, with_test_driver: 2 },
+      409,
+      { error: 'test_driver_assigned', withTestDriver: 2 },
+    ],
+    [
+      'test_driver_assigned without a number',
+      { status: 'test_driver_assigned', restored: 0 },
+      409,
+      { error: 'test_driver_assigned', withTestDriver: 0 },
+    ],
+    ['service_record', { status: 'service_record', restored: 0 }, 422, { error: 'service_record' }],
+    ['not_found', { status: 'not_found', restored: 0 }, 404, { error: 'Partner not found' }],
+  ])('maps %s', async (_name, data, status, body) => {
+    answer(data)
+    const res = await POST(restoreReq(), params())
+    expect(res.status).toBe(status)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual(body)
+  })
+
+  it.each([
+    ['invalid', { status: 'invalid', restored: 0 }],
+    ['an unknown status', { status: 'secret text' }],
+    ['the answer of the switch', { status: 'on', marked: 4 }],
+    ['no answer at all', null],
+  ])('500 for %s, one log line with a fixed code', async (_name, data) => {
+    answer(data)
+    const res = await POST(restoreReq(), params())
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'DB update failed' })
+    expect(errorSpy.mock.calls).toEqual([
+      [`[admin/gnet/partners/[id]/test.POST] restore failed partner=${ID} code=unexpected_answer`],
+    ])
+  })
+
+  it('500 on a database error (also: the function does not exist yet), logging the code only', async () => {
+    mockRpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'no function with secret text' } })
+    const res = await POST(restoreReq(), params())
+    expect(res.status).toBe(500)
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(errorSpy.mock.calls).toEqual([
+      [`[admin/gnet/partners/[id]/test.POST] restore failed partner=${ID} code=PGRST202`],
+    ])
     expect(await res.text()).not.toContain('secret text')
   })
 })
