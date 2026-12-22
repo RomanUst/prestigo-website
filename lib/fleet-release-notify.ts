@@ -130,6 +130,7 @@ export async function notifyReleasedDrivers(
           bookingReference: r.reference,
           pickupDate: r.pickupDate,
           pickupTime: r.pickupTime,
+          reason,
         })
       })
     }

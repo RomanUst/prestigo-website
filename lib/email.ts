@@ -6,6 +6,7 @@ import { loadStopsSafe } from '@/lib/booking-stops'
 import { waitingTotalEur } from '@/lib/stops'
 import { pickupFromLanding } from '@/lib/airport-pickup'
 import { PARTNER_REFUSAL_REASON_LABELS, type PartnerRefusalReason } from '@/lib/gnet-partner-change'
+import type { ReleaseReason } from '@/lib/fleet-release-notify'
 
 // D-11 (Phase 77-02): every customer-facing transactional email replies to the
 // bookings@ Chatwoot inbox, so a customer reply becomes an operator-visible
@@ -3122,6 +3123,8 @@ export async function sendDriverDeclineNotification(data: DriverDeclineNotificat
 /**
  * What the driver of a cancelled trip is told (Phase 89, D-03, UI-SPEC 8.3). Reference, pickup time and the trip link
  * only: no amount, no fee, no client name, e-mail or phone (T-89-29).
+ * The pickup is labelled "(Prague)" except on a partner cancel: a partner trip can be in another time zone, so its
+ * pickup time is printed as the partner sent it, with no zone label (Phase 99).
  */
 export interface DriverCancelledEmailData {
   driverEmail: string
@@ -3143,6 +3146,7 @@ const DRIVER_CANCELLED_LEADS: Record<DriverCancelledEmailData['cancelledBy'], st
 export function buildDriverCancelledEmailHtml(data: DriverCancelledEmailData): string {
   const formattedDate = formatPickupDate(data.pickupDate)
   const lead = DRIVER_CANCELLED_LEADS[data.cancelledBy]
+  const zoneLabel = data.cancelledBy === 'partner' ? '' : ' (Prague)'
   const tripLink =
     typeof data.tripUrl === 'string' && data.tripUrl.startsWith('https://')
       ? `<div style="text-align: center; margin: 24px 0;">
@@ -3167,7 +3171,7 @@ export function buildDriverCancelledEmailHtml(data: DriverCancelledEmailData): s
       </tr>
       <tr>
         <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Pickup</td>
-        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} (Prague)</td>
+        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}${zoneLabel}</td>
       </tr>
     </table>
     ${tripLink}
@@ -3204,18 +3208,28 @@ export async function sendDriverCancelledEmail(data: DriverCancelledEmailData): 
 }
 
 /**
- * What the driver of a trip taken off the list by a vehicle switch-off is told (Phase 98, D-05, UI-SPEC S14). Reference,
- * pickup date and time only: no vehicle, no route, no passenger data, no amount (96 D-06).
+ * What the driver of a trip taken off his list is told: after a vehicle switch-off (Phase 98, D-05, UI-SPEC S14) or a
+ * partner change of the vehicle class (Phase 99, D-09), each with its own sentence. Reference, pickup date and time
+ * only: no vehicle, no route, no passenger data, no amount (96 D-06).
+ * After a class change the trip is a partner trip, which can be in another time zone, so its pickup time is printed as
+ * the partner sent it, with no zone label.
  */
 export interface DriverTripRemovedEmailData {
   driverEmail: string
   bookingReference: string
   pickupDate: string
   pickupTime: string
+  /** Why the trip was taken off the list. Absent means the vehicle switch-off. */
+  reason?: ReleaseReason
 }
 
 export function buildDriverTripRemovedEmailHtml(data: DriverTripRemovedEmailData): string {
   const formattedDate = formatPickupDate(data.pickupDate)
+  const classChange = data.reason === 'partner_class_change'
+  const why = classChange
+    ? 'was taken off your list because the partner changed the vehicle class'
+    : 'has been given to another driver'
+  const zoneLabel = classChange ? '' : ' (Prague)'
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -3226,7 +3240,7 @@ export function buildDriverTripRemovedEmailHtml(data: DriverTripRemovedEmailData
   <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
     <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
     <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 16px;">Trip removed from your list</h1>
-    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #F3EEE3; word-wrap: break-word; overflow-wrap: anywhere;">Booking ${escapeHtml(data.bookingReference)} on ${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} has been given to another driver. You do not need to do anything.</p>
+    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #F3EEE3; word-wrap: break-word; overflow-wrap: anywhere;">Booking ${escapeHtml(data.bookingReference)} on ${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} ${why}. You do not need to do anything.</p>
     <table style="width: 100%; border-collapse: collapse;">
       <tr>
         <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
@@ -3234,7 +3248,7 @@ export function buildDriverTripRemovedEmailHtml(data: DriverTripRemovedEmailData
       </tr>
       <tr>
         <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Pickup</td>
-        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} (Prague)</td>
+        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}${zoneLabel}</td>
       </tr>
     </table>
     <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
@@ -3247,7 +3261,7 @@ export function buildDriverTripRemovedEmailHtml(data: DriverTripRemovedEmailData
 }
 
 /**
- * Tell the driver of a trip that a vehicle switch-off took it off the list (Phase 98, D-05). Non-fatal: catches and
+ * Tell the driver of a trip that it was taken off his list (Phase 98, D-05; Phase 99, D-09). Non-fatal: catches and
  * logs errors, does not throw. No replyTo (driver/operator send). Returns true when Resend accepted the message.
  */
 export async function sendDriverTripRemovedEmail(data: DriverTripRemovedEmailData): Promise<boolean> {
