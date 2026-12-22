@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, act, cleanup } from '@testing-library/react'
 import { useDriverPosition } from '@/app/(internal)/driver/trip/[token]/useDriverPosition'
 import { positionBodySchema } from '@/lib/gnet-position-rules'
 
@@ -90,6 +90,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Unmount first, while the stubs are still there.
+  cleanup()
   // Over every case: own requests only, to the position path, with a body the route takes.
   for (const [url] of fetchMock.mock.calls) expect(url).toBe(URL)
   for (const body of bodies()) expect(positionBodySchema.safeParse(body).success).toBe(true)
@@ -97,7 +99,9 @@ afterEach(() => {
   expect(router.push).not.toHaveBeenCalled()
   expect(router.replace).not.toHaveBeenCalled()
   // No coordinate in any console line.
-  const lines = consoleSpies.flatMap((spy) => spy.mock.calls).map((args) => args.map((a) => String(JSON.stringify(a) ?? a)).join(' '))
+  const lines = consoleSpies
+    .flatMap((spy) => spy.mock.calls as unknown[][])
+    .map((args) => args.map((arg) => String(JSON.stringify(arg) ?? arg)).join(' '))
   for (const line of lines) for (const value of COORDINATES) expect(line).not.toContain(value)
 
   consoleSpies.forEach((spy) => spy.mockRestore())
