@@ -381,10 +381,13 @@ describe('117 refused UPDATE: dry run, nothing applied, the request stored (D-06
 
   it('touches no status, assignment or price', () => {
     expect(refused).not.toBe('')
+    // Its unchanged answer hands back the open job's key (CR-01): a value read before the branch, not a price write.
+    const branch = refused.replace("'price_key', v_open_key", '')
     for (const banned of [
       'advance_booking_status', 'UPDATE public.', 'DELETE FROM', 'gnet_status_pushes', 'amount_', 'price_', 'release',
+      'outbox_enqueue',
     ]) {
-      expect(refused, banned).not.toContain(banned)
+      expect(branch, banned).not.toContain(banned)
     }
   })
 })
@@ -440,16 +443,51 @@ describe('117 D-09: a class the assigned vehicle no longer satisfies releases dr
   })
 })
 
-describe('117 D-18: an agreed or delivered price is never re-priced', () => {
+describe('117 the price of an UPDATE: locked once confirmed, its job queued in the transaction (D-18, CR-01)', () => {
   const lists = [...applied.matchAll(/v_fields && ARRAY\[([^\]]*)\]/g)].map((m) => quoted(m[1]))
+  const lockAt = applied.indexOf('IF v_locked THEN')
   const referenceAt = applied.indexOf("v_price_job := 'reference';")
-  const repriceAt = applied.indexOf("ELSIF COALESCE(p_needs_price, false) THEN v_price_job := 'reprice';")
+  const repriceAt = applied.indexOf("ELSE v_price_job := 'reprice';")
+  const jobAt = applied.indexOf('IF v_price_job IS NOT NULL THEN')
+  const movedAt = applied.indexOf('v_moved_inside_hour := COALESCE(')
+  const jobBlock = jobAt < 0 ? '' : applied.slice(jobAt, movedAt)
 
-  it('locks on an agreed amount or a delivered CONFIRMED row', () => {
-    expect(applied).toContain(
-      'v_locked := COALESCE(v_agreed, 0) > 0 OR EXISTS ( SELECT 1 FROM public.gnet_status_pushes p ' +
-        "WHERE p.booking_id = p_booking_id AND p.code = 'CONFIRMED' AND p.state = 'delivered' );",
+  const openStart = update.indexOf('SELECT o.idempotency_key INTO v_open_key')
+  const openRead = openStart < 0 ? '' : update.slice(openStart, update.indexOf(';', openStart) + 1)
+
+  it('reads the open price job once, under the locks and after the closed answer', () => {
+    expect(positions(update, [
+      'FOR UPDATE',
+      'FOR UPDATE',
+      "IF NOT FOUND OR v_status IN ('cancelled', 'completed', 'no_show') THEN",
+      'SELECT o.idempotency_key INTO v_open_key FROM public.integration_outbox o',
+      'v_reason := public.gnet_partner_refusal(',
+    ])).not.toContain(-1)
+    expect(openRead).toContain("o.aggregate_type = 'booking' AND o.aggregate_id = p_booking_id")
+    expect(openRead).toContain("o.status IN ('pending', 'processing')")
+    expect(update.match(/FROM public\.integration_outbox/g)).toHaveLength(1)
+  })
+
+  it('takes only price jobs: the event-type filter', () => {
+    expect(openRead).toContain("WHERE o.event_type = 'gnet.price' AND ")
+  })
+
+  it('takes the newest, the key breaking the tie of rows written in one transaction', () => {
+    expect(openRead).toContain('ORDER BY o.created_at DESC, o.idempotency_key DESC LIMIT 1;')
+  })
+
+  it('carries that key as price_key in both unchanged answers', () => {
+    const unchanged = update.match(
+      /jsonb_build_object\('status', 'unchanged', 'booking_reference', v_ref, 'booking_status', v_status, 'price_key', v_open_key\)/g,
     )
+    expect(unchanged).toHaveLength(2)
+    expect(update.match(/'status', 'unchanged'/g)).toHaveLength(2)
+  })
+
+  it('uses the clock once, for the second of the price key; every other instant is now()', () => {
+    expect(m117.match(/clock_timestamp\(\)/g)).toHaveLength(1)
+    expect(update).toContain('v_price_sec := floor(extract(epoch FROM clock_timestamp()))::bigint;')
+    expect(update).not.toMatch(/statement_timestamp|transaction_timestamp|timeofday|current_timestamp/i)
   })
 
   it('takes the price-relevant and check-relevant field lists of the plan', () => {
@@ -458,31 +496,68 @@ describe('117 D-18: an agreed or delivered price is never re-priced', () => {
     for (const field of PRICE_FIELDS) expect(CHANGE_FIELDS as readonly string[]).toContain(field)
   })
 
-  it('gives a locked booking a reference job only: the amount stays, the old figure is cleared', () => {
-    expect(referenceAt).toBeGreaterThan(applied.indexOf('IF v_locked THEN'))
-    const branch = applied.slice(referenceAt, repriceAt)
-    expect(branch).toContain('v_price_check := true;')
-    expect(branch).toContain(
-      'UPDATE public.gnet_bookings SET reference_amount_eur = NULL WHERE booking_id = p_booking_id;',
+  it('locks on an agreed amount, on any status after pending and unpaid, or on a delivered CONFIRMED', () => {
+    expect(applied).toContain(
+      "v_locked := COALESCE(v_agreed, 0) > 0 OR v_status NOT IN ('pending', 'unpaid') OR EXISTS ( " +
+        'SELECT 1 FROM public.gnet_status_pushes p ' +
+        "WHERE p.booking_id = p_booking_id AND p.code = 'CONFIRMED' AND p.state = 'delivered' );",
     )
-    expect(branch).not.toContain('public.bookings SET')
-    expect(branch).not.toContain('price_calc_state')
   })
 
-  it('re-prices an unlocked booking, clearing the amount only while pending', () => {
+  it('gives a locked booking a reference job for a route, class or duration change only, and writes no amount', () => {
+    expect(lockAt).toBeGreaterThan(-1)
+    expect(referenceAt).toBeGreaterThan(lockAt)
+    const branch = applied.slice(lockAt, repriceAt)
+    expect(branch).toBe(
+      'IF v_locked THEN IF v_fields && ARRAY[' +
+        CHECK_FIELDS.map((f) => `'${f}'`).join(', ') +
+        "] THEN v_price_job := 'reference'; v_price_check := true; END IF; ",
+    )
+  })
+
+  it('re-prices every unlocked booking, clearing the amount only while pending', () => {
     expect(repriceAt).toBeGreaterThan(referenceAt)
     expect(positions(applied.slice(repriceAt), [
       "UPDATE public.bookings SET amount_eur = NULL, amount_czk = 0, distance_km = NULL WHERE id = p_booking_id AND status = 'pending';",
       "UPDATE public.gnet_bookings SET price_calc_state = 'pending' WHERE booking_id = p_booking_id;",
+      'END IF;',
+      'IF v_price_job IS NOT NULL THEN',
     ])).not.toContain(-1)
     expect(update.match(/price_calc_state/g)).toHaveLength(1)
     expect(update.match(/amount_czk/g)).toHaveLength(1)
   })
 
-  it('never writes the agreed price', () => {
+  it('queues the job itself, tries ten seconds and raises when none is free', () => {
+    expect(jobBlock).toContain('FOR i IN 0..9 LOOP')
+    expect(positions(jobBlock, [
+      'v_price_sec := floor(extract(epoch FROM clock_timestamp()))::bigint;',
+      'FOR i IN 0..9 LOOP',
+      "v_price_key := 'gnet.price:' || p_booking_id::text || CASE WHEN v_price_job = 'reference' THEN ':c' ELSE ':u' END || (v_price_sec + i)::text;",
+      "EXIT WHEN public.outbox_enqueue('gnet.price', 'booking', p_booking_id, v_price_key, now());",
+      'v_price_key := NULL;',
+      'END LOOP;',
+      "IF v_price_key IS NULL THEN RAISE EXCEPTION 'gnet_apply_update: price job of booking % not queued', p_booking_id;",
+    ])).not.toContain(-1)
+    expect(update.match(/outbox_enqueue\(/g)).toHaveLength(1)
+  })
+
+  it('writes the state of a reference run in one statement, after the job is queued', () => {
+    expect(positions(jobBlock, [
+      'public.outbox_enqueue(',
+      'END LOOP;',
+      "IF v_price_job = 'reference' THEN UPDATE public.gnet_bookings " +
+        "SET reference_amount_eur = NULL, reference_calc_state = 'pending', reference_job_key = v_price_key " +
+        'WHERE booking_id = p_booking_id;',
+    ])).not.toContain(-1)
+    expect(update.match(/reference_amount_eur/g)).toHaveLength(1)
+  })
+
+  it('answers price_key next to price_job, never writes the agreed price and never reads p_needs_price', () => {
+    expect(applied).toContain("'price_job', v_price_job, 'price_key', v_price_key, 'price_check', v_price_check")
     expect(flat).not.toBe('')
     expect(flat).not.toMatch(/agreed_amount_eur\s*=/)
-    expect(applied).toContain("'price_job', v_price_job, 'price_check', v_price_check")
+    // The one mention left is the parameter itself, kept for the signature.
+    expect(update.match(/p_needs_price/g)).toHaveLength(1)
   })
 })
 
