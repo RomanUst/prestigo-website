@@ -43,8 +43,8 @@
  *
  * Freshness (Pitfall 15). The first request to the location service is not started when more than 4 seconds have
  * passed since the position arrived (a slow slot, a slow cache or a sign-in took them): the send ends as late and the
- * next position replaces it. The one repeat after a 401 is bounded by the deadline only. So a position reaches GNet at
- * most about 7 seconds after it arrived, or 8 with a repeat.
+ * next position replaces it. So a first request ends at most about 7 seconds after the position arrived. The rule does
+ * not apply to the one repeat after a 401: it starts before the 8 second deadline and has its own 3 second cut-off.
  *
  * Nothing is retried (D-19): a 4xx is http_ plus the status, a 5xx is http_5xx, a request with no answer is network or
  * timeout. Only the 4xx codes are refusals by GNet. This file writes no log line: the caller logs a failed position.
