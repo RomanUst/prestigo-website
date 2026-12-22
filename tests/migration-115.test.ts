@@ -239,10 +239,12 @@ describe('115 erasure_anonymise_person', () => {
     '   WHERE m.booking_id = ANY (v_ids)\n' +
     '     AND (m.arrived_lat IS NOT NULL OR m.left_lat IS NOT NULL);\n\n'
 
-  it('the live definition is the 115 one, not the 109 one', () => {
+  // Migration 119 (Phase 100, plan 100-03) re-creates this function so that erasure reaches the GNet exchange log
+  // (tests/migration-119.test.ts), so these tests pin the 115 definition itself, not the live one.
+  it('the 115 definition is not the 109 one and is superseded by 119 (pinned in tests/migration-119.test.ts)', () => {
     expect(body115).not.toBe('')
-    expect(tryBody('erasure_anonymise_person')).toBe(body115)
     expect(body115).not.toBe(body109)
+    expect(tryBody('erasure_anonymise_person')).not.toBe(body115)
   })
 
   it('is the 109 definition verbatim plus exactly one statement', () => {
