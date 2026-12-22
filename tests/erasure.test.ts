@@ -880,6 +880,16 @@ describe('erasure store wrappers', () => {
     })
   })
 
+  it('anonymisePerson reports the blanked exchange-log rows (migration 119)', async () => {
+    const counts = await anonymisePerson(REQ, rpcClient({ exchange_log_scrubbed: 3 }).client)
+    expect(counts.exchange_log_scrubbed).toBe(3)
+  })
+
+  it('anonymisePerson reads the 115 answer, without exchange_log_scrubbed, as 0 and no error', async () => {
+    const counts = await anonymisePerson(REQ, rpcClient({ bookings_anonymised: 1, gnet_payloads_scrubbed: 1 }).client)
+    expect(counts.exchange_log_scrubbed).toBe(0)
+  })
+
   it('deleteAuthUser: deleted, already gone (404) and a real failure', async () => {
     const mk = (error: unknown) =>
       ({ auth: { admin: { deleteUser: vi.fn(async () => ({ data: null, error })) } } }) as unknown as SupabaseClient
