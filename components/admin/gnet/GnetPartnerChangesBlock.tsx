@@ -18,6 +18,8 @@ import {
 type PartnerEvent = GnetPartnerChangeSummary['unreviewed'][number]
 
 const REVIEW_ERROR = 'Could not mark as reviewed. Try again.'
+/** The most events one press can name (the route's limit). */
+const MAX_REVIEWED_EVENTS = 100
 const DRIVER_NOT_SEEN_LINE = 'Driver has not seen the change yet'
 const ASSIGNMENT_REMOVED_LINE = 'The assigned vehicle no longer fits the new class: driver and vehicle were removed'
 const INSIDE_HOUR_LINE = 'The new pickup is less than 1 hour away'
@@ -98,16 +100,18 @@ export function GnetPartnerChangesBlock({ booking, onPatched, onReviewed }: Gnet
   const listed = listedEvents(changes.unreviewed)
   const reference = changes.priceCheck?.referenceAmountEur ?? null
 
+  // `current` is the summary the button was drawn from: the press confirms those events and no later one (D-05).
   async function markReviewed(current: GnetPartnerChangeSummary) {
     if (inFlight.current) return
     inFlight.current = true
     setSaving(true)
     setError(null)
+    const eventIds = current.unreviewed.slice(0, MAX_REVIEWED_EVENTS).map((e) => e.id)
     try {
       const res = await fetch(`/api/admin/bookings/${id}/gnet-change-reviewed`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify({ eventIds }),
       })
       if (!res.ok) {
         setError(REVIEW_ERROR)
@@ -115,7 +119,9 @@ export function GnetPartnerChangesBlock({ booking, onPatched, onReviewed }: Gnet
       }
       const data = await res.json().catch(() => ({}))
       const fresh = (data?.partnerChanges ?? null) as GnetPartnerChangeSummary | null
-      onPatched(id, { gnet: { ...gnet, partner_changes: fresh ?? reviewedLocally(current) } })
+      // Without a fresh summary the marks are cleared here only when every unreviewed event was named.
+      const fallback = eventIds.length === current.unreviewed.length ? reviewedLocally(current) : current
+      onPatched(id, { gnet: { ...gnet, partner_changes: fresh ?? fallback } })
       onReviewed?.()
     } catch {
       setError(REVIEW_ERROR)
