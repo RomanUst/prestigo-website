@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 18/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 19/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -449,7 +449,7 @@ Plans:
 - [x] 100-12-PLAN.md — Send-time guard: 24-hour and 2-hour reminders, office cancel
 - [x] 100-14-PLAN.md — Exchange log, outbound: client observer per HTTP attempt, write after the ledger record
 - [x] 100-17-PLAN.md — Bookings list: TEST chip, "With test / Hide test / Only test" filter in SQL (one retry without it before 118), KPI cards without test
-- [ ] 100-21-PLAN.md — Driver trip sheet and token response page: TEST mark; static scan that keeps evidence out of driver code
+- [x] 100-21-PLAN.md — Driver trip sheet and token response page: TEST mark; static scan that keeps evidence out of driver code
 - [ ] 100-23-PLAN.md — Exchange list viewer: one entry per exchange, JSON on demand, Copy JSON, bodies as text only
 
 **Wave 4** *(blocked on Wave 3 completion)*
@@ -624,7 +624,7 @@ Plans:
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
-| 100. Certification Tooling & Evidence | v6.0 | 18/29 | In Progress|  |
+| 100. Certification Tooling & Evidence | v6.0 | 19/29 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 

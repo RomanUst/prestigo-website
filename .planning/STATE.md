@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-17-PLAN.md
-last_updated: "2026-12-22T15:43:21.694Z"
+stopped_at: Completed 100-21-PLAN.md
+last_updated: "2026-12-22T15:50:19.499Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: ae526b7543fa5f1c8431382a0a4c4392e078b57c
+state_head: 57cc6dcc33c22dcdce8be3f1c205196062633e7c
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 114
+  completed_plans: 115
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 19 of 29
+Plan: 20 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -328,6 +328,7 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-14: a token GNet writes back into its answer is redacted before the attempt is reported; the error detail of the client is unchanged
 - [Phase 100]: 100-14: exchange rows of a push are written after the ledger record, also when the record is stale or throws; the drain waits at most 2 s
 - [Phase 100]: Plan 17: the list route sends p_test only for hide and only and retries once without it while migration 118 is not applied; the KPI cards always ask test=hide, so before the apply they still count test rows
+- [Phase 100]: 100-21: the trip sheet and the response page mark a test trip; the cancelled view of the old trip link is not marked (provisional, owner to confirm)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -519,8 +520,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T15:43:21.398Z
-Stopped at: Completed 100-17-PLAN.md
+Last session: 2026-12-22T15:50:19.209Z
+Stopped at: Completed 100-21-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -707,6 +708,7 @@ Resume file: None
 | Phase 100 P12 | 5 min | 3 tasks | 6 files |
 | Phase 100 P14 | 8 min | 3 tasks | 6 files |
 | Phase 100 P17 | 6 min | 3 tasks | 9 files |
+| Phase 100 P21 | 5 min | 3 tasks | 7 files |
 
 ## Operator Next Steps
 
