@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, within, fireEvent, act } from '@testing-library/react'
 import type { ExchangeLogRow } from '@/lib/gnet-exchange-log'
 
 // Phase 100-24 (D-30, A-04, S12): the Exchange log tab of the admin "GNet" section. Read-only. Transaction ids,
@@ -234,5 +234,322 @@ describe('GnetExchangeLogPanel: states', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Show 50 older' })).toBeNull()
     expect(screen.queryByText('End of the log.')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// Task 2: search, the unlinked filter, paging and the row detail
+// ---------------------------------------------------------------------------------------------
+
+const searchField = () => screen.getByRole('textbox', { name: 'Transaction ID' }) as HTMLInputElement
+const unlinkedBox = () => screen.getByRole('checkbox', { name: 'Only requests without a booking' }) as HTMLInputElement
+const button = (name: string) => screen.getByRole('button', { name })
+const press = (name: string) => fireEvent.click(button(name))
+const rowIds = () =>
+  screen.queryAllByTestId(/^gnet-log-row-/).map((tr) => tr.getAttribute('data-testid')!.replace('gnet-log-row-', ''))
+
+function type(value: string) {
+  fireEvent.change(searchField(), { target: { value } })
+}
+
+/** A full page of 50 rows, newest first. */
+const fullPage = (prefix: string) =>
+  Array.from({ length: 50 }, (_, i) => row({ id: `${prefix}${i}`, transactionId: `TX-${prefix}${i}` }))
+
+/** A request that stays open until the returned function is called. */
+function holdNext() {
+  let finish: (res: Response) => void = () => {}
+  fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (finish = resolve)))
+  return async (res: Response) => {
+    await act(async () => finish(res))
+  }
+}
+
+describe('GnetExchangeLogPanel: search by transaction id (T27)', () => {
+  it('has a named, limited field with its helper, and no Clear search before a search', async () => {
+    await renderLog([row({ id: 'r1' })])
+    const field = searchField()
+    expect(field.getAttribute('placeholder')).toBe('Paste a transaction ID')
+    expect(field.maxLength).toBe(200)
+    expect(document.getElementById(field.getAttribute('aria-describedby')!)).toHaveTextContent('Exact match only.')
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull()
+  })
+
+  it('sends nothing while typing and the trimmed value once on submit', async () => {
+    await renderLog([row({ id: 'r1' })])
+    type('  TX')
+    type('  TX-42 & co  ')
+    expect(urls()).toEqual([API])
+
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'found' })]))
+    fireEvent.submit(searchField().closest('form')!)
+    await loaded()
+    expect(urls()).toEqual([API, `${API}?tx=TX-42+%26+co`])
+    expect(searchField().value).toBe('TX-42 & co')
+    expect(rowIds()).toEqual(['found'])
+    expect(button('Search').getAttribute('type')).toBe('submit')
+  })
+
+  it('shows Clear search while a search is active, reloads without it and puts the focus in the field', async () => {
+    await renderLog([row({ id: 'r1' })])
+    type('TX-42')
+    fetchMock.mockResolvedValueOnce(page([]))
+    press('Search')
+    await loaded()
+    expect(screen.getByText('No exchange with this transaction ID')).toBeInTheDocument()
+    expect(screen.getByText('The match is exact. Check the ID or clear the search.')).toBeInTheDocument()
+
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'r1' })]))
+    press('Clear search')
+    await loaded()
+    expect(urls()[2]).toBe(API)
+    expect(searchField().value).toBe('')
+    expect(document.activeElement).toBe(searchField())
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull()
+    expect(rowIds()).toEqual(['r1'])
+  })
+
+  it('sends nothing for an empty search when none is active, and reloads without it when one is', async () => {
+    await renderLog([row({ id: 'r1' })])
+    type('   ')
+    press('Search')
+    expect(urls()).toEqual([API])
+
+    type('TX-1')
+    fetchMock.mockResolvedValueOnce(page([]))
+    press('Search')
+    await loaded()
+    type('')
+    fetchMock.mockResolvedValueOnce(page([]))
+    press('Search')
+    await loaded()
+    expect(urls()).toEqual([API, `${API}?tx=TX-1`, API])
+  })
+})
+
+describe('GnetExchangeLogPanel: only requests without a booking, and Refresh log', () => {
+  it('adds unlinked=1, reloads from the newest row and removes it again', async () => {
+    await renderLog(fullPage('a'), 'CURSOR-1')
+    fetchMock.mockResolvedValueOnce(page([]))
+    fireEvent.click(unlinkedBox())
+    await loaded()
+    expect(unlinkedBox().checked).toBe(true)
+    expect(urls()[1]).toBe(`${API}?unlinked=1`)
+    expect(screen.getByText('No requests without a booking')).toBeInTheDocument()
+    expect(screen.getByText('Refused reservations, quotes and invalid requests appear here.')).toBeInTheDocument()
+
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'r1' })]))
+    fireEvent.click(unlinkedBox())
+    await loaded()
+    expect(urls()[2]).toBe(API)
+  })
+
+  it('reloads the first page with the current filters', async () => {
+    await renderLog([row({ id: 'r1' })])
+    type('TX-1')
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'r1' })], 'CURSOR-1'))
+    press('Search')
+    await loaded()
+    fetchMock.mockResolvedValueOnce(page([]))
+    fireEvent.click(unlinkedBox())
+    await loaded()
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'r2' })]))
+    press('Refresh log')
+    await loaded()
+    expect(urls().slice(2)).toEqual([`${API}?tx=TX-1&unlinked=1`, `${API}?tx=TX-1&unlinked=1`])
+    expect(rowIds()).toEqual(['r2'])
+  })
+
+  it('keeps the rows when a refresh fails, and drops them when the failed load had another filter', async () => {
+    await renderLog([row({ id: 'r1' })])
+    fetchMock.mockResolvedValueOnce(response({}, 500))
+    press('Refresh log')
+    expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_ERROR)
+    expect(rowIds()).toEqual(['r1'])
+
+    fetchMock.mockResolvedValueOnce(response({}, 500))
+    fireEvent.click(unlinkedBox())
+    await loaded()
+    expect(screen.getByRole('alert')).toHaveTextContent(LOAD_ERROR)
+    expect(rowIds()).toEqual([])
+  })
+
+  it('drops the answer of a load that a newer filter replaced', async () => {
+    const finishFirst = holdNext()
+    render(<GnetExchangeLogPanel />)
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'unlinked' })]))
+    fireEvent.click(unlinkedBox())
+    await loaded()
+    await finishFirst(page([row({ id: 'stale' })]))
+    expect(rowIds()).toEqual(['unlinked'])
+  })
+})
+
+describe('GnetExchangeLogPanel: Show 50 older', () => {
+  it('sends the cursor with the filters, appends without a duplicate and ends with End of the log.', async () => {
+    await renderLog(fullPage('a'))
+    fetchMock.mockResolvedValueOnce(page(fullPage('a'), 'CUR/1='))
+    fireEvent.click(unlinkedBox())
+    await loaded()
+
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'a49' }), row({ id: 'older' })], 'CUR-2'))
+    press('Show 50 older')
+    await loaded()
+    expect(urls()[2]).toBe(`${API}?unlinked=1&cursor=CUR%2F1%3D`)
+    expect(rowIds()).toEqual([...fullPage('a').map((r) => r.id), 'older'])
+    expect(screen.queryByText('End of the log.')).toBeNull()
+
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'oldest' })]))
+    press('Show 50 older')
+    await loaded()
+    expect(urls()[3]).toBe(`${API}?unlinked=1&cursor=CUR-2`)
+    expect(rowIds().slice(-2)).toEqual(['older', 'oldest'])
+    expect(screen.queryByRole('button', { name: 'Show 50 older' })).toBeNull()
+    expect(screen.getByText('End of the log.')).toBeInTheDocument()
+  })
+
+  it('shows neither the button nor the end line for a first page shorter than a full page', async () => {
+    await renderLog([row({ id: 'r1' })])
+    expect(screen.queryByRole('button', { name: 'Show 50 older' })).toBeNull()
+    expect(screen.queryByText('End of the log.')).toBeNull()
+  })
+
+  it('reads Loading... and is disabled while the older page runs; the rows stay', async () => {
+    await renderLog(fullPage('a'), 'CUR-1')
+    const finish = holdNext()
+    press('Show 50 older')
+    expect(button('Loading...')).toBeDisabled()
+    fireEvent.click(button('Loading...'))
+    expect(urls()).toHaveLength(2)
+    expect(rowIds()).toHaveLength(50)
+    await finish(page([row({ id: 'older' })]))
+    expect(rowIds()).toHaveLength(51)
+  })
+
+  it('keeps the rows and the button when an older page fails, and tries again', async () => {
+    await renderLog(fullPage('a'), 'CUR-1')
+    fetchMock.mockResolvedValueOnce(response({ error: 'DB read failed' }, 500))
+    press('Show 50 older')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load older exchanges. Try again.')
+    expect(rowIds()).toHaveLength(50)
+
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'older' })]))
+    press('Show 50 older')
+    await loaded()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(rowIds()).toHaveLength(51)
+    expect(urls()[2]).toBe(`${API}?cursor=CUR-1`)
+  })
+
+  it('drops an older page that arrives after the log was reloaded', async () => {
+    await renderLog(fullPage('a'), 'CUR-1')
+    const finish = holdNext()
+    press('Show 50 older')
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'fresh' })]))
+    press('Refresh log')
+    await loaded()
+    await finish(page([row({ id: 'late' })]))
+    expect(rowIds()).toEqual(['fresh'])
+  })
+})
+
+describe('GnetExchangeLogPanel: one request per press', () => {
+  it('sends a search or a refresh once while it runs', async () => {
+    await renderLog([row({ id: 'r1' })])
+    type('TX-1')
+    const finishSearch = holdNext()
+    press('Search')
+    press('Search')
+    fireEvent.submit(searchField().closest('form')!)
+    expect(urls()).toHaveLength(2)
+    await finishSearch(page([row({ id: 'r1' })]))
+
+    const finishRefresh = holdNext()
+    press('Refresh log')
+    press('Refresh log')
+    expect(urls()).toHaveLength(3)
+    await finishRefresh(page([row({ id: 'r1' })]))
+  })
+})
+
+describe('GnetExchangeLogPanel: the row detail', () => {
+  const bodies = () =>
+    response({
+      request: { state: 'json', value: { action: 'NEW', name: '[not stored]' } },
+      answer: { state: 'json', value: { success: false } },
+    })
+  const toggle = (id: string) => within(tableRow(id)).getByRole('button', { name: /JSON: / })
+  const detail = (id: string) => document.getElementById(`gnet-log-detail-${id}`)
+
+  it('adds one row under the row with the exchange entry and both JSON boxes', async () => {
+    await renderLog([row({ id: 'r1' }), row({ id: 'r2' })])
+    const time = formatExchangeTime('2026-12-22T13:30:05.000000+00:00')
+    const first = toggle('r1')
+    expect(first).toHaveTextContent('Show JSON')
+    expect(first.getAttribute('aria-label')).toBe(`Show JSON: New reservation, ${time}`)
+    expect(first.getAttribute('aria-expanded')).toBe('false')
+    expect(detail('r1')).toBeNull()
+
+    fetchMock.mockResolvedValueOnce(bodies())
+    fireEvent.click(first)
+    expect(await screen.findByTestId('gnet-exchange-json-r1-request')).toHaveTextContent('[not stored]')
+    expect(screen.getByTestId('gnet-exchange-json-r1-answer')).toHaveTextContent('"success": false')
+    expect(first).toHaveTextContent('Hide JSON')
+    expect(first.getAttribute('aria-label')).toBe(`Hide JSON: New reservation, ${time}`)
+    expect(first.getAttribute('aria-expanded')).toBe('true')
+    expect(first.getAttribute('aria-controls')).toBe('gnet-log-detail-r1')
+
+    const added = detail('r1')!
+    expect(tableRow('r1').nextElementSibling).toBe(added)
+    expect(added.querySelector('td')!.colSpan).toBe(6)
+    expect(within(added).getByTestId('gnet-exchange-r1')).toBeInTheDocument()
+    expect(urls()[1]).toBe(`${API}/r1`)
+    expect(detail('r2')).toBeNull()
+  })
+
+  it('asks for the bodies once per row, also after hiding and showing again', async () => {
+    await renderLog([row({ id: 'r1' })])
+    fetchMock.mockResolvedValueOnce(bodies())
+    fireEvent.click(toggle('r1'))
+    await screen.findByTestId('gnet-exchange-json-r1-request')
+
+    fireEvent.click(toggle('r1'))
+    expect(detail('r1')).not.toBeVisible()
+    expect(toggle('r1').getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(toggle('r1'))
+    expect(detail('r1')).toBeVisible()
+    expect(urls()).toEqual([API, `${API}/r1`])
+  })
+
+  it('shows an erased exchange without asking for its bodies', async () => {
+    await renderLog([row({ id: 'r1', erased: true })])
+    fireEvent.click(toggle('r1'))
+    expect(within(detail('r1')!).getAllByText('Removed by a data erasure request.')).toHaveLength(2)
+    expect(urls()).toEqual([API])
+  })
+
+  it('closes the opened rows when the log is loaded again', async () => {
+    await renderLog([row({ id: 'r1' })])
+    fetchMock.mockResolvedValueOnce(bodies())
+    fireEvent.click(toggle('r1'))
+    await screen.findByTestId('gnet-exchange-json-r1-request')
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'r1' })]))
+    press('Refresh log')
+    await loaded()
+    expect(detail('r1')).toBeNull()
+    expect(toggle('r1').getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('keeps an opened row when older rows are added', async () => {
+    await renderLog(fullPage('a'), 'CUR-1')
+    fetchMock.mockResolvedValueOnce(bodies())
+    fireEvent.click(toggle('a0'))
+    await screen.findByTestId('gnet-exchange-json-a0-request')
+    fetchMock.mockResolvedValueOnce(page([row({ id: 'older' })]))
+    press('Show 50 older')
+    await screen.findByTestId('gnet-log-row-older')
+    expect(screen.getByTestId('gnet-exchange-json-a0-request')).toBeVisible()
+    expect(urls()).toHaveLength(3)
   })
 })
