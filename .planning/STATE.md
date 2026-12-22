@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-12-PLAN.md
-last_updated: "2026-12-22T15:24:40.031Z"
+stopped_at: Completed 100-14-PLAN.md
+last_updated: "2026-12-22T15:35:16.732Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 65671ba735d05a4a580ccc42976802fac081f752
+state_head: 1d2415656b994643df968efffdb45b73fb404906
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 112
+  completed_plans: 113
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 17 of 29
+Plan: 18 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -325,6 +325,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-11: the accepted e-mail asks the test-driver rule before logEmail, so a blocked notice leaves no e-mail log row
 - [Phase 100]: 100-12: a driver notice skipped by the test-driver rule writes no email_log row, only a server log line
 - [Phase 100]: 100-12: the cancel engine keeps BOOKING_COLUMNS; the driver notice block reads the test flags through mayNotifyDriver
+- [Phase 100]: 100-14: a token GNet writes back into its answer is redacted before the attempt is reported; the error detail of the client is unchanged
+- [Phase 100]: 100-14: exchange rows of a push are written after the ledger record, also when the record is stale or throws; the drain waits at most 2 s
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -516,8 +518,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T15:24:39.734Z
-Stopped at: Completed 100-12-PLAN.md
+Last session: 2026-12-22T15:35:16.439Z
+Stopped at: Completed 100-14-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -702,6 +704,7 @@ Resume file: None
 | Phase 100 P05 | 7min | 3 tasks | 3 files |
 | Phase 100 P11 | 4min | 3 tasks | 7 files |
 | Phase 100 P12 | 5 min | 3 tasks | 6 files |
+| Phase 100 P14 | 8 min | 3 tasks | 6 files |
 
 ## Operator Next Steps
 
