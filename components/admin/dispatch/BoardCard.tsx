@@ -7,6 +7,7 @@ import { NO_VEHICLE_HELPER, STATUS_LABELS, gnetDisplay, lacksVehicle, showsPayme
 import { GnetPriceMarker, gnetHasNoPrice } from '../gnet/GnetBookingBits'
 import { GnetPushMarker } from '../gnet/GnetPushMarker'
 import { GnetPartnerChangeMarker } from '../gnet/GnetPartnerChangeMarker'
+import { GnetTestBadge } from '../gnet/GnetTestBadge'
 import { STATUS_CONFLICT_STYLE } from '../statusConflict'
 import { BadgeShell } from '../StatusBadge'
 import { PaymentStateBadge } from '../PaymentStateBadge'
@@ -26,6 +27,7 @@ import {
   overCapacityHelper,
   passengerDisplayName,
 } from '@/lib/reservation-display'
+import { isTestBooking } from '@/lib/gnet-test-flag'
 
 // Phase 90 plan 07 (D-06, D-09): one booking on the board. The card opens the shared side panel on a click, and its
 // "..." menu is the keyboard and touch path to every move the drag gesture offers. Moves are never applied here:
@@ -397,6 +399,12 @@ function CardContent({
         </div>
         {menu && <CardMenu booking={booking} />}
       </div>
+      {/* Phase 100 (D-12, A-12): its own row, not a flag, so it uses none of the three places and never hides in +N. */}
+      {isTestBooking(booking) && (
+        <div data-testid={`board-test-${booking.id}`}>
+          <GnetTestBadge booking={booking} testId={`board-test-badge-${booking.id}`} style={{ marginLeft: 0 }} />
+        </div>
+      )}
       <div style={{ overflowWrap: 'anywhere' }}>
         {booking.origin_address} to {booking.destination_address}
       </div>
