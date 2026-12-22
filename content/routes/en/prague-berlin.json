@@ -37,7 +37,7 @@
     { "name": "Mercedes-Benz S-Class", "category": "Executive Class", "capacity": "1–3 passengers", "bags": "2 bags", "price": "From €{sPrice}", "photo": "/vehicles/s-class.avif" },
     { "name": "Mercedes-Benz V-Class", "category": "Business Van", "capacity": "1–6 passengers", "bags": "6 bags", "price": "From €{vPrice}", "photo": "/vehicles/v-class.avif" }
   ],
-  "journeyHeading": { "line1": "Prague to Berlin,", "italic": "the route." },
+  "journeyHeading": { "line1": "Private transfer from Prague to Berlin,", "italic": "the route." },
   "journeyStops": [
     { "city": "Prague", "note": "Pickup from your hotel, office, or Prague Airport (PRG). Driver waits up to 60 minutes at the airport.", "anchor": true, "custom": false },
     { "city": "Dresden (optional)", "note": "Saxon baroque capital on the Elbe — available as an en-route stop before continuing to Berlin.", "anchor": false, "custom": false },
@@ -83,7 +83,8 @@
     { "q": "Can I book a same-day round trip from Prague to Berlin?", "a": "Yes, but most clients prefer an overnight. A same-day round trip means roughly eight hours on the road plus your time in Berlin — possible, but heavy. If you do book it, the return leg receives a 10% discount. If you need the chauffeur to move around with you, add hourly city rental. We are happy to advise based on your meeting schedule." },
     { "q": "Do you cross the German border without problems?", "a": "Both countries are inside the Schengen Area. There are no routine border checks at Petrovice/Breitenau. The Czech motorway vignette is already on the car, and German motorways need none — they are toll-free for cars." },
     { "q": "Is a child seat available?", "a": "Yes. Rear-facing infant seats, forward-facing toddler seats, and booster seats are available at no extra cost. Please specify your child's age at booking so the correct seat is installed before pickup." },
-    { "q": "Can the chauffeur speak German?", "a": "A German-speaking chauffeur is available on request and recommended for the Berlin route. Every Prestigo chauffeur speaks fluent English and Czech as standard." }
+    { "q": "Can the chauffeur speak German?", "a": "A German-speaking chauffeur is available on request and recommended for the Berlin route. Every Prestigo chauffeur speaks fluent English and Czech as standard." },
+    { "q": "How do I book a transfer from Prague to Berlin?", "a": "Book online at rideprestigo.com/book: enter your Prague pickup address and your Berlin drop-off, choose the date, time and a Mercedes E-Class, S-Class or V-Class, and pay by card. The fare shown is fixed and confirmation arrives straight away by email. If you would like a stop on the way, a return leg or an invoice for a company, message us on WhatsApp or call +420 725 986 855 — dispatch answers around the clock and confirms the transfer from Prague to Berlin for you." }
   ],
   "relatedRoutesIntro": "Berlin is the longest of our German runs, and many clients combine it with a stop in Dresden or Leipzig along the way. Every Prestigo route has the same fixed-fare model, the same fleet, and the same chauffeurs.",
   "relatedHeading": { "line1": "Continue across", "italic": "Central Europe." },

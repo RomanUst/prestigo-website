@@ -37,7 +37,7 @@
     { "name": "Mercedes-Benz S-Class", "category": "Executive Class", "capacity": "1–3 passengers", "bags": "2 bags", "price": "From €{sPrice}", "photo": "/vehicles/s-class.avif" },
     { "name": "Mercedes-Benz V-Class", "category": "Business Van", "capacity": "1–6 passengers", "bags": "6 bags", "price": "From €{vPrice}", "photo": "/vehicles/v-class.avif" }
   ],
-  "journeyHeading": { "line1": "Prague to Vienna,", "italic": "the route." },
+  "journeyHeading": { "line1": "Private transfer from Prague to Vienna,", "italic": "the route." },
   "journeyStops": [
     { "city": "Prague", "note": "Pickup from your hotel, office, or Prague Airport (PRG). Driver waits up to 60 minutes at the airport.", "anchor": true, "custom": false },
     { "city": "Brno (optional)", "note": "Available as an en-route stop. Brno city centre or Brno–Tuřany Airport.", "anchor": false, "custom": false },
@@ -84,7 +84,8 @@
     { "q": "Can I book a same-day round trip from Prague to Vienna?", "a": "Yes. You can book the journey there and back with a 10% same-day return discount. If you need the chauffeur to move around Vienna with you during the visit, add hourly city rental to the booking. Most clients book a 9–10 hour round trip to cover Schönbrunn, the Innere Stadt, and lunch on the Ringstraße." },
     { "q": "Do you cross the Austrian border without problems?", "a": "Both countries are inside the Schengen Area. There are no routine border checks at Mikulov–Drasenhofen. All Prestigo vehicles carry the Austrian motorway vignette." },
     { "q": "Is a child seat available?", "a": "Yes. Rear-facing infant seats, forward-facing toddler seats, and booster seats are available at no extra cost. Please specify your child's age at booking so the correct seat is installed before pickup." },
-    { "q": "Can the chauffeur speak German?", "a": "A German-speaking chauffeur is available on request — useful for Vienna concierge handoffs or business meetings on arrival. Every Prestigo chauffeur speaks fluent English and Czech as standard." }
+    { "q": "Can the chauffeur speak German?", "a": "A German-speaking chauffeur is available on request — useful for Vienna concierge handoffs or business meetings on arrival. Every Prestigo chauffeur speaks fluent English and Czech as standard." },
+    { "q": "How do I book a transfer from Prague to Vienna?", "a": "Book online at rideprestigo.com/book: enter your Prague pickup address and your Vienna drop-off, choose the date, time and a Mercedes E-Class, S-Class or V-Class, and pay by card. The fare shown is fixed and confirmation arrives straight away by email. If you would like a stop on the way, a return leg or an invoice for a company, message us on WhatsApp or call +420 725 986 855 — dispatch answers around the clock and confirms the transfer from Prague to Vienna for you." }
   ],
   "relatedRoutesIntro": "Vienna sits at the centre of the old Habsburg corridor — Bratislava is an hour east, Budapest two hours beyond, and Salzburg lies west toward the Alps. Many clients combine the Vienna run with another capital or extend into Slovakia. Every Prestigo route has the same fixed-fare model, the same fleet, and the same chauffeurs.",
   "relatedHeading": { "line1": "Continue across", "italic": "Central Europe." },
