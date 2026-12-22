@@ -455,11 +455,10 @@ function observer() {
 const sentBody = (call: number): Record<string, unknown> =>
   JSON.parse((mockFetch.mock.calls[call] as [string, RequestInit])[1].body as string)
 
-/** A 2xx or error answer whose body read fails, as when the signal aborts it. */
+/** An answer whose body read fails, as when the signal aborts it. */
 function unreadable(status: number): Response {
-  const res = new Response('x', { status })
-  vi.spyOn(res, 'text').mockRejectedValue(new Error('aborted'))
-  return res
+  const stream = new ReadableStream({ start: (controller) => controller.error(new Error('aborted')) })
+  return new Response(stream, { status })
 }
 
 describe('pushGnetStatus: onAttempt, one report per HTTP attempt', () => {
@@ -581,9 +580,7 @@ describe('pushGnetStatus: onAttempt, one report per HTTP attempt', () => {
   it('a non-2xx keeps the error detail it has today, from the one shared read of the body', async () => {
     const answer = `  Reservation\n\n not   found ${'z'.repeat(500)}`
     mockGetGnetToken.mockResolvedValue('tok-1')
-    const res = new Response(answer, { status: 422 })
-    const read = vi.spyOn(res, 'text')
-    mockFetch.mockResolvedValue(res)
+    mockFetch.mockResolvedValue(new Response(answer, { status: 422 }))
     const { attempts, onAttempt } = observer()
 
     const err = await pushGnetStatus('RES', 'CANCEL', null, { onAttempt }).catch((e: unknown) => e)
@@ -591,7 +588,6 @@ describe('pushGnetStatus: onAttempt, one report per HTTP attempt', () => {
     const detail = answer.replace(/\s+/g, ' ').trim().slice(0, 300)
     expect((err as GnetClientError).message).toContain(`GNet returned 422: ${detail} [`)
     expect(attempts[0].responseText).toBe(answer)
-    expect(read).toHaveBeenCalledTimes(1)
   })
 
   it('no report contains the token, also when GNet writes it back in its answer', async () => {

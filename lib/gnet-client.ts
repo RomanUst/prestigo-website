@@ -95,6 +95,21 @@ export type GnetFee = {
 }
 
 /**
+ * One HTTP attempt of a status push, as an observer gets it (D-19, A-02). The token travels in a header only and this
+ * type has no field for it (D-20).
+ */
+export type GnetHttpAttempt = {
+  startedAt: Date
+  /** The object that was serialised to the wire. */
+  body: Record<string, unknown>
+  /** null for a network failure: GNet gave no answer. */
+  httpStatus: number | null
+  ok: boolean
+  /** GNet's answer, cut to 4000 characters; '' when it could not be read; null when there was none. */
+  responseText: string | null
+}
+
+/**
  * Optional parts of a status push.
  * transactionId: GNet's own id for the reservation. When present the push goes to
  *   providerUpdateStatusByTransactionId, which needs no griddID/resNo pairing.
@@ -116,6 +131,11 @@ export type GnetPushDetails = {
    * to carry the decline reason (plain text, see declineProviderNote). Omitted when blank.
    */
   providerNote?: string | null
+  /**
+   * Called once for every HTTP attempt, before the push returns or throws. It only watches: what it throws is
+   * swallowed. It never reaches the wire, because buildStatusBody copies the fields of the body by name - keep it so.
+   */
+  onAttempt?: (attempt: GnetHttpAttempt) => void
 }
 
 /**
@@ -189,6 +209,44 @@ function buildStatusBody(
   return body
 }
 
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** How much of GNet's answer an observer is given. */
+const ATTEMPT_ANSWER_MAX_CHARS = 4000
+
+/** The answer of one POST: its body is read once and shared by the observer and the error detail. */
+type GnetAnswer = { status: number; ok: boolean; text: string }
+
+/**
+ * Never throws: a 2xx whose body cannot be read is still a delivered push. The fetch signal bounds the read.
+ * A copy is read, so the response itself stays unused.
+ */
+async function readTextOnce(res: Response): Promise<string> {
+  try {
+    return await res.clone().text()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * The answer as an observer may keep it. Should GNet write our token back, it is taken out before the cut (D-20).
+ * A "token" of letters only is a message getToken2 answered with, not a credential (see describeToken): it stays.
+ */
+function observedText(text: string, token: string): string {
+  const secret = token.length >= 8 && !/^[A-Za-z ]+$/.test(token)
+  return (secret ? text.split(token).join('[redacted]') : text).slice(0, ATTEMPT_ANSWER_MAX_CHARS)
+}
+
+/** Watching never changes delivery. */
+function report(details: GnetPushDetails, attempt: GnetHttpAttempt): void {
+  try {
+    details.onAttempt?.(attempt)
+  } catch {
+    // A failing observer must not fail a delivered push: GNet would then receive it twice.
+  }
+}
+
 async function postOnce(
   token: string,
   gnetResNo: string,
@@ -196,7 +254,7 @@ async function postOnce(
   totalAmount: string | null,
   griddID: string,
   details: GnetPushDetails,
-): Promise<Response> {
+): Promise<GnetAnswer> {
   // Per GRDD docs: POST /providerUpdateStatusByTransactionId/{transactionId}/{version}
   // or, with no transaction id on file, /providerUpdateStatusByResNo/{griddID}/{resNo}/{version}.
   // In the ByResNo form both parts are the PROVIDER's: our GRiDD ID with OUR reservation number
@@ -205,23 +263,28 @@ async function postOnce(
   const url = details.transactionId
     ? `${gnetBaseUrl()}/providerUpdateStatusByTransactionId/${encodeURIComponent(details.transactionId)}/${GNET_API_VERSION}`
     : `${gnetBaseUrl()}/providerUpdateStatusByResNo/${encodeURIComponent(griddID)}/${encodeURIComponent(details.providerResNo || gnetResNo)}/${GNET_API_VERSION}`
+  const body = buildStatusBody(gnetResNo, status, totalAmount, griddID, details)
+  const startedAt = new Date()
+  let res: Response
   try {
-    return await fetch(url, {
+    res = await fetch(url, {
       method: 'POST',
       headers: {
         token,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(buildStatusBody(gnetResNo, status, totalAmount, griddID, details)),
+      body: JSON.stringify(body),
       cache: 'no-store',
       signal: AbortSignal.timeout(GNET_HTTP_TIMEOUT_MS),
     })
   } catch (err) {
+    report(details, { startedAt, body, httpStatus: null, ok: false, responseText: null })
     throw new GnetClientError('NETWORK_ERROR', 'GNet status push fetch failed', undefined, err)
   }
+  const text = await readTextOnce(res)
+  report(details, { startedAt, body, httpStatus: res.status, ok: res.ok, responseText: observedText(text, token) })
+  return { status: res.status, ok: res.ok, text }
 }
-
-const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
  * Shape of the token for the error record, never the token itself. A value made of letters only
@@ -248,13 +311,9 @@ function describeHosts(): string {
 }
 
 /** GNet's own explanation of a rejected push, trimmed for the log and last_push_error. */
-async function readErrorDetail(res: Response): Promise<string> {
-  try {
-    const text = (await res.text()).replace(/\s+/g, ' ').trim()
-    return text ? `: ${text.slice(0, 300)}` : ''
-  } catch {
-    return ''
-  }
+function errorDetail(answer: string): string {
+  const text = answer.replace(/\s+/g, ' ').trim()
+  return text ? `: ${text.slice(0, 300)}` : ''
 }
 
 /**
@@ -315,10 +374,9 @@ export async function pushGnetStatus(
   }
 
   if (!res.ok) {
-    const detail = await readErrorDetail(res)
     throw new GnetClientError(
       'API_ERROR',
-      `GNet returned ${res.status}${detail} [${describeToken(token)}; ${describeHosts()}]`,
+      `GNet returned ${res.status}${errorDetail(res.text)} [${describeToken(token)}; ${describeHosts()}]`,
       res.status,
     )
   }
