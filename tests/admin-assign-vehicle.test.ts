@@ -82,7 +82,9 @@ function install(opts: {
   }
   h.from.mockImplementation((table: string) => {
     if (table === 'drivers') {
-      return { select: () => ({ eq: () => ({ single: async () => ({ data: driver, error: null }) }) }) }
+      // maybeSingle serves the separate drivers.is_test read (100-09): the fixture driver is not a test driver
+      const read = async () => ({ data: driver, error: null })
+      return { select: () => ({ eq: () => ({ single: read, maybeSingle: read }) }) }
     }
     if (table === 'bookings') {
       return {

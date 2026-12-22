@@ -342,6 +342,10 @@ function setupRoute(opts: { driver: Record<string, unknown>; flags?: unknown }) 
       return { select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: booking, error: null }) }) }) }
     }
     if (n === 3) {
+      // drivers.is_test, read on its own (100-09)
+      return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { is_test: false }, error: null }) }) }) }
+    }
+    if (n === 4) {
       return { insert: () => ({ select: () => ({ single: () => Promise.resolve({ data: assignment, error: null }) }) }) }
     }
     return {

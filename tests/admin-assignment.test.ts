@@ -179,6 +179,12 @@ describe('DRIVER-02: POST /api/admin/bookings/[id]/assign', () => {
         const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
         return { select: selectFn }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        const eqFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
+        const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
+        return { select: selectFn }
+      } else if (callCount === 4) {
         // insert assignment
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         const selectFn = vi.fn().mockReturnValue({ single: singleFn })
@@ -257,6 +263,12 @@ describe('DRIVER-02: POST /api/admin/bookings/[id]/assign', () => {
         })
         return { select: selectFn }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        const eqFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
+        const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
+        return { select: selectFn }
+      } else if (callCount === 4) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         const selectFn = vi.fn().mockReturnValue({ single: singleFn })
         const insertFn = vi.fn().mockReturnValue({ select: selectFn })

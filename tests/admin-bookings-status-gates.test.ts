@@ -47,6 +47,7 @@ function chain(result: unknown) {
   const c: Record<string, unknown> = {}
   for (const m of ['select', 'eq', 'insert', 'update']) c[m] = vi.fn(() => c)
   c.single = vi.fn(async () => result)
+  c.maybeSingle = vi.fn(async () => result)
   c.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(result).then(res, rej)
   return c
 }
