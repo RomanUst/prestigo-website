@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import ts from 'typescript'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -298,11 +299,80 @@ function sourceFiles(root: string): string[] {
   })
 }
 
-/** The evidence and exchange modules a source imports directly (static, side-effect, dynamic or require). */
+/** Every specifier of a source: static, side-effect, dynamic or require. */
+function importSpecifiers(source: string): string[] {
+  return [...source.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
+}
+
+const moduleName = (spec: string) => spec.split('/').pop()!.replace(/\.(tsx?|jsx?)$/, '')
+
+/** The evidence and exchange modules a source imports directly. */
 function evidenceImports(source: string): string[] {
-  const specifiers = [...source.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
-  const names = specifiers.map((spec) => spec.split('/').pop()!.replace(/\.(tsx?|jsx?)$/, ''))
+  const names = importSpecifiers(source).map(moduleName)
   return EVIDENCE_MODULES.filter((module) => names.includes(module))
+}
+
+// What driver code must not reach through any chain of imports. The writer is not here: the driver's step reaches it
+// through the status service and the push engine, and it only writes.
+const FORBIDDEN_IN_CLOSURE = EVIDENCE_MODULES.filter((module) => module !== 'gnet-exchange-writer')
+
+/** The repository file an import specifier means, or null for a package and for a file that is not there. */
+function resolveImport(spec: string, from: string, exists: (file: string) => boolean): string | null {
+  if (!spec.startsWith('@/') && !spec.startsWith('.')) return null
+  // '@/*' is './*' in tsconfig.json.
+  const base = spec.startsWith('@/') ? spec.slice(2) : path.posix.join(path.posix.dirname(from), spec)
+  return [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`].find(exists) ?? null
+}
+
+/**
+ * Every repository file reached from the roots, breadth first, each with the file that first imported it (null for a
+ * root). The sources are read as text and never imported.
+ */
+function importClosure(
+  roots: string[],
+  readFile: (file: string) => string,
+  exists: (file: string) => boolean,
+): Map<string, string | null> {
+  const reached = new Map<string, string | null>([...roots].sort().map((file) => [file, null]))
+  // A Map visits the entries added while it is being walked, in the order they were added.
+  for (const file of reached.keys()) {
+    for (const spec of importSpecifiers(readFile(file))) {
+      const target = resolveImport(spec, file, exists)
+      if (target !== null && !reached.has(target)) reached.set(target, file)
+    }
+  }
+  return reached
+}
+
+function chainTo(reached: Map<string, string | null>, file: string): string {
+  const parent = reached.get(file)
+  return parent ? `${chainTo(reached, parent)} -> ${file}` : file
+}
+
+/** One line per forbidden module in the closure: the files from a driver root to it. */
+function forbiddenIn(reached: Map<string, string | null>): string[] {
+  return [...reached.keys()]
+    .filter((file) => FORBIDDEN_IN_CLOSURE.includes(moduleName(file)))
+    .map((file) => chainTo(reached, file))
+}
+
+// The names of the UI contract: the log table, the address of the log routes, the segment of the evidence route.
+const PINNED_NAMES = ['gnet_exchange_log', '/api/admin/gnet/exchange-log', '/gnet-evidence']
+
+// The files of the driver closure that may hold one of them in code.
+const MAY_NAME: Record<string, string[]> = {
+  // The one writer of the log table. The driver's step reaches it through the status service; it never reads for him.
+  'lib/gnet-exchange-writer.ts': ['gnet_exchange_log'],
+}
+
+const printer = ts.createPrinter({ removeComments: true })
+
+/** The pinned names a source holds in code. Parsed and printed, so that comments go and texts stay as they are. */
+function pinnedNames(source: string): string[] {
+  if (!PINNED_NAMES.some((name) => source.includes(name))) return []
+  const parsed = ts.createSourceFile('source.tsx', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX)
+  const code = printer.printFile(parsed)
+  return PINNED_NAMES.filter((name) => code.includes(name))
 }
 
 function offenders(files: string[], find: (source: string) => string[]): string[] {
@@ -311,6 +381,87 @@ function offenders(files: string[], find: (source: string) => string[]): string[
     return found.length > 0 ? [`${file}: ${found.join(', ')}`] : []
   })
 }
+
+/** A repository of made-up files: the walker reads it the way it reads the real one. */
+function filesOf(map: Record<string, string>): [(file: string) => string, (file: string) => boolean] {
+  return [(file) => map[file], (file) => Object.hasOwn(map, file)]
+}
+
+const DRIVER_PAGE = 'app/(internal)/driver/page.tsx'
+const SYNTHETIC = {
+  [DRIVER_PAGE]: "import { load } from '@/lib/loader'",
+  'lib/loader.ts': "import { loadBookingEvidence } from './gnet-exchange-read'",
+  'lib/gnet-exchange-read.ts': '',
+  'lib/gnet-test-flag.ts': '',
+}
+
+describe('the walk of the import graph (D-25)', () => {
+  it('reaches a module a loader imports, and keeps who imported it', () => {
+    const reached = importClosure([DRIVER_PAGE], ...filesOf(SYNTHETIC))
+
+    expect(forbiddenIn(reached)).toEqual([`${DRIVER_PAGE} -> lib/loader.ts -> lib/gnet-exchange-read.ts`])
+  })
+
+  it('does not report it when the loader imports only the vocabulary module', () => {
+    const reached = importClosure(
+      [DRIVER_PAGE],
+      ...filesOf({ ...SYNTHETIC, 'lib/loader.ts': "import { x } from '@/lib/gnet-test-flag'" }),
+    )
+
+    expect([...reached.keys()]).toEqual([DRIVER_PAGE, 'lib/loader.ts', 'lib/gnet-test-flag.ts'])
+    expect(forbiddenIn(reached)).toEqual([])
+  })
+
+  it('follows every import form to a .ts, a .tsx or an index file', () => {
+    const reached = importClosure(
+      ['lib/a.ts'],
+      ...filesOf({
+        'lib/a.ts': [
+          "import './b'",
+          "const c = await import('@/components/C')",
+          "const d = require('./d')",
+          "export * from './e.ts'",
+        ].join('\n'),
+        'lib/b.ts': '',
+        'components/C.tsx': '',
+        'lib/d/index.ts': '',
+        'lib/e.ts': '',
+      }),
+    )
+
+    expect([...reached.keys()]).toEqual(['lib/a.ts', 'lib/b.ts', 'components/C.tsx', 'lib/d/index.ts', 'lib/e.ts'])
+  })
+
+  it('ends on a cycle and adds nothing for a package or a missing file', () => {
+    const reached = importClosure(
+      ['lib/a.ts'],
+      ...filesOf({
+        'lib/a.ts': "import './b'\nimport React from 'react'\nimport x from './missing'",
+        'lib/b.ts': "import './a'",
+      }),
+    )
+
+    expect([...reached.keys()]).toEqual(['lib/a.ts', 'lib/b.ts'])
+  })
+})
+
+describe('the names the UI contract lists (D-25)', () => {
+  it('are found in code', () => {
+    expect(pinnedNames("db.from('gnet_exchange_log').select('*')")).toEqual(['gnet_exchange_log'])
+    expect(pinnedNames('fetch(`/api/admin/gnet/exchange-log/${id}`)')).toEqual(['/api/admin/gnet/exchange-log'])
+    expect(pinnedNames('fetch(`/api/admin/bookings/${id}/gnet-evidence`)')).toEqual(['/gnet-evidence'])
+  })
+
+  it('are the full address, so a log tag and an import of the pure log module do not count', () => {
+    expect(pinnedNames("console.error('[gnet/exchange-log] write failed')")).toEqual([])
+    expect(pinnedNames("import { redactText } from '@/lib/gnet-exchange-log'")).toEqual([])
+  })
+
+  it('do not count in a comment, and a // inside a text is not a comment', () => {
+    expect(pinnedNames('/** A row of gnet_exchange_log. */\nexport const a = 1 // gnet_exchange_log')).toEqual([])
+    expect(pinnedNames("const u = 'https://x/api/admin/gnet/exchange-log'")).toEqual(['/api/admin/gnet/exchange-log'])
+  })
+})
 
 describe('the exchange log and the evidence are admin only (T14, D-25)', () => {
   it('the import matcher sees every import form', () => {
@@ -322,8 +473,59 @@ describe('the exchange log and the evidence are admin only (T14, D-25)', () => {
     expect(evidenceImports("import { b } from '@/lib/gnet-test-flag'")).toEqual([])
   })
 
-  // The scan checks direct imports only: a module that a driver file imports and that itself imports one of these
-  // is not followed.
+  const readRepo = (file: string) => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
+  const isRepoFile = (file: string) =>
+    fs.statSync(path.join(REPO_ROOT, file), { throwIfNoEntry: false })?.isFile() ?? false
+  const driverFiles = () => DRIVER_ROOTS.flatMap(sourceFiles)
+  const driverClosure = () => importClosure(driverFiles(), readRepo, isRepoFile)
+
+  it('the walk starts from every driver root and goes beyond them', () => {
+    const files = driverFiles()
+    for (const root of DRIVER_ROOTS) expect(files.some((f) => f.startsWith(`${root}/`)), root).toBe(true)
+    const reached = driverClosure()
+    expect(reached.size).toBeGreaterThan(files.length)
+    // A loader outside the roots, which a scan of the roots alone would not read.
+    expect(reached.has('lib/reservation-content.ts')).toBe(true)
+  })
+
+  it('nothing a driver file imports, directly or not, is the evidence, the exchange list or the read module', () => {
+    // Every forbidden name is a real file, so that a rename cannot empty the case.
+    const real = [...sourceFiles('components/admin/gnet'), ...sourceFiles('lib')].map(moduleName)
+    expect(real).toEqual(expect.arrayContaining(FORBIDDEN_IN_CLOSURE))
+    expect(forbiddenIn(driverClosure())).toEqual([])
+  })
+
+  it('one added import in a loader of the real graph is reported with its chain', () => {
+    const loader = 'lib/reservation-content.ts'
+    const read = (file: string) =>
+      file === loader ? `import '@/lib/gnet-exchange-read'\n${readRepo(file)}` : readRepo(file)
+
+    const found = forbiddenIn(importClosure(driverFiles(), read, isRepoFile))
+
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatch(/^(app|components|lib\/driver-cabinet).* -> lib\/reservation-content\.ts -> lib\/gnet-exchange-read\.ts$/)
+  })
+
+  it('the exchange writer is reached through the push engine: a write-only path, which is allowed', () => {
+    const reached = driverClosure()
+    expect(reached.has('lib/gnet-exchange-writer.ts')).toBe(true)
+    // The driver's step pushes the status to the partner, and the push engine records it. Nothing else in the closure
+    // imports the writer.
+    const importers = [...reached.keys()].filter((file) =>
+      importSpecifiers(readRepo(file)).map(moduleName).includes('gnet-exchange-writer'),
+    )
+    expect(importers).toEqual(['lib/gnet-push.ts'])
+    expect(chainTo(reached, 'lib/gnet-exchange-writer.ts')).toContain('lib/driver-trip-step.ts -> lib/gnet-push.ts')
+  })
+
+  it('no file of the closure names the log table or the log and evidence addresses, the writer apart', () => {
+    const named = [...driverClosure().keys()]
+      .flatMap((file) => pinnedNames(readRepo(file)).map((name) => ({ file, name })))
+      .sort((a, b) => a.file.localeCompare(b.file))
+    // Exactly the allowed pairs: a new name fails, and so does an entry of the list that nothing uses any more.
+    expect(named).toEqual(Object.entries(MAY_NAME).flatMap(([file, names]) => names.map((name) => ({ file, name }))))
+  })
+
   it('no driver file imports them or shows the words of a test sender', () => {
     const files = DRIVER_ROOTS.flatMap(sourceFiles)
     // Every root is there, so the scan cannot pass by finding nothing.
