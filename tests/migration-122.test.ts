@@ -353,7 +353,7 @@ describe('122 gnet_test_purge_scan: the five-part match and the hold (D-14, D-16
 
   it('answers status, reason, detail, the three lists, count and fingerprint', () => {
     expect(scanFlat).toContain(
-      "RETURN jsonb_build_object( 'status', v_status, 'reason', v_reason, 'detail', v_detail, 'removable', v_removable, 'kept_as_evidence', v_kept, 'blocked', v_blocked, 'count', v_count, 'fingerprint', v_fingerprint,",
+      "RETURN jsonb_build_object( 'status', v_status, 'reason', v_reason, 'detail', v_detail, 'removable', v_removable, 'kept_as_evidence', v_kept, 'blocked', v_blocked, 'count', v_count, 'sender_off_count', v_sender_off, 'fingerprint', v_fingerprint,",
     )
   })
 

@@ -34,6 +34,9 @@
 -- The CHECK below is the limit. The writer's cap of 64000 bytes of compact JSON makes hitting it rare, not impossible:
 -- the jsonb text form adds a space after every colon and comma, and a number such as 1e308 is stored with all its
 -- digits. A row the CHECK refuses is simply not stored, which D-21 accepts.
+-- Each constraint is added NOT VALID and validated by a second statement in a block of its own. The table is empty
+-- today, so both statements are instant. The split only matters if a row above the limit exists when the file is applied:
+-- the constraint then still refuses every new row, and the file completes instead of being rolled back as a whole.
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -43,8 +46,15 @@ BEGIN
   ) THEN
     ALTER TABLE public.gnet_exchange_log
       ADD CONSTRAINT gnet_exchange_log_request_body_size_check
-      CHECK (request_body IS NULL OR octet_length(request_body::text) <= 131072);
+      CHECK (request_body IS NULL OR octet_length(request_body::text) <= 131072) NOT VALID;
   END IF;
+
+  BEGIN
+    ALTER TABLE public.gnet_exchange_log VALIDATE CONSTRAINT gnet_exchange_log_request_body_size_check;
+  EXCEPTION WHEN check_violation THEN
+    -- An older row is above the limit: the constraint stays not validated.
+    NULL;
+  END;
 END
 $$;
 
@@ -57,8 +67,15 @@ BEGIN
   ) THEN
     ALTER TABLE public.gnet_exchange_log
       ADD CONSTRAINT gnet_exchange_log_response_body_size_check
-      CHECK (response_body IS NULL OR octet_length(response_body::text) <= 131072);
+      CHECK (response_body IS NULL OR octet_length(response_body::text) <= 131072) NOT VALID;
   END IF;
+
+  BEGIN
+    ALTER TABLE public.gnet_exchange_log VALIDATE CONSTRAINT gnet_exchange_log_response_body_size_check;
+  EXCEPTION WHEN check_violation THEN
+    -- An older row is above the limit: the constraint stays not validated.
+    NULL;
+  END;
 END
 $$;
 
@@ -517,6 +534,13 @@ REVOKE ALL ON public.gnet_test_purge_runs FROM anon, authenticated;
 -- A new table that references a booking, a GNet row or an assignment must be added to these lists and must either block
 -- a run or be deleted by the delete (section 6). Until then the scan refuses every run on a database that has the table,
 -- and tests/migration-122.test.ts fails on the migration that creates it.
+--
+-- sender_off_count: the test reservations from GNet with a row of a sender that is not a test sender now. After a sender
+-- is switched off its test reservations are in no list and cannot be removed; the count tells the owner that they exist.
+-- Switching the sender on lists them again, and the restore of migration 121 turns them back into real reservations. The
+-- condition is the complement of the candidate rule: a candidate needs every row to belong to a test sender. In the
+-- blocked answer of the three catalogue checks the 0 means "not counted", not "none": that answer is built before any
+-- row is read, and the owner's script prints nothing for 0, so no false sentence appears.
 CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -531,6 +555,7 @@ DECLARE
   v_ids         uuid[];
   v_partner_ids uuid[];
   v_count       integer;
+  v_sender_off  integer;
   v_fingerprint text;
   v_status      text := 'ok';
   v_reason      text;
@@ -597,6 +622,7 @@ BEGIN
     'kept_as_evidence', '[]'::jsonb,
     'blocked', '[]'::jsonb,
     'count', 0,
+    'sender_off_count', 0,
     'fingerprint', md5(''),
     'ids', '[]'::jsonb,
     'partner_ids', '[]'::jsonb
@@ -653,6 +679,19 @@ BEGIN
   IF v_detail IS NOT NULL THEN
     RETURN v_refused || jsonb_build_object('reason', 'unknown_delete_trigger', 'detail', v_detail);
   END IF;
+
+  SELECT (count(*))::integer
+    INTO v_sender_off
+    FROM public.bookings b
+   WHERE b.is_test = true
+     AND b.booking_source = 'gnet'
+     AND EXISTS (
+           SELECT 1
+             FROM public.gnet_bookings g
+             LEFT JOIN public.gnet_partners p ON p.id = g.partner_id
+            WHERE g.booking_id = b.id
+              AND p.is_test IS NOT TRUE
+         );
 
   WITH candidate AS (
     SELECT DISTINCT ON (b.id)
@@ -748,6 +787,7 @@ BEGIN
     'kept_as_evidence', v_kept,
     'blocked', v_blocked,
     'count', v_count,
+    'sender_off_count', v_sender_off,
     'fingerprint', v_fingerprint,
     'ids', to_jsonb(v_ids),
     'partner_ids', to_jsonb(v_partner_ids)
