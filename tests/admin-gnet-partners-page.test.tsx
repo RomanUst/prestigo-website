@@ -41,6 +41,11 @@ import {
   realDriverHeading,
   staysTestLine,
   testSenderAnnouncement,
+  restoreAnnouncement,
+  restoreBlockedLine,
+  restoreButtonLabel,
+  restoreHeading,
+  restoreWarning,
 } from '@/components/admin/gnet/GnetPartnerForm'
 import { PARTNER_LIMITS } from '@/lib/gnet-admin-schemas'
 import GnetTabs from '@/components/admin/gnet/GnetTabs'
@@ -645,7 +650,7 @@ describe('Mark reviewed (Task 3)', () => {
 const HELPER_OFF =
   "Turn on for GNet's robot or another test account. Its reservations are marked TEST and stay out of statistics, the office calendar and real drivers' notices."
 const HELPER_ON =
-  'On. New reservations from this partner arrive marked TEST. Turning it off does not unmark reservations that are already TEST.'
+  'On. New reservations from this partner arrive marked TEST. Turning it off affects only new reservations; restoring the marked ones to real is a separate step.'
 const SERVICE_RECORD_TEXT = 'The service record cannot be a test sender.'
 const COUNTING = 'Counting the reservations of this partner...'
 const COUNT_ERROR = 'Could not count the reservations. Go back and try again.'
@@ -656,7 +661,7 @@ const FIXED_LINES = [
   'TEST reservations stay out of statistics. Their events are removed from the office calendar.',
   'Only a driver marked Test driver can be assigned to them.',
   'GNet still receives every answer and every status as usual.',
-  'This cannot be undone here. Turning the switch off later only affects new reservations.',
+  'Turning the switch off later affects only new reservations. Restoring the marked ones to real is a separate step.',
 ]
 const UNDER_LIST =
   'These drivers stay assigned and get no more notices about these trips. Change each of them to a test driver.'
@@ -1104,6 +1109,292 @@ describe('Test sender confirm step (S6)', () => {
   })
 })
 
+// ---------------------------------------------------------------------------------------------
+// Phase 100 plan 40 (WR-02): the restore question, after switching off and from a partner that is off
+// ---------------------------------------------------------------------------------------------
+
+const CONTROL = 'Restore TEST reservations to real...'
+const LEAVE = 'Leave them TEST'
+const FIELD = 'Type the account number to restore'
+const ACCOUNT_LINE = 'Account number of this partner: ACC-BOT'
+const HEADING_4 = '4 reservations of this partner are still marked TEST.'
+const WARNING_4 =
+  'If you restore them, these 4 reservations will count in revenue statistics, appear in the office calendar and take real drivers again.'
+const RESTORE_BODY =
+  'Restore them only if this partner was marked as a test sender by mistake. If this is the certification test sender, leave them TEST. Switching the sender on again marks them TEST again.'
+const RESTORE_4 = 'Also restore its 4 reservations to real'
+const BLOCKED_2 = '2 of them have a test driver assigned. Change the driver first.'
+const NOTHING = 'This partner has no reservations marked TEST.'
+const STILL_TEST = 'This partner is a test sender again. Turn the switch off first.'
+
+/** The counts of a sender with 4 reservations to restore. */
+const restorable = (over: Record<string, unknown> = {}) =>
+  preview({
+    reservationsTotal: 4,
+    reservationsToMark: 0,
+    withRealDriverCount: 0,
+    withRealDriver: [],
+    reservationsToRestore: 4,
+    withTestDriverCount: 0,
+    ...over,
+  })
+
+const field = (dialog: HTMLElement) => within(dialog).getByLabelText(FIELD) as HTMLInputElement
+const typeAccount = (dialog: HTMLElement, value: string) =>
+  fireEvent.change(field(dialog), { target: { value } })
+const restorePosts = () =>
+  fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST' && String(init.body).includes('restore'))
+
+/** Switches a test sender off and waits for the restore question. */
+async function switchedOff(counts: Record<string, unknown> = restorable({ isTest: true })) {
+  const dialog = await openStep(flagged, counts)
+  fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'off', marked: 0 }))
+  fireEvent.click(button(dialog, 'Stop marking as test'))
+  await within(dialog).findByRole('button', { name: LEAVE })
+  return dialog
+}
+
+/** Opens the restore question from a partner that is off and waits for the counts. */
+async function fromOffPartner(counts: Record<string, unknown> = restorable()) {
+  await renderLoaded([bot])
+  fetchMock.mockResolvedValueOnce(jsonResponse(counts))
+  const dialog = openEdit()
+  fireEvent.click(button(dialog, CONTROL))
+  await waitFor(() => expect(within(dialog).queryByText(COUNTING)).toBeNull())
+  return dialog
+}
+
+describe('Restoring the TEST reservations of a sender (WR-02)', () => {
+  it('asks after switching off, with the count and the warning, and the switch is already off', async () => {
+    const dialog = await switchedOff()
+
+    const nodes = [HEADING_4, WARNING_4, RESTORE_BODY, ACCOUNT_LINE, FIELD].map((t) => within(dialog).getByText(t))
+    nodes.reduce((a, b) => {
+      expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      return b
+    })
+    expect(within(dialog).queryByRole('button', { name: 'Stop marking as test' })).toBeNull()
+    expect(within(dialog).getByRole('heading', { name: 'Edit partner' })).toBeInTheDocument()
+    expect(button(dialog, LEAVE)).toHaveFocus()
+    expect(button(dialog, RESTORE_4)).toBeDisabled()
+    expect(button(dialog, RESTORE_4).style.background).toBe('var(--admin-danger-solid)')
+    expect(field(dialog).getAttribute('autocomplete')).toBe('off')
+    expect(field(dialog).style.minHeight).toBe('44px')
+    expect(document.querySelectorAll('#gnet-partner-restore-confirm')).toHaveLength(1)
+
+    // The OFF has happened: table, announcement and, behind the question, the switch.
+    expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+    expect(screen.getByText('Robot Co is no longer a test sender.')).toBeInTheDocument()
+    expect(document.querySelectorAll('[aria-live]')).toHaveLength(1)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(restorePosts()).toHaveLength(0)
+  })
+
+  it('enables the danger button only after the exact account number was typed', async () => {
+    const dialog = await switchedOff()
+    for (const wrong of ['', 'ACC-BO', 'acc-bot', 'Robot Co', 'ACC-BOT-2']) {
+      typeAccount(dialog, wrong)
+      expect(button(dialog, RESTORE_4)).toBeDisabled()
+      fireEvent.click(button(dialog, RESTORE_4))
+      fireEvent.keyDown(field(dialog), { key: 'Enter' })
+      fireEvent.submit(field(dialog).closest('form') as HTMLFormElement)
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(3) // list, counts, the OFF switch
+    typeAccount(dialog, '  ACC-BOT ')
+    expect(button(dialog, RESTORE_4)).not.toBeDisabled()
+  })
+
+  it('closes on the safe button and sends nothing, whatever was typed', async () => {
+    const dialog = await switchedOff()
+    typeAccount(dialog, 'ACC-BOT')
+    fireEvent.click(button(dialog, LEAVE))
+
+    expect(within(dialog).queryByText(HEADING_4)).toBeNull()
+    expect(testSwitch(dialog).checked).toBe(false)
+    expect(testSwitch(dialog)).toHaveFocus()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('sends one restore request and announces the number of the answer', async () => {
+    const dialog = await switchedOff()
+    let resolve: (r: Response) => void = () => {}
+    fetchMock.mockReturnValueOnce(new Promise<Response>((r) => (resolve = r)))
+    typeAccount(dialog, 'ACC-BOT')
+    const restore = button(dialog, RESTORE_4)
+    act(() => {
+      restore.click()
+      restore.click()
+    })
+    fireEvent.click(restore)
+
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    const [url, init] = fetchMock.mock.calls[3]
+    expect(url).toBe('/api/admin/gnet/partners/bot/test')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ restore: true })
+    expect(button(dialog, 'Restoring...')).toBeDisabled()
+    expect(button(dialog, LEAVE)).toBeDisabled()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    // The region is cleared while the request runs, so a repeated sentence is announced again.
+    expect((document.querySelector('[aria-live]') as HTMLElement).textContent).toBe('')
+
+    await act(async () => resolve(jsonResponse({ status: 'restored', restored: 3 })))
+    const live = screen.getByText('3 reservations of Robot Co restored to real.')
+    expect(live.getAttribute('aria-live')).toBe('polite')
+    expect(within(dialog).queryByRole('button', { name: LEAVE })).toBeNull()
+    expect(testSwitch(dialog)).toHaveFocus()
+    expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+  })
+
+  it('closes after switching off when there is nothing to restore', async () => {
+    const dialog = await openStep(flagged, restorable({ isTest: true, reservationsToRestore: 0 }))
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'off', marked: 0 }))
+    fireEvent.click(button(dialog, 'Stop marking as test'))
+
+    await screen.findByText('Robot Co is no longer a test sender.')
+    expect(testSwitch(dialog).checked).toBe(false)
+    expect(within(dialog).queryByRole('button', { name: LEAVE })).toBeNull()
+  })
+
+  it('asks too when a lost answer on switching off turns out to have happened', async () => {
+    const dialog = await openStep(flagged, restorable({ isTest: true }))
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+    fetchMock.mockResolvedValueOnce(jsonResponse(restorable({ isTest: false, reservationsToRestore: 2 })))
+    fireEvent.click(button(dialog, 'Stop marking as test'))
+
+    expect(await within(dialog).findByText('2 reservations of this partner are still marked TEST.')).toBeInTheDocument()
+    expect(button(dialog, LEAVE)).toHaveFocus()
+    expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+  })
+
+  it('is disabled with one explaining line while a test driver is assigned to some of them', async () => {
+    const dialog = await switchedOff(restorable({ isTest: true, withTestDriverCount: 2 }))
+    expect(within(dialog).getByText(BLOCKED_2)).toBeInTheDocument()
+    typeAccount(dialog, 'ACC-BOT')
+    expect(button(dialog, RESTORE_4)).toBeDisabled()
+    fireEvent.click(button(dialog, RESTORE_4))
+    expect(restorePosts()).toHaveLength(0)
+  })
+
+  const answer = (status: number, body: unknown) => () => Promise.resolve(jsonResponse(body, status))
+  const lost = () => Promise.reject(new Error('offline'))
+
+  it.each([
+    [
+      '409 test_driver_assigned',
+      answer(409, { error: 'test_driver_assigned', withTestDriver: 1 }),
+      '1 of them has a test driver assigned. Change the driver first.',
+    ],
+    ['409 still_test', answer(409, { error: 'still_test' }), STILL_TEST],
+    ['422', answer(422, { error: 'service_record' }), SERVICE_RECORD_TEXT],
+    ['404', answer(404, { error: 'Partner not found' }), SWITCH_ERROR],
+    ['a thrown request', lost, SWITCH_UNKNOWN],
+    ['a 500', answer(500, { error: 'DB update failed' }), SWITCH_UNKNOWN],
+    ['a 504 without JSON', () => Promise.resolve(new Response('gateway', { status: 504 })), SWITCH_UNKNOWN],
+    ['a 200 without the status', answer(200, {}), SWITCH_UNKNOWN],
+  ])('a restore answered with %s keeps the step open and says what is known', async (_name, post, text) => {
+    const dialog = await switchedOff()
+    fetchMock.mockImplementationOnce(post)
+    typeAccount(dialog, 'ACC-BOT')
+    fireEvent.click(button(dialog, RESTORE_4))
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(text)
+    expect(within(dialog).getByText(HEADING_4)).toBeInTheDocument()
+    expect(button(dialog, LEAVE)).not.toBeDisabled()
+    expect(screen.queryByText(/restored to real/)).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(4) // no state read and no second restore
+  })
+
+  it('stays disabled after the answer that a test driver is assigned', async () => {
+    const dialog = await switchedOff()
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'test_driver_assigned', withTestDriver: 2 }, 409))
+    typeAccount(dialog, 'ACC-BOT')
+    fireEvent.click(button(dialog, RESTORE_4))
+    await within(dialog).findByText(BLOCKED_2)
+    expect(button(dialog, RESTORE_4)).toBeDisabled()
+  })
+
+  it('offers a partner that is off a text control under its switch, and reads the counts first', async () => {
+    await renderLoaded([bot])
+    let resolve: (r: Response) => void = () => {}
+    fetchMock.mockReturnValueOnce(new Promise<Response>((r) => (resolve = r)))
+    const dialog = openEdit()
+    const control = button(dialog, CONTROL)
+    expect(control.type).toBe('button')
+    expect(control.style.minHeight).toBe('44px')
+    expect(testSwitch(dialog).compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(control)
+
+    expect(within(dialog).getByText(COUNTING)).toBeInTheDocument()
+    expect(button(dialog, LEAVE)).toHaveFocus()
+    expect(within(dialog).queryByRole('button', { name: /Also restore/ })).toBeNull()
+    expect(within(dialog).queryByLabelText(FIELD)).toBeNull()
+
+    await act(async () => resolve(jsonResponse(restorable())))
+    expect(within(dialog).getByText(HEADING_4)).toBeInTheDocument()
+    expect(within(dialog).getByText(WARNING_4)).toBeInTheDocument()
+    expect(within(dialog).getByText(RESTORE_BODY)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/will count as real/)).toBeNull()
+    fireEvent.click(button(dialog, LEAVE))
+    expect(testSwitch(dialog)).toHaveFocus()
+    expect(restorePosts()).toHaveLength(0)
+  })
+
+  it('restores from a partner that is off, with the singular forms', async () => {
+    const dialog = await fromOffPartner(restorable({ reservationsToRestore: 1 }))
+    expect(within(dialog).getByText('1 reservation of this partner is still marked TEST.')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'If you restore it, this 1 reservation will count in revenue statistics, appear in the office calendar and take real drivers again.',
+      ),
+    ).toBeInTheDocument()
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'restored', restored: 1 }))
+    typeAccount(dialog, 'ACC-BOT')
+    fireEvent.click(button(dialog, 'Also restore its 1 reservation to real'))
+    expect(await screen.findByText('1 reservation of Robot Co restored to real.')).toBeInTheDocument()
+    expect(restorePosts()).toHaveLength(1)
+  })
+
+  it('says so when there is nothing to restore, with only the back button', async () => {
+    const dialog = await fromOffPartner(restorable({ reservationsToRestore: 0 }))
+    expect(within(dialog).getByText(NOTHING)).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(FIELD)).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: /restore/i })).toBeNull()
+    fireEvent.click(button(dialog, 'Keep as it is'))
+    expect(testSwitch(dialog)).toHaveFocus()
+  })
+
+  it('shows the count error when the counts cannot be read', async () => {
+    await renderLoaded([bot])
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+    const dialog = openEdit()
+    fireEvent.click(button(dialog, CONTROL))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(COUNT_ERROR)
+    expect(within(dialog).queryByRole('button', { name: /Also restore/ })).toBeNull()
+  })
+
+  it('has no such control for a partner that is on, the service record or the add form', async () => {
+    await renderLoaded([flagged, partner({ id: 'svc', account_number: null, name: 'GNet - no account' })])
+    expect(within(openEdit()).queryByRole('button', { name: CONTROL })).toBeNull()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(within(openEdit('GNet - no account')).queryByRole('button', { name: CONTROL })).toBeNull()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(within(openAdd()).queryByRole('button', { name: CONTROL })).toBeNull()
+  })
+
+  it('is never sent by the switch confirm or by Save changes', async () => {
+    const dialog = await switchedOff()
+    fireEvent.click(button(dialog, LEAVE))
+    fetchMock.mockResolvedValueOnce(jsonResponse({ partner: bot }))
+    fireEvent.click(button(dialog, 'Save changes'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(restorePosts()).toHaveLength(0)
+    expect(fetchMock.mock.calls[3][1].method).toBe('PATCH')
+    expect(Object.keys(JSON.parse(fetchMock.mock.calls[3][1].body))).not.toContain('restore')
+  })
+})
+
 describe('Test sender sentences (plural forms)', () => {
   it('counts the reservations to mark', () => {
     expect(reservationCountLine(0, 0)).toBe('This partner has no reservations yet.')
@@ -1125,6 +1416,17 @@ describe('Test sender sentences (plural forms)', () => {
       '1 of these reservations has a driver who is not a test driver:',
       '4 of these reservations have a driver who is not a test driver:',
     ])
+  })
+
+  it('words the restore question and its result', () => {
+    expect(restoreHeading(1)).toBe('1 reservation of this partner is still marked TEST.')
+    expect(restoreHeading(4)).toBe(HEADING_4)
+    expect(restoreWarning(4)).toBe(WARNING_4)
+    expect(restoreButtonLabel(1)).toBe('Also restore its 1 reservation to real')
+    expect(restoreButtonLabel(4)).toBe(RESTORE_4)
+    expect(restoreBlockedLine(2)).toBe(BLOCKED_2)
+    expect(restoreAnnouncement('Robot Co', 1)).toBe('1 reservation of Robot Co restored to real.')
+    expect(restoreAnnouncement('Robot Co', 4)).toBe('4 reservations of Robot Co restored to real.')
   })
 
   it('announces the result', () => {
