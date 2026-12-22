@@ -183,6 +183,26 @@ function schedulePartnerUpdateNotice(bookingId: string, outcome: PartnerUpdateOu
   }
 }
 
+/**
+ * Phase 99 (CR-01): a request that committed but whose answer was lost is repeated by GNet and answered as nothing new.
+ * That repeat is the moment to send what the first request never sent: the events of the booking without notified_at.
+ * After the answer, like the notices.
+ */
+function schedulePartnerNoticeCatchup(bookingId: string): void {
+  try {
+    after(async () => {
+      try {
+        const { notifyPendingPartnerEvents } = await import('@/lib/gnet-partner-notice-catchup')
+        await notifyPendingPartnerEvents(bookingId)
+      } catch {
+        console.error('[gnet-farmin] partner notice catch-up failed code=exception')
+      }
+    })
+  } catch {
+    console.warn('[gnet-farmin] after() unavailable, partner notice catch-up skipped')
+  }
+}
+
 // ── Handlers ───────────────────────────────────────────────────────────────
 export function GET(req: Request): Response {
   // SEC-19: require Basic Auth even for health-check to avoid confirming endpoint existence.
@@ -272,8 +292,10 @@ export async function POST(req: Request): Promise<Response> {
       schedulePartnerCancelNotice(bookingId, outcome)
       return businessFailure(CANCEL_REFUSED_TEXT[outcome.reason])
     }
-    // 'cancelled', or 'replay' of a cancel already made: the same success, and only the first one tells anybody.
+    // 'cancelled', or 'replay' of a cancel already made: the same success. A replay is also what GNet's retry of a lost
+    // answer gets, so it sends whatever the first request did not (CR-01).
     if (outcome.status === 'cancelled') schedulePartnerCancelNotice(bookingId, outcome)
+    else schedulePartnerNoticeCatchup(bookingId)
     return Response.json(
       {
         success:       true,

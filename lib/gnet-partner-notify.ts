@@ -4,6 +4,11 @@
 // the reference, the date and the time, and for a change the pickup, drop-off, stops and the names of what changed: no
 // passenger name, phone, e-mail, note, vehicle class or amount (96 D-06, D-11). Logs carry ids and codes only, never
 // partner or database text.
+//
+// Plan 99-16 (CR-01): when every step of a notice went through, its gnet_partner_events row is stamped notified_at. A
+// step with nothing to do (no accepted driver, no address, no MANAGER_EMAIL, a duplicate the email log suppressed) went
+// through; a step that threw, could not read what it needed or had its e-mail refused by the sender did not. An
+// unstamped event is sent again by lib/gnet-partner-notice-catchup.ts when GNet repeats the request.
 
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
@@ -34,20 +39,26 @@ interface DriverContact {
   name: string | null
 }
 
-/** One notice step. A failure is logged by label and id and never stops the other steps. */
-async function attempt(label: string, id: string, run: () => Promise<unknown>): Promise<void> {
+/**
+ * One notice step. A failure is logged by label and id and never stops the other steps. False when the step threw or
+ * answered false (an e-mail the sender did not accept).
+ */
+async function attempt(label: string, id: string, run: () => Promise<unknown>): Promise<boolean> {
   try {
-    await run()
+    return (await run()) !== false
   } catch {
     console.error(`[gnet-partner-notify] ${label} failed ${id}`)
+    return false
   }
 }
+
+/** A failed read throws: the step did not go through, which is not the same as a driver without an address. */
 
 async function readDriver(supabase: ServiceClient, driverId: string): Promise<DriverContact | null> {
   const { data, error } = await supabase.from('drivers').select('email, name').eq('id', driverId).maybeSingle()
   if (error) {
     console.error(`[gnet-partner-notify] driver read failed code=${error.code ?? 'unknown'}`)
-    return null
+    throw new Error('driver read failed')
   }
   return (data as DriverContact | null) ?? null
 }
@@ -70,12 +81,30 @@ async function readTripUrl(supabase: ServiceClient, assignmentId: string): Promi
 
 /**
  * The office mail, at most once per 10 minutes per booking and email type. Without MANAGER_EMAIL there is nothing to
- * deduplicate: the sender logs that the alert was not sent.
+ * deduplicate and nobody to send to: the sender logs that the alert was not sent. False only when the mail was not
+ * accepted.
  */
-async function alertOffice(bookingId: string, emailType: string, alert: GnetPartnerChangeAlert): Promise<void> {
+async function alertOffice(bookingId: string, emailType: string, alert: GnetPartnerChangeAlert): Promise<boolean> {
   const manager = process.env.MANAGER_EMAIL
-  if (manager && !(await logEmail({ bookingId, emailType, recipient: manager }))) return
-  await sendGnetPartnerChangeAlert(alert)
+  if (manager && !(await logEmail({ bookingId, emailType, recipient: manager }))) return true
+  const sent = await sendGnetPartnerChangeAlert(alert)
+  return manager ? sent : true
+}
+
+/** Every notice of the event went through: record it, so no repeat of the request sends it again. */
+async function stampNotified(bookingId: string, eventId: string): Promise<void> {
+  const failed = (code: string) =>
+    console.error(`[gnet-partner-notify] notified stamp failed booking=${bookingId} code=${code}`)
+  try {
+    const { error } = await createSupabaseServiceClient()
+      .from('gnet_partner_events')
+      .update({ notified_at: new Date().toISOString() })
+      .eq('id', eventId)
+      .is('notified_at', null)
+    if (error) failed(error.code ?? 'unknown')
+  } catch {
+    failed('thrown')
+  }
 }
 
 /**
@@ -95,14 +124,14 @@ async function driverNameForOffice(bookingId: string, driverId: string | null | 
  * D-11, D-14: the driver who accepted the trip is told at once, by push and by the existing "Trip cancelled" email. A
  * driver who was only offered the trip is not told: the offer page reads the live status.
  */
-async function tellDriverOfCancel(bookingId: string, outcome: CancelledOutcome): Promise<void> {
+async function tellDriverOfCancel(bookingId: string, outcome: CancelledOutcome): Promise<boolean> {
   const assignment = outcome.assignment
-  if (assignment?.assignmentStatus !== 'accepted' || !assignment.driverId) return
+  if (assignment?.assignmentStatus !== 'accepted' || !assignment.driverId) return true
   const driverId = assignment.driverId
   const supabase = createSupabaseServiceClient()
   const id = `booking=${bookingId}`
 
-  await attempt('driver push', id, () =>
+  const pushed = await attempt('driver push', id, () =>
     sendDriverPush(supabase, driverId, {
       title: 'Trip cancelled',
       body: `${outcome.reference} on ${outcome.pickupDate} at ${outcome.pickupTime} was cancelled by the partner. You do not need to go.`,
@@ -111,14 +140,14 @@ async function tellDriverOfCancel(bookingId: string, outcome: CancelledOutcome):
     }),
   )
 
-  await attempt('driver email', id, async () => {
+  const mailed = await attempt('driver email', id, async () => {
     const email = (await readDriver(supabase, driverId))?.email
     if (!email) return
     const tripUrl = await readTripUrl(supabase, assignment.assignmentId)
     // The same key as the office cancel, so the driver never gets two cancel mails within 10 minutes.
     const allowed = await logEmail({ bookingId, emailType: 'driver_cancelled', recipient: email })
     if (!allowed) return
-    await sendDriverCancelledEmail({
+    return sendDriverCancelledEmail({
       driverEmail: email,
       bookingReference: outcome.reference,
       pickupDate: outcome.pickupDate,
@@ -127,18 +156,23 @@ async function tellDriverOfCancel(bookingId: string, outcome: CancelledOutcome):
       cancelledBy: 'partner',
     })
   })
+  return pushed && mailed
 }
 
 /**
  * The notices of one partner CANCEL: the accepted driver and the office (D-17), or, on a refused cancel, the office only
- * and urgently (D-05). A replay and the other outcomes tell nobody.
+ * and urgently (D-05). A replay and the other outcomes tell nobody. Stamps the event when every step went through.
  */
-export async function notifyPartnerCancel(input: { bookingId: string; outcome: PartnerCancelOutcome }): Promise<void> {
+export async function notifyPartnerCancel(input: {
+  bookingId: string
+  outcome: PartnerCancelOutcome
+}): Promise<{ complete: boolean }> {
   const { bookingId, outcome } = input
   const id = `booking=${bookingId}`
+  let complete = true
   try {
     if (outcome.status === 'refused') {
-      await attempt('office alert', id, () =>
+      complete = await attempt('office alert', id, () =>
         alertOffice(bookingId, 'partner_cancel_refused', {
           kind: 'cancel_refused',
           bookingReference: outcome.reference,
@@ -151,8 +185,8 @@ export async function notifyPartnerCancel(input: { bookingId: string; outcome: P
     }
     if (outcome.status === 'cancelled') {
       // The driver first: he may be about to leave. Neither part can stop the other.
-      await attempt('driver notice', id, () => tellDriverOfCancel(bookingId, outcome))
-      await attempt('office alert', id, async () =>
+      const driverTold = await attempt('driver notice', id, () => tellDriverOfCancel(bookingId, outcome))
+      const officeTold = await attempt('office alert', id, async () =>
         alertOffice(bookingId, 'partner_cancelled', {
           kind: 'cancelled',
           bookingReference: outcome.reference,
@@ -162,10 +196,16 @@ export async function notifyPartnerCancel(input: { bookingId: string; outcome: P
           pickupTime: outcome.pickupTime,
         }),
       )
+      complete = driverTold && officeTold
+    }
+    if (complete && (outcome.status === 'refused' || outcome.status === 'cancelled')) {
+      await stampNotified(bookingId, outcome.eventId)
     }
   } catch {
     console.error(`[gnet-partner-notify] cancel notice failed ${id}`)
+    complete = false
   }
+  return { complete }
 }
 
 interface TripDetails {
@@ -175,7 +215,7 @@ interface TripDetails {
   destination_address: string | null
 }
 
-/** The trip as it is stored now, or null when it cannot be read. */
+/** The trip as it is stored now, or null when there is none. A failed read throws. */
 async function readTripDetails(supabase: ServiceClient, bookingId: string): Promise<TripDetails | null> {
   const { data, error } = await supabase
     .from('bookings')
@@ -184,7 +224,7 @@ async function readTripDetails(supabase: ServiceClient, bookingId: string): Prom
     .maybeSingle()
   if (error) {
     console.error(`[gnet-partner-notify] trip read failed code=${error.code ?? 'unknown'}`)
-    return null
+    throw new Error('trip read failed')
   }
   return (data as TripDetails | null) ?? null
 }
@@ -210,16 +250,16 @@ async function readStopAddresses(bookingId: string): Promise<string[]> {
  * changed" email. Only changes he can see count, and only their names travel in the push. A driver who was only offered
  * the trip is not told: the offer page reads the live trip.
  */
-async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): Promise<void> {
+async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): Promise<boolean> {
   const assignment = outcome.assignment
-  if (!outcome.driverNotice || assignment?.assignmentStatus !== 'accepted' || !assignment.driverId) return
+  if (!outcome.driverNotice || assignment?.assignmentStatus !== 'accepted' || !assignment.driverId) return true
   const labels = driverFieldLabels(outcome.changes.filter((c) => c.driverVisible).map((c) => c.field))
-  if (labels.length === 0) return
+  if (labels.length === 0) return true
   const driverId = assignment.driverId
   const supabase = createSupabaseServiceClient()
   const id = `booking=${bookingId}`
 
-  await attempt('driver push', id, () =>
+  const pushed = await attempt('driver push', id, () =>
     sendDriverPush(supabase, driverId, {
       title: 'Trip changed',
       body: `${outcome.reference}: ${labels.join(', ')} changed. Open the trip.`,
@@ -228,7 +268,7 @@ async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): P
     }),
   )
 
-  await attempt('driver email', id, async () => {
+  const mailed = await attempt('driver email', id, async () => {
     const email = (await readDriver(supabase, driverId))?.email
     if (!email) return
     // Without the trip there are no new details to show; the push and the "Changed by partner" block still tell him.
@@ -238,7 +278,7 @@ async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): P
     const stops = await readStopAddresses(bookingId)
     const allowed = await logEmail({ bookingId, emailType: `driver_partner_change:${outcome.eventId}`, recipient: email })
     if (!allowed) return
-    await sendDriverPartnerChangeEmail({
+    return sendDriverPartnerChangeEmail({
       driverEmail: email,
       bookingReference: outcome.reference,
       pickupDate: trip.pickup_date,
@@ -250,6 +290,7 @@ async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): P
       tripUrl,
     })
   })
+  return pushed && mailed
 }
 
 const CONTACTS_MASKED = 'changed (open the booking)'
@@ -277,14 +318,18 @@ function officeChange(change: PartnerChange): { label: string; old: string | nul
 /**
  * The notices of one partner UPDATE: the accepted driver (D-11), a driver removed by a class change (D-09) and the office
  * (D-16), or, on a refused update, the office only with what was asked for (D-07). An unchanged or closed answer tells
- * nobody.
+ * nobody. Stamps the event when every step went through.
  */
-export async function notifyPartnerUpdate(input: { bookingId: string; outcome: PartnerUpdateOutcome }): Promise<void> {
+export async function notifyPartnerUpdate(input: {
+  bookingId: string
+  outcome: PartnerUpdateOutcome
+}): Promise<{ complete: boolean }> {
   const { bookingId, outcome } = input
   const id = `booking=${bookingId}`
+  let complete = true
   try {
     if (outcome.status === 'refused') {
-      await attempt('office alert', id, () =>
+      complete = await attempt('office alert', id, () =>
         alertOffice(bookingId, `partner_update_refused:${outcome.eventId}`, {
           kind: 'update_refused',
           bookingReference: outcome.reference,
@@ -296,15 +341,17 @@ export async function notifyPartnerUpdate(input: { bookingId: string; outcome: P
     }
     if (outcome.status === 'updated') {
       // The drivers first: one of them may be about to leave. No part can stop another.
-      await attempt('driver notice', id, () => tellDriverOfChange(bookingId, outcome))
+      const driverTold = await attempt('driver notice', id, () => tellDriverOfChange(bookingId, outcome))
       const release = outcome.release
+      let releaseTold = true
       if (release) {
         // gnet_apply_update wrote the history row of the release.
-        await attempt('release notice', id, () =>
-          notifyReleasedDrivers([release], null, { reason: 'partner_class_change', writeAudit: false }),
-        )
+        releaseTold = await attempt('release notice', id, async () => {
+          const options = { reason: 'partner_class_change', writeAudit: false } as const
+          return (await notifyReleasedDrivers([release], null, options)).complete
+        })
       }
-      await attempt('office alert', id, async () =>
+      const officeTold = await attempt('office alert', id, async () =>
         alertOffice(bookingId, `partner_changed:${outcome.eventId}`, {
           kind: 'updated',
           bookingReference: outcome.reference,
@@ -316,8 +363,14 @@ export async function notifyPartnerUpdate(input: { bookingId: string; outcome: P
           pickupMovedInsideHour: outcome.pickupMovedInsideHour,
         }),
       )
+      complete = driverTold && releaseTold && officeTold
+    }
+    if (complete && (outcome.status === 'refused' || outcome.status === 'updated')) {
+      await stampNotified(bookingId, outcome.eventId)
     }
   } catch {
     console.error(`[gnet-partner-notify] update notice failed ${id}`)
+    complete = false
   }
+  return { complete }
 }
