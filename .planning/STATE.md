@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-13-PLAN.md
-last_updated: "2026-12-22T05:55:12.706Z"
+stopped_at: Completed 100-16-PLAN.md
+last_updated: "2026-12-22T06:04:22.262Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: c9a7c71b42e39ab185f3a825725990789206793f
+state_head: 35aa5686de37530779bf36ad29a5cffbfd4bedad
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 106
+  completed_plans: 107
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 11 of 29
+Plan: 12 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -314,6 +314,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-10: drivers.is_test is written only when the request carries it, so the Test driver switch needs migration 118 and untouched saves work before it
 - [Phase 100]: 100-13: the inbound exchange record kind follows the handler branch order (cancel, quote, update, new, else invalid)
 - [Phase 100]: 100-13: no extra lookup for the log; an UPDATE refused before the stored booking is read is stored by transaction id only (scrubbed) - provisional owner choice
+- [Phase 100]: 100-16: the Test sender switch has its own route and confirm step; needs migration 118 before it works
+- [Phase 100]: 100-16 (provisional): the confirm list adds one line for completed, cancelled and no-show trips; the wording is outside the UI contract
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -505,8 +507,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T05:55:12.494Z
-Stopped at: Completed 100-13-PLAN.md
+Last session: 2026-12-22T06:04:22.069Z
+Stopped at: Completed 100-16-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -685,6 +687,7 @@ Resume file: None
 | Phase 100 P09 | 4 min | 3 tasks | 9 files |
 | Phase 100 P10 | 5 min | 3 tasks | 6 files |
 | Phase 100 P13 | 5min | 3 tasks | 4 files |
+| Phase 100 P16 | 7 min | 3 tasks | 8 files |
 
 ## Operator Next Steps
 
