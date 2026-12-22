@@ -10,6 +10,10 @@
 // went through; a step that threw, could not read what it needed, had its e-mail refused by the sender or was suppressed
 // without an accepted e-mail on record did not (lib/partner-notice-email.ts). An unstamped event is sent again by
 // lib/gnet-partner-notice-catchup.ts when GNet repeats the request.
+//
+// Phase 100 (D-09, send-time guard): a driver who is not a test driver gets neither push nor e-mail about a test
+// reservation. A notice the rule blocks is not owed, so it went through: the event is stamped and nothing sends it later.
+// The removed driver's notice has the same rule inside lib/fleet-release-notify.ts.
 
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
@@ -22,6 +26,7 @@ import {
 } from '@/lib/email'
 import { loadStopsByBookingIds } from '@/lib/booking-stops'
 import { notifyReleasedDrivers } from '@/lib/fleet-release-notify'
+import { loadBookingIsTest, mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 import {
   driverFieldLabels,
   officeFieldLabel,
@@ -123,16 +128,36 @@ async function driverNameForOffice(bookingId: string, driverId: string | null | 
   return name || 'name not available, open the booking'
 }
 
+/** bookings.is_test by its own tolerant read; false when it cannot be read (a failed read allows the notice). */
+async function readBookingIsTest(bookingId: string): Promise<boolean> {
+  return (await loadBookingIsTest(createSupabaseServiceClient(), bookingId)).isTest
+}
+
+/** The rule of every driver send of this file. False leaves one log line with the booking id and a code. */
+async function driverMayHear(
+  supabase: ServiceClient,
+  input: { bookingId: string; driverId: string; bookingIsTest: boolean },
+): Promise<boolean> {
+  if (await mayNotifyDriver(supabase, input)) return true
+  console.log(`[gnet-partner-notify] driver notice skipped booking=${input.bookingId} code=test_booking_real_driver`)
+  return false
+}
+
 /**
  * D-11, D-14: the driver who accepted the trip is told at once, by push and by the existing "Trip cancelled" email. A
  * driver who was only offered the trip is not told: the offer page reads the live status.
  */
-async function tellDriverOfCancel(bookingId: string, outcome: CancelledOutcome): Promise<boolean> {
+async function tellDriverOfCancel(
+  bookingId: string,
+  outcome: CancelledOutcome,
+  bookingIsTest: boolean,
+): Promise<boolean> {
   const assignment = outcome.assignment
   if (assignment?.assignmentStatus !== 'accepted' || !assignment.driverId) return true
   const driverId = assignment.driverId
   const supabase = createSupabaseServiceClient()
   const id = `booking=${bookingId}`
+  if (!(await driverMayHear(supabase, { bookingId, driverId, bookingIsTest }))) return true
 
   const pushed = await attempt('driver push', id, () =>
     sendDriverPush(supabase, driverId, {
@@ -174,6 +199,8 @@ export async function notifyPartnerCancel(input: {
   const id = `booking=${bookingId}`
   let complete = true
   try {
+    const tellsSomeone = outcome.status === 'refused' || outcome.status === 'cancelled'
+    const isTest = tellsSomeone && (await readBookingIsTest(bookingId))
     if (outcome.status === 'refused') {
       complete = await attempt('office alert', id, () =>
         alertOffice(bookingId, 'partner_cancel_refused', {
@@ -188,7 +215,7 @@ export async function notifyPartnerCancel(input: {
     }
     if (outcome.status === 'cancelled') {
       // The driver first: he may be about to leave. Neither part can stop the other.
-      const driverTold = await attempt('driver notice', id, () => tellDriverOfCancel(bookingId, outcome))
+      const driverTold = await attempt('driver notice', id, () => tellDriverOfCancel(bookingId, outcome, isTest))
       const officeTold = await attempt('office alert', id, async () =>
         alertOffice(bookingId, 'partner_cancelled', {
           kind: 'cancelled',
@@ -201,7 +228,7 @@ export async function notifyPartnerCancel(input: {
       )
       complete = driverTold && officeTold
     }
-    if (complete && (outcome.status === 'refused' || outcome.status === 'cancelled')) {
+    if (complete && tellsSomeone) {
       await stampNotified(bookingId, outcome.eventId)
     }
   } catch {
@@ -253,7 +280,11 @@ async function readStopAddresses(bookingId: string): Promise<string[]> {
  * changed" email. Only changes he can see count, and only their names travel in the push. A driver who was only offered
  * the trip is not told: the offer page reads the live trip.
  */
-async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): Promise<boolean> {
+async function tellDriverOfChange(
+  bookingId: string,
+  outcome: UpdatedOutcome,
+  bookingIsTest: boolean,
+): Promise<boolean> {
   const assignment = outcome.assignment
   if (!outcome.driverNotice || assignment?.assignmentStatus !== 'accepted' || !assignment.driverId) return true
   const labels = driverFieldLabels(outcome.changes.filter((c) => c.driverVisible).map((c) => c.field))
@@ -261,6 +292,7 @@ async function tellDriverOfChange(bookingId: string, outcome: UpdatedOutcome): P
   const driverId = assignment.driverId
   const supabase = createSupabaseServiceClient()
   const id = `booking=${bookingId}`
+  if (!(await driverMayHear(supabase, { bookingId, driverId, bookingIsTest }))) return true
 
   const pushed = await attempt('driver push', id, () =>
     sendDriverPush(supabase, driverId, {
@@ -333,6 +365,8 @@ export async function notifyPartnerUpdate(input: {
   const id = `booking=${bookingId}`
   let complete = true
   try {
+    const tellsSomeone = outcome.status === 'refused' || outcome.status === 'updated'
+    const isTest = tellsSomeone && (await readBookingIsTest(bookingId))
     if (outcome.status === 'refused') {
       complete = await attempt('office alert', id, () =>
         alertOffice(bookingId, `partner_update_refused:${outcome.eventId}`, {
@@ -346,7 +380,7 @@ export async function notifyPartnerUpdate(input: {
     }
     if (outcome.status === 'updated') {
       // The drivers first: one of them may be about to leave. No part can stop another.
-      const driverTold = await attempt('driver notice', id, () => tellDriverOfChange(bookingId, outcome))
+      const driverTold = await attempt('driver notice', id, () => tellDriverOfChange(bookingId, outcome, isTest))
       const release = outcome.release
       let releaseTold = true
       if (release) {
@@ -370,7 +404,7 @@ export async function notifyPartnerUpdate(input: {
       )
       complete = driverTold && releaseTold && officeTold
     }
-    if (complete && (outcome.status === 'refused' || outcome.status === 'updated')) {
+    if (complete && tellsSomeone) {
       await stampNotified(bookingId, outcome.eventId)
     }
   } catch {
