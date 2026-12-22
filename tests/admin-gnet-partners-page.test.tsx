@@ -650,6 +650,7 @@ const SERVICE_RECORD_TEXT = 'The service record cannot be a test sender.'
 const COUNTING = 'Counting the reservations of this partner...'
 const COUNT_ERROR = 'Could not count the reservations. Go back and try again.'
 const SWITCH_ERROR = 'Could not change the test sender setting. Nothing was changed. Try again.'
+const SWITCH_UNKNOWN = 'Could not confirm the change. Close this window and check the partner before trying again.'
 const FIXED_LINES = [
   'New reservations from this partner arrive marked TEST.',
   'TEST reservations stay out of statistics. Their events are removed from the office calendar.',
@@ -935,27 +936,138 @@ describe('Test sender confirm step (S6)', () => {
     expect(testSwitch(openEdit()).checked).toBe(false)
   })
 
+  const answer = (status: number, body: unknown) => () => Promise.resolve(jsonResponse(body, status))
+  const lost = () => Promise.reject(new Error('offline'))
+  const UNKNOWN_OUTCOMES = [
+    ['a network failure', lost],
+    ['a 500', answer(500, { error: 'DB update failed' })],
+    ['a 502', answer(502, {})],
+  ] as const
+
+  /** Every call of the switch route made after the counts: the switch itself and the state reads. */
+  const laterCalls = () => fetchMock.mock.calls.slice(2).map(([, init]) => init?.method ?? 'GET')
+
   it.each([
-    ['an error answer', () => Promise.resolve(jsonResponse({ error: 'DB update failed' }, 500)), SWITCH_ERROR],
-    ['a network failure', () => Promise.reject(new Error('offline')), SWITCH_ERROR],
     [
-      'the service record refusal',
-      () => Promise.resolve(jsonResponse({ error: 'service_record' }, 422)),
-      SERVICE_RECORD_TEXT,
+      '4xx: the partner is gone',
+      answer(404, { error: 'Partner not found' }),
+      SWITCH_ERROR,
     ],
-  ])('a failed switch (%s) shows its sentence, frees the buttons and changes nothing', async (_name, answer, text) => {
+    ['4xx: the service record refusal', answer(422, { error: 'service_record' }), SERVICE_RECORD_TEXT],
+  ])('a refused switch (%s) shows its sentence and reads no state', async (_name, post, text) => {
     const dialog = await openStep(bot)
-    fetchMock.mockImplementationOnce(answer)
+    fetchMock.mockImplementationOnce(post)
     fireEvent.click(button(dialog, 'Mark as test sender'))
 
     expect((await within(dialog).findByRole('alert')).textContent).toBe(text)
     expect(button(dialog, 'Mark as test sender')).not.toBeDisabled()
     expect(button(dialog, 'Keep as it is')).not.toBeDisabled()
     expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+    expect(laterCalls()).toEqual(['POST'])
 
     fireEvent.click(button(dialog, 'Keep as it is'))
     expect(testSwitch(dialog).checked).toBe(false)
     expect(testSwitch(dialog)).toHaveFocus()
+  })
+
+  it.each(UNKNOWN_OUTCOMES)('after %s, a state that changed counts as done (UWR-04)', async (_name, post) => {
+    const dialog = await openStep(bot)
+    fetchMock.mockImplementationOnce(post)
+    fetchMock.mockResolvedValueOnce(jsonResponse(preview({ isTest: true, reservationsToMark: 0 })))
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+
+    await waitFor(() => expect(within(dialog).queryByRole('button', { name: 'Keep as it is' })).toBeNull())
+    expect(testSwitch(dialog).checked).toBe(true)
+    expect(testSwitch(dialog)).toHaveFocus()
+    expect(within(screen.getByTestId('gnet-partner-row-bot')).getByTestId('gnet-partner-test-bot')).toBeInTheDocument()
+    const live = document.querySelector('[aria-live]') as HTMLElement
+    expect(live.textContent).toMatch(/^Robot Co is now a test sender\./)
+    // The screen does not know how many were marked by this request, so it claims none.
+    expect(live.textContent).not.toMatch(/reservations? marked TEST/)
+    expect(laterCalls()).toEqual(['POST', 'GET'])
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/admin/gnet/partners/bot/test')
+  })
+
+  it('after a lost answer on turning off, the chip goes when the state shows it happened', async () => {
+    const dialog = await openStep(flagged, preview({ isTest: true }))
+    fetchMock.mockImplementationOnce(lost)
+    fetchMock.mockResolvedValueOnce(jsonResponse(preview({ isTest: false })))
+    fireEvent.click(button(dialog, 'Stop marking as test'))
+
+    expect(await screen.findByText('Robot Co is no longer a test sender.')).toBeInTheDocument()
+    expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+    expect(testSwitch(dialog).checked).toBe(false)
+    expect(laterCalls()).toEqual(['POST', 'GET'])
+  })
+
+  it.each(UNKNOWN_OUTCOMES)('after %s, an unchanged state proves that nothing was changed', async (_name, post) => {
+    const dialog = await openStep(bot)
+    fetchMock.mockImplementationOnce(post)
+    fetchMock.mockResolvedValueOnce(jsonResponse(preview({ isTest: false })))
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(SWITCH_ERROR)
+    expect(button(dialog, 'Mark as test sender')).not.toBeDisabled()
+    expect(button(dialog, 'Keep as it is')).not.toBeDisabled()
+    expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+    expect(laterCalls()).toEqual(['POST', 'GET'])
+
+    fireEvent.click(button(dialog, 'Keep as it is'))
+    expect(testSwitch(dialog).checked).toBe(false)
+  })
+
+  it.each([
+    ['throws', lost],
+    ['answers an error', answer(503, { error: 'DB read failed' })],
+    ['answers no state', answer(200, {})],
+    ['answers a state that is no boolean', answer(200, preview({ isTest: 'false' }))],
+  ])('when the state read %s, the step claims neither outcome', async (_name, read) => {
+    const dialog = await openStep(bot)
+    fetchMock.mockImplementationOnce(lost)
+    fetchMock.mockImplementationOnce(read)
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(SWITCH_UNKNOWN)
+    expect(within(dialog).queryByText(SWITCH_ERROR)).toBeNull()
+    expect(screen.queryByTestId('gnet-partner-test-bot')).toBeNull()
+    expect(button(dialog, 'Keep as it is')).not.toBeDisabled()
+    expect(laterCalls()).toEqual(['POST', 'GET'])
+  })
+
+  it('reads the partner list again when the window closes after an unconfirmed change', async () => {
+    const dialog = await openStep(bot)
+    fetchMock.mockImplementationOnce(lost)
+    fetchMock.mockImplementationOnce(lost)
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+    await within(dialog).findByRole('alert')
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+
+    // The write had happened: the row the office goes to check must say so.
+    fetchMock.mockResolvedValueOnce(jsonResponse({ partners: [flagged] }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    expect(await screen.findByTestId('gnet-partner-test-bot')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(fetchMock.mock.calls[4][0]).toBe('/api/admin/gnet/partners')
+  })
+
+  it('stays locked while the state is read after a lost answer', async () => {
+    const dialog = await openStep(bot)
+    let resolve: (r: Response) => void = () => {}
+    fetchMock.mockImplementationOnce(lost)
+    fetchMock.mockReturnValueOnce(new Promise<Response>((r) => (resolve = r)))
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+
+    expect(button(dialog, 'Marking...')).toBeDisabled()
+    expect(button(dialog, 'Keep as it is')).toBeDisabled()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    fireEvent.click(dialog) // the scrim
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await act(async () => resolve(jsonResponse(preview({ isTest: false }))))
+    expect(within(dialog).getByRole('alert').textContent).toBe(SWITCH_ERROR)
   })
 
   it('keeps what was typed, and Save changes never carries a test field (T12)', async () => {
