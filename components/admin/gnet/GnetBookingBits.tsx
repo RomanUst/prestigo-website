@@ -20,6 +20,7 @@ import {
   sortNotesForDisplay,
   type DisplayNoteScope,
 } from '@/lib/reservation-display'
+import { TEST_SENDER_LABEL } from '@/lib/gnet-test-flag'
 
 // Phase 95 (MAP-01, MAP-02, D-15): the GNet-only pieces of a booking, shared by the detail panel, the list and the
 // board. Presentational only. Partner-supplied text (type, account name, account number) is rendered as React text
@@ -553,7 +554,8 @@ export function GnetNotesBlock({
 
 /**
  * The partner of a GNet booking: name (account number when the name is empty), the account number beneath in
- * monospace, the New partner chip and the review link while the partner is in review. Renders nothing without a partner.
+ * monospace, the Test sender chip for a test sender, the New partner chip and the review link while the partner is in
+ * review. Renders nothing without a partner.
  */
 export function GnetPartnerValue({ booking }: { booking: Pick<AdminBooking, 'id' | 'gnet'> }) {
   const partner = booking.gnet?.partner
@@ -571,6 +573,11 @@ export function GnetPartnerValue({ booking }: { booking: Pick<AdminBooking, 'id'
         </span>
       )}
       {partner.is_service_record && <BadgeShell family="neutral" label="Service record" />}
+      {partner.is_test && (
+        <span data-testid={`gnet-test-sender-${booking.id}`}>
+          <BadgeShell family="neutral" label={TEST_SENDER_LABEL} />
+        </span>
+      )}
       {inReview && (
         <>
           <span data-testid={`gnet-new-partner-${booking.id}`}>

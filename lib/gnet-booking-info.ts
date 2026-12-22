@@ -28,6 +28,11 @@ export interface AdminBookingGnet {
     review_state: 'to_review' | 'reviewed'
     /** True when the partner row has no account number (a service record, not a real partner account). */
     is_service_record: boolean
+    /**
+     * Phase 100 (D-12): the partner is flagged as a test sender. Optional so rows and fixtures without it keep
+     * compiling; missing means not a test sender.
+     */
+    is_test?: boolean
   } | null
   /**
    * Phase 97: the status exchange with the partner (what is delivered, what failed, what waits). Optional so rows and
@@ -56,10 +61,15 @@ interface GnetRow {
   agreed_amount_eur?: number | string | null
   reference_amount_eur?: number | string | null
   reference_calc_state?: string | null
-  partner:
-    | { id: string; name: string; account_number: string | null; review_state: 'to_review' | 'reviewed' }
-    | Array<{ id: string; name: string; account_number: string | null; review_state: 'to_review' | 'reviewed' }>
-    | null
+  partner: GnetPartnerRow | GnetPartnerRow[] | null
+}
+
+interface GnetPartnerRow {
+  id: string
+  name: string
+  account_number: string | null
+  review_state: 'to_review' | 'reviewed'
+  is_test?: boolean | null
 }
 
 // Explicit column list: no raw_payload, no pickup_tz / pickup_tz_source, no passenger data (T-95-19).
@@ -67,7 +77,7 @@ const GNET_INFO_SELECT =
   'booking_id, requested_vehicle_type, mapped_vehicle_class, mapping_exact, price_calc_state, ' +
   'exchange_closed_at, exchange_closed_code, declined_at, decline_reason_code, decline_comment, ' +
   'closed_total_eur, agreed_amount_eur, reference_amount_eur, reference_calc_state, ' +
-  'partner:gnet_partners(id, name, account_number, review_state)'
+  'partner:gnet_partners(id, name, account_number, review_state, is_test)'
 
 /**
  * The only part of a failure that reaches the log: the database error code, 'unknown' without one. Database error text
@@ -133,6 +143,7 @@ export async function attachGnetInfo<
             account_number: p.account_number ?? null,
             review_state: p.review_state,
             is_service_record: p.account_number === null || p.account_number === undefined,
+            is_test: p.is_test === true,
           }
         : null,
       push:
