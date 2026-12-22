@@ -281,6 +281,7 @@ describe('sendPosition with the shared token in the cache (D-19, D-20)', () => {
       httpStatus: 200,
       startedAt: expect.any(Date),
       renewed: false,
+      unauthorized: false,
       answerText: '{"status":"OK"}',
     })
     expect(world.gnetCalls()).toHaveLength(1)
@@ -1192,6 +1193,80 @@ describe('the order of a send (101-13)', () => {
 
     expect(world.calls.map((c) => c.url)).toEqual([UPSTASH, `${UPSTASH}/get/${encodeURIComponent(SHARED_TOKEN_KEY)}`, LOCATION])
     expect(world.commands()).toEqual([SLOT_COMMAND, ['GET', SHARED_TOKEN_KEY]])
+  })
+})
+
+// ── 101-13: did GNet answer 401 during this send? ───────────────────────────────
+
+describe('unauthorized says that the location service answered 401, not that somebody signed in (A-01)', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    world.put(SHARED_TOKEN_KEY, TOKEN)
+  })
+
+  const send = async () => (await sender()).sendPosition(renewing())
+
+  it('is false for a delivery that only needed a sign-in because the cache was empty', async () => {
+    world.kv.delete(SHARED_TOKEN_KEY)
+    expect(await send()).toMatchObject({ delivered: true, renewed: true, unauthorized: false })
+  })
+
+  it('is true for a delivery by the repeat with a token the status push renewed', async () => {
+    locationAnswers(
+      () => {
+        world.put(SHARED_TOKEN_KEY, NEW_TOKEN)
+        return unauthorized()
+      },
+      () => json({ status: 'OK' }),
+    )
+    expect(await send()).toMatchObject({ delivered: true, renewed: false, unauthorized: true })
+  })
+
+  it('is true for a delivery by the repeat after a sign-in of this send', async () => {
+    world.core = () => json({ success: true, legacy: NEW_TOKEN })
+    locationAnswers(unauthorized, () => json({ status: 'OK' }))
+    expect(await send()).toMatchObject({ delivered: true, renewed: true, unauthorized: true })
+  })
+
+  it('is true for a refusal, with and without the permission to renew', async () => {
+    world.location = unauthorized
+    const { sendPosition } = await sender()
+    expect(await sendPosition(INPUT)).toMatchObject({ code: 'http_401', unauthorized: true })
+    expect(await sendPosition(renewing())).toMatchObject({ code: 'http_401', unauthorized: true })
+  })
+
+  it('is true when the deadline passes during the sign-in that followed a 401', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    world.location = unauthorized
+    world.core = heldLogin().answer
+    const pending = send()
+    await vi.advanceTimersByTimeAsync(8_000)
+    await expect(pending).resolves.toMatchObject({ code: 'http_401', unauthorized: true })
+  })
+
+  it.each([
+    ['a delivery', () => {}],
+    ['another refusal', () => (world.location = () => json({ error: 'no' }, 403))],
+    ['a failure of the service', () => (world.location = () => json({ error: 'no' }, 500))],
+    ['no answer', () => (world.location = () => Promise.reject(new TypeError('fetch failed')))],
+    ['a taken slot', () => (world.upstash = (command) => (command[1] === SLOT_KEY ? json({ result: null }) : undefined))],
+    [
+      'no token and a taken guard',
+      () => {
+        world.kv.delete(SHARED_TOKEN_KEY)
+        world.put(GUARD_KEY, '1')
+      },
+    ],
+    [
+      'a failed sign-in for an empty cache',
+      () => {
+        world.kv.delete(SHARED_TOKEN_KEY)
+        world.core = () => json({ success: false, message: 'Unauthorized' }, 401)
+      },
+    ],
+  ] as [string, () => void][])('is false for %s', async (_name, arrange) => {
+    arrange()
+    expect((await send()).unauthorized).toBe(false)
   })
 })
 
