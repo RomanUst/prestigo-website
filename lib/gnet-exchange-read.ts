@@ -22,8 +22,10 @@ import {
   isErasedExchange,
   type BodyView,
   type ExchangeDirection,
+  type ExchangeLogRow,
   type ExchangeRow,
 } from '@/lib/gnet-exchange-log'
+import { encodeCursor } from '@/lib/custom-tours/admin-store'
 
 type Supabase = ReturnType<typeof createSupabaseServiceClient>
 
@@ -286,4 +288,84 @@ export async function loadExchangeBodies(id: string): Promise<ExchangeBodiesResu
 
   const erased = isErasedExchange(data)
   return { status: 'ok', request: bodyView(data.request_body, erased), answer: bodyView(data.response_body, erased) }
+}
+
+// == The paged log ====================================================================================================
+
+export const EXCHANGE_PAGE_SIZE = 50
+
+/** The decoded cursor: the time and id of the last row already shown, both checked against a pattern by the caller. */
+export type ExchangeCursor = { createdAt: string; id: string }
+
+export type ExchangePageResult =
+  | { status: 'ok'; rows: ExchangeLogRow[]; nextCursor: string | null }
+  | { status: 'failed' }
+
+function pageFailed(part: 'page' | 'erased' | 'bookings', code: string): { status: 'failed' } {
+  console.error(`[admin/gnet-exchange-log:${part}] read failed code=${code}`)
+  return { status: 'failed' }
+}
+
+/** The booking reference of each listed booking, by booking id. */
+async function readReferences(supabase: Supabase, bookingIds: string[]): Promise<Read<Map<string, string>>> {
+  if (bookingIds.length === 0) return { ok: true, data: new Map() }
+  const { data, error } = await supabase.from('bookings').select('id, booking_reference').in('id', bookingIds)
+  if (error) return failed(error)
+  const rows = (data ?? []) as Array<{ id: string; booking_reference: string }>
+  return { ok: true, data: new Map(rows.map((row) => [row.id, row.booking_reference])) }
+}
+
+/**
+ * D-30: 50 exchanges a page, newest first, by keyset on (created_at, id), with or without a booking. The search is an
+ * exact match on purpose: a transaction id is partner text and only ever travels as the argument of eq(). The keyset
+ * expression is the one filter string here; `cursor` must come from decodeCursor, which admits a timestamp and a uuid
+ * and nothing else.
+ */
+export async function loadExchangePage({
+  cursor,
+  transactionId,
+  unlinkedOnly,
+}: {
+  cursor: ExchangeCursor | null
+  transactionId: string | null
+  unlinkedOnly: boolean
+}): Promise<ExchangePageResult> {
+  const supabase = createSupabaseServiceClient()
+
+  let query = supabase
+    .from('gnet_exchange_log')
+    .select(LIST_COLUMNS)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    // One more than a page: it only says that older rows exist.
+    .limit(EXCHANGE_PAGE_SIZE + 1)
+  if (transactionId) query = query.eq('transaction_id', transactionId)
+  if (unlinkedOnly) query = query.is('booking_id', null)
+  if (cursor) {
+    const { createdAt, id } = cursor
+    query = query.or(`created_at.lt."${createdAt}",and(created_at.eq."${createdAt}",id.lt."${id}")`)
+  }
+
+  const { data, error } = await query
+  if (error) return pageFailed('page', error.code || 'unknown')
+  const found = (data ?? []) as unknown as StoredRow[]
+  const page = found.slice(0, EXCHANGE_PAGE_SIZE)
+
+  const bookingIds = [...new Set(page.map((row) => row.booking_id).filter((id): id is string => Boolean(id)))]
+  const [erased, references] = await Promise.all([
+    readErasedIds(supabase, page.map((row) => row.id)),
+    readReferences(supabase, bookingIds),
+  ])
+  if (!erased.ok) return pageFailed('erased', erased.code)
+  if (!references.ok) return pageFailed('bookings', references.code)
+
+  const last = page[page.length - 1]
+  return {
+    status: 'ok',
+    rows: page.map((row) => ({
+      ...toExchangeRow(row, erased.data),
+      bookingReference: (row.booking_id && references.data.get(row.booking_id)) || null,
+    })),
+    nextCursor: found.length > EXCHANGE_PAGE_SIZE && last ? encodeCursor(last.created_at, last.id) : null,
+  }
 }
