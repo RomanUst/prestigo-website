@@ -493,6 +493,97 @@ describe('Phase 100 (D-08, A-06): the Test driver flag of the driver routes', ()
     expect(logged).not.toContain('secret database text')
     log.mockRestore()
   })
+
+  // Phase 100 plan 37 (SIN-08): the check and the write are two statements, so an assignment can commit between them.
+  // The route reads the trips once more after the write and takes the flag back when the new value is now forbidden.
+  type DbError = { code: string; message: string }
+
+  /** Each read of the trips answers the next entry of `reads`; the write-back answers `writeBackError`. */
+  function installCrossing(reads: Array<unknown[] | DbError>, writeBackError: DbError | null = null) {
+    const pending = [...reads]
+    const selectFn = vi.fn().mockResolvedValue({ data: [mockDriver], error: null })
+    const eqFn = vi.fn().mockImplementation(() => ({
+      select: selectFn,
+      then: (resolve: (v: unknown) => unknown) => Promise.resolve({ error: writeBackError }).then(resolve),
+    }))
+    const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
+    supabaseServiceStub.from.mockImplementation((table: string) => {
+      if (table !== 'driver_assignments') return { update: updateFn }
+      const next = pending.shift() ?? []
+      const result = Array.isArray(next) ? { data: next, error: null } : { data: null, error: next }
+      const query: Record<string, unknown> = {}
+      for (const method of ['select', 'eq', 'neq', 'is', 'not']) query[method] = () => query
+      query.then = (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve)
+      return query
+    })
+    return { updateFn, eqFn }
+  }
+
+  const tripReads = () => tablesRead().filter((table) => table === 'driver_assignments').length
+
+  it.each([
+    [
+      'ON and a real trip appears',
+      true,
+      trip({ is_test: false }),
+      'driver_has_real_trips',
+      'This driver has trips that are not test. Finish or reassign them first.',
+    ],
+    [
+      'OFF and a TEST trip appears',
+      false,
+      trip({ is_test: true }),
+      'driver_has_test_trips',
+      'This driver is on TEST reservations. Reassign them first.',
+    ],
+  ])('turned %s between the check and the write: written back and refused', async (_name, value, crossed, code, message) => {
+    const { updateFn, eqFn } = installCrossing([[], [crossed]])
+    const res = await PATCH(makePatchRequest(driverId, { name: 'Updated', is_test: value }), params())
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: code, message })
+    expect(tripReads()).toBe(2)
+    // The other fields of the request stay saved: the write-back carries the flag only, for that driver only.
+    expect(updateFn.mock.calls.map((c) => c[0])).toEqual([{ name: 'Updated', is_test: value }, { is_test: !value }])
+    expect(eqFn.mock.calls[1]).toEqual(['id', driverId])
+  })
+
+  it('answers the saved row when the second read finds nothing', async () => {
+    const { updateFn } = installCrossing([[], []])
+    const res = await PATCH(makePatchRequest(driverId, { is_test: true }), params())
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ data: [mockDriver] })
+    expect(tripReads()).toBe(2)
+    expect(updateFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the saved value and logs one line when the second read fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { updateFn } = installCrossing([[], { code: '57014', message: 'secret database text' }])
+    const res = await PATCH(makePatchRequest(driverId, { is_test: true }), params())
+    expect(res.status).toBe(200)
+    expect(updateFn).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls).toEqual([[`[admin-drivers] trip read failed driver=${driverId} code=57014`]])
+    log.mockRestore()
+  })
+
+  it('answers 500 and logs one line with a code when the write-back fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { updateFn } = installCrossing([[], [trip()]], { code: '40001', message: 'secret database text' })
+    const res = await PATCH(makePatchRequest(driverId, { is_test: true }), params())
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'DB update failed' })
+    expect(updateFn).toHaveBeenCalledTimes(2)
+    expect(log.mock.calls).toEqual([[`[admin-drivers] flag write-back failed driver=${driverId} code=40001`]])
+    log.mockRestore()
+  })
+
+  it('a request without is_test makes neither read', async () => {
+    const { updateFn } = installCrossing([[trip()], [trip()]])
+    const res = await PATCH(makePatchRequest(driverId, { phone: '+420000000000' }), params())
+    expect(res.status).toBe(200)
+    expect(tripReads()).toBe(0)
+    expect(updateFn).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('DRIVER-01: DELETE /api/admin/drivers/[id]', () => {
