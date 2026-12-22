@@ -7,16 +7,31 @@
  * (A-04: GNet defines the field as the device's time; the difference is bounded by the 60 second age limit of the
  * fix). GNet's optional fields (status, chauffeur name, phone, ids of the other kind) are deliberately not sent (D-21).
  *
- * The token: this file reads the shared token from the cache and never signs in without the account-wide guard. It
- * never writes or removes the shared token itself. The status push depends on the same login and the same token.
+ * The token (A-15). GNet's login refuses after 10 sign-ins in 15 minutes, counts successful ones, and the status push
+ * depends on the same login and the same cached token. So this file reads the shared token from the cache only, and it
+ * signs in ONLY after it has taken one account-wide guard (SET NX, 900 seconds). Every answer but a clear OK means
+ * "not mine": taken, unreadable, slow or not configured all mean no sign-in. The guard is taken BEFORE the sign-in and
+ * is never given back, also when the sign-in fails or is still running at the deadline: an attempt counts whatever
+ * its outcome, and a pause written after the fact could be lost. This file never writes or removes the shared token.
+ *
+ * What a taken guard costs: positions are dropped until a token is in the cache again (the status push puts one there
+ * whenever it signs in). The status push itself is never affected.
+ *
+ * The whole send ends within 8 seconds and starts no request of its own after that. A request already inside the token
+ * module cannot be recalled, which is why the guard is taken first.
  */
-import { readCachedGnetToken } from '@/lib/gnet-token'
+import { getGnetToken, readCachedGnetToken } from '@/lib/gnet-token'
 import { REDACTED_MARKER } from '@/lib/gnet-exchange-log'
 import { buildPositionWireBody, type PositionWireBody } from '@/lib/gnet-position-rules'
 
 const DEFAULT_LOCATION_URL = 'https://location.grdd.net/api/GGPS.svc'
 /** Cut-off of one request to the location service. */
 const REQUEST_TIMEOUT_MS = 3_000
+/** The whole send, the token and a sign-in included. */
+const SEND_DEADLINE_MS = 8_000
+const LOGIN_GUARD_KEY = 'prestigo:gnet:position:login'
+const LOGIN_GUARD_SECONDS = 900
+const LOGIN_GUARD_TIMEOUT_MS = 1_000
 const ANSWER_MAX_CHARS = 2000
 
 export interface PositionSendInput {
@@ -30,7 +45,12 @@ export interface PositionSendInput {
 }
 
 /** Lower-case letters, digits and underscore, at most 40 characters: the database column refuses anything else. */
-export type PositionFailureCode = 'bad_answer' | 'config' | 'token' | 'timeout'
+export type PositionFailureCode =
+  | 'bad_answer'
+  | 'config'
+  | 'token' // the sign-in this call made failed
+  | 'token_wait' // no cached token and no permission to sign in now
+  | 'timeout'
 
 interface PositionSendFacts {
   /** When this send started. */
@@ -48,6 +68,10 @@ export type PositionSendResult =
 interface SendState {
   startedAt: Date
   renewed: boolean
+  /** Set when the deadline has passed: nothing starts after that. */
+  expired: boolean
+  /** The guard is asked for at most once per send. */
+  guardAsked: boolean
 }
 
 function failed(
@@ -86,6 +110,32 @@ function saysOk(text: string): boolean {
   }
 }
 
+/**
+ * The account-wide permission for one sign-in in 15 minutes: true only when Upstash answered a clear OK. It is never
+ * released.
+ */
+async function takeSignInGuard(state: SendState): Promise<boolean> {
+  if (state.expired || state.guardAsked) return false
+  state.guardAsked = true
+  const url = process.env.UPSTASH_REDIS_REST_URL
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN
+  if (!url || !token) return false
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(['SET', LOGIN_GUARD_KEY, '1', 'NX', 'EX', LOGIN_GUARD_SECONDS]),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(LOGIN_GUARD_TIMEOUT_MS),
+    })
+    if (!res.ok) return false
+    const data = (await res.json()) as { result?: unknown } | null
+    return data?.result === 'OK'
+  } catch {
+    return false
+  }
+}
+
 /** One POST, no retry. Never throws. */
 async function post(state: SendState, url: string, token: string, body: PositionWireBody): Promise<PositionSendResult> {
   let status: number
@@ -110,16 +160,38 @@ async function post(state: SendState, url: string, token: string, body: Position
   return failed(state, 'bad_answer', status, answerText)
 }
 
-/** Sends one position. Returns a result, never throws. */
+async function deliver(state: SendState, input: PositionSendInput): Promise<PositionSendResult> {
+  const url = saveUrl()
+  if (!url) return failed(state, 'config')
+  let token = await readCachedGnetToken()
+  if (!token) {
+    if (!(await takeSignInGuard(state))) return failed(state, 'token_wait')
+    if (state.expired) return failed(state, 'timeout')
+    try {
+      // The module's ordinary call: it writes the shared token only when the sign-in succeeded.
+      token = await getGnetToken()
+    } catch {
+      return failed(state, 'token')
+    }
+    state.renewed = true
+  }
+  if (state.expired) return failed(state, 'timeout')
+  return post(state, url, token, buildPositionWireBody(input))
+}
+
+/** Sends one position. Returns a result within 8 seconds, never throws. */
 export async function sendPosition(input: PositionSendInput): Promise<PositionSendResult> {
-  const state: SendState = { startedAt: new Date(), renewed: false }
+  const state: SendState = { startedAt: new Date(), renewed: false, expired: false, guardAsked: false }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<PositionSendResult>((resolve) => {
+    timer = setTimeout(() => {
+      state.expired = true
+      resolve(failed(state, 'timeout'))
+    }, SEND_DEADLINE_MS)
+  })
   try {
-    const url = saveUrl()
-    if (!url) return failed(state, 'config')
-    const token = await readCachedGnetToken()
-    if (!token) return failed(state, 'token')
-    return await post(state, url, token, buildPositionWireBody(input))
-  } catch {
-    return failed(state, 'bad_answer')
+    return await Promise.race([deliver(state, input).catch(() => failed(state, 'bad_answer')), deadline])
+  } finally {
+    clearTimeout(timer)
   }
 }
