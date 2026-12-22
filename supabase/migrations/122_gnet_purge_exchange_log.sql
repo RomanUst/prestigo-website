@@ -514,6 +514,9 @@ REVOKE ALL ON public.gnet_test_purge_runs FROM anon, authenticated;
 --                           outbox jobs itself, and a DELETE trigger would change what a purge does.
 -- The lists are literal: what production had on 2026-12-22 plus gnet_partner_events of migration 116. A table added to
 -- them must either block a run above or be deleted by the delete of plan 100-05. Catalogue answers carry names only.
+-- A new table that references a booking, a GNet row or an assignment must be added to these lists and must either block
+-- a run or be deleted by the delete (section 6). Until then the scan refuses every run on a database that has the table,
+-- and tests/migration-122.test.ts fails on the migration that creates it.
 CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan()
 RETURNS jsonb
 LANGUAGE plpgsql

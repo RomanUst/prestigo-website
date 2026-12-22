@@ -653,9 +653,70 @@ describe('122 scan: allow-list parity (D-17)', () => {
 
 type BookingReferences = { columns: string[]; foreignKeys: { child: string; parent: string }[] }
 
-/** What a migration text creates that the scan has to know. */
-function bookingReferencesIn(_sql: string): BookingReferences {
-  return { columns: [], foreignKeys: [] }
+/** SQL without its comments; a '--' inside a quoted text stays. */
+function withoutComments(sql: string): string {
+  return sql.replace(/('(?:[^']|'')*')|--[^\n]*|\/\*[\s\S]*?\*\//g, (_all, quoted) => quoted ?? ' ')
+}
+
+/** The parts of `text` from `from` on, split at commas outside brackets and quotes, up to `end` outside brackets. */
+function partsFrom(text: string, from: number, end: ')' | ';'): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = from
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]
+    if (c === "'") {
+      const close = text.indexOf("'", i + 1)
+      i = close < 0 ? text.length : close
+    } else if (c === '(') depth++
+    else if (c === ')' && depth > 0) depth--
+    else if (depth === 0 && (c === ',' || c === end)) {
+      parts.push(text.slice(start, i).trim())
+      if (c === end) return parts
+      start = i + 1
+    }
+  }
+  parts.push(text.slice(start).trim())
+  return parts
+}
+
+const TABLE_CONSTRAINT_WORDS = ['constraint', 'foreign', 'primary', 'unique', 'check', 'exclude', 'like']
+
+/**
+ * What a migration text creates that the scan has to know. It reads CREATE TABLE and ALTER TABLE ... ADD, also inside a
+ * DO block or a quoted statement, and nothing else: not RENAME, not CREATE TABLE ... AS, not a name built at run time.
+ */
+function bookingReferencesIn(sql: string): BookingReferences {
+  const text = withoutComments(sql)
+  const columns = new Set<string>()
+  const foreignKeys = new Map<string, { child: string; parent: string }>()
+
+  const read = (statement: RegExp, end: ')' | ';', definition: RegExp) => {
+    for (const match of text.matchAll(statement)) {
+      const table = match[1].replace(/"/g, '').toLowerCase().replace(/^public\./, '')
+      for (const part of partsFrom(text, match.index + match[0].length, end)) {
+        const column = definition.exec(part)?.[1].toLowerCase()
+        // The scan reads columns of the public schema only; a foreign key it reads from every schema.
+        if (column && !TABLE_CONSTRAINT_WORDS.includes(column) && !table.includes('.')) {
+          if (/(^|_)booking_ids?$/.test(column)) columns.add(`${table}.${column}`)
+        }
+        for (const [, parent] of part.matchAll(
+          /\bREFERENCES\s+(?:"?public"?\s*\.\s*)?"?(bookings|gnet_bookings|driver_assignments)\b"?(?!\s*\.)/gi,
+        )) {
+          foreignKeys.set(`${table} ${parent.toLowerCase()}`, { child: table, parent: parent.toLowerCase() })
+        }
+      }
+    }
+  }
+
+  read(/\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w."]+)\s*\(/gi, ')', /^"?(\w+)"?\s/)
+  read(
+    /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([\w."]+)\s+/gi,
+    ';',
+    /^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)"?\s/i,
+  )
+
+  return { columns: [...columns], foreignKeys: [...foreignKeys.values()] }
 }
 
 describe('the detector of new booking references', () => {
