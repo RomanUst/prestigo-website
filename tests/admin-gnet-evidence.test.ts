@@ -36,8 +36,8 @@ const columnsOf = (query: Query) =>
 const has = (query: Query, method: string, column?: string) =>
   query.calls.some((c) => c.method === method && (column === undefined || c.args[0] === column))
 
-/** Filters by eq / is / in and returns the selected columns only. Rows are sorted only when a limit is asked for, so
- *  an unlimited read comes back in the stored (scrambled) order. */
+/** Filters by eq / is / in, sorts only when the query asks for an order (the exchange reads do not, so they come back in
+ *  the stored, scrambled order) and returns the selected columns only. */
 function respond(query: Query) {
   if (fails(query)) return { data: null, error: { code: 'XX001', message: `database text about ${TX}` } }
   let rows = [...(tables[query.table] ?? [])]
@@ -46,23 +46,21 @@ function respond(query: Query) {
     if (method === 'eq' || method === 'is') rows = rows.filter((r) => (r[column] ?? null) === args[1])
     if (method === 'in') rows = rows.filter((r) => (args[1] as unknown[]).includes(r[column]))
   }
-  const limit = query.calls.find((c) => c.method === 'limit')?.args[0] as number | undefined
-  if (limit !== undefined) {
-    const orders = query.calls.filter((c) => c.method === 'order')
-    rows.sort((a, b) => {
-      for (const { args } of orders) {
-        const column = args[0] as string
-        const x = String(a[column])
-        const y = String(b[column])
-        if (x !== y) {
-          const ascending = (args[1] as { ascending?: boolean } | undefined)?.ascending !== false
-          return (x < y ? -1 : 1) * (ascending ? 1 : -1)
-        }
+  const orders = query.calls.filter((c) => c.method === 'order')
+  rows.sort((a, b) => {
+    for (const { args } of orders) {
+      const column = args[0] as string
+      const x = String(a[column])
+      const y = String(b[column])
+      if (x !== y) {
+        const ascending = (args[1] as { ascending?: boolean } | undefined)?.ascending !== false
+        return (x < y ? -1 : 1) * (ascending ? 1 : -1)
       }
-      return 0
-    })
-    rows = rows.slice(0, limit)
-  }
+    }
+    return 0
+  })
+  const limit = query.calls.find((c) => c.method === 'limit')?.args[0] as number | undefined
+  if (limit !== undefined) rows = rows.slice(0, limit)
   const columns = columnsOf(query)
   const data = rows.map((r) => Object.fromEntries(columns.map((c) => [c, r[c] ?? null])))
   if (has(query, 'maybeSingle')) return { data: data[0] ?? null, error: null }
