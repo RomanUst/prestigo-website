@@ -29,7 +29,7 @@ export interface AssignDialogDriver {
   cabinet_enabled: boolean
   phone: string | null
   default_vehicle_id: string | null
-  /** Absent before migration 118: such a row is not a test driver. */
+  /** Absent before migration 121: such a row is not a test driver. */
   is_test?: boolean
 }
 

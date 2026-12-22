@@ -46,7 +46,7 @@ export interface AnonymiseCounts {
   audit_values_scrubbed: number
   email_log_scrubbed: number
   gnet_payloads_scrubbed: number
-  /** Phase 100 (migration 119): GNet exchange-log rows whose bodies and message were blanked. */
+  /** Phase 100 (migration 122): GNet exchange-log rows whose bodies and message were blanked. */
   exchange_log_scrubbed: number
   trip_notes_scrubbed: number
   identity_deleted: number

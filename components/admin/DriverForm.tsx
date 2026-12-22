@@ -77,7 +77,7 @@ export interface Driver {
   phone: string
   /** Phase 98: the fleet vehicle pre-filled when this driver is assigned (null = none). */
   default_vehicle_id?: string | null
-  /** Phase 100: the Test driver mark. Absent until migration 118, and then counts as not a test driver. */
+  /** Phase 100: the Test driver mark. Absent until migration 121, and then counts as not a test driver. */
   is_test?: boolean
   /** Legacy free text (D-04): kept for the read-only hint, never written any more. */
   vehicle_info?: string | null
@@ -216,7 +216,7 @@ export function DriverForm({ driver, onSaved, onClose }: DriverFormProps) {
       if (phone.trim() !== '' || isEdit) body.phone = phone.trim() || null
       // Only a loaded fleet can say what the default is: a failed read must not clear it by accident.
       if (fleetReady) body.default_vehicle_id = selectedId || null
-      // Sent only when changed: an untouched switch must not write drivers.is_test (the column comes with migration 118).
+      // Sent only when changed: an untouched switch must not write drivers.is_test (the column comes with migration 121).
       if (isTest !== storedIsTest) body.is_test = isTest
 
       const res = await fetch(url, {

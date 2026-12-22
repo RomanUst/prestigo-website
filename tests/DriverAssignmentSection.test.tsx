@@ -479,7 +479,7 @@ describe('DriverAssignmentSection - test booking (A-06)', () => {
 
   it.each([
     ['a driver marked not test', REAL],
-    ['a driver row without the field (before migration 118)', { ...REAL, is_test: undefined }],
+    ['a driver row without the field (before migration 121)', { ...REAL, is_test: undefined }],
     ['a switched-off driver who is not test', { ...REAL, active: false }],
   ])('a test booking with %s shows the chip and the sentence', async (_name, row) => {
     const dialog = await renderSection({ assignment: assignedRow(), drivers: [row, TESTER] }, true)

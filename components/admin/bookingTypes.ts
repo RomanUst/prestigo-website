@@ -77,7 +77,7 @@ export interface AdminBooking {
   booking_reference: string
   booking_source: 'online' | 'manual' | 'gnet'
   // Phase 100 (D-12): a test reservation from a partner marked Test sender. Arrives with the row (select b.*) once
-  // migration 118 is applied; absent before that.
+  // migration 121 is applied; absent before that.
   is_test?: boolean
   pickup_date: string
   pickup_time: string

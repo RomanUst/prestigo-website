@@ -2,11 +2,11 @@
  * Phase 100 (D-09, second guard): the tolerant readers of the two test flags and the one question every driver sender
  * asks before it sends.
  *
- * drivers.is_test exists only after migration 118. A select that names a column the database does not have fails as a
+ * drivers.is_test exists only after migration 121. A select that names a column the database does not have fails as a
  * whole, so each flag is read by its own one-column select and never rides in a select that something else depends on.
  * No route or loader adds drivers.is_test to its own driver select; it reads it through this file.
  *
- * A failed read allows the notice. The assignment gate and the database trigger of migration 118 are the primary
+ * A failed read allows the notice. The assignment gate and the database trigger of migration 121 are the primary
  * control: a notice about a test trip to a real driver is a nuisance, a real notice that is not sent is a missed trip.
  *
  * Nothing here throws. A log line holds the tag, the row id and an error code, never a database message.

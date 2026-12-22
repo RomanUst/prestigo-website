@@ -264,7 +264,7 @@ describe('POST /api/admin/bookings/[id]/assign: the Test driver rule (D-09)', ()
     expect(h.push).toHaveBeenCalledTimes(1)
   })
 
-  it('before migration 118 (the flag column is missing) a real booking is assigned as today', async () => {
+  it('before migration 121 (the flag column is missing) a real booking is assigned as today', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     install({})
     driverFlag = noColumn

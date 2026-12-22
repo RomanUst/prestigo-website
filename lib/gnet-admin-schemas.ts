@@ -98,7 +98,7 @@ const previewTrip = z
   .object({ reference: previewText, status: previewText, pickup_date: previewText })
   .catch({ reference: '', status: '', pickup_date: '' })
 
-/** The 'ok' answer of public.gnet_partner_test_preview (migration 118). Unknown keys are dropped. */
+/** The 'ok' answer of public.gnet_partner_test_preview (migration 121). Unknown keys are dropped. */
 export const partnerTestPreviewSchema = z.object({
   is_service_record: previewFlag,
   is_test: previewFlag,

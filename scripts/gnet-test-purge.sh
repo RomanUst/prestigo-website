@@ -5,7 +5,7 @@
 #   bash scripts/gnet-test-purge.sh <supabase-project-url>              lists, removes nothing
 #   bash scripts/gnet-test-purge.sh <supabase-project-url> --delete     lists, then removes after a typed phrase
 #
-# Listing: it asks the database (gnet_test_purge_list, migration 119) which reservations a purge would remove, which
+# Listing: it asks the database (gnet_test_purge_list, migration 122) which reservations a purge would remove, which
 # are kept as evidence and which block a purge, and prints them. The rules live in the database: this script only shows
 # their answer.
 #

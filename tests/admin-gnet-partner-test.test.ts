@@ -14,7 +14,7 @@ import { GET, POST } from '@/app/api/admin/gnet/partners/[id]/test/route'
 import { partnerPatchSchema } from '@/lib/gnet-admin-schemas'
 
 // Phase 100 plan 16 (D-03; T-100-70, T-100-71, T-100-72, T-100-74): the Test sender switch of one GNet partner.
-// GET previews what the switch would do, POST sets it; both only through the two functions of migration 118.
+// GET previews what the switch would do, POST sets it; both only through the two functions of migration 121.
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const URL_ = `https://rideprestigo.com/api/admin/gnet/partners/${ID}/test`

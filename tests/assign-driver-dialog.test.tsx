@@ -481,7 +481,7 @@ describe('AssignDriverDialog - the Test driver rule', () => {
 
   it('T13: any other booking lists no test driver and shows no hint', () => {
     setup({ drivers: MIXED })
-    // a driver row without the field (before migration 118) counts as not a test driver
+    // a driver row without the field (before migration 121) counts as not a test driver
     expect(optionValues()).toEqual(['d-anna', 'd-rita'])
     expect(screen.queryByText(HINT)).toBeNull()
     expect(screen.queryByText(NONE_LINE)).toBeNull()

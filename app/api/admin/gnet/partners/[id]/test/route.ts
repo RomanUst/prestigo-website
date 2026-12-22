@@ -3,7 +3,7 @@
 // status and pickup date only). POST sets the flag. Turning it on also marks the partner's existing reservations, which
 // cannot be undone here, so the switch has its own route and is never part of the generic partner save.
 //
-// Both halves go through the functions of migration 118 (gnet_partner_test_preview, gnet_partner_set_test), so they need
+// Both halves go through the functions of migration 121 (gnet_partner_test_preview, gnet_partner_set_test), so they need
 // that migration to be applied. The operator id comes only from the admin session, and the body takes no other key than
 // `is_test`. CSRF (Origin) is enforced for /api/admin by middleware.
 

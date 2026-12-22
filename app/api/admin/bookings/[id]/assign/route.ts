@@ -20,7 +20,7 @@ const assignSchema = z.object({
   vehicle_id: z.string().uuid().nullable().optional(),
 })
 
-// Phase 100: the office sentence for a refusal of the database trigger of migration 118.
+// Phase 100: the office sentence for a refusal of the database trigger of migration 121.
 const TEST_DRIVER_RULE_MESSAGE =
   'A TEST booking takes only a test driver, and a real booking never does. Reload the page and choose again.'
 
@@ -142,8 +142,8 @@ export async function POST(
   }
 
   // D-09, A-06 (Phase 100): a test trip takes a test driver and a real trip never does. drivers.is_test exists only after
-  // migration 118, so it is read on its own and never added to the driver select above: a failed read counts as "not a
-  // test driver" and a real booking is assigned as before. The trigger of 118 is the second layer.
+  // migration 121, so it is read on its own and never added to the driver select above: a failed read counts as "not a
+  // test driver" and a real booking is assigned as before. The trigger of 121 is the second layer.
   const bookingIsTest = isTestBooking(booking)
   const { isTest: driverIsTest } = await loadDriverIsTest(supabase, driverId)
   const ruleError = assignmentRuleError({ bookingIsTest, driverIsTest })

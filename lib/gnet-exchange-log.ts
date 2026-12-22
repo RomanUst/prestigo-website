@@ -161,7 +161,7 @@ export function scrubUnlinkedBody(value: unknown, side: ScrubSide): unknown {
 // == Size cap ========================================================================================================
 
 /**
- * D-20: the writer's cap, measured on the compact JSON in UTF-8 bytes. The database limit is the CHECK of migration 119
+ * D-20: the writer's cap, measured on the compact JSON in UTF-8 bytes. The database limit is the CHECK of migration 122
  * (131072 bytes of the jsonb text form). This cap makes hitting the CHECK rare, not impossible: the text form adds
  * spaces, and a number such as 1e308 is stored with all its digits. A row the CHECK refuses is not stored and the
  * writer logs a code (D-21).

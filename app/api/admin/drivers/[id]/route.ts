@@ -13,7 +13,7 @@ const driverPatchSchema = z.object({
   phone: safeString(200).optional().nullable(),
   // Phase 98 (D-01, D-02): null clears the default vehicle.
   default_vehicle_id: z.string().uuid().nullable().optional(),
-  // Phase 100 (D-08): the Test driver mark, written only when the body carries it (the column comes with migration 118).
+  // Phase 100 (D-08): the Test driver mark, written only when the body carries it (the column comes with migration 121).
   is_test: z.boolean().optional(),
 })
 

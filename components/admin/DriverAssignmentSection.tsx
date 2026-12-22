@@ -152,7 +152,7 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, bookingIsTes
               is_test: d.is_test === true,
             }))
           setDrivers(activeDrivers)
-          // The list is every column of drivers; a row without is_test (before migration 118) is not a test driver.
+          // The list is every column of drivers; a row without is_test (before migration 121) is not a test driver.
           setTestDriverById(
             Object.fromEntries(
               (data.data ?? []).map((d: { id: string; is_test?: boolean }) => [d.id, d.is_test === true]),

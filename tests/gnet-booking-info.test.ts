@@ -184,7 +184,7 @@ describe('attachGnetInfo', () => {
 
   // Phase 100 plan 19 (D-12, T-100-81). A select naming a column the database does not have yet loses ALL GNet
   // information: only the partner's flag (live since migration 104) may be added.
-  it('selects the test flag of the partner and nothing that exists only after migration 118', async () => {
+  it('selects the test flag of the partner and nothing that exists only after migration 121', async () => {
     wireQuery({ data: [], error: null })
     await attachGnetInfo([{ id: 'g1', booking_source: 'gnet' }])
     const select = String(selectMock.mock.calls[0][0])

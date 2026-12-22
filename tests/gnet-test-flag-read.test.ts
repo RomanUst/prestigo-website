@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } fr
 
 /**
  * Phase 100 plan 100-09 (D-09 second guard): the tolerant readers of the two test flags and the send-time guard.
- * The flags are read by separate one-column selects, because drivers.is_test exists only after migration 118 and a
+ * The flags are read by separate one-column selects, because drivers.is_test exists only after migration 121 and a
  * select that names a missing column fails as a whole. A failed read allows the notice.
  */
 

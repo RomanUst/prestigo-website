@@ -571,7 +571,7 @@ describe('/api/admin/bookings', () => {
 })
 
 // Phase 100 plan 17 (D-13, A-01): test=hide | test=only reaches admin_search_bookings as p_test. The key is sent only
-// for those two words, so the default call keeps its nine arguments and resolves before migration 118. The KPI cards
+// for those two words, so the default call keeps its nine arguments and resolves before migration 121. The KPI cards
 // send test=hide on every load, so a database without p_test must still answer.
 describe('GET /api/admin/bookings — the test filter', () => {
   const EMPTY = { data: [{ rows: [], total_count: 0 }], error: null }

@@ -68,7 +68,7 @@ export async function POST(request: Request) {
       email: parsed.data.email,
       phone: parsed.data.phone ?? '',   // NOT NULL in schema — send '' when omitted (Pitfall 5)
       default_vehicle_id: defaultVehicleId,
-      // drivers.is_test exists only after migration 118, so the key is left out unless the office asked for it.
+      // drivers.is_test exists only after migration 121, so the key is left out unless the office asked for it.
       ...(parsed.data.is_test === true ? { is_test: true } : {}),
     })
     .select()

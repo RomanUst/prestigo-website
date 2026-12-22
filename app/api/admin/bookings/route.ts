@@ -319,7 +319,7 @@ export async function GET(request: Request) {
     testFilter ? { ...searchArgs, p_test: testFilter } : searchArgs,
   )
 
-  // p_test comes with migration 118. The KPI cards send test=hide on every load, so while the database answers
+  // p_test comes with migration 121. The KPI cards send test=hide on every load, so while the database answers
   // "function not found" (PostgREST PGRST202, Postgres 42883) the call is made once more without it. That second
   // answer is UNFILTERED, which is what this page showed before the flag existed.
   if (testFilter && (dbError?.code === 'PGRST202' || dbError?.code === '42883')) {

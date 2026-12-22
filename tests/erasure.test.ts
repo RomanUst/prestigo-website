@@ -881,7 +881,7 @@ describe('erasure store wrappers', () => {
     })
   })
 
-  it('anonymisePerson reports the blanked exchange-log rows (migration 119)', async () => {
+  it('anonymisePerson reports the blanked exchange-log rows (migration 122)', async () => {
     const counts = await anonymisePerson(REQ, rpcClient({ exchange_log_scrubbed: 3 }).client)
     expect(counts.exchange_log_scrubbed).toBe(3)
   })

@@ -2,7 +2,7 @@
  * @vitest-environment node
  */
 // Phase 100-08 (D-06): the main statistics route leaves test reservations out of every one of its direct queries. The
-// three sub-tabs read through stats_trips() (migration 118) and are not covered here. The route has its own local admin
+// three sub-tabs read through stats_trips() (migration 121) and are not covered here. The route has its own local admin
 // guard on createClient() + auth.getUser(), so the mocks of tests/admin-stats-routes.test.ts do not reach it.
 import { readFileSync } from 'fs'
 import { resolve } from 'path'

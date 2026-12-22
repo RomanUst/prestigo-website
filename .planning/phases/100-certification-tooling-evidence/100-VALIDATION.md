@@ -21,7 +21,7 @@ created: "2026-12-22"
 |----------|-------|
 | **Framework** | vitest (jsdom default, `// @vitest-environment node` per file where needed) |
 | **Config file** | `vitest.config.ts` (alias `@`, setup `tests/setup.ts`) |
-| **Quick run command** | `npx vitest run tests/migration-118.test.ts tests/migration-119.test.ts tests/gnet-test-flag.test.ts tests/gnet-exchange-log.test.ts tests/gnet-farmin.test.ts` |
+| **Quick run command** | `npx vitest run tests/migration-121.test.ts tests/migration-122.test.ts tests/gnet-test-flag.test.ts tests/gnet-exchange-log.test.ts tests/gnet-farmin.test.ts` |
 | **Full suite command** | `npx vitest run` |
 | **Estimated runtime** | ~90 seconds (full suite); type check `npx tsc --noEmit` ~7 seconds (baseline 25 errors, all in `tests/`) |
 
@@ -33,7 +33,7 @@ There is no local database and no SQL parser. SQL is proven by text tests of the
 
 - **After every task commit:** Run the single test file of the task plus `npx tsc --noEmit`
 - **After every plan wave:** Run the quick run command plus `npx vitest run tests/admin-gnet-*.test.* tests/driver-*.test.* tests/migration-1*.test.ts`
-- **Before `/gsd-verify-work`:** Full suite must be green (compare failures to the base worktree's known failures), then, once the owner lifts the hold on the migrations, the live apply of 118 and 119 with both rolled-back smokes and one listing run of the purge against production (it must show every gnettest reservation as kept as evidence and nothing as removable)
+- **Before `/gsd-verify-work`:** Full suite must be green (compare failures to the base worktree's known failures), then, once the owner lifts the hold on the migrations, the live apply of 121 and 122 with both rolled-back smokes and one listing run of the purge against production (it must show every gnettest reservation as kept as evidence and nothing as removable)
 - **Max feedback latency:** 90 seconds
 
 ---
@@ -44,21 +44,21 @@ Filled by the planner on 2026-12-22 with the real task ids (`<plan>-T<n>`) of pl
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 100-01-T1 | 100-01 | 1 | CERT-01 | T-100-01..05 | A reservation of a flagged sender is stamped in the intake transaction without touching the intake function. | migration text | `npx vitest run tests/migration-118.test.ts` | ❌ W0 | ⬜ pending |
-| 100-01-T2 | 100-01 | 1 | CERT-01 | T-100-01..05 | One database call flags a sender and marks its reservations; the service record and the reverse direction are closed in SQL. | migration text | `npx vitest run tests/migration-118.test.ts` | ❌ W0 | ⬜ pending |
-| 100-01-T3 | 100-01 | 1 | CERT-01 | T-100-01..05 | The database refuses a mismatched assignment whatever code writes it. | migration text | `npx vitest run tests/migration-118.test.ts tests/migration-113.test.ts tests/migration-109.test.ts` | ❌ W0 | ⬜ pending |
-| 100-02-T1 | 100-02 | 2 | CERT-01 | T-100-06..09 | The statistics sub-tabs no longer count a test reservation once 118 is live. | migration text | `npx vitest run tests/migration-118.test.ts tests/booking-status-parity.test.ts` | ❌ W0 | ⬜ pending |
-| 100-02-T2 | 100-02 | 2 | CERT-01 | T-100-06..09 | The list can be filtered by the test flag in SQL, with correct totals and pages. | migration text | `npx vitest run tests/migration-118.test.ts tests/admin-search-bookings-hide-cancelled.test.ts tests/admin-search-bookings-email.test.ts` | ❌ W0 | ⬜ pending |
-| 100-02-T3 | 100-02 | 2 | CERT-01 | T-100-06..09 | The live apply has a smoke that proves the stamp, the switch, the hold default, the assignment rule, the statistics and the list filter on the real database. | file check (smoke steps) | `f=.planning/phases/100-certification-tooling-evidence/100-02-smoke-118.sql; for t in stamp_off_partner switch_marks_existing hold_default stamp_at_...` | ❌ W0 | ⬜ pending |
-| 100-03-T1 | 100-03 | 1 | CERT-02 | T-100-10..13 | A log row cannot hold an oversized body, and the log can be listed by time. | migration text | `npx vitest run tests/migration-119.test.ts tests/gnet-data-model-migration.test.ts` | ❌ W0 | ⬜ pending |
-| 100-03-T2 | 100-03 | 1 | CERT-02 | T-100-10..13 | An erased person's exchange bodies are blanked together with the stored payload. | migration text | `npx vitest run tests/migration-119.test.ts tests/migration-115.test.ts tests/migration-109.test.ts tests/erasure-migration.test.ts` | ❌ W0 | ⬜ pending |
+| 100-01-T1 | 100-01 | 1 | CERT-01 | T-100-01..05 | A reservation of a flagged sender is stamped in the intake transaction without touching the intake function. | migration text | `npx vitest run tests/migration-121.test.ts` | ❌ W0 | ⬜ pending |
+| 100-01-T2 | 100-01 | 1 | CERT-01 | T-100-01..05 | One database call flags a sender and marks its reservations; the service record and the reverse direction are closed in SQL. | migration text | `npx vitest run tests/migration-121.test.ts` | ❌ W0 | ⬜ pending |
+| 100-01-T3 | 100-01 | 1 | CERT-01 | T-100-01..05 | The database refuses a mismatched assignment whatever code writes it. | migration text | `npx vitest run tests/migration-121.test.ts tests/migration-113.test.ts tests/migration-109.test.ts` | ❌ W0 | ⬜ pending |
+| 100-02-T1 | 100-02 | 2 | CERT-01 | T-100-06..09 | The statistics sub-tabs no longer count a test reservation once 121 is live. | migration text | `npx vitest run tests/migration-121.test.ts tests/booking-status-parity.test.ts` | ❌ W0 | ⬜ pending |
+| 100-02-T2 | 100-02 | 2 | CERT-01 | T-100-06..09 | The list can be filtered by the test flag in SQL, with correct totals and pages. | migration text | `npx vitest run tests/migration-121.test.ts tests/admin-search-bookings-hide-cancelled.test.ts tests/admin-search-bookings-email.test.ts` | ❌ W0 | ⬜ pending |
+| 100-02-T3 | 100-02 | 2 | CERT-01 | T-100-06..09 | The live apply has a smoke that proves the stamp, the switch, the hold default, the assignment rule, the statistics and the list filter on the real database. | file check (smoke steps) | `f=.planning/phases/100-certification-tooling-evidence/100-02-smoke-121.sql; for t in stamp_off_partner switch_marks_existing hold_default stamp_at_...` | ❌ W0 | ⬜ pending |
+| 100-03-T1 | 100-03 | 1 | CERT-02 | T-100-10..13 | A log row cannot hold an oversized body, and the log can be listed by time. | migration text | `npx vitest run tests/migration-122.test.ts tests/gnet-data-model-migration.test.ts` | ❌ W0 | ⬜ pending |
+| 100-03-T2 | 100-03 | 1 | CERT-02 | T-100-10..13 | An erased person's exchange bodies are blanked together with the stored payload. | migration text | `npx vitest run tests/migration-122.test.ts tests/migration-115.test.ts tests/migration-109.test.ts tests/erasure-migration.test.ts` | ❌ W0 | ⬜ pending |
 | 100-03-T3 | 100-03 | 1 | CERT-02 | T-100-10..13 | The erasure report shows how many exchange rows were blanked, before and after the apply. | route unit | `npx vitest run tests/erasure.test.ts tests/admin-erasure.test.ts` | ✅ | ⬜ pending |
-| 100-04-T1 | 100-04 | 2 | CERT-01 | T-100-14..19 | The listing shows what could be removed and what is kept as evidence, with a count and a fingerprint, and returns no personal data. | migration text | `npx vitest run tests/migration-119.test.ts` | ❌ W0 | ⬜ pending |
-| 100-04-T2 | 100-04 | 2 | CERT-01 | T-100-14..19 | One suspicious booking stops the whole purge instead of being removed or skipped. | migration text | `npx vitest run tests/migration-119.test.ts` | ❌ W0 | ⬜ pending |
-| 100-04-T3 | 100-04 | 2 | CERT-01 | T-100-14..19 | The purge refuses to run on a database whose shape it does not fully know. | migration text | `npx vitest run tests/migration-119.test.ts tests/migration-116.test.ts` | ❌ W0 | ⬜ pending |
-| 100-05-T1 | 100-05 | 3 | CERT-01, CERT-02 | T-100-20..26 | The delete can remove only what the scan lists, only when the caller holds the count and fingerprint of that list. | migration text | `npx vitest run tests/migration-119.test.ts` | ❌ W0 | ⬜ pending |
-| 100-05-T2 | 100-05 | 3 | CERT-01, CERT-02 | T-100-20..26 | The smoke proves that a held sender, a real booking, a wrong count, a wrong fingerprint, a money trace and an unknown table each stop the purge. | file check (smoke steps) | `f=.planning/phases/100-certification-tooling-evidence/100-05-smoke-119.sql; for t in log_size_check erasure_scrubs_log purge_only_smoke_rows purge_...` | ✅ | ⬜ pending |
-| 100-05-T3 | 100-05 | 3 | CERT-01, CERT-02 | T-100-20..26 | The live apply can prove, on the real database and with nothing left behind, that the purge removes its own listed set and nothing else. | file check (smoke steps) | `f=.planning/phases/100-certification-tooling-evidence/100-05-smoke-119.sql; for t in log_size_check erasure_scrubs_log purge_only_smoke_rows purge_...` | ❌ W0 | ⬜ pending |
+| 100-04-T1 | 100-04 | 2 | CERT-01 | T-100-14..19 | The listing shows what could be removed and what is kept as evidence, with a count and a fingerprint, and returns no personal data. | migration text | `npx vitest run tests/migration-122.test.ts` | ❌ W0 | ⬜ pending |
+| 100-04-T2 | 100-04 | 2 | CERT-01 | T-100-14..19 | One suspicious booking stops the whole purge instead of being removed or skipped. | migration text | `npx vitest run tests/migration-122.test.ts` | ❌ W0 | ⬜ pending |
+| 100-04-T3 | 100-04 | 2 | CERT-01 | T-100-14..19 | The purge refuses to run on a database whose shape it does not fully know. | migration text | `npx vitest run tests/migration-122.test.ts tests/migration-116.test.ts` | ❌ W0 | ⬜ pending |
+| 100-05-T1 | 100-05 | 3 | CERT-01, CERT-02 | T-100-20..26 | The delete can remove only what the scan lists, only when the caller holds the count and fingerprint of that list. | migration text | `npx vitest run tests/migration-122.test.ts` | ❌ W0 | ⬜ pending |
+| 100-05-T2 | 100-05 | 3 | CERT-01, CERT-02 | T-100-20..26 | The smoke proves that a held sender, a real booking, a wrong count, a wrong fingerprint, a money trace and an unknown table each stop the purge. | file check (smoke steps) | `f=.planning/phases/100-certification-tooling-evidence/100-05-smoke-122.sql; for t in log_size_check erasure_scrubs_log purge_only_smoke_rows purge_...` | ✅ | ⬜ pending |
+| 100-05-T3 | 100-05 | 3 | CERT-01, CERT-02 | T-100-20..26 | The live apply can prove, on the real database and with nothing left behind, that the purge removes its own listed set and nothing else. | file check (smoke steps) | `f=.planning/phases/100-certification-tooling-evidence/100-05-smoke-122.sql; for t in log_size_check erasure_scrubs_log purge_only_smoke_rows purge_...` | ❌ W0 | ⬜ pending |
 | 100-06-T1 | 100-06 | 1 | CERT-01, CERT-02 | T-100-27..32 | Every later plan can ask one module who may be assigned, who may be notified and what the mark is called. | unit | `npx vitest run tests/gnet-test-flag.test.ts` | ❌ W0 | ⬜ pending |
 | 100-06-T2 | 100-06 | 1 | CERT-01, CERT-02 | T-100-27..32 | A row of the exchange log can be built and described without a database. | unit | `npx vitest run tests/gnet-exchange-log.test.ts` | ❌ W0 | ⬜ pending |
 | 100-06-T3 | 100-06 | 1 | CERT-01, CERT-02 | T-100-27..32 | No credential-named key and no passenger value of an exchange without a booking can reach a stored row, whatever shape the body has. | unit | `npx vitest run tests/gnet-exchange-log.test.ts tests/gnet-test-flag.test.ts` | ❌ W0 | ⬜ pending |
@@ -115,9 +115,9 @@ Filled by the planner on 2026-12-22 with the real task ids (`<plan>-T<n>`) of pl
 | 100-25-T1 | 100-25 | 4 | CERT-01 | T-100-102..106 | The owner can see what a purge would remove and what is kept as evidence, without any risk of removing anything. | script (fake curl) | `npx vitest run tests/gnet-test-purge-script.test.ts` | ❌ W0 | ⬜ pending |
 | 100-25-T2 | 100-25 | 4 | CERT-01 | T-100-102..106 | A delete happens only when the owner asked for it with the flag and typed the count he just read. | script (fake curl) | `npx vitest run tests/gnet-test-purge-script.test.ts` | ❌ W0 | ⬜ pending |
 | 100-25-T3 | 100-25 | 4 | CERT-01 | T-100-102..106 | Nothing the database or a tampered answer returns can make the script run a command, send a broken request or call anything but the two purge functions. | script (fake curl) | `npx vitest run tests/gnet-test-purge-script.test.ts tests/gnet-farmin-latency-script.test.ts` | ❌ W0 | ⬜ pending |
-| 100-26-T1 | 100-26 | 9 | CERT-01, CERT-02 | T-100-107..111 | The owner or the orchestrator chose when 118 and 119 go live, and the choice and the deploy order are on file. | checkpoint (decision) | — (verified by the evidence-file check of the task that follows) | — | ⬜ pending |
-| 100-26-T2 | 100-26 | 9 | CERT-01, CERT-02 | T-100-107..111 | Production has 118 and 119, locked down and smoke-proven, with the partner cancel and update re-proven and the purge only listed. | checkpoint (human-action) | — (verified by the evidence-file check of the task that follows) | — | ⬜ pending |
-| 100-26-T3 | 100-26 | 9 | CERT-01, CERT-02 | T-100-107..111 | The live schema is recorded and matches the committed migrations. | file check (evidence) | `f=.planning/phases/100-certification-tooling-evidence/100-26-LIVE-APPLY.md; for t in SMOKE_OK_118 SMOKE_OK_119 SMOKE_OK_116 SMOKE_OK_117 'Numbering...` | ❌ W0 | ⬜ pending |
+| 100-26-T1 | 100-26 | 9 | CERT-01, CERT-02 | T-100-107..111 | The owner or the orchestrator chose when 121 and 122 go live, and the choice and the deploy order are on file. | checkpoint (decision) | — (verified by the evidence-file check of the task that follows) | — | ⬜ pending |
+| 100-26-T2 | 100-26 | 9 | CERT-01, CERT-02 | T-100-107..111 | Production has 121 and 122, locked down and smoke-proven, with the partner cancel and update re-proven and the purge only listed. | checkpoint (human-action) | — (verified by the evidence-file check of the task that follows) | — | ⬜ pending |
+| 100-26-T3 | 100-26 | 9 | CERT-01, CERT-02 | T-100-107..111 | The live schema is recorded and matches the committed migrations. | file check (evidence) | `f=.planning/phases/100-certification-tooling-evidence/100-26-LIVE-APPLY.md; for t in SMOKE_OK_121 SMOKE_OK_122 SMOKE_OK_116 SMOKE_OK_117 'Numbering...` | ❌ W0 | ⬜ pending |
 | 100-27-T1 | 100-27 | 10 | CERT-01, CERT-02 | T-100-112..114 | The owner has one page with every choice made for him, the order of deploy day, the purge dry run and the checks only he can do. | file check (evidence) | `f=.planning/phases/100-certification-tooling-evidence/100-OWNER-ACTIONS.md; for t in 'owner_choices=provisional' 'needs_review_question=' 'purge_li...` | ✅ | ⬜ pending |
 | 100-27-T2 | 100-27 | 10 | CERT-01, CERT-02 | T-100-112..114 | The choices are the owner's, or are explicitly still provisional; the question is with GNet or explicitly parked. | checkpoint (human-action) | — (verified by the evidence-file check of the task that follows) | — | ⬜ pending |
 | 100-27-T3 | 100-27 | 10 | CERT-01, CERT-02 | T-100-112..114 | Verification sees exactly which human checks are still open and which plan each one backs. | file check (evidence) | `f=.planning/phases/100-certification-tooling-evidence/100-OWNER-ACTIONS.md; grep -q 'Deferred to deploy day' "$f" && grep -qE 'owner_choices=(confi...` | ✅ | ⬜ pending |
@@ -131,18 +131,18 @@ Requirement → test map from research (see `100-RESEARCH.md` § Validation Arch
 
 | Requirement | Behavior | Test Type | Automated Command | File Exists |
 |-------------|----------|-----------|-------------------|-------------|
-| CERT-01 | Flag stamped at intake; sender switch marks existing reservations and never un-marks | migration text + smoke | `npx vitest run tests/migration-118.test.ts` | ❌ W0 |
-| CERT-01 | Out of statistics: `stats_trips()` and the eight direct queries | migration text + route unit | `npx vitest run tests/migration-118.test.ts tests/admin-stats-main.test.ts` | ❌ W0 |
+| CERT-01 | Flag stamped at intake; sender switch marks existing reservations and never un-marks | migration text + smoke | `npx vitest run tests/migration-121.test.ts` | ❌ W0 |
+| CERT-01 | Out of statistics: `stats_trips()` and the eight direct queries | migration text + route unit | `npx vitest run tests/migration-121.test.ts tests/admin-stats-main.test.ts` | ❌ W0 |
 | CERT-01 | Out of the office calendar; existing event removed on flagging | unit + smoke token | `npx vitest run tests/google-calendar-sync.test.ts` | ✅ extend |
 | CERT-01 | Real drivers get nothing: assignment rule and send-time rule | route unit + source | `npx vitest run tests/admin-assign-gnet.test.ts tests/gnet-test-flag.test.ts` | ✅ / ❌ W0 |
 | CERT-01 | Marked in the admin and on the driver's screens; list filter | component + route unit | `npx vitest run tests/gnet-test-badge.test.tsx tests/admin-bookings.test.ts` | ❌ W0 / ✅ |
-| CERT-01 | One command lists, then removes; cannot match a real booking; held senders are kept | migration text + smoke + script text | `npx vitest run tests/migration-119.test.ts tests/gnet-test-purge-script.test.ts` | ❌ W0 |
+| CERT-01 | One command lists, then removes; cannot match a real booking; held senders are kept | migration text + smoke + script text | `npx vitest run tests/migration-122.test.ts tests/gnet-test-purge-script.test.ts` | ❌ W0 |
 | CERT-01 | Nothing GNet receives changes (CX-1, CX-3) | source | `npx vitest run tests/gnet-test-flag.test.ts` | ❌ W0 |
 | CERT-02 | Inbound exchange recorded after the answer, without credentials | route unit | `npx vitest run tests/gnet-farmin.test.ts tests/gnet-exchange-log.test.ts` | ✅ extend / ❌ W0 |
 | CERT-02 | Outbound exchange recorded per HTTP attempt, without the token | unit | `npx vitest run tests/gnet-client.test.ts tests/gnet-push-engine.test.ts` | ✅ extend |
 | CERT-02 | Evidence in one place, admin only, bodies as text | route unit + component | `npx vitest run tests/admin-gnet-evidence.test.ts tests/gnet-evidence-section.test.tsx` | ❌ W0 |
 | CERT-02 | Exchange log tab with exchanges that have no booking | route unit | `npx vitest run tests/admin-gnet-exchange-log.test.ts` | ❌ W0 |
-| CERT-02 | Erasure blanks the log bodies of an erased booking | migration text + unit | `npx vitest run tests/migration-119.test.ts tests/erasure.test.ts` | ❌ W0 / ✅ |
+| CERT-02 | Erasure blanks the log bodies of an erased booking | migration text + unit | `npx vitest run tests/migration-122.test.ts tests/erasure.test.ts` | ❌ W0 / ✅ |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -152,18 +152,18 @@ Requirement → test map from research (see `100-RESEARCH.md` § Validation Arch
 
 Each "❌ W0" file is created by the first task that lists it (tests written first, red, then the code):
 
-- [ ] `tests/migration-118.test.ts` and the rolled-back smoke for 118 (tokens: `stamp_at_intake`, `stamp_off_partner`, `switch_marks_existing`, `switch_off_keeps`, `service_record_refused`, `calendar_queued`, `assign_guard_both_ways`, `stats_excludes`, `search_filter`, `rls`, `grants`)
-- [ ] `tests/migration-119.test.ts` and the rolled-back smoke for 119 (tokens: `purge_hold_keeps`, `purge_list_no_pii`, `purge_wrong_count`, `purge_wrong_fingerprint`, `purge_money_stops`, `purge_unknown_dependent`, `purge_deletes_all`, `purge_real_untouched`, `purge_run_record`, `erasure_statement`, `rls`, `grants`)
+- [ ] `tests/migration-121.test.ts` and the rolled-back smoke for 121 (tokens: `stamp_at_intake`, `stamp_off_partner`, `switch_marks_existing`, `switch_off_keeps`, `service_record_refused`, `calendar_queued`, `assign_guard_both_ways`, `stats_excludes`, `search_filter`, `rls`, `grants`)
+- [ ] `tests/migration-122.test.ts` and the rolled-back smoke for 122 (tokens: `purge_hold_keeps`, `purge_list_no_pii`, `purge_wrong_count`, `purge_wrong_fingerprint`, `purge_money_stops`, `purge_unknown_dependent`, `purge_deletes_all`, `purge_real_untouched`, `purge_run_record`, `erasure_statement`, `rls`, `grants`)
 - [ ] `tests/gnet-test-flag.test.ts` (rule helpers, static coverage of every driver sender, the D-04 source check)
 - [ ] `tests/gnet-exchange-log.test.ts` (redaction, the no-booking scrub, cap, kinds, row builders - pure module, plan 100-06) and `tests/gnet-exchange-writer.test.ts` (the two writers with a Supabase double - plans 100-13, 100-14; the planner split the writers into `lib/gnet-exchange-writer.ts` so the pure module stays client-safe)
 - [ ] Added by the planner's split: `tests/gnet-test-flag-read.test.ts` (100-09), `tests/bookings-test-filter.test.tsx` (100-17), `tests/booking-panel-test-mark.test.tsx` (100-18), `tests/driver-trip-test-mark.test.tsx` (100-21, holds the static scan T14), `tests/gnet-exchange-list.test.tsx` (100-23), `tests/admin-gnet-exchange-log-panel.test.tsx` (100-24)
-- [ ] Smoke files are `100-02-smoke-118.sql` and `100-05-smoke-119.sql`; their final token lists are in plans 100-02 and 100-05 (they extend the lists above, for example `purge_only_smoke_rows`, `purge_real_ids_kept`, `purge_unknown_column`, `triggers_absent`)
+- [ ] Smoke files are `100-02-smoke-121.sql` and `100-05-smoke-122.sql`; their final token lists are in plans 100-02 and 100-05 (they extend the lists above, for example `purge_only_smoke_rows`, `purge_real_ids_kept`, `purge_unknown_column`, `triggers_absent`)
 - [ ] `tests/admin-stats-main.test.ts` (the main stats route has no test today)
 - [ ] `tests/gnet-test-purge-script.test.ts` (pattern: `tests/gnet-farmin-latency-script.test.ts`)
 - [ ] `tests/admin-gnet-partner-test.test.ts`, `tests/admin-gnet-evidence.test.ts`, `tests/admin-gnet-exchange-log.test.ts`
 - [ ] `tests/gnet-test-badge.test.tsx`, `tests/gnet-evidence-section.test.tsx`, `tests/driver-test-mark.test.tsx`
 - [ ] Changes to existing tests: `tests/migration-115.test.ts:244` (the live erasure definition is no longer the 115 one); a `vi.mock('@/lib/gnet-exchange-writer', …)` in `tests/gnet-farmin.test.ts` so its 17 `after()` count assertions stay true; `tests/erasure.test.ts:193-207` (new counter key); `tests/gnet-push-engine.test.ts:690-694` (exact object becomes `objectContaining`)
-- [ ] Evidence file of the live apply (orchestrator applies 118 then 119 after 116 / 117; executors have no Supabase MCP)
+- [ ] Evidence file of the live apply (orchestrator applies 121 then 122 after 116 / 117; executors have no Supabase MCP)
 
 ---
 
@@ -171,7 +171,7 @@ Each "❌ W0" file is created by the first task that lists it (tests written fir
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
-| The two migrations parse and behave on a real database | CERT-01, CERT-02 | No local Postgres; executors cannot run SQL | Orchestrator applies 118 and 119 after 116 / 117 and runs both rolled-back smokes; `SMOKE_OK_118` and `SMOKE_OK_119` are pasted into the evidence file |
+| The two migrations parse and behave on a real database | CERT-01, CERT-02 | No local Postgres; executors cannot run SQL | Orchestrator applies 121 and 122 after 116 / 117 and runs both rolled-back smokes; `SMOKE_OK_121` and `SMOKE_OK_122` are pasted into the evidence file |
 | The purge listing on production shows every gnettest reservation as kept as evidence | CERT-01 | Needs the owner's service key and the live data | Owner runs `scripts/gnet-test-purge.sh` with no flag after the sender is switched to "Test sender"; nothing may be listed as removable; the delete mode is never run before sign-off |
 | A gnettest booking disappears from the office Google Calendar after its sender is flagged | CERT-01 | Needs the live calendar | Flag the sender, open the office calendar, search for the booking reference |
 | A real driver gets no push and no e-mail about a test reservation; the test driver gets them | CERT-01 | Needs real devices and mailboxes | With the test driver marked, run a robot case and a partner UPDATE / CANCEL; check both channels |
