@@ -468,6 +468,9 @@ describe('officeFieldLabel (D-15)', () => {
     ['name_sign', 'Name sign'],
     ['partner_request:pickup_time', 'Partner asked: Pickup time'],
     ['partner_request:note:stop:2', 'Partner asked: Stop 2 note'],
+    ['note:other', 'Other note'],
+    ['partner_request:note:other', 'Partner asked: Other note'],
+    ['note:stop', 'Stop note'],
     ['partner_cancel', 'Partner cancel'],
     ['partner_cancel_refused', 'Partner cancel refused'],
     ['partner_reviewed', 'Partner changes reviewed'],
@@ -478,9 +481,14 @@ describe('officeFieldLabel (D-15)', () => {
 
   it('labels note slots with the office note caption', () => {
     expect(officeFieldLabel('note:stop:2')).toBe(noteCaption('stop', 2, 'office', null))
-    for (const scope of ['trip', 'pickup', 'dropoff', 'driver', 'other', 'affiliate'] as const) {
+    for (const scope of ['trip', 'pickup', 'dropoff', 'driver', 'affiliate'] as const) {
       expect(officeFieldLabel(`note:${scope}`)).toBe(noteCaption(scope, null, 'office', null))
     }
+  })
+
+  it("names the slot 'Other note' without the context the notes block of a booking shows", () => {
+    expect(officeFieldLabel('note:other')).toBe('Other note')
+    expect(noteCaption('other', null, 'office', null)).toBe('Other note (no context)')
   })
 
   it.each(['something_else', 'note:', 'note:unknown', 'note:stop:x', 'note:trip:2', 'note:stop:2:3', 'constructor', 'toString', ''])(

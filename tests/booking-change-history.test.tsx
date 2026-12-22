@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { BookingChangeHistory } from '@/components/admin/BookingChangeHistory'
 import { GET } from '@/app/api/admin/bookings/[id]/audit-log/route'
@@ -25,7 +25,8 @@ beforeEach(() => {
   global.fetch = mockFetch
 })
 
-const BOOKING_ID = '00000000-0000-0000-0000-000000000042'
+// A real v4 shape: the history route answers 400 to anything that is not a uuid.
+const BOOKING_ID = '00000000-0000-4000-8000-000000000042'
 
 function jsonResponse(body: unknown, ok = true) {
   return { ok, json: () => Promise.resolve(body) }
@@ -325,6 +326,24 @@ describe('D-15: BookingChangeHistory — partner rows', () => {
     expect(screen.getAllByText('Not notified').length).toBe(1)
   })
 
+  it("the 'Partner changes reviewed' row has no badge: an office press tells nobody", async () => {
+    const pressed = row('r1', {
+      field: 'partner_reviewed', old_value: null, new_value: '1', source: null, operator_id: 'operator-a',
+    })
+    const edit = row('r2', {
+      field: 'flight_number', source: null, operator_id: 'operator-a', changed_at: '2026-01-11T10:00:00.000Z',
+    })
+    mockFetch.mockResolvedValue(jsonResponse({ rows: [pressed, edit] }))
+
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText('Partner changes reviewed: — → 1')).toBeTruthy())
+    // The press is still an office row (it names the operator); the other office row keeps its badge.
+    expect(screen.getAllByText(/ · operator-a$/).length).toBe(2)
+    expect(screen.getAllByText('Not notified').length).toBe(1)
+    expect(screen.queryByText('Notified')).toBeNull()
+  })
+
   it("an empty side shows '—'", async () => {
     mockFetch.mockResolvedValue(
       jsonResponse({
@@ -410,8 +429,9 @@ describe('D-15: BookingChangeHistory — partner field names read as words', () 
     await expectLabels([
       ['note:driver', 'Driver note'],
       ['note:stop:2', 'Stop 2 note'],
-      ['note:other', 'Other note (no context)'],
+      ['note:other', 'Other note'],
       ['partner_request:note:pickup', 'Partner asked: Pickup note'],
+      ['partner_request:note:other', 'Partner asked: Other note'],
     ])
   })
 
@@ -423,5 +443,30 @@ describe('D-15: BookingChangeHistory — partner field names read as words', () 
       ['note_visibility:driver', 'Driver visibility of driver note'],
       ['something_new', 'something_new'],
     ])
+  })
+})
+
+describe('UIN-01: the history prints Prague time', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('whatever the time zone of the machine that reads it', async () => {
+    // A zone far from Prague, so the case cannot pass by accident on an office machine.
+    vi.stubEnv('TZ', 'America/New_York')
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        rows: [
+          {
+            id: 'r1', field: 'pickup_time', old_value: '10:00', new_value: '12:00', operator_id: 'operator-a',
+            changed_at: '2026-12-21T23:30:00Z', notified: false,
+          },
+        ],
+      }),
+    )
+
+    render(<BookingChangeHistory bookingId={BOOKING_ID} />)
+
+    await waitFor(() => expect(screen.getByText('22 Dec 2026, 00:30 · operator-a')).toBeTruthy())
   })
 })

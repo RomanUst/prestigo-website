@@ -1689,6 +1689,47 @@ describe('GET /api/admin/bookings/[id]/audit-log', () => {
 
     expect(res.status).toBe(500)
   })
+
+  it('Test 6: answers 400 to an id that is not a uuid, before any read', async () => {
+    supabaseServiceStub.from.mockClear()
+
+    const res = await AUDIT_LOG_GET(makeAuditLogRequest('1 or 1=1'), makeAuditLogCtx('1 or 1=1'))
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'Invalid booking id' })
+    expect(supabaseServiceStub.from).not.toHaveBeenCalled()
+  })
+
+  it('Test 7: the session is checked before the id (401 and 403)', async () => {
+    supabaseAuthStub.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { message: 'No session' } })
+    expect((await AUDIT_LOG_GET(makeAuditLogRequest('x'), makeAuditLogCtx('x'))).status).toBe(401)
+
+    supabaseAuthStub.auth.getUser.mockResolvedValueOnce({
+      data: { user: { id: '2', app_metadata: { is_admin: false } } },
+      error: null,
+    })
+    expect((await AUDIT_LOG_GET(makeAuditLogRequest('x'), makeAuditLogCtx('x'))).status).toBe(403)
+  })
+
+  it.each([
+    [{ code: '57014', message: 'canceling statement: Ivan Petrov' }, '57014'],
+    [{ message: 'connection to Ivan Petrov lost' }, 'unknown'],
+  ])('Test 8: logs the database error code only (%o)', async (dbError, code) => {
+    const orderFn = vi.fn().mockResolvedValue({ data: null, error: dbError })
+    const eqFn = vi.fn().mockReturnValue({ order: orderFn })
+    supabaseServiceStub.from.mockReturnValueOnce({ select: vi.fn().mockReturnValue({ eq: eqFn }) })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const res = await AUDIT_LOG_GET(
+      makeAuditLogRequest(mockCurrentTripEditBooking.id as string),
+      makeAuditLogCtx(mockCurrentTripEditBooking.id as string),
+    )
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'DB read failed' })
+    expect(log.mock.calls).toEqual([['[admin/bookings/audit-log.GET] DB read failed:', code]])
+    log.mockRestore()
+  })
 })
 
 describe('POST /api/admin/bookings', () => {
