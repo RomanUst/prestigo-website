@@ -1,0 +1,227 @@
+// @vitest-environment node
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { loadMigration } from './helpers/latest-migration'
+
+// Phase 101, plan 101-01: comment-stripped text contract of migration 123 (driver position to GNet, STAT-08).
+// The file adds nine delivery-fact columns to the driver's assignment (D-26, A-07: no coordinate is kept anywhere) and
+// the one function that decides whether a position may be sent (D-13): identity, source, window and pacing in one call.
+// Nothing here touches a database; the live proof is the rolled-back smoke of plan 101-02 (run by plan 101-11).
+
+const FILE = '123_driver_position.sql'
+
+// A missing file yields '' so every assertion fails on its expectation instead of crashing the suite.
+function tryLoad(name: string): string {
+  try {
+    return loadMigration(name)
+  } catch {
+    return ''
+  }
+}
+
+function tryRead(name: string): string {
+  try {
+    return readFileSync(join(process.cwd(), 'supabase', 'migrations', name), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** The text of the one definition of `name` inside a single (comment-stripped) migration file. */
+function bodyIn(sql: string, name: string): string {
+  const start = sql.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`)
+  if (start < 0) return ''
+  const close = sql.indexOf('\n$$;', sql.indexOf('AS $$', start))
+  return sql.slice(start, close + 4)
+}
+
+const norm = (t: string) => t.replace(/\s+/g, ' ').trim()
+
+/** Positions of `parts` in `text`, each searched after the previous one; -1 marks a part that is missing or earlier. */
+function positions(text: string, parts: string[]): number[] {
+  let from = 0
+  return parts.map((part) => {
+    const at = from < 0 ? -1 : text.indexOf(part, from)
+    from = at < 0 ? -1 : at + part.length
+    return at
+  })
+}
+
+/** Every part is present, in this order. */
+function expectInOrder(text: string, parts: string[]) {
+  const at = positions(text, parts)
+  expect(at.filter((i) => i < 0), `missing or out of order: ${parts[at.indexOf(-1)]}`).toEqual([])
+}
+
+const m123 = tryLoad(FILE)
+const flat = norm(m123)
+const fn = (name: string) => norm(bodyIn(m123, name))
+
+/** SECURITY DEFINER, empty search_path, and the REVOKE with the full argument list after the definition. */
+function expectHardened(name: string, signature: string) {
+  const body = fn(name)
+  expect(body, name).toContain('SECURITY DEFINER')
+  expect(body, name).toContain("SET search_path = ''")
+  const created = flat.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`)
+  const revoked = flat.indexOf(`REVOKE EXECUTE ON FUNCTION public.${signature} FROM PUBLIC, anon, authenticated;`)
+  expect(created, name).toBeGreaterThanOrEqual(0)
+  expect(revoked, name).toBeGreaterThan(created)
+}
+
+/** The full GRANT of a service_role RPC, with the same argument list as its REVOKE. */
+function expectServiceRoleOnly(signature: string) {
+  expect(flat).toContain(`GRANT EXECUTE ON FUNCTION public.${signature} TO service_role;`)
+}
+
+const report = fn('driver_position_report')
+
+const COLUMNS: Array<[string, string]> = [
+  ['gps_last_received_at', 'timestamptz'],
+  ['gps_last_delivered_at', 'timestamptz'],
+  ['gps_first_delivered_at', 'timestamptz'],
+  ['gps_delivered_count', 'integer NOT NULL DEFAULT 0'],
+  ['gps_last_error', 'text'],
+  ['gps_last_error_at', 'timestamptz'],
+  ['gps_first_refused_at', 'timestamptz'],
+  ['gps_phone_state', 'text'],
+  ['gps_phone_state_at', 'timestamptz'],
+]
+
+/** Every `ADD COLUMN` of the file: name and the rest of its definition. */
+const addedColumns = [...flat.matchAll(/ADD COLUMN IF NOT EXISTS (\w+) ([^,;]+)/g)].map(
+  (m): [string, string] => [m[1], m[2].trim()],
+)
+
+describe('123: the file and its header', () => {
+  const raw = tryRead(FILE)
+  const header = raw.split('\n').filter((l) => /^\s*--/.test(l)).join('\n')
+
+  it('exists and names the phase, the plan, the requirement and the decisions', () => {
+    for (const word of ['Phase 101', '101-01', 'STAT-08', 'D-13', 'D-26', 'D-34']) {
+      expect(header, word).toContain(word)
+    }
+  })
+
+  it('says that it is a file only and when it is applied', () => {
+    expect(header).toContain('Schema FILE only')
+    expect(header).toContain('plan 101-11')
+    expect(header).toContain('116, 117, 121 and 122')
+  })
+})
+
+describe('123: the nine delivery-fact columns (D-26, A-07)', () => {
+  it('adds exactly these nine to driver_assignments in one ALTER TABLE', () => {
+    expect(addedColumns).toEqual(COLUMNS)
+    const statement = /ALTER TABLE public\.driver_assignments ADD COLUMN [^;]+;/.exec(flat)?.[0] ?? ''
+    expect(statement.match(/ADD COLUMN IF NOT EXISTS gps_/g)).toHaveLength(9)
+    expect(flat.match(/\bADD COLUMN\b/g)).toHaveLength(9)
+  })
+
+  it.each([
+    ['driver_assignments_gps_delivered_count_check', 'gps_delivered_count >= 0'],
+    ['driver_assignments_gps_last_error_check', "gps_last_error IS NULL OR gps_last_error ~ '^[a-z0-9_]{1,40}$'"],
+    [
+      'driver_assignments_gps_phone_state_check',
+      "gps_phone_state IS NULL OR gps_phone_state IN ('sharing', 'denied', 'unavailable')",
+    ],
+  ])('drops %s if it exists and adds it again', (name, check) => {
+    expectInOrder(flat, [
+      `ALTER TABLE public.driver_assignments DROP CONSTRAINT IF EXISTS ${name};`,
+      `ALTER TABLE public.driver_assignments ADD CONSTRAINT ${name} CHECK (${check});`,
+    ])
+  })
+
+  it('creates no table, key, index or trigger', () => {
+    expect(flat).not.toBe('')
+    expect(flat).not.toMatch(/\bCREATE\s+(UNLOGGED\s+)?TABLE\b/i)
+    expect(flat).not.toMatch(/\bREFERENCES\b/i)
+    expect(flat).not.toMatch(/\bCREATE\s+(UNIQUE\s+)?INDEX\b/i)
+    expect(flat).not.toMatch(/\bCREATE\s+(OR\s+REPLACE\s+)?(CONSTRAINT\s+)?TRIGGER\b/i)
+  })
+
+  it('has no place that could hold a position', () => {
+    expect(flat).not.toBe('')
+    expect(flat).not.toMatch(/\b(numeric|decimal|real|float4|float8|double precision|point|geography|geometry)\b/i)
+    const words = addedColumns.flatMap(([name]) => name.split('_'))
+    for (const word of ['lat', 'lng', 'lon', 'latitude', 'longitude', 'accuracy']) {
+      expect(words, word).not.toContain(word)
+    }
+  })
+})
+
+describe('123: driver_position_report, the spine', () => {
+  it('takes the trip token and a kind and runs with an empty search path and a one second lock timeout', () => {
+    expect(report).toContain(
+      'CREATE OR REPLACE FUNCTION public.driver_position_report(p_trip_token uuid, p_kind text) ' +
+        "RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' SET lock_timeout = '1s' AS $$",
+    )
+  })
+
+  it('refuses an unknown kind first', () => {
+    expectInOrder(report, [
+      "IF p_kind IS NULL OR p_kind NOT IN ('position', 'denied', 'unavailable') THEN",
+      "RETURN jsonb_build_object('status', 'refused', 'reason', 'bad_kind');",
+      'FROM public.driver_assignments a',
+    ])
+  })
+
+  it('finds the assignment by its trip token and reads the earlier error with it', () => {
+    expectInOrder(report, [
+      'SELECT a.id, a.booking_id, a.driver_id, a.status, a.released_at, a.gps_last_error, a.gps_last_error_at',
+      'FROM public.driver_assignments a WHERE a.trip_token = p_trip_token;',
+      "IF NOT FOUND THEN RETURN jsonb_build_object('status', 'refused', 'reason', 'not_driver');",
+    ])
+  })
+
+  it('reads the booking without a lock and refuses when there is none', () => {
+    expectInOrder(report, [
+      'SELECT b.status, b.driver_id, b.booking_source INTO v_status, v_b_driver, v_source ' +
+        'FROM public.bookings b WHERE b.id = v_booking;',
+      "IF NOT FOUND THEN RETURN jsonb_build_object('status', 'refused', 'reason', 'not_driver');",
+    ])
+    expect(report).not.toContain('FOR UPDATE')
+    expect(report).not.toContain('FOR SHARE')
+  })
+
+  it('applies the identity rule of migration 115 with the same answer as an unknown token', () => {
+    expect(report).toContain(
+      "IF v_a_status IS NOT DISTINCT FROM 'declined' OR v_a_released IS NOT NULL OR v_a_driver IS NULL " +
+        'OR v_a_driver IS DISTINCT FROM v_b_driver THEN ' +
+        "RETURN jsonb_build_object('status', 'refused', 'reason', 'not_driver');",
+    )
+    expect(report.match(/'refused'/g)).toHaveLength(4)
+    expect(report.match(/'not_driver'/g)).toHaveLength(3)
+  })
+
+  it('paces with one compare-and-set on the assignment row, ten seconds', () => {
+    expectInOrder(report, [
+      'UPDATE public.driver_assignments a SET gps_last_received_at = now()',
+      'WHERE a.id = v_assignment AND (a.gps_last_received_at IS NULL ' +
+        "OR a.gps_last_received_at <= now() - interval '10 seconds');",
+      'GET DIAGNOSTICS v_n = ROW_COUNT;',
+      "IF v_n = 0 THEN RETURN jsonb_build_object('status', 'wait', 'reason', 'paced');",
+    ])
+    expect(report.match(/SET gps_last_received_at/g)).toHaveLength(1)
+  })
+
+  it('answers accepted with the ids and the renew flag of the state before this call (A-01)', () => {
+    expect(report).toContain(
+      "RETURN jsonb_build_object( 'status', 'accepted', 'reason', NULL, 'assignment_id', v_assignment, " +
+        "'booking_id', v_booking, 'transaction_id', v_tx, " +
+        "'renew_allowed', NOT COALESCE(v_err = 'http_401' AND v_err_at > now() - interval '15 minutes', false) );",
+    )
+    expect(report).toContain('v_tx text;')
+  })
+
+  it('is executable by the service role only', () => {
+    expectHardened('driver_position_report', 'driver_position_report(uuid, text)')
+    expectServiceRoleOnly('driver_position_report(uuid, text)')
+  })
+
+  it('names every table with its schema', () => {
+    const tables = [...report.matchAll(/(?<!DISTINCT )\b(?:FROM|JOIN|UPDATE)\s+([^\s(;]+)/g)].map((m) => m[1])
+    expect(tables.length).toBeGreaterThan(0)
+    expect(tables.filter((t) => !t.startsWith('public.'))).toEqual([])
+  })
+})
