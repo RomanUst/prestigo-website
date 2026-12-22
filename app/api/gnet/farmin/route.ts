@@ -336,10 +336,12 @@ export async function POST(req: Request): Promise<Response> {
   // 7b. A pickup time that has already passed is refused (GNet certification check). "Passed" is judged on
   // the wall clock at the pickup location (D-12); a location whose zone cannot be told is judged in Prague
   // (D-13). The partner's date and time are stored exactly as sent, never converted (D-11).
+  // An UPDATE is not answered here (WR-01): for a reservation we hold, the database judges first, because a trip that
+  // is closed to the partner must be refused with its real reason and recorded for the office (D-06, D-07). The other
+  // refusals of an UPDATE that is invalid in itself (vehicle type, unreadable time, coordinates) stay where they are.
   const pickupTz = resolvePickupTimezone(parsed.data.locations.pickup)
-  if (isPickupInPast(dt.date, dt.time, pickupTz.tz)) {
-    return businessFailure('Pickup time is in the past')
-  }
+  const pickupInPast = isPickupInPast(dt.date, dt.time, pickupTz.tz)
+  if (pickupInPast && !isUpdate) return businessFailure('Pickup time is in the past')
 
   // 7c. Hourly hire: GNet sends runType HOURLY with the duration in minutes.
   const isHourly = parsed.data.runType?.toUpperCase() === 'HOURLY'
@@ -402,16 +404,17 @@ export async function POST(req: Request): Promise<Response> {
 
   // 10a. UPDATE branch — affiliateReservation.action === 'UPDATE' (Phase 99, D-06..D-10, D-18). Never waits on Google
   // (RECV-02, D-15). The database decides in one locked call: applied, unchanged, refused (from 1 hour before pickup or
-  // once the driver has left, D-06) or closed, and the answer is built from what the database did. The database also
+  // once the driver has left, D-06), past (the pickup has passed on a trip that is still open to the partner) or
+  // closed, and the answer is built from what the database did. The database also
   // queues the price job in the transaction of the UPDATE (a locked price only ever gets a reference figure, D-18);
   // the route only publishes the key it is given. With no stored booking the UPDATE is taken as a NEW.
-  type StoredGnet = { booking_id: string; agreed_amount_eur?: unknown }
+  type StoredGnet = { booking_id: string }
 
   // A failed read is NOT "no stored booking": the caller must refuse, never fall through to the intake (CR-01).
   const readStored = async (): Promise<{ ok: true; row: StoredGnet | null } | { ok: false }> => {
     const { data, error } = await supabase
       .from('gnet_bookings')
-      .select('booking_id, agreed_amount_eur')
+      .select('booking_id')
       .eq('transaction_id', transactionId)
       .maybeSingle()
     if (error) {
@@ -429,12 +432,6 @@ export async function POST(req: Request): Promise<Response> {
   // rejected call or an answer parseUpdateAnswer does not know is refused with 503 so GNet retries the whole UPDATE
   // (T-96-20, T-96-68). The log carries the error code only, never database or partner text (T-96-21, T-96-69).
   const applyUpdate = async (stored: StoredGnet): Promise<Response> => {
-    // A price already agreed with the partner survives the update untouched. The function also locks a price that was
-    // delivered with CONFIRMED (D-18). While the booking is still waiting for the office it clears the old figure, so the
-    // D-16 gate refuses CONFIRMED until the new one (or an agreed price) is there (WR-01).
-    const agreed = Number(stored.agreed_amount_eur)
-    const needsPrice = !(Number.isFinite(agreed) && agreed > 0)
-
     const failed = (code: string): Response => {
       console.error(`[gnet-farmin] update failed code=${code}`)
       return infraFailure('Internal error (update)')
@@ -465,8 +462,11 @@ export async function POST(req: Request): Promise<Response> {
           mapping_exact:          mappingExact,
           pickup_tz:              pickupTz.tz,
           pickup_tz_source:       pickupTz.source,
+          // Not part of the stored trip: the function reads it after the refusal rule and answers 'past' (WR-01).
+          pickup_in_past:         pickupInPast,
         },
-        p_needs_price: needsPrice,
+        // The signature needs it; the database decides about the price under its own lock (IN-04, D-18).
+        p_needs_price: true,
       })
       if (error) return failed(error.code ?? 'unknown')
       const answer = parseUpdateAnswer(data)
@@ -483,6 +483,8 @@ export async function POST(req: Request): Promise<Response> {
       schedulePartnerUpdateNotice(stored.booking_id, outcome)
       return businessFailure(UPDATE_REFUSED_TEXT[outcome.reason])
     }
+    // Nothing was written, nothing is told to anybody.
+    if (outcome.status === 'past') return businessFailure('Pickup time is in the past')
 
     // The job is already queued, in the transaction of the write (CR-01): publishing it is all that is left. A repeated
     // UPDATE is answered 'unchanged' with the key of the job that is still open, so a lost answer or a lost publish is
@@ -506,7 +508,8 @@ export async function POST(req: Request): Promise<Response> {
     const stored = await readStored()
     if (!stored.ok) return infraFailure('Internal error (update)')
     if (stored.row) return applyUpdate(stored.row)
-    // No stored booking: fall through to the intake below.
+    // No stored booking: fall through to the intake below, which never takes a pickup in the past.
+    if (pickupInPast) return businessFailure('Pickup time is in the past')
   }
 
   // 11. NEW (and an UPDATE for a reservation we do not have): one transaction through gnet_intake_new.

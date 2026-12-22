@@ -86,6 +86,8 @@ export type PartnerUpdateOutcome =
   | { status: 'closed' }
   /** priceKey: the outbox key of the price job that is still open for the booking, or null. */
   | { status: 'unchanged'; reference: string; bookingStatus: string; priceKey: string | null }
+  /** The pickup asked for has passed on a trip that is still open to the partner; nothing was written. */
+  | { status: 'past'; reference: string; bookingStatus: string }
   | {
       status: 'refused'
       reason: PartnerRefusalReason
@@ -229,6 +231,7 @@ export function parseUpdateAnswer(raw: unknown): PartnerUpdateOutcome | null {
   if (a.status === 'unchanged') {
     return { status: 'unchanged', reference, bookingStatus, priceKey: isPriceKey(a.price_key) ? a.price_key : null }
   }
+  if (a.status === 'past') return { status: 'past', reference, bookingStatus }
 
   const eventId = a.event_id
   const changes = parseChanges(a.changes)
