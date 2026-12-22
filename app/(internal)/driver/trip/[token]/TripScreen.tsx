@@ -599,6 +599,7 @@ export default function TripScreen({
         variant="in-session"
         summary={{
           bookingReference: trip.bookingReference,
+          isTest: trip.isTest,
           pickupDate: trip.pickupDate,
           completedAt,
         }}
@@ -878,6 +879,7 @@ export default function TripScreen({
           <TripDetails
             token={token}
             bookingReference={trip.bookingReference}
+            isTest={trip.isTest}
             driverName={trip.driverName}
             vehicleLabel={trip.vehicleLabel}
             vehicle={trip.vehicle}

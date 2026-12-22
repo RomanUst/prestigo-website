@@ -5,6 +5,7 @@ import type { CSSProperties } from 'react'
 import { useRouter } from 'next/navigation'
 import { Banknote } from 'lucide-react'
 import { BadgeShell } from '@/components/admin/StatusBadge'
+import { DRIVER_SCREEN_TEXT } from '@/lib/gnet-test-flag'
 import type { DriverNoteScope } from '@/lib/reservation-content'
 import { noteCaption } from '@/lib/reservation-display'
 
@@ -33,6 +34,8 @@ type NoteState = 'idle' | 'sending' | 'saved' | 'error'
 export interface TripDetailsProps {
   token: string
   bookingReference: string
+  /** Phase 100 (D-10): the Booking row of a test trip reads '{reference} \u00b7 TEST'. Absent = false. */
+  isTest?: boolean
   driverName: string | null
   vehicleLabel: string
   /** Phase 98 (D-02, D-11): the trip's fleet vehicle, display only; null shows 'Not chosen yet. Ask the office.' */
@@ -106,6 +109,7 @@ function DetailRow({ caption, children }: { caption: string; children: React.Rea
 export default function TripDetails({
   token,
   bookingReference,
+  isTest = false,
   driverName,
   vehicleLabel,
   vehicle,
@@ -164,7 +168,9 @@ export default function TripDetails({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <DetailRow caption="Booking">
-        <p style={{ ...valueStyle, fontVariantNumeric: 'tabular-nums' }}>{bookingReference}</p>
+        <p style={{ ...valueStyle, fontVariantNumeric: 'tabular-nums' }}>
+          {isTest ? `${bookingReference}${DRIVER_SCREEN_TEXT.bookingSuffix}` : bookingReference}
+        </p>
       </DetailRow>
       {typeof driverFee === 'string' && driverFee !== '' ? (
         <DetailRow caption="Your fee">
