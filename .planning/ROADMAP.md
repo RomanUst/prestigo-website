@@ -373,7 +373,7 @@ Plans:
   3. A CANCEL is answered explicitly — cancelled, or refused with a reason — and the answer always matches the booking's state in dispatch; a trip already in progress is never cancelled silently (FI-22 and FI-23 Pass).
   4. On an accepted cancel the assigned driver is notified and the ops calendar event is removed (FI-23).
 
-**Plans**: 16/20 plans executed (11/12 executed, 99-11 open by owner decision; 8 gap-closure plans 99-13..99-20 from 99-REVIEW.md and 99-REVIEW-UI.md, not yet executed)
+**Plans**: 17/20 plans executed (11/12 executed, 99-11 open by owner decision; 8 gap-closure plans 99-13..99-20 from 99-REVIEW.md and 99-REVIEW-UI.md, not yet executed)
 
 Plans:
 **Wave 1**
@@ -404,7 +404,7 @@ Plans:
 - [x] 99-14-PLAN.md — Migration 117, price (wave 2): price job queued in the transaction, price locked once the office confirmed, gnet_apply_price re-created, smoke cases (CR-01, WR-02, WR-03, IN-02, IN-04, IN-06)
 - [x] 99-20-PLAN.md — Migration 117, decisions (wave 3, split from 99-14): past answer, one event per repeated refused update, pickup zone in the history, timestamp pins, smoke cases (WR-01, WR-06, IN-01, IN-06)
 - [x] 99-15-PLAN.md — Farm In route and price job on the new answers (wave 4): publish the returned price key also on a retry, UPDATE with a past pickup judged by the database, locked and reference state (CR-01, WR-01, WR-03, IN-02, IN-04, UWR-05)
-- [ ] 99-16-PLAN.md — Notices survive a lost answer (wave 5): notified_at stamp, catch-up on replay and unchanged, removed-driver e-mail counted (CR-01)
+- [x] 99-16-PLAN.md — Notices survive a lost answer (wave 5): notified_at stamp, catch-up on replay and unchanged, removed-driver e-mail counted (CR-01)
 - [ ] 99-17-PLAN.md — Office state (wave 5): Reviewed confirms only what was on screen, driver mark follows the booking's current state, unknown state shown, truthful reference line, code-only logs (UWR-01, UWR-02, UWR-04, UWR-05, WR-04, WR-05, IN-03, UIN-07)
 - [ ] 99-19-PLAN.md — List, board and history (wave 6): short wrapping chips, history badge and labels, Prague time, checked history id, owner's list updated with the apply-day corrections (UWR-06, UIN-01, UIN-05, UIN-06, IN-03)
 
@@ -574,7 +574,7 @@ Plans:
 | 96. Reservation Content — Passengers, Addresses, Stops & Notes | v6.0 | 24/24 | In Progress|  |
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
-| 99. Partner Updates & Cancellations | v6.0 | 16/20 | In Progress|  |
+| 99. Partner Updates & Cancellations | v6.0 | 17/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 0/0 | Not started | - |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |

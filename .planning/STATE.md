@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Completed 99-15-PLAN.md
-last_updated: "2026-12-22T01:44:20.717Z"
+stopped_at: Completed 99-16-PLAN.md
+last_updated: "2026-12-22T01:53:50.106Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase 99 execution started
-state_head: a4918c917402d41886f2cf416d0b83d0bd69181e
+state_head: 6b51d9b1e1e5892c96a8148a6040bfee673836a3
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 97
-  completed_plans: 93
+  completed_plans: 94
   percent: 13
 ---
 
@@ -292,6 +292,8 @@ Recent decisions affecting current work:
 - [Phase 99]: 99-20: pickup_tz is part of the partner change history and is not driver visible
 - [Phase 99]: 99-15: on the locked answer the price job writes no price but settles price_calc_state (done with a price on the booking, failed without one)
 - [Phase 99]: 99-15: parseUpdateAnswer is strict about price_key on updated (503, the retry lands on unchanged) and lenient on unchanged (a 503 would loop)
+- [Phase 99]: 99-16: an unsent partner notice is sent only when GNet repeats the request within 1 hour; notified_at records a complete notice; no sweep
+- [Phase 99]: 99-16: a failed read of what a notice needs leaves the event unsent; a repeat inside 10 minutes of a failed send still stamps it, because email_log records attempts (open for the orchestrator)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -483,8 +485,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T01:44:20.562Z
-Stopped at: Completed 99-15-PLAN.md
+Last session: 2026-12-22T01:53:49.941Z
+Stopped at: Completed 99-16-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -650,6 +652,7 @@ Resume file: None
 | Phase 99 P14 | 5min | 2 tasks | 3 files |
 | Phase 99 P20 | 4min | 2 tasks | 5 files |
 | Phase 99 P15 | 5 min | 3 tasks | 7 files |
+| Phase 99 P16 | 6min | 2 tasks | 8 files |
 
 ## Operator Next Steps
 
