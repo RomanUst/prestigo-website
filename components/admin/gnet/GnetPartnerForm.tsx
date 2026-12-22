@@ -16,7 +16,7 @@ import { BOOKING_STATUS_LABELS, TERMINAL_BOOKING_STATUSES, isBookingStatus } fro
 //
 // Phase 100 plan 40 (WR-02): switching off un-marks nothing (D-03), so the same step then asks whether the TEST
 // reservations stay TEST or go back to real. A partner that is off opens the same question from a control under its
-// switch. The typed account number is a guard of this screen only: nothing typed is sent.
+// switch. The restore button needs the typed account number, and what was typed is sent: the route checks it again.
 
 const PARTNERS_API = '/api/admin/gnet/partners'
 
@@ -58,6 +58,7 @@ const RESTORE_FIELD_LABEL = 'Type the account number to restore'
 const LEAVE_TEST = 'Leave them TEST'
 const NOTHING_TO_RESTORE = 'This partner has no reservations marked TEST.'
 const STILL_TEST = 'This partner is a test sender again. Turn the switch off first.'
+const ACCOUNT_MISMATCH = 'The account number does not match this partner. Nothing was restored.'
 
 /** How many reservations turning the switch on will mark. */
 export function reservationCountLine(total: number, toMark: number): string {
@@ -661,7 +662,7 @@ function TestSenderStep({
 
   const toRestore = preview?.reservationsToRestore ?? 0
   const withTestDriver = refusedWithTestDriver ?? preview?.withTestDriverCount ?? 0
-  // A guard of the screen only (the database has none once the sender is off): compared as it is, never sent.
+  // The screen's own guard; the route compares the sent value with the stored number again.
   const typedMatches = accountNumber !== '' && typed.trim() === accountNumber
   const restoreDisabled = pending || toRestore <= 0 || withTestDriver > 0 || !typedMatches
 
@@ -675,7 +676,7 @@ function TestSenderStep({
       const res = await fetch(`${PARTNERS_API}/${partnerId}/test`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ restore: true }),
+        body: JSON.stringify({ restore: true, accountNumber: typed }),
       }).catch(() => null)
       const json = (res ? await res.json().catch(() => null) : null) as {
         status?: unknown
@@ -697,6 +698,8 @@ function TestSenderStep({
       }
       if (json?.error === 'test_driver_assigned' && typeof json.withTestDriver === 'number') {
         setRefusedWithTestDriver(json.withTestDriver)
+      } else if (json?.error === 'account_number_mismatch') {
+        setSwitchError(ACCOUNT_MISMATCH)
       } else if (json?.error === 'still_test') {
         setSwitchError(STILL_TEST)
         // Someone switched it on since the list was read.

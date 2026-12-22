@@ -90,8 +90,15 @@ export const partnerPatchSchema = z
 
 // The Test sender switch (Phase 100, D-03) has its own route and body. It is never part of partnerPatchSchema.
 export const partnerTestSwitchSchema = z.object({ is_test: z.boolean() }).strict()
-// WR-02: the same route gives a wrongly marked sender its reservations back as real. Only `true` means anything.
-export const partnerTestRestoreSchema = z.object({ restore: z.literal(true) }).strict()
+// WR-02: the same route gives a wrongly marked sender its reservations back as real. Only `true` means anything, and
+// the operator sends the partner's account number with it: the route compares it with the stored one. A body without
+// it reads as '', which matches no partner.
+export const partnerTestRestoreSchema = z
+  .object({
+    restore: z.literal(true),
+    accountNumber: z.string().trim().max(PARTNER_LIMITS.accountNumber).default(''),
+  })
+  .strict()
 // Both bodies are strict, so a body with the keys of both is neither.
 export const partnerTestActionSchema = z.union([partnerTestSwitchSchema, partnerTestRestoreSchema])
 

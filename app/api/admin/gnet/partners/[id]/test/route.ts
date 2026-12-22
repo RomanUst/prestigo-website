@@ -2,9 +2,10 @@
 // GET previews what turning it on would do: counts, and the reservations whose driver is not a test driver (reference,
 // status and pickup date only). It also answers what a restore would give back and how much of that would block it.
 // POST { is_test } sets the flag. Turning it on also marks the partner's existing reservations; turning it off un-marks
-// nothing. The way back is the explicit POST { restore: true } of this route (WR-02), which the database refuses while
-// the sender is still on or while a test driver is assigned to one of those reservations. The generic partner save
-// takes neither body.
+// nothing. The way back is the explicit POST { restore: true, accountNumber } of this route (WR-02). The route reads the
+// stored account number of that partner and refuses any other value, and a partner without one, before it calls the
+// database; the database refuses while the sender is still on or while a test driver is assigned to one of those
+// reservations. The generic partner save takes neither body.
 //
 // All three go through the functions of migration 121 (gnet_partner_test_preview, gnet_partner_set_test,
 // gnet_partner_restore_real), so they need that migration to be applied; before that a call fails and changes nothing.
@@ -118,7 +119,7 @@ export async function POST(request: Request, { params }: Context) {
   const parsed = partnerTestActionSchema.safeParse(body)
   if (!parsed.success) return reply({ error: 'Invalid payload', details: parsed.error.flatten() }, 422)
 
-  if ('restore' in parsed.data) return restore(id.data, auth.userId)
+  if ('restore' in parsed.data) return restore(id.data, parsed.data.accountNumber, auth.userId)
 
   const supabase = createSupabaseServiceClient()
   const { data, error } = await supabase.rpc('gnet_partner_set_test', {
@@ -143,9 +144,24 @@ export async function POST(request: Request, { params }: Context) {
   return reply({ error: 'DB update failed' }, 500)
 }
 
-/** WR-02: the reservations of a sender that is switched off become real again. Guard and checks are done by POST. */
-async function restore(partnerId: string, actor: string | null): Promise<NextResponse> {
+/**
+ * WR-02: the reservations of a sender that is switched off become real again. Guard and body checks are done by POST.
+ * `typed` must be the stored account number of this partner: the database has no guard against restoring a true test
+ * sender once it is switched off.
+ */
+async function restore(partnerId: string, typed: string, actor: string | null): Promise<NextResponse> {
   const supabase = createSupabaseServiceClient()
+  const partner = await supabase.from('gnet_partners').select('account_number').eq('id', partnerId).maybeSingle()
+  if (partner.error) {
+    console.error(`${TAG}.POST] restore read failed partner=${partnerId} code=${partner.error.code || 'unknown'}`)
+    return reply({ error: 'DB read failed' }, 500)
+  }
+  if (!partner.data) return reply({ error: 'Partner not found' }, 404)
+  const stored: unknown = partner.data.account_number
+  if (typeof stored !== 'string' || typed === '' || typed !== stored) {
+    return reply({ error: 'account_number_mismatch' }, 422)
+  }
+
   const { data, error } = await supabase.rpc('gnet_partner_restore_real', { p_partner_id: partnerId, p_actor: actor })
   const failed = (code: string) => {
     console.error(`${TAG}.POST] restore failed partner=${partnerId} code=${code}`)
