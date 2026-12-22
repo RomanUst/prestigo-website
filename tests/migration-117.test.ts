@@ -50,6 +50,7 @@ const snapshot = fn('gnet_change_snapshot')
 const diff = fn('gnet_change_diff')
 const write = fn('gnet_update_write')
 const update = fn('gnet_apply_update')
+const price = fn('gnet_apply_price')
 const writeContent110 = norm(bodyIn(m110, 'gnet_write_content'))
 const update110 = norm(bodyIn(m110, 'gnet_apply_update'))
 
@@ -71,15 +72,18 @@ const HELPERS = [
   'public.gnet_update_write(uuid, jsonb, jsonb, jsonb)',
 ]
 const APPLY = 'public.gnet_apply_update(uuid, jsonb, jsonb, jsonb, boolean)'
+const PRICE_WRITE = 'public.gnet_apply_price(uuid, double precision, integer, integer)'
 
 describe('117: scope of the file', () => {
   it('exists and is not trivially small', () => {
     expect(m117.length).toBeGreaterThan(4000)
   })
 
-  it('defines the three helpers and re-creates gnet_apply_update, nothing else', () => {
+  it('defines the three helpers and re-creates gnet_apply_update and gnet_apply_price, nothing else', () => {
     const names = [...m117.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
-    expect(names.sort()).toEqual(['gnet_apply_update', 'gnet_change_diff', 'gnet_change_snapshot', 'gnet_update_write'])
+    expect(names.sort()).toEqual([
+      'gnet_apply_price', 'gnet_apply_update', 'gnet_change_diff', 'gnet_change_snapshot', 'gnet_update_write',
+    ])
   })
 
   it('drops nothing, creates no type and no table', () => {
@@ -89,7 +93,7 @@ describe('117: scope of the file', () => {
   })
 
   it('every function is SECURITY DEFINER with an empty search_path', () => {
-    for (const body of [snapshot, diff, write, update]) {
+    for (const body of [snapshot, diff, write, update, price]) {
       expect(body).toContain('SECURITY DEFINER')
       expect(body).toContain("SET search_path = ''")
     }
@@ -571,12 +575,85 @@ describe('117 a pickup moved inside the last hour is flagged (applied, the store
   })
 })
 
+describe('117 gnet_apply_price: the price write, locked like every GNet function (WR-02, WR-03)', () => {
+  const lockAt = price.indexOf('SELECT g.booking_id INTO v_booking_id')
+  const writeAt = price.indexOf('UPDATE public.bookings b')
+  const write105 = price.slice(Math.max(writeAt, 0), price.indexOf('GET DIAGNOSTICS'))
+  const after = price.slice(price.indexOf("RETURN 'applied';"))
+
+  it('keeps the signature of 105 and answers text', () => {
+    expect(price).toContain(
+      'public.gnet_apply_price( p_booking_id uuid, p_distance_km double precision, p_amount_eur integer, ' +
+        'p_amount_czk integer ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = \'\'',
+    )
+  })
+
+  it('refuses a zero or negative amount before it locks or writes', () => {
+    expect(positions(price, [
+      "IF p_amount_eur IS NULL OR p_amount_eur <= 0 THEN RAISE EXCEPTION 'gnet_apply_price: amount_eur must be positive';",
+      "IF p_amount_czk IS NULL OR p_amount_czk <= 0 THEN RAISE EXCEPTION 'gnet_apply_price: amount_czk must be positive';",
+      'FOR UPDATE',
+      'UPDATE public.bookings b',
+    ])).not.toContain(-1)
+  })
+
+  it('locks the gnet_bookings row before any statement names public.bookings', () => {
+    expect(positions(price, [
+      'SELECT g.booking_id INTO v_booking_id FROM public.gnet_bookings g WHERE g.booking_id = p_booking_id FOR UPDATE;',
+      'UPDATE public.bookings b',
+    ])).not.toContain(-1)
+    expect(lockAt).toBeGreaterThan(-1)
+    expect(price.indexOf('public.bookings')).toBeGreaterThan(lockAt)
+    expect(price.match(/FOR UPDATE/g)).toHaveLength(1)
+  })
+
+  it('writes only while the three conditions of 105 hold, the booking is pending or unpaid and nothing was delivered', () => {
+    expect(write105).toBe(
+      'UPDATE public.bookings b SET distance_km = p_distance_km, amount_eur = p_amount_eur, amount_czk = p_amount_czk ' +
+        "WHERE b.id = p_booking_id AND b.status NOT IN ('cancelled', 'completed', 'no_show') " +
+        'AND EXISTS ( SELECT 1 FROM public.gnet_bookings g WHERE g.booking_id = b.id AND g.agreed_amount_eur IS NULL ) ' +
+        "AND b.status IN ('pending', 'unpaid') " +
+        'AND NOT EXISTS ( SELECT 1 FROM public.gnet_status_pushes p ' +
+        "WHERE p.booking_id = b.id AND p.code = 'CONFIRMED' AND p.state = 'delivered' ); ",
+    )
+  })
+
+  it('marks the price state done and answers applied only for a written row', () => {
+    expect(positions(price, [
+      'GET DIAGNOSTICS v_rows = ROW_COUNT;',
+      "IF v_rows > 0 THEN UPDATE public.gnet_bookings SET price_calc_state = 'done' WHERE booking_id = p_booking_id;",
+      "RETURN 'applied';",
+    ])).not.toContain(-1)
+    expect(price.match(/price_calc_state/g)).toHaveLength(1)
+  })
+
+  it('answers locked for a confirmed or later booking or a delivered CONFIRMED, otherwise skipped', () => {
+    expect(positions(after, [
+      'IF EXISTS ( SELECT 1 FROM public.bookings b WHERE b.id = p_booking_id ' +
+        "AND b.status NOT IN ('pending', 'unpaid', 'cancelled', 'completed', 'no_show') ) " +
+        'OR EXISTS ( SELECT 1 FROM public.gnet_status_pushes p ' +
+        "WHERE p.booking_id = p_booking_id AND p.code = 'CONFIRMED' AND p.state = 'delivered' ) THEN",
+      "RETURN 'locked';",
+      "RETURN 'skipped';",
+    ])).not.toContain(-1)
+    expect(after).not.toMatch(/UPDATE public\./)
+  })
+})
+
 describe('117 grants', () => {
   it('gnet_apply_update is revoked from the public roles and granted to service_role only', () => {
     expect(flat).toContain(`REVOKE EXECUTE ON FUNCTION ${APPLY} FROM PUBLIC, anon, authenticated;`)
     expect(flat).toContain(`GRANT EXECUTE ON FUNCTION ${APPLY} TO service_role;`)
     expect(flat.indexOf(`REVOKE EXECUTE ON FUNCTION ${APPLY}`)).toBeGreaterThan(
       flat.indexOf('CREATE OR REPLACE FUNCTION public.gnet_apply_update('),
+    )
+  })
+
+  it('the re-created gnet_apply_price is revoked from the public roles and granted to service_role only', () => {
+    expect(flat).toContain(`REVOKE EXECUTE ON FUNCTION ${PRICE_WRITE} FROM PUBLIC, anon, authenticated;`)
+    expect(flat).toContain(`GRANT EXECUTE ON FUNCTION ${PRICE_WRITE} TO service_role;`)
+    expect(flat.indexOf(`REVOKE EXECUTE ON FUNCTION ${PRICE_WRITE}`)).toBeGreaterThan(
+      flat.indexOf('CREATE OR REPLACE FUNCTION public.gnet_apply_price('),
     )
   })
 
