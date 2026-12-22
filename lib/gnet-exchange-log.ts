@@ -572,12 +572,46 @@ export type PositionExchangeInput = {
   answerText: string | null
 }
 
-/** Of GNet's answer only its status code word is kept; an answer that is not so shaped is not stored. */
+/** The form of the time on the wire. */
+const POSITION_TIME_TEXT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
+const POSITION_ERROR_MAX_CHARS = 200
+/**
+ * A number with a decimal point or comma, which is what a coordinate looks like in a sentence. The look-behind keeps
+ * the pattern from starting again inside a run of digits, so it stays linear.
+ */
+const DECIMAL_NUMBER = /-?(?:(?<!\d)\d+[.,]\d+|\.\d+)/g
+
+/**
+ * The reason GNet gives, with every decimal number replaced. Masked before it is cut, so a cut cannot leave the front
+ * part of a number. The cut counts code points.
+ */
+function keptErrorText(text: string): string {
+  const masked = redactText(text).replace(DECIMAL_NUMBER, REDACTED_MARKER)
+  return Array.from(masked).slice(0, POSITION_ERROR_MAX_CHARS).join('')
+}
+
+/** D-27: all that is kept of GNet's answer to a position - a key, and what is stored of its value. */
+const POSITION_ANSWER_KEEP: Readonly<Record<string, (value: unknown) => string>> = {
+  status: (value) => (isCodeValue(value) ? (value as string) : NOT_STORED_MARKER),
+  error: (value) => (typeof value === 'string' ? keptErrorText(value) : NOT_STORED_MARKER),
+}
+
+/**
+ * GNet's answer is parsed and redacted like every other answer, then cut by the keep-list: an answer that echoes the
+ * request cannot store a position. An unknown key loses its name too, because a name can hold a number. An answer that
+ * is not a JSON object is not stored.
+ */
 function positionAnswer(text: string | null, secrets?: readonly string[]): unknown {
   const answer = redactCredentials(parseAnswerText(text, secrets), secrets)
   if (answer === null) return null
-  const status = field(answer, 'status')
-  return isCodeValue(status) ? { status } : NOT_STORED_MARKER
+  if (typeof answer !== 'object' || Array.isArray(answer)) return NOT_STORED_MARKER
+  return Object.fromEntries(
+    Object.entries(answer).map(([key, value]) =>
+      Object.prototype.hasOwnProperty.call(POSITION_ANSWER_KEEP, key)
+        ? [key, POSITION_ANSWER_KEEP[key](value)]
+        : [UNKNOWN_KEY_PLACEHOLDER, NOT_STORED_MARKER],
+    ),
+  )
 }
 
 /**
@@ -604,7 +638,7 @@ export function buildPositionRow(
       transactionId,
       latitude: REDACTED_MARKER,
       longitude: REDACTED_MARKER,
-      locationDateTime: input.locationDateTime,
+      locationDateTime: POSITION_TIME_TEXT.test(input.locationDateTime) ? input.locationDateTime : NOT_STORED_MARKER,
     }),
     response_body: capBody(positionAnswer(input.answerText, options.secrets)),
     created_at: storedTime(input.startedAt),
