@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-35-PLAN.md
-last_updated: "2026-12-22T19:33:42.723Z"
+stopped_at: Completed 100-36-PLAN.md
+last_updated: "2026-12-22T19:42:56.062Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: e8c47c3b788ecf2dea9a2a7cf1f695f5b5662af7
+state_head: e0fdb5d6df46697cff4249898e5f2e74ea6bb373
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 140
-  completed_plans: 131
+  completed_plans: 132
   percent: 13
 ---
 
@@ -357,6 +357,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-37: the Test driver switch reads the trips again after the write and writes the old value back, taken as the opposite of the sent one
 - [Phase 100]: 100-35: an answer of GNet is parsed before it is cut and redacted as text when it stays a text; strings inside a parsed JSON answer get only the key filter and the Basic/Bearer rule
 - [Phase 100]: 100-35: the too-large marker is stored under $prestigo_too_large and incoming $prestigo keys are renamed; an erased row is all NULL
+- [Phase 100]: 100-36: when bookings.anonymised_at cannot be read, exchange-log bodies are scrubbed (fail closed, provisional); one erased_check log line
+- [Phase 100]: 100-36: values of our own GNet credentials (8+ characters) are replaced in stored bodies and in the message; the transaction_id column is not searched
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -548,8 +550,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T19:33:42.530Z
-Stopped at: Completed 100-35-PLAN.md
+Last session: 2026-12-22T19:42:55.789Z
+Stopped at: Completed 100-36-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -753,6 +755,7 @@ Resume file: None
 | Phase 100 P34 | 5min | 2 tasks | 3 files |
 | Phase 100 P37 | 8 min | 3 tasks | 8 files |
 | Phase 100 P35 | 9 min | 3 tasks | 6 files |
+| Phase 100 P36 | 8 min | 3 tasks | 6 files |
 
 ## Operator Next Steps
 
