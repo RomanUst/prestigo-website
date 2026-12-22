@@ -172,3 +172,7 @@ CERT-02 is not ticked in `REQUIREMENTS.md`: later plans of this phase declare it
 ## Self-Check: PASSED
 
 All five files exist and all six task commits are in the branch log.
+
+## Follow-up fix (orchestrator full-suite run)
+
+The full suite showed 4 failures in `tests/erasure-payment-pii.test.ts`, `tests/migration-089.test.ts` and `tests/migration-091.test.ts`: the key `exchange_log_scrubbed` had been inserted inside the first `v_counts := jsonb_build_object(...)` statement, so the older bodies were no longer contained statement by statement. Commit `170e64ce` restores that statement and appends the key with its own `v_counts := v_counts || jsonb_build_object(...)` after the quote counters, as 089 and 091 did. This replaces insertion 3 as described above; the returned JSON is unchanged in content. `tests/migration-119.test.ts` pins the new form (one case added). The 21 test files that mention erasure code pass (644 tests); `tsc` stays at 25 errors. The plan's own verification list had left out these three files. Still nothing run against a database.
