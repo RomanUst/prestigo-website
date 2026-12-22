@@ -10,6 +10,9 @@
  *
  * A row of an erased booking is stored like a row without a booking (D-24): erasure blanks only the rows that exist
  * when it runs, so the writer asks at write time, after the answer. When it cannot tell, the bodies are scrubbed.
+ *
+ * The values of our own GNet credentials are read here and handed to the builders, which replace them wherever they
+ * stand (D-20); the module that builds the rows has no access to the environment.
  */
 
 import { after } from 'next/server'
@@ -25,7 +28,19 @@ import {
 /** One write of one exchange takes this long at most, its reads included. */
 const WRITE_BUDGET_MS = 2_000
 
+/** The webhook key and secret GNet signs in with, and the user and password we sign in to GNet with. */
+const OWN_SECRET_VARS = ['GNET_WEBHOOK_KEY', 'GNET_WEBHOOK_SECRET', 'GNET_UID', 'GNET_PW'] as const
+/** A shorter value is too likely to be an ordinary word: it is not searched for. */
+const OWN_SECRET_MIN_CHARS = 8
+
 type Db = ReturnType<typeof createSupabaseServiceClient>
+
+/** Read at call time, cleaned the way the route and the GNet client read them (a pasted literal "\\n" included). */
+function ownSecretValues(): string[] {
+  return OWN_SECRET_VARS.map((name) => (process.env[name] ?? '').trim().replace(/\\n$/, '').trim()).filter(
+    (value) => value.length >= OWN_SECRET_MIN_CHARS,
+  )
+}
 
 function writeFailed(code: string): void {
   console.error(`[gnet/exchange-log] write failed code=${code}`)
@@ -99,7 +114,7 @@ export function recordInboundExchange(trace: FarmInTrace, res: Response | null):
         const answer = copy ? { status: copy.status, body: await readAnswerBody(copy) } : null
         const db = createSupabaseServiceClient()
         const scrub = trace.bookingId ? await isErasedBooking(db, trace.bookingId) : false
-        return insertRows(db, buildInboundRow(trace, answer, { scrub }))
+        return insertRows(db, buildInboundRow(trace, answer, { scrub, secrets: ownSecretValues() }))
       }),
     )
   } catch {
@@ -124,7 +139,9 @@ export async function recordOutboundExchanges(input: {
   const { attempts, ...push } = input
   if (attempts.length === 0) return
   await withinBudget(async () => {
-    const rows = attempts.map((attempt) => buildOutboundRow({ ...push, attempt }))
-    return insertRows(createSupabaseServiceClient(), rows)
+    const db = createSupabaseServiceClient()
+    // One read for the call, under the same budget as the insert.
+    const options = { scrub: await isErasedBooking(db, push.bookingId), secrets: ownSecretValues() }
+    return insertRows(db, attempts.map((attempt) => buildOutboundRow({ ...push, attempt }, options)))
   })
 }

@@ -289,21 +289,21 @@ describe('buildInboundRow: the scrub option (plan 100-36, SWR-02)', () => {
 })
 
 describe('the secrets option of the row builders (plan 100-36, SIN-01)', () => {
-  const SECRET = 'Invented+Secret.(1)$'
+  const SECRET = 'Invented+Value.(1)$'
   const LONGER = `${SECRET}-and-more`
   const options = { secrets: [SECRET, LONGER] }
   const body = {
     transactionId: 'tx-1',
     note: `before ${SECRET} after ${SECRET}`,
     other: LONGER,
-    [`key ${SECRET}`]: 'kept',
+    [`name ${SECRET}`]: 'kept',
     list: [{ anything: SECRET }],
   }
   const cleaned = {
     transactionId: 'tx-1',
     note: 'before [redacted] after [redacted]',
     other: '[redacted]',
-    'key [redacted]': 'kept',
+    'name [redacted]': 'kept',
     list: [{ anything: '[redacted]' }],
   }
 

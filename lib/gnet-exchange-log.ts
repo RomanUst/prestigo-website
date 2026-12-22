@@ -101,12 +101,25 @@ const CREDENTIAL_PAIR = new RegExp(
 )
 
 /**
- * The second line of defence for a text that no key filter can see into (an HTML or plain error page, a cut answer):
- * the value of a credential-like pair and every Basic or Bearer credential is replaced, the rest stays as it was. It is
- * a pattern, so a credential written in a form it does not know stays. Never throws.
+ * D-20: values of our own that must not be stored, under whatever key they stand. Exact, case-sensitive replacement, no
+ * pattern is built from a value; the longest goes first, so a value inside another one leaves no rest of it behind.
  */
-export function redactText(text: string): string {
-  return redactSchemes(text)
+function replaceValues(text: string, values: readonly string[]): string {
+  return [...values]
+    .filter((value) => value !== '')
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, value) => out.split(value).join(REDACTED_MARKER), text)
+}
+
+/**
+ * The second line of defence for a text that no key filter can see into (an HTML or plain error page, a cut answer):
+ * the value of a credential-like pair, every Basic or Bearer credential and every text listed in `secrets` is
+ * replaced, the rest stays as it was. It is a pattern, so a credential written in a form it does not know stays. Never
+ * throws.
+ */
+export function redactText(text: string, secrets: readonly string[] = []): string {
+  // The listed values go first: a pattern that cut one of them in two would leave the rest unrecognised.
+  return redactSchemes(replaceValues(text, secrets))
     .replace(CREDENTIAL_PAIR, (match: string, kept: string, ...groups: unknown[]) => {
       // Four forms of (opening quote, value); exactly one pair is set.
       for (let i = 0; i < 8; i += 2) {
@@ -151,27 +164,31 @@ function storedNumber(value: number): number | string {
 }
 
 // Object.fromEntries defines own properties, so a "__proto__" key stays a plain key and never sets a prototype.
-function redactAt(value: unknown, depth: number): unknown {
-  if (typeof value === 'string') return redactSchemes(cleanText(value))
-  if (typeof value === 'number') return storedNumber(value)
+function redactAt(value: unknown, depth: number, secrets: readonly string[]): unknown {
+  if (typeof value === 'string') return redactSchemes(replaceValues(cleanText(value), secrets))
+  if (typeof value === 'number') {
+    const stored = storedNumber(value)
+    const text = String(stored)
+    return replaceValues(text, secrets) === text ? stored : REDACTED_MARKER
+  }
   if (value === null || typeof value !== 'object') return value
   if (depth >= MAX_DEPTH) return TOO_DEEP_MARKER
-  if (Array.isArray(value)) return value.map((item) => redactAt(item, depth + 1))
+  if (Array.isArray(value)) return value.map((item) => redactAt(item, depth + 1, secrets))
   return Object.fromEntries(
     Object.entries(value).map(([rawKey, inner]) => {
-      const name = cleanText(rawKey)
+      const name = replaceValues(cleanText(rawKey), secrets)
       const key = name.startsWith(RESERVED_KEY_PREFIX) ? UNKNOWN_KEY_PLACEHOLDER : name
-      return [key, isCredentialKey(key) ? REDACTED_MARKER : redactAt(inner, depth + 1)]
+      return [key, isCredentialKey(key) ? REDACTED_MARKER : redactAt(inner, depth + 1, secrets)]
     }),
   )
 }
 
 /**
- * D-20: a copy of `value` with every credential replaced. The key stays, so the redaction is visible; only a key with
- * the reserved prefix is renamed.
+ * D-20: a copy of `value` with every credential and every text listed in `secrets` replaced. The key stays, so the
+ * redaction is visible; only a key with the reserved prefix is renamed.
  */
-export function redactCredentials(value: unknown): unknown {
-  return redactAt(value, 0)
+export function redactCredentials(value: unknown, secrets: readonly string[] = []): unknown {
+  return redactAt(value, 0, secrets)
 }
 
 export type ScrubSide = 'request' | 'answer'
@@ -430,11 +447,13 @@ export type ExchangeLogInsert = {
 export type ExchangeRowOptions = {
   /** The booking of the row is erased (D-24): its bodies are stored like those of a row without a booking. */
   scrub?: boolean
+  /** Values of our own credentials: replaced wherever they stand in a body or in the message (D-20). */
+  secrets?: readonly string[]
 }
 
 /** D-20 and A-04: redacted always, scrubbed when there is no booking or the booking is erased, then capped. */
 function storedBody(value: unknown, bookingId: string | null, side: ScrubSide, options: ExchangeRowOptions): unknown {
-  const redacted = redactCredentials(value)
+  const redacted = redactCredentials(value, options.secrets)
   return capBody(bookingId && !options.scrub ? redacted : scrubUnlinkedBody(redacted, side))
 }
 
@@ -473,7 +492,12 @@ export function buildInboundRow(
     success: field(answer?.body, 'success') === true,
     // Cleaned here, whatever the caller did: Postgres would refuse the row. Cut by code points, which is what the
     // column CHECK counts.
-    message: message === null ? null : Array.from(cleanText(message)).slice(0, EXCHANGE_MESSAGE_MAX_CHARS).join(''),
+    message:
+      message === null
+        ? null
+        : Array.from(replaceValues(cleanText(message), options.secrets ?? []))
+            .slice(0, EXCHANGE_MESSAGE_MAX_CHARS)
+            .join(''),
     request_body: storedBody(trace.requestBody, trace.bookingId, 'request', options),
     response_body: storedBody(answer?.body, trace.bookingId, 'answer', options),
     created_at: storedTime(trace.receivedAt),
@@ -493,12 +517,12 @@ function parseJson(text: string): unknown {
  * GNet's answer is stored as data. JSON is parsed, also JSON held in a JSON text (one level), so the key filter sees
  * its keys. What is still a text afterwards (an error page, a cut answer) is redacted as text.
  */
-function parseAnswerText(text: string | null): unknown {
+function parseAnswerText(text: string | null, secrets?: readonly string[]): unknown {
   if (!text) return null
   let value = parseJson(text)
   if (typeof value === 'string') value = parseJson(value) ?? value
   if (value === undefined) value = text
-  return typeof value === 'string' ? redactText(cleanText(value)) : value
+  return typeof value === 'string' ? redactText(cleanText(value), secrets) : value
 }
 
 export function buildOutboundRow(
@@ -525,7 +549,7 @@ export function buildOutboundRow(
     message: `${input.code} ${result}`,
     // A push always has a booking; should one ever lack it, both bodies take the stricter request side.
     request_body: storedBody(attempt.body, bookingId, 'request', options),
-    response_body: storedBody(parseAnswerText(attempt.responseText), bookingId, 'request', options),
+    response_body: storedBody(parseAnswerText(attempt.responseText, options.secrets), bookingId, 'request', options),
     created_at: storedTime(attempt.startedAt),
   }
 }
