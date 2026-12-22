@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-34-PLAN.md
-last_updated: "2026-12-22T19:16:06.415Z"
+stopped_at: Completed 100-37-PLAN.md
+last_updated: "2026-12-22T19:24:39.200Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 71b60425af86f5511f95f975b17185df9dafd3ba
+state_head: 8354eb30cd2fb9e59c6d6766c147e3a32130e131
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 140
-  completed_plans: 129
+  completed_plans: 130
   percent: 13
 ---
 
@@ -352,6 +352,9 @@ Recent decisions affecting current work:
 - [Phase 100]: Purge listing prints sender_off_count; owner page must say never to restore gnettest reservations although the line mentions restore
 - [Phase 100]: 100-34: a request without a booking is stored by path and value shape only; addresses, flight fields, notes, person containers and unknown keys are not kept (provisional, owner review)
 - [Phase 100]: 100-34: transaction_id of an exchange row without a booking is stored only in id shape (safeExchangeId), else NULL; numeric counts are kept only below a million
+- [Phase 100]: 100-37: when the database cannot apply the test filter the list filters its page by the stored is_test, leaves totals unfiltered and answers testFilterFallback (provisional)
+- [Phase 100]: 100-37: a wrongly marked sender is restored only by POST restore true on the partner test route, operator id from the session (provisional)
+- [Phase 100]: 100-37: the Test driver switch reads the trips again after the write and writes the old value back, taken as the opposite of the sent one
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -543,8 +546,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T19:16:06.223Z
-Stopped at: Completed 100-34-PLAN.md
+Last session: 2026-12-22T19:24:38.997Z
+Stopped at: Completed 100-37-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -746,6 +749,7 @@ Resume file: None
 | Phase 100 P32 | 7min | 3 tasks | 3 files |
 | Phase 100 P33 | 7 min | 3 tasks | 2 files |
 | Phase 100 P34 | 5min | 2 tasks | 3 files |
+| Phase 100 P37 | 8 min | 3 tasks | 8 files |
 
 ## Operator Next Steps
 
