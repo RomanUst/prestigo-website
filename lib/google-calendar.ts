@@ -319,7 +319,7 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
       client_first_name, client_last_name, client_phone, client_email,
       flight_number, terminal, special_requests, operator_notes,
       extra_child_seat, extra_meet_greet, landing_date, landing_time, pickup_offset_min,
-      driver_id,
+      driver_id, is_test,
       driver_assignments!left(id, status, driver_id, created_at, released_at, drivers(name, email), fleet_vehicles(make, model, color, plate))
     `)
     .eq('id', bookingId)
@@ -332,8 +332,18 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
   const eventId = calendarEventId(bookingId)
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
 
+  // D-07: a test reservation never has an office event, whatever its status. Only the stored boolean decides.
+  const isTest = (row as { is_test?: boolean | null } | null)?.is_test === true
   const isActive =
     row && CALENDAR_ACTIVE_STATUSES.has(row.status as BookingStatus) && row.pickup_utc
+
+  if (isTest) {
+    const res = await fetch(`${eventUrl}/${eventId}`, { method: 'DELETE', headers })
+    if (!res.ok && res.status !== 404 && res.status !== 410) {
+      throw new Error(`Calendar delete failed: ${res.status}`)
+    }
+    return { action: res.ok ? 'deleted' : 'skipped', reason: 'test_booking' }
+  }
 
   if (!isActive) {
     const res = await fetch(`${eventUrl}/${eventId}`, { method: 'DELETE', headers })
