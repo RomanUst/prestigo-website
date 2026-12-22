@@ -65,6 +65,45 @@ const CREDENTIAL_PARTS = ['authorization', 'token', 'password', 'secret', 'apike
  */
 const AUTH_VALUE = /^\s*(?:basic|bearer)\s+(?:[A-Za-z0-9._~+/=-]+\s*$|[A-Za-z0-9._~+/=-]{16,}(?=\s))/i
 
+/** A Basic or Bearer credential anywhere in a text: the word, then at least 12 characters of the token alphabet. */
+const SCHEME_CREDENTIAL = /\b((?:basic|bearer)\s+)[A-Za-z0-9._~+/=-]{12,}/gi
+
+/** The names whose value is replaced in a text. */
+const PAIR_NAMES = 'authorization|token|password|passwd|secret|api[ _-]?key|pwd|pw'
+
+/**
+ * A name, a colon or an equals sign, a value. The first group is everything that stays: the name, the sign, a Basic or
+ * Bearer word. Then one of: a value in a quote escaped by backslashes (JSON held in a JSON text), in double quotes, in
+ * single quotes (each also when the closing quote was cut off), or bare up to the next separator. No quantifier in here
+ * can backtrack over a long run: the text is up to 64000 characters of someone else's writing.
+ */
+const CREDENTIAL_PAIR = new RegExp(
+  String.raw`((?:${PAIR_NAMES})(?:\\*["'])?\s*[:=]\s*(?:(?:basic|bearer)[ \t]+)?)` +
+    String.raw`(?:(\\+["'])((?:[^"'\\\r\n]|\\(?![\\"']))*)` +
+    String.raw`|(")([^"\\]*(?:\\[\s\S][^"\\]*)*)` +
+    String.raw`|(')([^'\\]*(?:\\[\s\S][^'\\]*)*)` +
+    String.raw`|()([^\s,;&<}"']+))`,
+  'gi',
+)
+
+/**
+ * The second line of defence for a text that no key filter can see into (an HTML or plain error page, a cut answer):
+ * the value of a credential-like pair and every Basic or Bearer credential is replaced, the rest stays as it was. It is
+ * a pattern, so a credential written in a form it does not know stays. Never throws.
+ */
+export function redactText(text: string): string {
+  return text
+    .replace(SCHEME_CREDENTIAL, `$1${REDACTED_MARKER}`)
+    .replace(CREDENTIAL_PAIR, (match: string, kept: string, ...groups: unknown[]) => {
+      // Four forms of (opening quote, value); exactly one pair is set.
+      for (let i = 0; i < 8; i += 2) {
+        const value = groups[i + 1]
+        if (typeof value === 'string') return value ? `${kept}${groups[i] as string}${REDACTED_MARKER}` : match
+      }
+      return match
+    })
+}
+
 /** Lower case without "_", "-", "." and spaces. */
 function normaliseKey(key: string): string {
   return key.toLowerCase().replace(/[_\-.\s]/g, '')
@@ -393,14 +432,25 @@ export function buildInboundRow(trace: FarmInTrace, answer: InboundAnswer): Exch
   }
 }
 
-/** GNet's answer is stored as data: parsed when it is JSON, else the text itself. */
-function parseAnswerText(text: string | null): unknown {
-  if (!text) return null
+/** The value of a JSON text, or undefined when the text is not JSON (JSON has no undefined of its own). */
+function parseJson(text: string): unknown {
   try {
     return JSON.parse(text)
   } catch {
-    return text
+    return undefined
   }
+}
+
+/**
+ * GNet's answer is stored as data. JSON is parsed, also JSON held in a JSON text (one level), so the key filter sees
+ * its keys. What is still a text afterwards (an error page, a cut answer) is redacted as text.
+ */
+function parseAnswerText(text: string | null): unknown {
+  if (!text) return null
+  let value = parseJson(text)
+  if (typeof value === 'string') value = parseJson(value) ?? value
+  if (value === undefined) value = text
+  return typeof value === 'string' ? redactText(cleanText(value)) : value
 }
 
 export function buildOutboundRow(input: {

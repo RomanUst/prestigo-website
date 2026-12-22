@@ -5,6 +5,7 @@
 
 import { getGnetToken, GnetTokenError, GNET_TOKEN_TIMEOUT_MS, GNET_UPSTASH_TIMEOUT_MS } from '@/lib/gnet-token'
 import { GNET_PRICE_CURRENCY } from '@/lib/gnet-push-state'
+import { EXCHANGE_BODY_MAX_BYTES, REDACTED_MARKER, redactText } from '@/lib/gnet-exchange-log'
 
 export type GnetStatus =
   | 'CONFIRMED'
@@ -105,7 +106,10 @@ export type GnetHttpAttempt = {
   /** null for a network failure: GNet gave no answer. */
   httpStatus: number | null
   ok: boolean
-  /** GNet's answer, cut to 4000 characters; '' when it could not be read; null when there was none. */
+  /**
+   * GNet's answer without our token, long enough to be parsed: cut only at the body cap of the exchange log.
+   * '' when it could not be read; null when there was none.
+   */
   responseText: string | null
 }
 
@@ -211,9 +215,6 @@ function buildStatusBody(
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** How much of GNet's answer an observer is given. */
-const ATTEMPT_ANSWER_MAX_CHARS = 4000
-
 /** The answer of one POST: its body is read once and shared by the observer and the error detail. */
 type GnetAnswer = { status: number; ok: boolean; text: string }
 
@@ -230,12 +231,20 @@ async function readTextOnce(res: Response): Promise<string> {
 }
 
 /**
- * The answer as an observer may keep it. Should GNet write our token back, it is taken out before the cut (D-20).
+ * Should GNet write our token back, in any letter case, it is taken out (D-20).
  * A "token" of letters only is a message getToken2 answered with, not a credential (see describeToken): it stays.
  */
+function withoutToken(text: string, token: string): string {
+  if (token.length < 8 || /^[A-Za-z ]+$/.test(token)) return text
+  return text.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), REDACTED_MARKER)
+}
+
+/**
+ * The answer as an observer gets it. It has to stay parseable, so the key filter of the exchange log can see its keys:
+ * it is cut only at the body cap of the log, which replaces anything larger anyway.
+ */
 function observedText(text: string, token: string): string {
-  const secret = token.length >= 8 && !/^[A-Za-z ]+$/.test(token)
-  return (secret ? text.split(token).join('[redacted]') : text).slice(0, ATTEMPT_ANSWER_MAX_CHARS)
+  return withoutToken(text, token).slice(0, EXCHANGE_BODY_MAX_BYTES)
 }
 
 /** Watching never changes delivery. */
@@ -310,9 +319,12 @@ function describeHosts(): string {
   return `api ${host(gnetBaseUrl())}, auth ${host(authUrl)}`
 }
 
-/** GNet's own explanation of a rejected push, trimmed for the log and last_push_error. */
-function errorDetail(answer: string): string {
-  const text = answer.replace(/\s+/g, ' ').trim()
+/**
+ * GNet's own explanation of a rejected push, trimmed for the log and last_push_error. It reaches the database and an
+ * alert e-mail, so our token and every credential the text filter knows are taken out before the cut.
+ */
+function errorDetail(answer: string, token: string): string {
+  const text = redactText(withoutToken(answer, token)).replace(/\s+/g, ' ').trim()
   return text ? `: ${text.slice(0, 300)}` : ''
 }
 
@@ -376,7 +388,7 @@ export async function pushGnetStatus(
   if (!res.ok) {
     throw new GnetClientError(
       'API_ERROR',
-      `GNet returned ${res.status}${errorDetail(res.text)} [${describeToken(token)}; ${describeHosts()}]`,
+      `GNet returned ${res.status}${errorDetail(res.text, token)} [${describeToken(token)}; ${describeHosts()}]`,
       res.status,
     )
   }
