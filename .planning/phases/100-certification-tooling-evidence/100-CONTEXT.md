@@ -293,8 +293,18 @@ not consulted; every item is `(provisional — owner to confirm)` and belongs to
   order therefore stays: sender first, then the test driver.
 - **A-07 (D-27):** the evidence endpoint reads ALL partner events of the booking itself; the loaded partner-change
   summary holds only unreviewed ones.
-- **A-08 (D-26 item 5):** notes are shown by the scopes that exist (`name_sign` and the others of Phase 96); there
-  is no `other` scope.
+- **A-08 (D-26 item 5, corrected 2026-12-22 after the UI contract):** the `other` note scope DOES exist (migration
+  109 line 39; `DISPLAY_NOTE_SCOPES` has eight scopes). The evidence shows all eight scopes as a read-only list; the
+  research statement that there is no `other` scope was wrong.
+- **A-12 (corrections from the UI contract and the pattern map, binding for the plans):** `100-UI-SPEC.md` section
+  "Where CONTEXT meets the existing UI" overrides the wording of D-12 (calendar and board placement of the TEST
+  mark), D-13 (the chip is labelled `With test`, not `All`), D-27 (notes in the evidence are a read-only list,
+  `GnetNotesBlock` is not mounted twice), D-28 (one time, status and result per exchange) and D-31 (the evidence read
+  returns the day of the oldest log row); its 16 provisional choices join the owner's list. `100-PATTERNS.md` section
+  "Corrections to the research" is binding too: the engine test at `tests/gnet-push-engine.test.ts:690-694` moves to
+  `objectContaining`; `admin_search_bookings` in 118 is written with `$$` and its "089 verbatim" test reads file 089
+  directly; the main stats route test needs the `auth.getUser` stub; `tests/erasure.test.ts:193-207` gains the new
+  counter key; the purge run table uses the migration 116 RLS form (RLS on, no policy).
 - **A-09 (migrations):** two new migrations on top of the unapplied 116 / 117, working numbers 118 (test flag) and
   119 (purge, exchange log, erasure). Numbers are re-checked on production and origin/main at apply time.
   116 / 117 are not edited from this phase; if Phase 99 edits them again, this phase's text tests are re-run.
