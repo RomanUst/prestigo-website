@@ -391,7 +391,8 @@ describe('recordInboundExchange: the read and the insert share 2 seconds (SIN-03
     mockMaybeSingle.mockReturnValue(
       new Promise((resolve) => setTimeout(() => resolve({ data: { anonymised_at: null }, error: null }), 1500)),
     )
-    mockInsert.mockReturnValue(new Promise((resolve) => setTimeout(() => resolve({ error: null }), 600)))
+    // The timer of the insert starts when the insert is made, so after the read.
+    mockInsert.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ error: null }), 600)))
     const { done, isSettled } = run()
     await vi.advanceTimersByTimeAsync(2000)
     expect(isSettled()).toBe(true)

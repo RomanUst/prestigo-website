@@ -426,10 +426,16 @@ export type ExchangeLogInsert = {
   created_at: string
 }
 
-/** D-20 and A-04: redacted always, scrubbed when there is no booking, then capped. */
-function storedBody(value: unknown, bookingId: string | null, side: ScrubSide): unknown {
+/** What the writer knows about a row and this module cannot find out. */
+export type ExchangeRowOptions = {
+  /** The booking of the row is erased (D-24): its bodies are stored like those of a row without a booking. */
+  scrub?: boolean
+}
+
+/** D-20 and A-04: redacted always, scrubbed when there is no booking or the booking is erased, then capped. */
+function storedBody(value: unknown, bookingId: string | null, side: ScrubSide, options: ExchangeRowOptions): unknown {
   const redacted = redactCredentials(value)
-  return capBody(bookingId ? redacted : scrubUnlinkedBody(redacted, side))
+  return capBody(bookingId && !options.scrub ? redacted : scrubUnlinkedBody(redacted, side))
 }
 
 /** A row with a booking keeps the id it got, cleaned; one without holds an id shape or nothing. */
@@ -448,7 +454,11 @@ function field(body: unknown, key: string): unknown {
   return body !== null && typeof body === 'object' ? (body as Record<string, unknown>)[key] : undefined
 }
 
-export function buildInboundRow(trace: FarmInTrace, answer: InboundAnswer): ExchangeLogInsert {
+export function buildInboundRow(
+  trace: FarmInTrace,
+  answer: InboundAnswer,
+  options: ExchangeRowOptions = {},
+): ExchangeLogInsert {
   const answerMessage = field(answer?.body, 'message')
   let message = typeof answerMessage === 'string' ? answerMessage : null
   if (answer === null) message = 'exception'
@@ -464,8 +474,8 @@ export function buildInboundRow(trace: FarmInTrace, answer: InboundAnswer): Exch
     // Cleaned here, whatever the caller did: Postgres would refuse the row. Cut by code points, which is what the
     // column CHECK counts.
     message: message === null ? null : Array.from(cleanText(message)).slice(0, EXCHANGE_MESSAGE_MAX_CHARS).join(''),
-    request_body: storedBody(trace.requestBody, trace.bookingId, 'request'),
-    response_body: storedBody(answer?.body, trace.bookingId, 'answer'),
+    request_body: storedBody(trace.requestBody, trace.bookingId, 'request', options),
+    response_body: storedBody(answer?.body, trace.bookingId, 'answer', options),
     created_at: storedTime(trace.receivedAt),
   }
 }
@@ -491,14 +501,17 @@ function parseAnswerText(text: string | null): unknown {
   return typeof value === 'string' ? redactText(cleanText(value)) : value
 }
 
-export function buildOutboundRow(input: {
-  bookingId: string | null
-  transactionId: string | null
-  /** The kind and the push code of the ledger row. */
-  kind: 'status' | 'update'
-  code: string
-  attempt: ExchangeAttempt
-}): ExchangeLogInsert {
+export function buildOutboundRow(
+  input: {
+    bookingId: string | null
+    transactionId: string | null
+    /** The kind and the push code of the ledger row. */
+    kind: 'status' | 'update'
+    code: string
+    attempt: ExchangeAttempt
+  },
+  options: ExchangeRowOptions = {},
+): ExchangeLogInsert {
   const { bookingId, attempt } = input
   const result = exchangeResult({ direction: 'out', success: attempt.ok, httpStatus: attempt.httpStatus })
   return {
@@ -511,8 +524,8 @@ export function buildOutboundRow(input: {
     // Our own words only; GNet's text never becomes the message.
     message: `${input.code} ${result}`,
     // A push always has a booking; should one ever lack it, both bodies take the stricter request side.
-    request_body: storedBody(attempt.body, bookingId, 'request'),
-    response_body: storedBody(parseAnswerText(attempt.responseText), bookingId, 'request'),
+    request_body: storedBody(attempt.body, bookingId, 'request', options),
+    response_body: storedBody(parseAnswerText(attempt.responseText), bookingId, 'request', options),
     created_at: storedTime(attempt.startedAt),
   }
 }
