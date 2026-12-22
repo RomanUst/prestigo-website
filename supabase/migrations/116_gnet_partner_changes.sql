@@ -21,7 +21,8 @@
 --   5. public.gnet_current_assignment(uuid)   internal helper: the pickTripAssignment rule of lib/fleet.ts
 --   6. public.gnet_apply_cancel(uuid)         one partner CANCEL decided, written and answered in one transaction
 --   7. public.gnet_vehicle_class_allows(...)  internal helper: the SQL mirror of the class rule of lib/fleet.ts
---   8. public.gnet_partner_mark_reviewed(...) the office "Reviewed" press, audited in the same transaction
+--   8. public.gnet_partner_mark_reviewed(...) the office "Reviewed" press on the listed events, audited in the same
+--                                             transaction
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
@@ -356,11 +357,17 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.gnet_vehicle_class_allows(text, text) FROM PUBLIC, anon, authenticated, service_role;
 
 -- == 8. gnet_partner_mark_reviewed: the office "Reviewed" press =======================================================
--- D-16: one press clears every unreviewed partner event of the booking (changed, refused cancel, refused update, price
--- check). The driver's own "Seen" state is not touched. The audit row is written in the same transaction with no
--- exception handler, so a failed audit insert rolls the stamp back. With nothing to review it writes nothing.
+-- D-16: one press clears the partner events that were on the operator's screen (changed, refused cancel, refused update,
+-- price check), named by p_event_ids, so a request that arrived after the screen was loaded stays open. The booking id
+-- still scopes the write: an id of another booking does nothing. The driver's own "Seen" state is not touched. The audit
+-- row is written in the same transaction with no exception handler, so a failed audit insert rolls the stamp back. With
+-- nothing to review it writes nothing.
 -- Answers: {status: 'reviewed', count} | {status: 'nothing', count: 0}. Never carries partner data.
-CREATE OR REPLACE FUNCTION public.gnet_partner_mark_reviewed(p_booking_id uuid, p_operator_id uuid)
+CREATE OR REPLACE FUNCTION public.gnet_partner_mark_reviewed(
+  p_booking_id uuid,
+  p_operator_id uuid,
+  p_event_ids uuid[]
+)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -369,11 +376,16 @@ AS $$
 DECLARE
   v_count integer;
 BEGIN
+  IF p_event_ids IS NULL OR cardinality(p_event_ids) = 0 THEN
+    RETURN jsonb_build_object('status', 'nothing', 'count', 0);
+  END IF;
+
   UPDATE public.gnet_partner_events e
      SET reviewed_at = now(),
          reviewed_by = p_operator_id
    WHERE e.booking_id = p_booking_id
-     AND e.reviewed_at IS NULL;
+     AND e.reviewed_at IS NULL
+     AND e.id = ANY (p_event_ids);
   GET DIAGNOSTICS v_count = ROW_COUNT;
 
   IF v_count = 0 THEN
@@ -387,5 +399,5 @@ BEGIN
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid, uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_partner_mark_reviewed(uuid, uuid, uuid[]) TO service_role;

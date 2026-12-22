@@ -23,7 +23,8 @@
 --   current_assignment     the newest live row for a driverless booking, none when the newest row is declined; with a
 --                          booking driver, that driver's row
 --   class_allows           the class rule, NULL inputs false
---   reviewed               one press stamps the events of B and writes one history row; a second press does nothing
+--   reviewed_by_ids        one press stamps only the listed event of B and writes one history row; an event id of another
+--                          booking, an empty or NULL array and an id already reviewed stamp nothing
 --   source_check           an ill-formed history source is refused
 --   calendar_trigger       the office calendar trigger still watches bookings.status
 --   rls                    RLS on, no policy, no table rights for anon and authenticated
@@ -62,6 +63,9 @@ DECLARE
   s2     text;
   u      uuid;
   u2     uuid;
+  ev1    uuid;
+  ev2    uuid;
+  ev3    uuid;
   tg     text;
   b      boolean;
 BEGIN
@@ -288,23 +292,42 @@ BEGIN
   END IF;
   r := r || 'class_allows ';
 
-  -- Step 16: reviewed.
-  j := public.gnet_partner_mark_reviewed(bkB, actor::uuid);
+  -- Step 16: reviewed_by_ids. B holds its refused cancel event (ev1) and a second unreviewed event (ev2, a fixture row);
+  -- ev3 is the refused cancel event of C.
+  SELECT id INTO ev1 FROM public.gnet_partner_events WHERE booking_id = bkB AND kind = 'cancel' AND outcome = 'refused';
+  INSERT INTO public.gnet_partner_events (booking_id, kind, outcome, reason_code)
+    VALUES (bkB, 'update', 'refused', 'too_close') RETURNING id INTO ev2;
+  SELECT id INTO ev3 FROM public.gnet_partner_events WHERE booking_id = bkC AND kind = 'cancel' AND outcome = 'refused';
+  IF ev1 IS NULL OR ev3 IS NULL THEN RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed_by_ids setup % %', ev1, ev3; END IF;
+  j := public.gnet_partner_mark_reviewed(bkB, actor::uuid, ARRAY[ev1]);
   IF j ->> 'status' IS DISTINCT FROM 'reviewed' OR (j ->> 'count')::integer IS DISTINCT FROM 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed answer %', j;
+    RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed_by_ids answer %', j;
   END IF;
   SELECT count(*) INTO n FROM public.gnet_partner_events
-   WHERE booking_id = bkB AND reviewed_at IS NOT NULL AND reviewed_by = actor::uuid AND driver_seen_at IS NULL;
-  SELECT count(*) INTO n2 FROM public.booking_edit_audit_log
+   WHERE booking_id = bkB AND id = ev1 AND reviewed_at IS NOT NULL AND reviewed_by = actor::uuid AND driver_seen_at IS NULL;
+  SELECT count(*) INTO n2 FROM public.gnet_partner_events WHERE booking_id = bkB AND id = ev2 AND reviewed_at IS NULL;
+  IF n <> 1 OR n2 <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed_by_ids listed=% unlisted_open=%', n, n2; END IF;
+  SELECT count(*) INTO n FROM public.booking_edit_audit_log
    WHERE booking_id = bkB AND field = 'partner_reviewed' AND new_value = '1'
      AND operator_id = actor::uuid AND source IS NULL;
-  IF n <> 1 OR n2 <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed events=% history=%', n, n2; END IF;
-  j := public.gnet_partner_mark_reviewed(bkB, actor::uuid);
-  SELECT count(*) INTO n2 FROM public.booking_edit_audit_log WHERE booking_id = bkB AND field = 'partner_reviewed';
-  IF j ->> 'status' IS DISTINCT FROM 'nothing' OR n2 <> 1 THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed second press % history=%', j, n2;
+  IF n IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed_by_ids history rows=%', n; END IF;
+  j := public.gnet_partner_mark_reviewed(bkB, actor::uuid, ARRAY[ev3]);
+  SELECT count(*) INTO n FROM public.gnet_partner_events WHERE id IN (ev2, ev3) AND reviewed_at IS NULL;
+  IF j ->> 'status' IS DISTINCT FROM 'nothing' OR n IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed_by_ids foreign id % open=%', j, n;
   END IF;
-  r := r || 'reviewed ';
+  j := public.gnet_partner_mark_reviewed(bkB, actor::uuid, ARRAY[]::uuid[]);
+  s := public.gnet_partner_mark_reviewed(bkB, actor::uuid, NULL) ->> 'status';
+  SELECT count(*) INTO n FROM public.gnet_partner_events WHERE id = ev2 AND reviewed_at IS NULL;
+  IF j ->> 'status' IS DISTINCT FROM 'nothing' OR s IS DISTINCT FROM 'nothing' OR n IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed_by_ids empty array % null=% open=%', j, s, n;
+  END IF;
+  j := public.gnet_partner_mark_reviewed(bkB, actor::uuid, ARRAY[ev1]);
+  SELECT count(*) INTO n FROM public.booking_edit_audit_log WHERE booking_id = bkB AND field = 'partner_reviewed';
+  IF j ->> 'status' IS DISTINCT FROM 'nothing' OR n IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_116 reviewed_by_ids second press % history=%', j, n;
+  END IF;
+  r := r || 'reviewed_by_ids ';
 
   -- Step 17: source_check.
   BEGIN
@@ -334,7 +357,7 @@ BEGIN
   r := r || 'rls ';
 
   -- Step 20: grants.
-  FOREACH s IN ARRAY ARRAY['public.gnet_apply_cancel(uuid)', 'public.gnet_partner_mark_reviewed(uuid, uuid)'] LOOP
+  FOREACH s IN ARRAY ARRAY['public.gnet_apply_cancel(uuid)', 'public.gnet_partner_mark_reviewed(uuid, uuid, uuid[])'] LOOP
     IF has_function_privilege('anon', s, 'EXECUTE')
        OR has_function_privilege('authenticated', s, 'EXECUTE')
        OR NOT has_function_privilege('service_role', s, 'EXECUTE') THEN
