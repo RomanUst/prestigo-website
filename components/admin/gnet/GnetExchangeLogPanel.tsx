@@ -10,6 +10,7 @@ import { formatExchangeTime } from '@/components/admin/gnet/pushTime'
 import {
   exchangeKindLabel,
   exchangeResult,
+  isExchangeLogRow,
   type ExchangeDirection,
   type ExchangeLogRow,
 } from '@/lib/gnet-exchange-log'
@@ -77,7 +78,8 @@ async function readPage(url: string): Promise<Page> {
   const res = await fetch(url, { cache: 'no-store' })
   if (!res.ok) throw new Error(`status ${res.status}`)
   const json = (await res.json()) as Partial<Page>
-  if (!Array.isArray(json?.rows)) throw new Error('log_shape')
+  // One bad row makes the whole page unreadable: it would otherwise throw while the table renders.
+  if (!Array.isArray(json?.rows) || !json.rows.every(isExchangeLogRow)) throw new Error('log_shape')
   return { rows: json.rows, nextCursor: typeof json.nextCursor === 'string' ? json.nextCursor : null }
 }
 

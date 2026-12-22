@@ -612,3 +612,39 @@ export type ExchangeRow = {
 
 /** A row of the Exchange log tab. */
 export type ExchangeLogRow = ExchangeRow & { bookingReference: string | null }
+
+// == Checking an answer (100-38, UWR-03) =============================================================================
+// The admin screens run these on what the admin API answered, before an element is read during render. They never throw.
+
+type Fields = Record<string, unknown>
+
+const isObject = (value: unknown): value is Fields => !!value && typeof value === 'object' && !Array.isArray(value)
+const isTextOrNull = (value: unknown): boolean => value === null || typeof value === 'string'
+
+/** Every value an entry prints or reads is checked: an object in one of them would throw as a React child. */
+export function isExchangeRow(value: unknown): value is ExchangeRow {
+  return (
+    isObject(value) &&
+    typeof value.id === 'string' &&
+    typeof value.at === 'string' &&
+    typeof value.kind === 'string' &&
+    (value.direction === 'in' || value.direction === 'out') &&
+    isTextOrNull(value.transactionId) &&
+    isTextOrNull(value.message) &&
+    (value.httpStatus === null || typeof value.httpStatus === 'number') &&
+    (value.success === null || typeof value.success === 'boolean') &&
+    typeof value.erased === 'boolean'
+  )
+}
+
+export function isExchangeLogRow(value: unknown): value is ExchangeLogRow {
+  return isExchangeRow(value) && isTextOrNull((value as Fields).bookingReference)
+}
+
+/** A JSON answer cannot carry `undefined`, so a `json` state without a value is one whose key is missing. */
+export function isBodyView(value: unknown): value is BodyView {
+  if (!isObject(value)) return false
+  if (value.state === 'none' || value.state === 'erased') return true
+  if (value.state === 'too_large') return Number.isFinite(value.bytes)
+  return value.state === 'json' && value.value !== undefined
+}

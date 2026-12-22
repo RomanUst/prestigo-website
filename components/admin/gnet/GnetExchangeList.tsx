@@ -6,6 +6,7 @@ import { formatExchangeDate, formatExchangeTime, pragueDay } from './pushTime'
 import {
   exchangeKindLabel,
   exchangeResult,
+  isBodyView,
   NOT_STORED_MARKER,
   REDACTED_MARKER,
   type BodyView,
@@ -38,7 +39,7 @@ const LEGENDS = [
   [REDACTED_MARKER, `${REDACTED_MARKER} is a value that looked like a credential. It was not stored.`],
   [
     NOT_STORED_MARKER,
-    `${NOT_STORED_MARKER} is a passenger or contact value. It is not kept for a request that did not become a booking.`,
+    `${NOT_STORED_MARKER} is a value we do not keep for a request without a booking or for an erased booking: passenger and contact details, addresses, notes and fields we do not know.`,
   ],
 ] as const
 
@@ -107,12 +108,6 @@ const jsonStyle: React.CSSProperties = {
 }
 const boxStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }
 
-const BODY_STATES: readonly string[] = ['json', 'none', 'too_large', 'erased'] satisfies BodyView['state'][]
-
-function isBodyView(value: unknown): value is BodyView {
-  return !!value && typeof value === 'object' && BODY_STATES.includes((value as { state?: unknown }).state as string)
-}
-
 function CopyButton({ text, subject }: { text: string; subject: string }) {
   const [state, setState] = useState<keyof typeof COPY_LABELS>('idle')
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -156,7 +151,7 @@ function BodyBox({ view, testId, subject }: { view: BodyView; testId: string; su
   const text = typeof view.value === 'string' ? view.value : JSON.stringify(view.value, null, 2)
   return (
     <>
-      <pre data-testid={testId} tabIndex={0} aria-label={`JSON: ${subject}`} style={jsonStyle}>
+      <pre data-testid={testId} role="group" tabIndex={0} aria-label={`JSON: ${subject}`} style={jsonStyle}>
         {text}
       </pre>
       <CopyButton text={text} subject={subject} />
