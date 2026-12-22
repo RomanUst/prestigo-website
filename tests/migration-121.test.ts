@@ -234,10 +234,30 @@ describe('121 gnet_partner_test_preview: what the confirm step shows (D-03)', ()
       "'reservations_to_mark', v_to_mark",
       "'with_real_driver_count', v_real",
       "'with_real_driver', v_list",
+      "'reservations_to_restore', v_to_restore",
+      "'with_test_driver_count', v_with_test_driver",
     ]) {
       expect(preview, key).toContain(key)
     }
     expect(preview).toContain('count(*) FILTER (WHERE b.is_test = false)')
+  })
+
+  it('counts only bookings of source gnet, in the totals and in the list with a real driver (IN-05)', () => {
+    const own = 'b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)'
+    expect(preview).toContain(
+      `SELECT count(*), count(*) FILTER (WHERE b.is_test = false) INTO v_total, v_to_mark FROM public.bookings b WHERE b.booking_source = 'gnet' AND ${own};`,
+    )
+    expect(preview).toContain(`WHERE b.booking_source = 'gnet' AND ${own} AND d.is_test = false ) h;`)
+  })
+
+  it('counts what a restore would un-mark, with the candidate rule of the restore', () => {
+    expect(preview).toContain(`SELECT count(*) INTO v_to_restore FROM public.bookings b WHERE ${CANDIDATE};`)
+  })
+
+  it('counts the candidates that would block a restore: the current assignment is a test driver', () => {
+    expect(preview).toContain(
+      `SELECT count(*) INTO v_with_test_driver FROM public.bookings b CROSS JOIN LATERAL public.gnet_current_assignment(b.id) c JOIN public.drivers d ON d.id = c.driver_id WHERE ${CANDIDATE} AND d.is_test = true;`,
+    )
   })
 
   it('takes "live assignment" from gnet_current_assignment of 116, for a driver who is not a test driver', () => {
@@ -318,12 +338,35 @@ describe('121 gnet_partner_set_test: the sender switch (D-03, D-07)', () => {
     expect(setTest.slice(0, at[1])).not.toContain('public.bookings')
   })
 
-  it('ON marks the unmarked reservations of this partner and counts them', () => {
-    expect(setTest).toContain(
-      'UPDATE public.bookings b SET is_test = true WHERE b.is_test = false AND b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id) RETURNING b.id, b.status',
-    )
+  const OWN = 'b.id IN (SELECT g.booking_id FROM public.gnet_bookings g WHERE g.partner_id = p_partner_id)'
+  const TO_MARK = `b.is_test = false AND b.booking_source = 'gnet' AND ${OWN}`
+
+  it('ON locks the bookings it will mark in id order, after the partner write and before the UPDATE (IN-05)', () => {
+    const lock = `PERFORM b.id FROM public.bookings b WHERE ${TO_MARK} ORDER BY b.id FOR UPDATE;`
+    expect(setTest).toContain(lock)
+    const at = positions(setTest, [
+      'UPDATE public.gnet_partners',
+      'IF NOT p_is_test THEN',
+      lock,
+      'UPDATE public.bookings',
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+  })
+
+  it('ON marks the unmarked GNet reservations of this partner, no booking of another source, and counts them', () => {
+    expect(setTest).toContain(`UPDATE public.bookings b SET is_test = true WHERE ${TO_MARK} RETURNING b.id, b.status`)
     expect(setTest).toContain('v_marked := v_marked + 1;')
-    expect(setTest).toContain("RETURN jsonb_build_object('status', 'on', 'marked', v_marked);")
+  })
+
+  it('ON answers the true number of test reservations of the sender next to marked (SIN-09)', () => {
+    const at = positions(setTest, [
+      'END LOOP;',
+      `SELECT count(*) INTO v_test_total FROM public.bookings b WHERE b.is_test = true AND b.booking_source = 'gnet' AND ${OWN};`,
+      "RETURN jsonb_build_object('status', 'on', 'marked', v_marked, 'test_total', v_test_total);",
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+    // the ON answer only
+    expect(setTest.match(/'test_total'/g)).toHaveLength(1)
   })
 
   it('queues one calendar re-sync per marked calendar-active reservation (D-07)', () => {
