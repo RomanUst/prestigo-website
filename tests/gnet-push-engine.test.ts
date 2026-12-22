@@ -26,7 +26,7 @@ import {
   type GnetSendContext,
 } from '@/lib/gnet-push'
 import { buildCloseLines, closeVersionToFees } from '@/lib/gnet-close-lines'
-import { GnetClientError, type GnetHttpAttempt, type GnetPushDetails } from '@/lib/gnet-client'
+import { GnetClientError, type GnetHttpAttempt } from '@/lib/gnet-client'
 import { GnetTokenError } from '@/lib/gnet-token'
 import {
   DECLINE_REASON_CODES,
@@ -1653,10 +1653,12 @@ describe('exchange rows: the drain writes the HTTP attempts of a push after the 
     ...over,
   })
 
+  type Send = NonNullable<GnetPushEngineDeps['send']>
+
   /** A client double: reports the attempts to the observer of the details, then answers or throws. */
   function sendReporting(attempts: GnetHttpAttempt[], error?: Error) {
-    return vi.fn(async (_resNo: string, _status: string, _amount: string | null, details: GnetPushDetails) => {
-      for (const a of attempts) details.onAttempt?.(a)
+    return vi.fn<Send>(async (_resNo, _status, _amount, details) => {
+      for (const a of attempts) details?.onAttempt?.(a)
       if (error) throw error
     })
   }
@@ -1760,9 +1762,9 @@ describe('exchange rows: the drain writes the HTTP attempts of a push after the 
   it('each push of one drain is recorded with its own attempts only, and an update row keeps its kind', async () => {
     const d = createLedgerDouble({ gnet: { agreedAmountEur: 120 }, delivered: ['CONFIRMED'] })
     let calls = 0
-    const send = vi.fn(async (_r: string, _s: string, _a: string | null, details: GnetPushDetails) => {
+    const send = vi.fn<Send>(async (_resNo, _status, _amount, details) => {
       calls += 1
-      details.onAttempt?.(attempt({ body: { call: calls } }))
+      details?.onAttempt?.(attempt({ body: { call: calls } }))
     })
     const { deps, recordExchanges } = setup(d, { send })
 

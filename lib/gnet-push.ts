@@ -4,10 +4,12 @@ import {
   pushGnetStatus,
   prestigoToGnetStatus,
   type GnetChauffeur,
+  type GnetHttpAttempt,
   type GnetPushDetails,
   type GnetVehicle,
 } from '@/lib/gnet-client'
 import { GnetTokenError } from '@/lib/gnet-token'
+import { recordOutboundExchanges } from '@/lib/gnet-exchange-writer'
 import { enqueueOutboxEventOutcome, gnetPushReplanKey, publishOutboxDispatch } from '@/lib/outbox'
 import { sendGnetPushAlert } from '@/lib/email'
 import { fleetVehicleToGnet } from '@/lib/fleet'
@@ -241,6 +243,11 @@ export interface GnetPushEngineDeps {
     /** The re-plan row could not be written either (plan 97-16, WR-05). `code` is a GNet code or 'UPDATE'. */
     notQueued?: (data: { bookingReference: string; code: string }) => Promise<boolean>
   }
+  /**
+   * Writes the HTTP attempts of one push to the exchange log (Phase 100, D-19). Default: recordOutboundExchanges. It
+   * runs after the ledger record, and nothing it does changes the drain.
+   */
+  recordExchanges?: typeof recordOutboundExchanges
   /** Writes the re-plan outbox row when the plan RPC failed (WR-05). Default: enqueueOutboxEventOutcome. */
   enqueue?: typeof enqueueOutboxEventOutcome
   /** Reads bookings.booking_reference for the exhausted alert. Default: the service client. */
@@ -698,6 +705,21 @@ async function alertSignin(deps: GnetPushEngineDeps | undefined, ledger: GnetPus
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+/** Hand the attempts of one push to the exchange log. Never throws: a lost row is accepted (D-21). */
+async function logExchanges(
+  deps: GnetPushEngineDeps | undefined,
+  input: Parameters<typeof recordOutboundExchanges>[0],
+): Promise<void> {
+  if (input.attempts.length === 0) return
+  try {
+    await (deps?.recordExchanges ?? recordOutboundExchanges)(input)
+  } catch (err) {
+    console.error(
+      `[gnet-push] exchange record failed booking=${input.bookingId} code=${input.code} error=${errorClass(err)}`,
+    )
+  }
+}
+
 /**
  * Send what the ledger hands out for one booking: claim the head row, send it, record the result,
  * and claim again, until nothing is due. The SQL decides what is next; this only sends it. Rows planned
@@ -755,11 +777,18 @@ export async function drainGnetPushes(
 
       let failure: { kind: 'signin' | 'refused' | 'transient'; message: string } | null = null
       let failureError: unknown = null
+      // What this push put on the wire, one entry per HTTP attempt; none when it failed before any HTTP call (D-29).
+      const attempts: GnetHttpAttempt[] = []
+      let transactionId: string | null = null
       try {
         const ctx = await loadContext(bookingId)
         if (!ctx) throw new Error('gnet_bookings row not found')
         const req = buildGnetPushRequest(row, ctx)
-        await send(ctx.gnetResNo, req.status, req.totalAmount, req.details)
+        transactionId = req.details.transactionId ?? null
+        await send(ctx.gnetResNo, req.status, req.totalAmount, {
+          ...req.details,
+          onAttempt: (attempt) => attempts.push(attempt),
+        })
       } catch (err) {
         failure = classifyGnetPushError(err, row.code)
         failureError = err
@@ -768,14 +797,21 @@ export async function drainGnetPushes(
         )
       }
 
-      const rec = await ledger.record({
-        id: row.id,
-        result: failure === null ? 'delivered' : failure.kind === 'refused' ? 'refused' : 'failed',
-        error: failure === null ? null : failure.message,
-        retrySeconds: GNET_PUSH_RETRY_SECONDS,
-        maxAutoRetries: GNET_PUSH_MAX_AUTO_RETRIES,
-        leaseUntil: row.lease_until,
-      })
+      // The exchange log is written after the record, never before: the lease must not wait for it. It is written also
+      // when the record is stale or throws, because the HTTP attempts happened.
+      let rec: Awaited<ReturnType<GnetPushLedger['record']>>
+      try {
+        rec = await ledger.record({
+          id: row.id,
+          result: failure === null ? 'delivered' : failure.kind === 'refused' ? 'refused' : 'failed',
+          error: failure === null ? null : failure.message,
+          retrySeconds: GNET_PUSH_RETRY_SECONDS,
+          maxAutoRetries: GNET_PUSH_MAX_AUTO_RETRIES,
+          leaseUntil: row.lease_until,
+        })
+      } finally {
+        await logExchanges(deps, { bookingId, transactionId, kind: row.kind, code: row.code, attempts })
+      }
 
       // The claim this send belonged to was replaced (its lease ran out and the row was claimed again) or the row
       // moved on: nothing was applied. The row now belongs to someone else, so no alert, no result, claim again.
