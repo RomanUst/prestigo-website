@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-03-PLAN.md
-last_updated: "2026-12-22T04:59:48.968Z"
+stopped_at: Completed 100-06-PLAN.md
+last_updated: "2026-12-22T05:07:38.524Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 9439d6f5b90061978e164c7df6b39fb282a4fc53
+state_head: 2c6e845b3ea9c4c17e4385a6e8d45e3ab8b21382
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 98
+  completed_plans: 99
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 3 of 29
+Plan: 4 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -301,6 +301,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-01: the GNet test flag is stamped by a trigger on gnet_bookings that takes its own FOR KEY SHARE lock on the partner row; migration 118 is a file only, not applied
 - [Phase 100]: 100-01 (provisional, owner to confirm): sender switch ON marks all existing reservations, OFF never un-marks; test trips take only a test driver and the reverse; evidence hold on by default
 - [Phase 100]: 100-03: erasure keeps GNet exchange-log rows and blanks request_body, response_body and message (migration 119, file only, not applied); 119 must be applied before the log writers deploy
+- [Phase 100]: GNet exchange log: a short credential word matches the whole key or one word of it (GNET_PW redacted, passengers not)
+- [Phase 100]: Exchange without a booking: per-side keep-lists; the answer list also keeps totalAmount (our quoted price); account.accountNumber is not stored (provisional, owner to confirm)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -492,8 +494,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T04:59:48.772Z
-Stopped at: Completed 100-03-PLAN.md
+Last session: 2026-12-22T05:07:38.308Z
+Stopped at: Completed 100-06-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -664,6 +666,7 @@ Resume file: None
 | Phase Phase 99 PP19 | 6min | 3 tasks | 11 files |
 | Phase 100 P01 | 5 min | 3 tasks | 2 files |
 | Phase 100 P03 | 4min | 3 tasks | 5 files |
+| Phase 100 P06 | 5 min | 3 tasks | 4 files |
 
 ## Operator Next Steps
 
