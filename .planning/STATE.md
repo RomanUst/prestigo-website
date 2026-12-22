@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Completed 99-18-PLAN.md (99-11 still open)
-last_updated: "2026-12-22T01:23:25.828Z"
+stopped_at: Completed 99-14-PLAN.md (99-11 still open)
+last_updated: "2026-12-22T01:30:22.032Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase 99 execution started
-state_head: c1cdebf66042cdda431b4c1f01ad2e8888e66e83
+state_head: 1adbe1ee5bbc443783e6a9119b1339f252b3c1d4
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 97
-  completed_plans: 90
+  completed_plans: 91
   percent: 13
 ---
 
@@ -285,6 +285,8 @@ Recent decisions affecting current work:
 - [Phase 99]: 99-13: a repeated refused CANCEL writes one event per 10 minutes while unreviewed (narrows owner choice 8, provisional)
 - [Phase 99]: 99-18: "Seen" sends the block time (at); the server stamps only unseen applied partner updates created at or before it (owner choice 3, provisional)
 - [Phase 99]: 99-18: partner class-change "Trip removed" e-mail has its own sentence; partner cancel and class-change driver e-mails drop "(Prague)", other callers keep it (owner choices 5 and 6, provisional)
+- [Phase 99]: 99-14: after the office has confirmed (status other than pending/unpaid) or CONFIRMED was delivered, no automatic write changes the booking amount (provisional owner choice)
+- [Phase 99]: 99-14: the partner UPDATE price job is queued inside gnet_apply_update; do not apply migration 117 before plan 99-15 is in
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -476,8 +478,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T01:23:25.666Z
-Stopped at: Completed 99-18-PLAN.md (99-11 still open)
+Last session: 2026-12-22T01:30:21.874Z
+Stopped at: Completed 99-14-PLAN.md (99-11 still open)
 Resume file: None
 
 ## Performance Metrics
@@ -640,6 +642,7 @@ Resume file: None
 | Phase 99 P12 | 2min | 3 tasks | 1 files |
 | Phase 99 P13 | 4min | 3 tasks | 3 files |
 | Phase 99 P18 | 4 min | 2 tasks | 11 files |
+| Phase 99 P14 | 5min | 2 tasks | 3 files |
 
 ## Operator Next Steps
 
