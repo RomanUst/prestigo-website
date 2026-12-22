@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import TripCompleted from '@/app/(internal)/driver/trip/[token]/TripCompleted'
+import TripDetails, { type TripDetailsProps } from '@/app/(internal)/driver/trip/[token]/TripDetails'
 import { createFakeReservationDb } from './helpers/fake-reservation-db'
 
 // Phase 100 plan 100-21 (CERT-01, D-10, S9): the TEST mark on the driver's trip sheet.
@@ -174,5 +177,96 @@ describe('trip sheet header (S9)', () => {
     // The badge itself is the right child of the header row, without a wrapper.
     const badge = screen.getByText('Assigned').closest('span[style*="inline-flex"]') as HTMLElement
     expect((badge.parentElement as HTMLElement).style.justifyContent).toBe('space-between')
+  })
+})
+
+const REFERENCE_MARKED = 'PRG-100 \u00b7 TEST'
+
+function detailsProps(overrides: Partial<TripDetailsProps> = {}): TripDetailsProps {
+  return {
+    token: TOKEN,
+    bookingReference: 'PRG-100',
+    driverName: 'John Driver',
+    vehicleLabel: 'Business Class',
+    vehicle: null,
+    flight: null,
+    partnerNotes: [],
+    pickupTime: '10:30',
+    landing: null,
+    freeWaitUntil: null,
+    stops: [],
+    draft: '',
+    onDraftChange: () => {},
+    ...overrides,
+  }
+}
+
+/** The value next to the 'Booking' caption, in the details row and in the completed summary alike. */
+function bookingValue(): string {
+  return screen.getByText('Booking').nextElementSibling?.textContent ?? ''
+}
+
+/** Every text of the block except the value of the Booking row. */
+function textWithoutBooking(container: HTMLElement): string {
+  return (container.textContent ?? '').replace(bookingValue(), '')
+}
+
+describe('Booking row of the trip details (S9)', () => {
+  it('reads the reference and TEST for a test trip and changes no other text', () => {
+    const plain = render(<TripDetails {...detailsProps()} />)
+    expect(bookingValue()).toBe('PRG-100')
+    const plainRest = textWithoutBooking(plain.container)
+    plain.unmount()
+
+    const test = render(<TripDetails {...detailsProps({ isTest: true })} />)
+    expect(bookingValue()).toBe(REFERENCE_MARKED)
+    expect(textWithoutBooking(test.container)).toBe(plainRest)
+  })
+
+  it.each([
+    [{ is_test: true }, REFERENCE_MARKED],
+    [{}, 'PRG-100'],
+  ])('the expanded sheet passes the flag of the trip on (%j)', async (extra, expected) => {
+    setUpDb(extra)
+    render(await loaderElement())
+    fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+    expect(bookingValue()).toBe(expected)
+  })
+})
+
+describe('Booking row of the completed summary (S9)', () => {
+  const SUMMARY = { bookingReference: 'PRG-100', pickupDate: '2026-12-19', completedAt: '2026-12-19T09:41:00Z' }
+
+  it('reads the reference and TEST for a test trip and changes no other text', () => {
+    const plain = render(<TripCompleted variant="in-session" summary={SUMMARY} />)
+    expect(bookingValue()).toBe('PRG-100')
+    const plainRest = textWithoutBooking(plain.container)
+    plain.unmount()
+
+    const test = render(<TripCompleted variant="in-session" summary={{ ...SUMMARY, isTest: true }} />)
+    expect(bookingValue()).toBe(REFERENCE_MARKED)
+    expect(textWithoutBooking(test.container)).toBe(plainRest)
+  })
+
+  it.each([
+    [{ is_test: true }, REFERENCE_MARKED],
+    [{}, 'PRG-100'],
+  ])('completing the trip in session keeps the mark in the summary (%j)', async (extra, expected) => {
+    setUpDb({ status: 'on_board', ...extra })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, status: 'completed', nextStep: null, completedAt: '2026-12-19T09:41:00Z' }),
+      })),
+    )
+    const user = userEvent.setup()
+    render(await loaderElement())
+    screen.getByRole('button', { name: /Next step/ }).focus()
+    await user.keyboard('{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Yes, complete trip' }))
+    await waitFor(() => expect(screen.getByText('Trip completed')).toBeInTheDocument())
+    expect(bookingValue()).toBe(expected)
   })
 })
