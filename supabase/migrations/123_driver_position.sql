@@ -59,8 +59,12 @@ ALTER TABLE public.driver_assignments
 -- Asked by the route once per report, before anything is sent. p_kind is 'position' (the phone has a fix and wants it
 -- sent) or 'denied' / 'unavailable' (the phone says why it is not sharing). The answer is {status, reason}:
 --   refused  not this driver's call (bad_kind, not_driver)
---   wait     try again later (paced)
+--   closed   stop sharing for this trip (not_gnet, exchange_closed, outside_window, later_planned)
+--   noted    the phone's state was taken (denied, unavailable); no reason
+--   wait     try again later (en_route_pending: EN_ROUTE has not reached GNet yet; paced)
 --   accepted send it now: also assignment_id, booking_id, transaction_id and renew_allowed, for the server only
+-- The checks run in this order: bad_kind, not_driver, not_gnet, exchange_closed, outside_window, later_planned, noted,
+-- en_route_pending, paced, accepted. The test flag of a booking or a driver plays no part (100 D-04).
 --   * the caller passes the TRIP TOKEN: an unknown token and a wrong driver get the same answer;
 --   * there is NO time parameter and NO coordinate parameter: the function never sees a position;
 --   * NO lock is taken on bookings: a position arrives every 30 seconds and must never queue behind a status change or
@@ -86,7 +90,9 @@ DECLARE
   v_status     text;
   v_b_driver   uuid;
   v_source     text;
+  v_rows       integer;
   v_tx         text;
+  v_closed     boolean;
   v_n          integer;
 BEGIN
   IF p_kind IS NULL OR p_kind NOT IN ('position', 'denied', 'unavailable') THEN
@@ -118,11 +124,63 @@ BEGIN
     RETURN jsonb_build_object('status', 'refused', 'reason', 'not_driver');
   END IF;
 
-  -- The window (plan 101-01, task 2) stands here: after the identity rule, before the pacing statement.
+  -- The window (D-10, D-11). Positions exist for GNet trips only; a site or manual booking is answered and nothing is
+  -- written about it (D-33).
+  IF v_source IS DISTINCT FROM 'gnet' THEN
+    RETURN jsonb_build_object('status', 'closed', 'reason', 'not_gnet');
+  END IF;
+
+  -- A-10: gnet_bookings.booking_id is not unique. Zero or several GNet rows are refused, never guessed. The exchange
+  -- must be open (the "nothing after the end" rule of Phase 97).
+  SELECT count(*), min(g.transaction_id), bool_or(g.exchange_closed_at IS NOT NULL)
+    INTO v_rows, v_tx, v_closed
+    FROM public.gnet_bookings g
+   WHERE g.booking_id = v_booking;
+  IF v_rows <> 1 OR v_closed THEN
+    RETURN jsonb_build_object('status', 'closed', 'reason', 'exchange_closed');
+  END IF;
+
+  IF v_status IS NULL OR v_status NOT IN ('en_route', 'on_location') THEN
+    RETURN jsonb_build_object('status', 'closed', 'reason', 'outside_window');
+  END IF;
+
+  -- D-11: once a later code was planned for GNet the window stays closed, also when dispatch moves the status back.
+  -- "A code outside the first four" covers PASSENGER_ON_BOARD, COMPLETE and CLOSE and also a planned CANCEL, REJECT or
+  -- NO_SHOW whose delivery has not closed the exchange yet. There is deliberately NO condition on the row's state: a row
+  -- of a later code becomes superseded only after a cancel or a close, when the window must stay closed anyway.
+  -- The ledger is only read here (D-23).
+  IF EXISTS (
+    SELECT 1 FROM public.gnet_status_pushes s
+     WHERE s.booking_id = v_booking AND s.kind = 'status'
+       AND s.code NOT IN ('CONFIRMED', 'ASSIGNED', 'EN_ROUTE', 'ON_LOCATION')
+  ) THEN
+    RETURN jsonb_build_object('status', 'closed', 'reason', 'later_planned');
+  END IF;
+
+  -- D-28: why the phone is not sharing. It stands before the EN_ROUTE check, so dispatch learns "permission refused"
+  -- while EN_ROUTE is still on its way to GNet. Written only on a change; it never counts as a position.
+  IF p_kind <> 'position' THEN
+    UPDATE public.driver_assignments a
+       SET gps_phone_state = p_kind,
+           gps_phone_state_at = now()
+     WHERE a.id = v_assignment
+       AND a.gps_phone_state IS DISTINCT FROM p_kind;
+    RETURN jsonb_build_object('status', 'noted');
+  END IF;
+
+  -- Nothing before EN_ROUTE, seen from GNet: the code must be delivered, not only planned.
+  IF NOT EXISTS (
+    SELECT 1 FROM public.gnet_status_pushes s
+     WHERE s.booking_id = v_booking AND s.kind = 'status' AND s.code = 'EN_ROUTE' AND s.state = 'delivered'
+  ) THEN
+    RETURN jsonb_build_object('status', 'wait', 'reason', 'en_route_pending');
+  END IF;
 
   -- D-17: one conditional UPDATE, so two requests at the same moment cannot both pass.
   UPDATE public.driver_assignments a
-     SET gps_last_received_at = now()
+     SET gps_last_received_at = now(),
+         gps_phone_state = 'sharing',
+         gps_phone_state_at = CASE WHEN a.gps_phone_state IS DISTINCT FROM 'sharing' THEN now() ELSE a.gps_phone_state_at END
    WHERE a.id = v_assignment
      AND (a.gps_last_received_at IS NULL OR a.gps_last_received_at <= now() - interval '10 seconds');
   GET DIAGNOSTICS v_n = ROW_COUNT;
