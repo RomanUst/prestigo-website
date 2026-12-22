@@ -327,3 +327,12 @@ consulted; each item is `(provisional — owner to confirm)`.
   marker (D-31), in the existing design tokens, and every sentence is listed as provisional owner copy.
 - **A-14 (GNet questions):** the six questions of the research (numbers 5 to 10) are added to the still-unsent
   support e-mail in `99-OWNER-ACTIONS.md` by the owner-actions plan.
+- **A-15 (account-wide sign-in guard; added after the plan check, limits D-19 and A-01):** a position call signs in
+  to GNet only after taking one account-wide guard (Upstash `SET prestigo:gnet:position:login 1 NX EX 900`). When the
+  guard is taken, cannot be read, or Upstash is not configured, the position path does not sign in. This covers the
+  401 renewal and a missing cached token alike: positions cause at most one GNet sign-in per 15 minutes for the whole
+  account, whatever the number of trips, and none when that bound cannot be read. The position path reads the shared
+  token from the cache only and never clears or replaces it unless a sign-in succeeded. Reason: GNet's Core login
+  refuses after 10 sign-ins in 15 minutes and counts successful ones, and status delivery uses the same login and the
+  same cached token. A-01 stays as the per-assignment rule on top. While the guard is taken positions are dropped;
+  the status push is never affected. (provisional — owner to confirm)

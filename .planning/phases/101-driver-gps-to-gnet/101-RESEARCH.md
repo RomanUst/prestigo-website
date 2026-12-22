@@ -1125,34 +1125,36 @@ Where the roadmap and GNet differ (already in CONTEXT, confirmed by the full rea
 | A11 | The geolocation prompt needs no tap in the three target browsers | Pitfall 17 | A "Share position" button in the status line |
 | A12 | PostgREST answers `PGRST202` for a function that does not exist yet | Pattern 3 | The route answers 500 instead of "unavailable" before the apply; with the switch off the function is never called |
 
-## Open Questions
+## Open Questions (RESOLVED or deferred to the owner)
 
-1. **OPEN — only one real call or GNet can resolve it (owner: Check A; GNet: e-mail question 8) — Is our login's token accepted by `saveGPScache`?**
+Marked after the plan check: none of items 1 to 8 can be answered before execution. Each is DEFERRED to the owner or to GNet, has a built fallback (the feature ships switched off), and is carried by the plan named with it.
+
+1. **DEFERRED - plan 101-10 (the owner's script, Check A) and plan 101-12 (owner page; e-mail question 8) — only one real call or GNet can resolve it — Is our login's token accepted by `saveGPScache`?**
    - What we know: the page asks for the Core `legacy` token of a user of the provider company; production uses exactly that token for the status push; the changelog says gateway tokens and signed tokens work too.
    - What's unclear: whether a user without the GATEWAY role may report GPS; whether the user "belongs to the provider company" in GNet's sense for the `gnettest` reservations.
    - Recommendation: ship switched off; Check A decides; a 401 or 403 is GNet's to fix.
 
-2. **OPEN — GNet (e-mail question 7) — The scope of the one-per-second limit and the answer when it is exceeded.**
+2. **DEFERRED - plan 101-12 (e-mail question 7); built fallback: the account slot of plan 101-13 — GNet — The scope of the one-per-second limit and the answer when it is exceeded.**
    - What we know: three pages state the limit, none its scope; the batch call is offered for "many active reservations".
    - Recommendation: the account slot of Pattern 5. If GNet answers "per reservation", the slot can be removed in one small change; the 10-second floor already satisfies that reading.
 
-3. **OPEN — GNet (e-mail question 9) — What the `status` field does.**
+3. **DEFERRED - plan 101-12 (e-mail question 9); built fallback: the field is not sent (plan 101-03) — GNet — What the `status` field does.**
    - What we know: optional, described as "the trip stage"; the read call returns a `code` field.
    - Recommendation: not sent (D-21). If GNet says FI-17 needs it and it creates no status event, adding it is one line in the wire body.
 
-4. **OPEN — the owner (reads the FI-17 row of baseline report `0494892c-43b5-469e-a06a-87c3073e9e72` in the dashboard) and GNet (e-mail question 5) — What FI-17 measures.**
+4. **DEFERRED - plan 101-12 (the line `fi17_wording=`, e-mail question 5) and Phase 102 — the owner (reads the FI-17 row of baseline report `0494892c-43b5-469e-a06a-87c3073e9e72` in the dashboard) and GNet — What FI-17 measures.**
    - What we know: the requirement text ("at most once per second and with gaps under two minutes"), the grade (warning, "Needs review"), "GPS is optional for certification". The public certification page does not mention it. The robot's Farm Out test saves a position every minute for five minutes.
    - Recommendation: the owner copies the FI-17 row's wording into the owner actions file before the robot run; plan the run with the test driver's phone open, Location allowed, for at least five minutes of EN_ROUTE and through ON_LOCATION.
 
-5. **OPEN — GNet (e-mail question 10) or the optional Check C — What GNet answers outside the trip.**
+5. **DEFERRED - plan 101-12 (e-mail question 10, optional Check C with the script of plan 101-10) — GNet — What GNet answers outside the trip.**
    - Recommendation: not needed for the build; the gate is ours. The answer only tells dispatch which texts it may see.
 
-6. **OPEN — the owner (Upstash console, Vercel dashboard) — The Upstash plan and this month's usage; the Vercel plan and whether fluid compute is on.**
+6. **DEFERRED - plan 101-12 (the line `upstash_check=`) — the owner (Upstash console, Vercel dashboard) — The Upstash plan and this month's usage; the Vercel plan and whether fluid compute is on.**
    - Recommendation: one line each in the owner actions, checked before the switch goes on.
 
-7. **OPEN — the owner with a phone, deploy day — Phone behaviour:** the prompt in the three browsers, the installed iOS app, the wake lock on his iOS version, the pause with another app in front, battery.
+7. **DEFERRED - plan 101-12 (the phone checks; the hook is plan 101-06) — the owner with a phone, deploy day — Phone behaviour:** the prompt in the three browsers, the installed iOS app, the wake lock on his iOS version, the pause with another app in front, battery.
 
-8. **OPEN — the owner (not engineering) — Whether the drivers' contract or privacy notice must say that the position goes to the partner through GNet** (CONTEXT, "The driver and his data").
+8. **DEFERRED - plan 101-12 (the line `legal_check=`) — the owner (not engineering) — Whether the drivers' contract or privacy notice must say that the position goes to the partner through GNet** (CONTEXT, "The driver and his data").
 
 9. **RESOLVED — How a sent position can be read back.** `GET .../GetLocationByTransactionId/{transactionId}/v1` with the `token` header; 200 with a position or 201 `location-not-found`. Built into the owner script.
 
