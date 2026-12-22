@@ -21,9 +21,15 @@ import type { VehicleClass } from '@/types/booking'
  * booking that is cancelled, completed or no-show are never overwritten (D-15, D-16). No operator email is sent
  * for a failed calculation; the booking shows the unpriced marker instead (D-15).
  *
+ * After the office has confirmed (or CONFIRMED was delivered) the database answers locked and the job writes no
+ * price (Phase 99, D-18). It only settles price_calc_state, so that no booking reads "price pending" for ever: 'done'
+ * when the booking carries a price, 'failed' (the office enters the partner price) when it does not.
+ *
  * Reference mode (Phase 99, plan 99-03, D-18): a c-tagged row computes the price of the trip as it now stands, for
  * the office to compare with an agreed or already delivered price. It writes only
- * gnet_bookings.reference_amount_eur: never the booking price, its distance or price_calc_state.
+ * gnet_bookings.reference_amount_eur and reference_calc_state: never the booking price, its distance or
+ * price_calc_state. The figure belongs to the newest reference run: both writes happen only while
+ * gnet_bookings.reference_job_key is still this row's key.
  *
  * Logs carry the key (ids only), outcome and code; never an address, name or coordinate.
  */
@@ -60,13 +66,18 @@ export interface GnetPriceStore {
   applyPrice(
     bookingId: string,
     price: { distanceKm: number | null; amountEur: number; amountCzk: number },
-  ): Promise<'applied' | 'skipped'>
+  ): Promise<'applied' | 'skipped' | 'locked'>
   /** Marks gnet_bookings.price_calc_state 'failed' (the calculation gave up). */
   markFailed(bookingId: string): Promise<void>
   /** Marks gnet_bookings.price_calc_state 'done' (a price is on the booking; nothing left to calculate). */
   markDone(bookingId: string): Promise<void>
-  /** Writes gnet_bookings.reference_amount_eur, the figure next to a locked price (D-18). Nothing else. */
-  setReference(bookingId: string, amountEur: number): Promise<void>
+  /**
+   * Writes gnet_bookings.reference_amount_eur, the figure next to a locked price (D-18), and reference_calc_state
+   * 'done', only while reference_job_key is still jobKey. false: a newer run has taken over, nothing was written.
+   */
+  setReference(bookingId: string, amountEur: number, jobKey: string): Promise<boolean>
+  /** Marks reference_calc_state 'failed' (the reference run gave up), under the same key filter. */
+  markReferenceFailed(bookingId: string, jobKey: string): Promise<void>
 }
 
 export interface GnetPriceDeps {
@@ -143,7 +154,7 @@ export function createGnetPriceStore(): GnetPriceStore {
           p_amount_czk: price.amountCzk,
         })
         if (error) throw new Error('rpc')
-        return data === 'applied' ? 'applied' : 'skipped'
+        return data === 'applied' || data === 'locked' ? data : 'skipped'
       } catch {
         throw new OutboxStoreError('db_error')
       }
@@ -169,13 +180,31 @@ export function createGnetPriceStore(): GnetPriceStore {
       }
     },
 
-    async setReference(bookingId, amountEur) {
+    async setReference(bookingId, amountEur, jobKey) {
+      try {
+        const db = createSupabaseServiceClient()
+        // One UPDATE with both filters: the check and the write cannot be separated by a newer run.
+        const { data, error } = await db
+          .from('gnet_bookings')
+          .update({ reference_amount_eur: amountEur, reference_calc_state: 'done' })
+          .eq('booking_id', bookingId)
+          .eq('reference_job_key', jobKey)
+          .select('booking_id')
+        if (error) throw new Error('write')
+        return Array.isArray(data) && data.length > 0
+      } catch {
+        throw new OutboxStoreError('db_error')
+      }
+    },
+
+    async markReferenceFailed(bookingId, jobKey) {
       try {
         const db = createSupabaseServiceClient()
         const { error } = await db
           .from('gnet_bookings')
-          .update({ reference_amount_eur: amountEur })
+          .update({ reference_calc_state: 'failed' })
           .eq('booking_id', bookingId)
+          .eq('reference_job_key', jobKey)
         if (error) throw new Error('write')
       } catch {
         throw new OutboxStoreError('db_error')
@@ -203,7 +232,7 @@ function isReferenceRun(row: OutboxRow): boolean {
 
 /**
  * Retrying cannot help: end the row visibly and mark the booking's price as failed. No email (D-15).
- * A reference run ends the row only: the booking's own price did not fail (D-18).
+ * A reference run marks its reference figure failed instead: the booking's own price did not fail (D-18).
  */
 async function giveUp(
   row: OutboxRow,
@@ -213,9 +242,26 @@ async function giveUp(
 ): Promise<DispatchResult> {
   // The booking is marked first: once the outbox row is terminal nothing runs again, so a failed mark after it
   // would leave the state "pending" for good. If the mark throws, the row is still open and the job is retried.
-  if (!isReferenceRun(row)) await store.markFailed(row.aggregate_id)
+  if (isReferenceRun(row)) await store.markReferenceFailed(row.aggregate_id, row.idempotency_key)
+  else await store.markFailed(row.aggregate_id)
   await d.store.complete(row.idempotency_key, 'failed', code)
   return { outcome: 'failed', code }
+}
+
+/**
+ * gnet_apply_price answered locked: the office confirmed while the job was on its way, so no price is written. The
+ * UPDATE that queued the job may have left the state 'pending' with the amount cleared, and nothing else would ever end
+ * it. The booking is read again (the office may have entered a price since the job started) and the state says what is
+ * true, marked before the row is completed, as in giveUp.
+ */
+async function settleLocked(row: OutboxRow, d: DispatchDeps, store: GnetPriceStore): Promise<DispatchResult> {
+  const ctx = await store.load(row.aggregate_id)
+  if (ctx) {
+    const priced = (ctx.agreedAmountEur ?? 0) > 0 || (ctx.amountEur ?? 0) > 0
+    if (priced) await store.markDone(row.aggregate_id)
+    else await store.markFailed(row.aggregate_id)
+  }
+  return skip(row, d, 'price_locked')
 }
 
 /** A transient failure: retry with the outbox backoff until the fifth attempt, then give up. */
@@ -320,13 +366,15 @@ async function price(
   if (!Number.isFinite(amountEur) || amountEur <= 0 || amountCzk <= 0) return giveUp(row, d, store, 'price_unavailable')
 
   if (isReference) {
-    await store.setReference(row.aggregate_id, amountEur)
+    const written = await store.setReference(row.aggregate_id, amountEur, row.idempotency_key)
+    if (!written) return skip(row, d, 'reference_superseded')
   } else {
     const applied = await store.applyPrice(row.aggregate_id, {
       distanceKm: distanceKm === null ? null : Math.round(distanceKm * 10) / 10,
       amountEur,
       amountCzk,
     })
+    if (applied === 'locked') return settleLocked(row, d, store)
     if (applied === 'skipped') return skip(row, d, 'agreed_price')
   }
 
