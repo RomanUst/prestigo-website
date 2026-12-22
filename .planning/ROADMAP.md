@@ -423,13 +423,13 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 27 plans (25 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them)
+**Plans**: 29 plans (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
 - [ ] 100-01-PLAN.md — Migration 118, part 1: driver test flag, evidence hold, intake stamp trigger, sender switch RPC with preview, assignment guard trigger
 - [ ] 100-03-PLAN.md — Migration 119, part 1: exchange-log size caps and time index, erasure reaches the log, erasure counter in TypeScript
-- [ ] 100-06-PLAN.md — Pure modules: test-flag rules and vocabulary; exchange-log kinds, credential redaction, no-booking scrub, size cap, row builders
+- [ ] 100-06-PLAN.md — Pure modules: test-flag rules and vocabulary; exchange-log kinds, credential redaction, no-booking scrub (one keep-list per side), size cap, row builders
 - [ ] 100-07-PLAN.md — Skip guards: a test reservation creates no CRM lead, no identity link, no chat contact (A-05)
 - [ ] 100-08-PLAN.md — Main statistics route (eight queries) and the office calendar exclude test reservations; optional test calendar
 
@@ -448,22 +448,24 @@ Plans:
 - [ ] 100-11-PLAN.md — Send-time guard: vehicle change, vehicle switched off, accepted offer
 - [ ] 100-12-PLAN.md — Send-time guard: 24-hour and 2-hour reminders, office cancel
 - [ ] 100-14-PLAN.md — Exchange log, outbound: client observer per HTTP attempt, write after the ledger record
-- [ ] 100-17-PLAN.md — Bookings list: TEST chip, "With test / Hide test / Only test" filter in SQL, KPI cards without test
+- [ ] 100-17-PLAN.md — Bookings list: TEST chip, "With test / Hide test / Only test" filter in SQL (one retry without it before 118), KPI cards without test
 - [ ] 100-21-PLAN.md — Driver trip sheet and token response page: TEST mark; static scan that keeps evidence out of driver code
+- [ ] 100-23-PLAN.md — Exchange list viewer: one entry per exchange, JSON on demand, Copy JSON, bodies as text only
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 100-15-PLAN.md — Send-time guard for partner notices, "[TEST]" office subjects, static coverage of every driver sender
 - [ ] 100-18-PLAN.md — TEST mark on the dispatch board, in the in-app calendar and in the booking view header
-- [ ] 100-25-PLAN.md — Owner-run purge script: lists by default, deletes only behind a flag and a typed phrase with the count
+- [ ] 100-24-PLAN.md — "Exchange log" tab of the GNet section: search by transaction id, requests without a booking, paging
+- [ ] 100-25-PLAN.md — Owner-run purge script: lists by default, deletes only behind a flag and a typed phrase with the count; static guard that application code never names the purge or the hold
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 100-19-PLAN.md — Booking view: test note, "Test sender" chip, "GNet status delivery" label; assignment dialog and mismatch line
+- [ ] 100-19-PLAN.md — Booking view: test note, "Test sender" chip, "GNet status delivery" label
 
 **Wave 6** *(blocked on Wave 5 completion)*
-- [ ] 100-23-PLAN.md — "GNet evidence" section (eight items, closed by default) and the exchange list with JSON on demand and copy
+- [ ] 100-28-PLAN.md — Assignment dialog offers only drivers that fit the test-driver rule; mismatch line in the assignment section (split from 100-19)
 
 **Wave 7** *(blocked on Wave 6 completion)*
-- [ ] 100-24-PLAN.md — "Exchange log" tab of the GNet section: search by transaction id, requests without a booking, paging
+- [ ] 100-29-PLAN.md — "GNet evidence" section (eight items, closed by default) and its mount in the booking view (split from 100-23)
 
 **Wave 8** *(blocked on Wave 7 completion)*
 - [ ] 100-26-PLAN.md — [BLOCKING, not autonomous] Live apply of 118 and 119 after 116 / 117: decision checkpoint, catalogue pre-check, grants, RLS, smokes 118 / 119 + 116 / 117 re-run, purge listing only, deploy order

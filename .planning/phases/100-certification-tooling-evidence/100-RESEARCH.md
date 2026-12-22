@@ -819,30 +819,32 @@ Said plainly, as asked. None of these is re-decided here.
 | A9 | pg_net requests queued by `gcal_sync_post` inside a function are sent at commit and discarded on rollback | Pattern 1, 4 | The 116 smoke already relies on this (`calendar_trigger` token); a wrong assumption would show there |
 | A10 | Supabase reloads the PostgREST schema cache after `DROP FUNCTION` / `CREATE FUNCTION` of `admin_search_bookings` | Pattern 2b | The list could fail until the cache reloads; 089 was applied the same way |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **The foreign keys and triggers of the tables that are not in the repo.**
+All twelve are decided. Items 1-6 were closed by the CONTEXT addendum of 2026-12-22 and by read-only production queries of the same day; items 7-12 were closed during the research.
+
+1. **RESOLVED (CONTEXT addendum "Production facts" 2026-12-22: foreign keys and triggers; columns named like a booking id read on production 2026-12-22, listed in plan 100-04; re-checked before the apply, plan 100-26 step 2) — The foreign keys and triggers of the tables that are not in the repo.**
    - What we know: every foreign key declared in migrations 038-117 (Pattern 4 table) and one more on production (`booking_change_requests`).
    - What's unclear: the rule of `driver_assignments.booking_id`, whether `email_log.booking_id` has a foreign key, any other table that references `bookings`, any old `DELETE` trigger.
    - Recommendation: before the purge plan is written, the orchestrator runs two read-only queries on production: `select c.conrelid::regclass as child, c.confrelid::regclass as parent, c.confdeltype from pg_constraint c where c.contype = 'f' and c.confrelid in ('public.bookings'::regclass, 'public.gnet_bookings'::regclass, 'public.driver_assignments'::regclass) order by 2, 1;` and `select tgrelid::regclass, tgname, tgtype from pg_trigger where not tgisinternal and tgrelid in ('public.bookings'::regclass, 'public.driver_assignments'::regclass);`. Not blocking: the catalogue check makes the function refuse rather than misbehave, and the smoke at the live apply reports the missing table by name.
 
-2. **Passenger data in exchange rows that have no booking** ("Decisions the code contradicts", item 4).
+2. **RESOLVED (CONTEXT addendum A-04: option (a), built in plan 100-06 as two keep-lists) — Passenger data in exchange rows that have no booking** ("Decisions the code contradicts", item 4).
    - Recommendation: option (a), stated to the owner as a ninth choice. Until he answers, plan (a): it is the safer default and can be relaxed later without a schema change.
 
-3. **Test passengers in the identity registry, the CRM and Chatwoot.**
+3. **RESOLVED (CONTEXT addendum A-05: two skip guards, plan 100-07; existing records counted for the owner) — Test passengers in the identity registry, the CRM and Chatwoot.**
    - What we know: `bookings_lead_outbox` (067:162-166) and `bookings_crm_sync` (069:684-695) fire for every booking, GNet included; `deliverBooking` creates the Lead with source GNet and `opportunityAmount` (`lib/lead-sync.ts:314-336`, `lib/lead-mapping.ts:148, 440-453`); `resolveBooking` creates the identity and fans out `sync.espo` / `sync.chatwoot` (`lib/sync-resolve.ts:38-60`); only the placeholder e-mail domain is excluded (`lib/lead-mapping.ts:190`, 069:148).
    - What's unclear: how many such records the 27 gnettest bookings already created (a read-only count: `select o.event_type, o.status, count(*) from integration_outbox o join bookings b on b.id = o.aggregate_id where b.booking_source = 'gnet' group by 1, 2;` and `select count(*) from booking_identity bi join bookings b on b.id = bi.booking_id where b.booking_source = 'gnet';`).
    - Recommendation: two guards for the future, both tiny: `if (booking.is_test) return skip(row, d, 'test_booking')` after the read in `deliverBooking` (add `is_test` to `BOOKING_COLUMNS`, `lib/outbox-store.ts:49-52`; the code fits the `last_error` pattern `^[a-z0-9_]{1,40}$`, 064:34) and the same check before `d.identity.resolveBooking` in `resolveBooking`. Records that already exist are cleaned by hand or through the erasure flow in Phase 102. CONTEXT lists this under Deferred Ideas with "if it needs more than the purge, it is its own item": it does need more, so it is the owner's or the planner's call whether the two guards ride with this phase.
 
-4. **The rule for switching a driver to "Test driver".**
+4. **RESOLVED (CONTEXT addendum A-06: sender first, then the driver; plan 100-10) — The rule for switching a driver to "Test driver".**
    - What we know: D-09 forbids both mismatches at assignment. Nothing says what happens when the flag changes on a driver who has live assignments. The gnettest bookings may already be assigned to the owner's test driver.
    - Recommendation: the switch ON is refused while the driver has a live assignment on a booking that is not test; the switch OFF is refused while he has one on a test booking. Then the deploy-day order is sender first, driver second, the reverse of CONTEXT. If the owner wants the driver flagged first, the switch must allow it and only warn. Put the choice into the owner actions.
 
-5. **What "Needs review" means for FI-3..FI-7, FI-20, FI-23.**
+5. **RESOLVED (CONTEXT addendum A-11: one question added to the GNet support e-mail, plan 100-27; the answer is GNet's) — What "Needs review" means for FI-3..FI-7, FI-20, FI-23.**
    - What we know: not defined on the public page; evidence wanted is request, response and callback examples (Pattern 7).
    - Recommendation: one line in the support e-mail that Phases 98 and 99 already prepared, asking whether the reviewer wants the exchange JSON, screenshots, or both. Not blocking.
 
-6. **`griddID` in stored bodies** ("Decisions the code contradicts", item 3).
+6. **RESOLVED (CONTEXT addendum A-03: kept; it is an identifier, not a credential) — `griddID` in stored bodies** ("Decisions the code contradicts", item 3).
    - Recommendation: keep; record as an accepted non-secret in the threat model.
 
 7. **RESOLVED — Which partner record holds the gnettest bookings.** Two partner records with account numbers hold all 27; none sits on the service record. Both can be flagged. [VERIFIED: orchestrator prod read 2026-12-22]
