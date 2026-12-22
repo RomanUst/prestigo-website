@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 37/43 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 14 gap-closure plans 100-30..100-43 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, revised after the plan check of 2026-12-22, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 38/43 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 14 gap-closure plans 100-30..100-43 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, revised after the plan check of 2026-12-22, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -484,7 +484,7 @@ Plans:
 - [x] 100-35-PLAN.md — Exchange log, redaction (wave 5): GNet answers parsed before they are cut and redacted as text, wider credential names, ordinary words spared, reserved too-large marker, one definition of erased (SWR-03, SIN-01, SIN-02, SIN-04, SIN-06, SIN-07, SIN-13, UIN-06)
 - [x] 100-36-PLAN.md — Exchange log, writers (wave 6): rows of an erased booking stored without personal data (a failed check is logged), bounded inbound write, our own credential values never stored, transaction id of an invalid payload (SWR-02, SIN-01, SIN-03, SIN-05)
 - [x] 100-38-PLAN.md — Exchange list and Exchange log tab (wave 7): list answers checked element by element, section error boundary, truthful combined empty state, stable panel tests (UWR-03, UWR-06, UWR-08, UIN-07)
-- [ ] 100-40-PLAN.md — Test sender switch on screen (wave 7): "could not confirm" instead of "nothing was changed", the restore question after switching off with a typed account number, true totals, cut list named (UWR-04, WR-02, SIN-09, UIN-04)
+- [x] 100-40-PLAN.md — Test sender switch on screen (wave 7): "could not confirm" instead of "nothing was changed", the restore question after switching off with a typed account number, true totals, cut list named (UWR-04, WR-02, SIN-09, UIN-04)
 - [ ] 100-41-PLAN.md — Assignment dialog (wave 7): "drivers could not be loaded" told apart from "no test driver", fresh driver list after a rule refusal (UWR-07, UIN-05)
 - [ ] 100-39-PLAN.md — GNet evidence section (wave 8): "could not read" told apart from "the partner sent none", notes of older reservations, load time with reload, checked lists inside a boundary, Refused chip per contract (UWR-01, UWR-02, UWR-03, UIN-01, UIN-02, UIN-03)
 - [ ] 100-42-PLAN.md — Bookings list and static scan (wave 8): "Test filter unavailable" sign, admin-only scan over the import graph of the driver roots with name pins (SWR-04, UWR-05)
@@ -640,7 +640,7 @@ Plans:
 | 97. Reliable Status Delivery | v6.0 | 17/17 | In Progress|  |
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
-| 100. Certification Tooling & Evidence | v6.0 | 37/43 | In Progress|  |
+| 100. Certification Tooling & Evidence | v6.0 | 38/43 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 0/0 | Not started | - |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
