@@ -69,6 +69,12 @@ export function outboxErrorHint(code: string | null): string | null {
   if (code === 'no_waypoint') {
     return 'The partner sent no usable pickup or drop-off place, so no distance could be measured; enter the partner price in the booking.'
   }
+  if (code === 'price_locked') {
+    return 'The price was already agreed or confirmed, so nothing was changed. If the booking has no price, enter the partner price in the booking.'
+  }
+  if (code === 'reference_superseded') {
+    return 'A newer partner change replaced this calculation. Nothing to do.'
+  }
   if (code === 'push_exhausted') {
     return 'GNet did not accept the status after the first try and five retries. Use the re-send button on the booking.'
   }

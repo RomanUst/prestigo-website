@@ -968,7 +968,8 @@ describe('BookingPanelProvider', () => {
     it('shows the price marker and helper in the detail when no price exists', () => {
       render(
         <BookingDetailPanel
-          booking={makeBooking({ booking_source: 'gnet', amount_eur: null, amount_czk: 0, gnet: gnetSnap({ price_calc_state: 'failed' }) })}
+          // An unpriced partner booking is still pending: it cannot be confirmed without a price (D-16).
+          booking={makeBooking({ booking_source: 'gnet', status: 'pending', amount_eur: null, amount_czk: 0, gnet: gnetSnap({ price_calc_state: 'failed' }) })}
           moves={fakeMoves()}
           onPatched={vi.fn()}
         />,

@@ -282,6 +282,13 @@ describe('outbox labels', () => {
     expect(outboxEventLabel('hook.unknown')).toBe('hook.unknown')
   })
 
+  it('explains the two price job codes of Phase 99 that need no retry', () => {
+    expect(outboxErrorHint('price_locked')).toBe(
+      'The price was already agreed or confirmed, so nothing was changed. If the booking has no price, enter the partner price in the booking.',
+    )
+    expect(outboxErrorHint('reference_superseded')).toBe('A newer partner change replaced this calculation. Nothing to do.')
+  })
+
   it('gives the operator a hint for the webhook codes (Phase 83)', () => {
     expect(outboxErrorHint('hooks_off')).toMatch(/chat_hooks_start/)
     expect(outboxErrorHint('email_owned_elsewhere')).toMatch(/\/admin\/identities/)
