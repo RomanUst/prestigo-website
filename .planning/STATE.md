@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-05-PLAN.md
-last_updated: "2026-12-22T15:12:23.548Z"
+stopped_at: Completed 100-11-PLAN.md
+last_updated: "2026-12-22T15:17:57.628Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: 823813602c5263792523984b5fd0f805427c5cd4
+state_head: 3e5c5e8a086a4b77b1f8f1728f697134142821dd
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 110
+  completed_plans: 111
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 15 of 29
+Plan: 16 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -321,6 +321,8 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-22: evidence parts read on their own, null means could not be read; partnerValues match partnerEvents by the identical at string; logStartsOn is the Prague day
 - [Phase 100]: 100-05: the purge delete locks the gnet_bookings rows of released senders before the bookings, and any scan status other than ok removes nothing
 - [Phase 100]: 100-05: the smoke of 119 runs erasure_anonymise_person itself on a throwaway request and calls the delete only after proving the listing holds its own rows
+- [Phase 100]: 100-11: a release notice skipped by the test-driver rule leaves complete true, so a partner event is stamped and not repeated
+- [Phase 100]: 100-11: the accepted e-mail asks the test-driver rule before logEmail, so a blocked notice leaves no e-mail log row
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -512,8 +514,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T15:12:23.222Z
-Stopped at: Completed 100-05-PLAN.md
+Last session: 2026-12-22T15:17:57.334Z
+Stopped at: Completed 100-11-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -696,6 +698,7 @@ Resume file: None
 | Phase 100 P20 | 3 min | 3 tasks | 9 files |
 | Phase 100 P22 | 5 min | 3 tasks | 6 files |
 | Phase 100 P05 | 7min | 3 tasks | 3 files |
+| Phase 100 P11 | 4min | 3 tasks | 7 files |
 
 ## Operator Next Steps
 
