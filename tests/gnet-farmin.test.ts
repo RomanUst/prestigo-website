@@ -1781,9 +1781,9 @@ describe('POST /api/gnet/farmin quote budget (RECV-02, D-17)', () => {
 
 // ── Plan 95-13 + Plan 96-22: UPDATE without Google, one transactional call (WR-06), CANCEL through the intake lock ─────
 type UpdateWorld = {
-  gnetRow?: { booking_id: string; agreed_amount_eur: number | null } | null
+  gnetRow?: { booking_id: string } | null
   /** Answers of successive gnet_bookings lookups; overrides gnetRow. 'error' is a failed read. */
-  lookups?: Array<{ booking_id: string; agreed_amount_eur: number | null } | null | 'error'>
+  lookups?: Array<{ booking_id: string } | null | 'error'>
   /** The gnet_apply_update call: the normal answer, 'closed', a database 'error', a rejected call or an unknown answer. */
   apply?: 'updated' | 'closed' | 'error' | 'throw' | 'bad_answer'
   /** A whole answer of gnet_apply_update, instead of the normal one (unchanged, refused, a price job of its own). */
@@ -1832,11 +1832,12 @@ const refusedUpdate = (reason: 'too_close' | 'in_progress') => ({
 
 /** Doubles for an UPDATE: stored gnet row lookup, the gnet_apply_update call, the vehicle map. `bookings` is not served. */
 function serveUpdate(world: UpdateWorld = {}) {
-  const row = world.gnetRow === undefined ? { booking_id: 'b-upd-1', agreed_amount_eur: null } : world.gnetRow
+  const row = world.gnetRow === undefined ? { booking_id: 'b-upd-1' } : world.gnetRow
   const applyCalls: Array<Record<string, unknown>> = []
   const gnetUpdates: Array<Record<string, unknown>> = []
   const tables: string[] = []
   const order: string[] = []
+  const selects: string[] = []
   mockEnqueueOutbox.mockImplementation(async () => { order.push('enqueue'); return true })
   mockDispatchAfterResponse.mockImplementation(() => { order.push('dispatch') })
   mockRpc.mockImplementation(async (fn: string, args: Record<string, unknown>) => {
@@ -1852,16 +1853,7 @@ function serveUpdate(world: UpdateWorld = {}) {
     if (world.apply === 'closed') return { data: { status: 'closed' }, error: null }
     if (world.apply === 'bad_answer') return { data: { status: 'something-else' }, error: null }
     if (world.answer) return { data: world.answer, error: null }
-    // Like the function: an unlocked booking is re-priced exactly when the route says a price is needed.
-    const needs = Boolean(args.p_needs_price)
-    return {
-      data: updatedAnswer({
-        booking_status: world.bookingStatus ?? 'pending',
-        price_job: needs ? 'reprice' : null,
-        price_key: needs ? REPRICE_KEY : null,
-      }),
-      error: null,
-    }
+    return { data: updatedAnswer({ booking_status: world.bookingStatus ?? 'pending' }), error: null }
   })
   let lookupNo = 0
   mockSupabaseFrom.mockImplementation((table: string) => {
@@ -1873,7 +1865,10 @@ function serveUpdate(world: UpdateWorld = {}) {
         return { data: answer, error: null }
       }
       return {
-        select: () => ({ eq: () => ({ single: lookup, maybeSingle: lookup }) }),
+        select: (columns: string) => {
+          selects.push(columns)
+          return { eq: () => ({ single: lookup, maybeSingle: lookup }) }
+        },
         update: (payload: Record<string, unknown>) => {
           gnetUpdates.push(payload)
           order.push('mark')
@@ -1899,7 +1894,7 @@ function serveUpdate(world: UpdateWorld = {}) {
     p_snapshot: Record<string, unknown>
     p_needs_price: boolean
   }
-  return { applyCalls, apply, gnetUpdates, tables, order }
+  return { applyCalls, apply, gnetUpdates, tables, order, selects }
 }
 
 const updatePayload = {
@@ -2021,25 +2016,16 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
     expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
   })
 
-  it('update: an agreed price is not re-priced: p_needs_price false, nothing queued, no price state write', async () => {
-    const world = serveUpdate({ gnetRow: { booking_id: 'b-upd-1', agreed_amount_eur: 180 } })
+  it('update (IN-04): the route does not decide about the price: the fifth argument is true and the lookup reads booking_id only', async () => {
+    const world = serveUpdate({ answer: updatedAnswer({ price_job: null, price_key: null }) })
     const body = await (await POST(makeReq(updatePayload, authed))).json()
     expect(body.success).toBe(true)
-    expect(world.apply().p_needs_price).toBe(false)
+    expect(world.apply().p_needs_price).toBe(true)
+    expect(world.selects).toEqual(['booking_id'])
     expect(world.apply().p_booking).not.toHaveProperty('amount_eur')
     expect(world.apply().p_snapshot).not.toHaveProperty('price_calc_state')
     expect(world.gnetUpdates).toEqual([])
-    expect(mockEnqueueOutbox).not.toHaveBeenCalled()
     expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
-  })
-
-  it('update (WR-01): the price flag is true exactly when no agreed price above zero is stored', async () => {
-    for (const [agreed, expected] of [[null, true], [0, true], [180, false]] as const) {
-      mockRpc.mockReset()
-      const world = serveUpdate({ gnetRow: { booking_id: 'b-upd-1', agreed_amount_eur: agreed } })
-      await POST(makeReq(updatePayload, authed))
-      expect(world.apply().p_needs_price).toBe(expected)
-    }
   })
 
   it('update: a substituted type is recorded as such (mapping_exact false)', async () => {
@@ -2089,7 +2075,7 @@ describe('POST /api/gnet/farmin update (RECV-02, D-15, WR-06)', () => {
 
   it('update (CR-01): an UPDATE that meets its own NEW under the intake lock is applied through gnet_apply_update, not just answered', async () => {
     const world = serveUpdate({
-      lookups: [null, { booking_id: 'b-upd-1', agreed_amount_eur: null }],
+      lookups: [null, { booking_id: 'b-upd-1' }],
       intake: { data: { status: 'duplicate', booking_id: 'b-upd-1', booking_reference: 'PRG-UPD-1' }, error: null },
     })
     const body = await (await POST(makeReq(updatePayload, authed))).json()
@@ -2219,10 +2205,9 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
     expect(world.gnetUpdates).toEqual([])
   })
 
-  it('price_job null publishes nothing, even when the route asked for a price: the database holds the lock (D-18)', async () => {
+  it('price_job null publishes nothing: the database holds the lock (D-18)', async () => {
     const world = serveUpdate({ answer: updatedAnswer({ price_job: null, price_key: null }) })
     expect(await answerUpdate()).toEqual({ status: 200, body: success })
-    expect(world.apply().p_needs_price).toBe(true)
     expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
     expect(world.gnetUpdates).toEqual([])
   })
@@ -2339,6 +2324,99 @@ describe('POST /api/gnet/farmin partner UPDATE answered from gnet_apply_update (
     expect(source).toContain('dispatchAfterResponse(outcome.priceKey)')
     expect(source).not.toContain('enqueueOutboxEvent')
     expect(source).not.toMatch(/^import[^\n]*gnet-partner-notify/m)
+  })
+})
+
+describe('POST /api/gnet/farmin UPDATE with a pickup in the past: the database judges first (WR-01, D-06, D-07)', () => {
+  const PAST_TIME = '2020-01-01T10:00:00'
+  const pastPickup = { ...updatePayload.locations.pickup, time: PAST_TIME }
+  const pastUpdate = { ...updatePayload, locations: { ...updatePayload.locations, pickup: pastPickup } }
+  const pastRefusal = { success: false, message: 'Pickup time is in the past' }
+  const answer = async (body: unknown = pastUpdate) => {
+    const res = await POST(makeReq(body, authed))
+    return { status: res.status, body: await res.json() }
+  }
+
+  it.each([
+    ['too_close', 'Change refused: pickup is less than 1 hour away. Please contact Prestigo dispatch.'],
+    ['in_progress', 'Change refused: the driver is on the way or the trip is in progress. Please contact Prestigo dispatch.'],
+  ] as const)(
+    'a stored booking answered refused (%s) gets the real reason from the database and the office notice',
+    async (reason, message) => {
+      const world = serveUpdate({ answer: refusedUpdate(reason) })
+      expect(await answer()).toEqual({ status: 200, body: { success: false, message } })
+      expect(world.apply().p_snapshot.pickup_in_past).toBe(true)
+      expect(world.apply().p_booking).toMatchObject({ pickup_date: '2020-01-01', pickup_time: '10:00' })
+      expect(afterCallbacks).toHaveLength(1)
+      await runAfter()
+      expect(mockNotifyPartnerUpdate).toHaveBeenCalledWith({
+        bookingId: 'b-upd-1',
+        outcome: expect.objectContaining({ status: 'refused', reason }),
+      })
+    },
+  )
+
+  // Declared (plan 99-20): this is also what an identical resend gets on a pending booking whose pickup has passed.
+  it('the past answer is told to the partner as "Pickup time is in the past", with no notice and nothing published', async () => {
+    const world = serveUpdate({ answer: { status: 'past', booking_reference: 'PRG-UPD-1', booking_status: 'pending' } })
+    expect(await answer()).toEqual({ status: 200, body: pastRefusal })
+    expect(world.apply().p_snapshot.pickup_in_past).toBe(true)
+    expect(afterCallbacks).toHaveLength(0)
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+    expect(world.gnetUpdates).toEqual([])
+  })
+
+  it('an unchanged answer for a past pickup is the success it is for any other', async () => {
+    serveUpdate({ answer: { status: 'unchanged', booking_reference: 'PRG-UPD-1', booking_status: 'assigned', price_key: null } })
+    expect(await answer()).toEqual({
+      status: 200,
+      body: { success: true, reservationId: 'PRG-UPD-1', totalAmount: '', transactionId: 'tx-upd-1' },
+    })
+  })
+
+  it('a pickup still ahead is sent as pickup_in_past false', async () => {
+    const world = serveUpdate()
+    await answer(updatePayload)
+    expect(world.apply().p_snapshot.pickup_in_past).toBe(false)
+    expect(world.apply().p_booking).not.toHaveProperty('pickup_in_past')
+  })
+
+  it('an UPDATE without a stored booking is refused before the intake: nothing is written', async () => {
+    serveUpdate({ gnetRow: null })
+    expect(await answer()).toEqual({ status: 200, body: pastRefusal })
+    expect(mockRpc).not.toHaveBeenCalled()
+    expect(mockDispatchAfterResponse).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(0)
+  })
+
+  it('a failed read of the stored booking is 503 and never falls through to the intake', async () => {
+    serveUpdate({ lookups: ['error'] })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await answer()).toEqual({ status: 503, body: { success: false, message: 'Internal error (update)' } })
+    expect(mockRpc).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    ['a vehicle type that is not offered', { ...pastUpdate, preferredVehicleType: 'HELICOPTER' }, 'Vehicle type HELICOPTER is not offered'],
+    ['no pickup time', { ...pastUpdate, locations: { ...pastUpdate.locations, pickup: { ...pastPickup, time: undefined } } }, 'Missing pickup time'],
+    ['an unreadable pickup time', { ...pastUpdate, locations: { ...pastUpdate.locations, pickup: { ...pastPickup, time: 'tomorrow' } } }, 'Invalid pickup time format'],
+    ['no drop-off coordinates or address', { ...pastUpdate, locations: { ...pastUpdate.locations, dropOff: { city: 'Anywhere' } } }, 'Cannot resolve dropoff coordinates'],
+  ])('an UPDATE that is invalid in itself keeps its own refusal text: %s', async (_label, body, message) => {
+    serveUpdate()
+    expect(await answer(body)).toEqual({ status: 200, body: { success: false, message } })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('a QUOTE with a past pickup is refused as before, even when it also says UPDATE', async () => {
+    serveUpdate()
+    const quote = {
+      ...validQuotePayload,
+      affiliateReservation: { action: 'UPDATE' },
+      locations: { ...validQuotePayload.locations, pickup: { ...validQuotePayload.locations.pickup, time: PAST_TIME } },
+    }
+    expect(await answer(quote)).toEqual({ status: 200, body: pastRefusal })
+    expect(mockRpc).not.toHaveBeenCalled()
   })
 })
 

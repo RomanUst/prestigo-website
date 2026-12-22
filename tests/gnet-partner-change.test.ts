@@ -265,6 +265,14 @@ describe('parseUpdateAnswer (gnet_apply_update v2)', () => {
     })
   })
 
+  it('reads past: the pickup has passed on a trip that is still open to the partner (WR-01)', () => {
+    expect(parseUpdateAnswer({ status: 'past', booking_reference: 'PRG-1', booking_status: 'confirmed' })).toEqual({
+      status: 'past',
+      reference: 'PRG-1',
+      bookingStatus: 'confirmed',
+    })
+  })
+
   // The job still open for the booking may be the first one, of the NEW: its key has no suffix.
   it.each([
     ['the key of the NEW', `gnet.price:${BOOKING_UUID}`],
@@ -362,6 +370,8 @@ describe('parseUpdateAnswer (gnet_apply_update v2)', () => {
     ['refused with an unknown reason', { ...refusedUpdate, reason: 'late' }],
     ['refused without changes', without(refusedUpdate, 'changes')],
     ['refused without event_id', without(refusedUpdate, 'event_id')],
+    ['past without booking_reference', { status: 'past', booking_status: 'pending' }],
+    ['past without booking_status', { status: 'past', booking_reference: 'PRG-1' }],
     ['unchanged without booking_reference', { status: 'unchanged', booking_status: 'pending' }],
     ['unchanged without booking_status', { status: 'unchanged', booking_reference: 'PRG-1' }],
   ])('returns null for %s', (_label, raw) => {
