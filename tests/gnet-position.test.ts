@@ -1473,3 +1473,263 @@ describe('relayPosition: a delivered position (D-19, D-22, D-26, D-29)', () => {
     expect(relayDoubles.rpc.mock.calls).toEqual([outcomeCall(true, null)])
   })
 })
+
+// ── 101-14 Task 2: every outcome, and what a failing part can never cause ───────
+
+/** GNet's own words in a refusal: they may reach the masked log row, never a log line. */
+const GNET_WORDS = 'vehicle not on this reservation'
+
+const refusing = (status: number) => () => {
+  world.location = () => json({ error: GNET_WORDS }, status)
+}
+
+/** Every way a send does not deliver: its code, the HTTP status GNet answered with, and how to bring it about. */
+const FAILED_SENDS: [string, number | null, () => void | Partial<ReturnType<typeof position>>][] = [
+  ['http_400', 400, refusing(400)],
+  ['http_401', 401, refusing(401)],
+  ['http_403', 403, refusing(403)],
+  ['http_404', 404, refusing(404)],
+  ['http_429', 429, refusing(429)],
+  ['http_5xx', 503, refusing(503)],
+  ['network', null, () => void (world.location = () => Promise.reject(new TypeError('fetch failed')))],
+  ['timeout', null, () => void hangingLocation()],
+  ['bad_answer', 201, refusing(201)],
+  ['config', null, () => void vi.stubEnv('GNET_LOCATION_URL', 'http://location.grdd.net/api/GGPS.svc')],
+  [
+    'token',
+    null,
+    () => {
+      world.kv.delete(SHARED_TOKEN_KEY)
+      world.core = () => json({ success: false, message: 'Unauthorized' }, 401)
+    },
+  ],
+  [
+    'token_wait',
+    null,
+    () => {
+      world.kv.delete(SHARED_TOKEN_KEY)
+      world.put(GUARD_KEY, '1')
+    },
+  ],
+  ['slot_busy', null, () => void (world.upstash = (c) => (c[1] === SLOT_KEY ? json({ result: null }) : undefined))],
+  ['slot_unavailable', null, () => void (world.upstash = (c) => (c[1] === SLOT_KEY ? json({}, 500) : undefined))],
+  ['late', null, () => ({ receivedAt: new Date(Date.now() - 4_500) })],
+]
+
+/** A line of the relay holds its code and the booking id, and nothing else about the position. */
+function expectCodeOnly(line: string) {
+  expect(line).toContain(BOOKING_ID)
+  for (const secret of [String(LAT), String(LNG), TOKEN, GNET_WORDS, 'TX-9001', ASSIGNMENT_ID]) {
+    expect(line.toLowerCase()).not.toContain(secret.toLowerCase())
+  }
+}
+
+describe('relayPosition: a send that did not deliver (D-26, D-27, D-29)', () => {
+  beforeEach(arrangeRelay)
+
+  it('the table holds the fifteen codes of the sender', () => {
+    expect(FAILED_SENDS.map(([code]) => code).sort()).toEqual(
+      [
+        'http_400', 'http_401', 'http_403', 'http_404', 'http_429', 'http_5xx', 'network', 'timeout', 'bad_answer',
+        'config', 'token', 'token_wait', 'slot_busy', 'slot_unavailable', 'late',
+      ].sort(),
+    )
+  })
+
+  it.each(FAILED_SENDS)('%s: recorded as that code, one line with the code and the booking id', async (code, _s, arrange) => {
+    const logged = captureConsole()
+    const over = arrange() ?? {}
+
+    await expect(relay(over)).resolves.toBeUndefined()
+
+    expect(relayDoubles.rpc.mock.calls).toEqual([outcomeCall(false, code)])
+    expect(relayDoubles.writeRow).not.toHaveBeenCalled()
+    const lines = logged()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(`code=${code} `)
+    expectCodeOnly(lines[0])
+  })
+
+  it.each(FAILED_SENDS.filter(([, status]) => status !== null))(
+    '%s: a first refusal writes one row with the status GNet answered',
+    async (_code, status, arrange) => {
+      outcome = recorded({ first_refused: true })
+      const over = arrange() ?? {}
+
+      await relay(over)
+
+      expect(relayDoubles.writeRow).toHaveBeenCalledTimes(1)
+      expect(relayDoubles.writeRow.mock.calls[0][0]).toMatchObject({
+        bookingId: BOOKING_ID,
+        transactionId: 'TX-9001',
+        httpStatus: status,
+        ok: false,
+      })
+    },
+  )
+
+  it.each(FAILED_SENDS.filter(([, status]) => status === null))(
+    '%s: GNet answered nothing, so no row is written whatever the database says',
+    async (_code, _status, arrange) => {
+      outcome = recorded({ first_delivered: true, first_refused: true })
+      const over = arrange() ?? {}
+
+      await relay(over)
+
+      expect(relayDoubles.rpc).toHaveBeenCalledTimes(1)
+      expect(relayDoubles.writeRow).not.toHaveBeenCalled()
+    },
+  )
+
+  it('the codes without an answer of GNet include the four that never leave our side', () => {
+    const silent = FAILED_SENDS.filter(([, status]) => status === null).map(([code]) => code)
+    expect(silent).toEqual(expect.arrayContaining(['slot_busy', 'slot_unavailable', 'token_wait', 'late']))
+  })
+
+  it('makes one outcome call and one row at most, also for a send with a sign-in and a repeat', async () => {
+    outcome = recorded({ first_delivered: true, first_refused: true })
+    world.core = () => json({ success: true, legacy: NEW_TOKEN })
+    locationAnswers(unauthorized, () => json({ status: 'OK' }))
+
+    await relay({ renewAllowed: true })
+
+    expect(world.locationCalls()).toHaveLength(2)
+    expect(relayDoubles.rpc).toHaveBeenCalledTimes(1)
+    expect(relayDoubles.writeRow).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('relayPosition: a failing database or log costs one fact and one line (T-101-72)', () => {
+  beforeEach(arrangeRelay)
+
+  const BROKEN: [string, string, () => void][] = [
+    [
+      'answers a lock wait',
+      '55P03',
+      () => (outcome = () => Promise.resolve({ data: null, error: { code: '55P03', message: GNET_WORDS } })),
+    ],
+    ['answers an error without a code', 'unknown', () => (outcome = () => Promise.resolve({ data: null, error: { code: '' } }))],
+    ['rejects', 'exception', () => (outcome = () => Promise.reject(new TypeError(`fetch failed ${TOKEN}`)))],
+    ['answers nothing', 'bad_answer', () => (outcome = answered(null))],
+    ['answers a text', 'bad_answer', () => (outcome = answered('recorded'))],
+    ['answers invalid, without flags', 'bad_answer', () => (outcome = answered({ status: 'invalid' }))],
+    [
+      'does not find the assignment',
+      'bad_answer',
+      () => (outcome = answered({ status: 'not_found', first_delivered: false, first_refused: false })),
+    ],
+    [
+      'cannot be asked, there is no service client',
+      'exception',
+      () =>
+        relayDoubles.createClient.mockImplementation(() => {
+          throw new Error(`no url ${TOKEN}`)
+        }),
+    ],
+  ]
+
+  it.each(BROKEN)('the outcome function %s: no row, one line, nothing again', async (_name, code, arrange) => {
+    const logged = captureConsole()
+    arrange()
+
+    await expect(relay()).resolves.toBeUndefined()
+
+    expect(relayDoubles.rpc.mock.calls.length).toBeLessThanOrEqual(1)
+    expect(relayDoubles.createClient).toHaveBeenCalledTimes(1)
+    expect(relayDoubles.writeRow).not.toHaveBeenCalled()
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(world.loginCalls()).toHaveLength(0)
+    const lines = logged()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(`record=${code} `)
+    expectCodeOnly(lines[0])
+  })
+
+  it('a failed send whose outcome is not recorded still writes one line, with both codes', async () => {
+    const logged = captureConsole()
+    world.location = () => json({ error: GNET_WORDS }, 403)
+    outcome = () => Promise.resolve({ data: null, error: { code: '55P03' } })
+
+    await relay()
+
+    const lines = logged()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('code=http_403 ')
+    expect(lines[0]).toContain('record=55P03 ')
+    expectCodeOnly(lines[0])
+  })
+
+  it('an outcome function that has not answered after 2 seconds is given up', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const logged = captureConsole()
+    const { relayPosition } = await sender()
+    const asked = new Promise<void>((resolve) => {
+      outcome = () => {
+        resolve()
+        return new Promise<RpcAnswer>(() => {})
+      }
+    })
+
+    let done = false
+    void relayPosition(relayInput({ receivedAt: new Date() })).then(() => {
+      done = true
+    })
+    await asked
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(done).toBe(true)
+    expect(relayDoubles.rpc).toHaveBeenCalledTimes(1)
+    expect(relayDoubles.writeRow).not.toHaveBeenCalled()
+    const lines = logged()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('record=timeout ')
+    expectCodeOnly(lines[0])
+  })
+
+  it('a lost outcome write cannot cause a second sign-in: the guard does not depend on it', async () => {
+    captureConsole()
+    outcome = () => Promise.resolve({ data: null, error: { code: '55P03' } })
+    world.location = unauthorized
+
+    await relay({ renewAllowed: true })
+    await relay({ renewAllowed: true })
+
+    expect(world.coreCalls()).toHaveLength(1)
+  })
+
+  it.each([
+    ['a delivery', () => {}, 0],
+    ['a refusal', refusing(403), 1],
+  ] as [string, () => void, number][])('a log writer that rejects after %s does not reach the caller', async (_n, arrange, count) => {
+    const logged = captureConsole()
+    outcome = recorded({ first_delivered: true, first_refused: true })
+    relayDoubles.writeRow.mockRejectedValue(new Error('writer'))
+    arrange()
+
+    await expect(relay()).resolves.toBeUndefined()
+
+    expect(relayDoubles.writeRow).toHaveBeenCalledTimes(1)
+    expect(logged()).toHaveLength(count)
+  })
+})
+
+describe('static pins of the relay (D-23, D-32, T-101-33)', () => {
+  const text = readFileSync(path.resolve(__dirname, '..', 'lib/gnet-position.ts'), 'utf8')
+  const imports = (text.match(/from '[^']+'/g) ?? []).map((line) => line.slice(6, -1))
+
+  it('names no status ledger, no outbox and no queue, and reads no test flag', () => {
+    expect(text).not.toMatch(/gnet_status_pushes|integration_outbox|outbox|qstash/i)
+    expect(text).not.toMatch(/is_?test/i)
+  })
+
+  it('imports the exchange writer and no read side, status client or push engine', () => {
+    expect(imports).toContain('@/lib/gnet-exchange-writer')
+    expect(imports.filter((name) => /gnet-exchange-read|gnet-client|gnet-push/.test(name))).toEqual([])
+  })
+
+  it('states the rule of what a send that met a 401 is recorded as', () => {
+    expect(text).toContain('WHAT THE RELAY RECORDS')
+  })
+})
