@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { GnetPartnerChangesBlock, hasPartnerChangeContent } from '@/components/admin/gnet/GnetPartnerChangesBlock'
+import { GnetPartnerChangeMarker } from '@/components/admin/gnet/GnetPartnerChangeMarker'
 import { BookingDetailPanel } from '@/components/admin/BookingDetailPanel'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { BookingMovesApi } from '@/components/admin/useBookingMoves'
@@ -96,6 +97,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -377,9 +379,25 @@ describe('GnetPartnerChangesBlock: content', () => {
     )
   })
 
-  it('says the reference is being calculated while there is no figure', () => {
-    show(summary({ unreviewed: [event({ priceCheck: true })], priceCheck: { referenceAmountEur: null } }))
-    expect(screen.getByTestId('gnet-partner-price-check-b1').textContent).toBe(`${PRICE_LINE}being calculated`)
+  const TEN_MINUTES = 10 * 60 * 1000
+  const NOT_AVAILABLE = 'not available, check the price by hand'
+
+  it.each<[string, 'pending' | 'done' | 'failed' | null, number, string]>([
+    ['is pending and the change is fresh', 'pending', 0, 'being calculated'],
+    ['is pending just under 10 minutes', 'pending', TEN_MINUTES - 1, 'being calculated'],
+    ['is still pending after 10 minutes', 'pending', TEN_MINUTES, NOT_AVAILABLE],
+    ['failed', 'failed', 0, NOT_AVAILABLE],
+    ['is unknown', null, 0, NOT_AVAILABLE],
+  ])('words the missing reference figure when the run %s', (_name, state, age, wording) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(AT) + age)
+    show(
+      summary({
+        unreviewed: [event({ priceCheck: true })],
+        priceCheck: { referenceAmountEur: null, state, at: AT },
+      }),
+    )
+    expect(screen.getByTestId('gnet-partner-price-check-b1').textContent).toBe(`${PRICE_LINE}${wording}`)
   })
 
   it('points to the change history when any event is listed, and not otherwise', () => {
@@ -439,39 +457,83 @@ describe('GnetPartnerChangesBlock: content', () => {
 })
 
 describe('BookingDetailPanel: the Partner changes field', () => {
-  it('mounts the block for a GNet booking with something to show, and Reviewed refetches the change history', async () => {
-    render(
-      <BookingDetailPanel
-        booking={gnetBooking(summary({ unreviewed: [event()], changedAt: AT }))}
-        moves={moves()}
-        onPatched={vi.fn()}
-      />,
+  const chips = () => screen.queryAllByTestId(/^gnet-partner-marker-/).map(n => n.getAttribute('data-testid'))
+  const UNAVAILABLE = 'Partner changes unavailable.'
+
+  /** One booking in state, shown by the booking view and by the list chip; the patch of a press reaches both. */
+  function Screen({ initial }: { initial: AdminBooking }) {
+    const [booking, setBooking] = useState(initial)
+    const [api] = useState(moves)
+    return (
+      <>
+        <BookingDetailPanel
+          booking={booking}
+          moves={api}
+          onPatched={(_id, patch) => setBooking(b => ({ ...b, ...patch }))}
+        />
+        <GnetPartnerChangeMarker booking={booking} />
+      </>
     )
+  }
+
+  it('after Reviewed the field and the list chip are gone, and the change history is read again', async () => {
+    reviewAnswer = answer({ ok: true, reviewed: 1, partnerChanges: summary() })
+    render(<Screen initial={gnetBooking(summary({ unreviewed: [event()], changedAt: AT }))} />)
     expect(screen.getByText('Partner changes')).toBeDefined()
     expect(screen.getByTestId('gnet-partner-changes-b1')).toBeDefined()
+    expect(chips()).toEqual(['gnet-partner-marker-partner_changed-b1'])
     await waitFor(() => expect(historyCalls()).toHaveLength(1))
 
     fireEvent.click(button()!)
 
+    await waitFor(() => expect(screen.queryByText('Partner changes')).toBeNull())
+    expect(screen.queryByTestId('gnet-partner-changes-b1')).toBeNull()
+    expect(chips()).toEqual([])
     await waitFor(() => expect(historyCalls()).toHaveLength(2))
+  })
+
+  it('after Reviewed an event that arrived meanwhile stays in the field and on the chip', async () => {
+    const late = event({ id: 'late', kind: 'cancel', outcome: 'refused', reason: 'too_close', fields: [] })
+    reviewAnswer = answer({ ok: true, reviewed: 1, partnerChanges: summary({ unreviewed: [late], cancelRefusedAt: AT }) })
+    render(<Screen initial={gnetBooking(summary({ unreviewed: [event()], changedAt: AT }))} />)
+
+    fireEvent.click(button()!)
+
+    await waitFor(() => expect(screen.getByTestId('gnet-partner-event-late')).toBeDefined())
+    expect(screen.getByText('Partner changes')).toBeDefined()
+    expect(screen.queryByTestId('gnet-partner-event-e1')).toBeNull()
+    expect(chips()).toEqual(['gnet-partner-marker-partner_cancel_refused-b1'])
+  })
+
+  it('says the partner changes could not be read, with no button', () => {
+    render(<BookingDetailPanel booking={gnetBooking(null)} moves={moves()} onPatched={vi.fn()} />)
+    expect(screen.getByText('Partner changes')).toBeDefined()
+    expect(screen.getByText(UNAVAILABLE)).toBeDefined()
+    expect(screen.queryByTestId('gnet-partner-changes-b1')).toBeNull()
+    expect(button()).toBeNull()
   })
 
   it.each([
     ['nothing to show', summary()],
-    ['no summary', null],
+    ['a row without the field', undefined],
   ])('has no field with %s', (_name, changes) => {
     render(<BookingDetailPanel booking={gnetBooking(changes)} moves={moves()} onPatched={vi.fn()} />)
     expect(screen.queryByText('Partner changes')).toBeNull()
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull()
   })
 
-  it('has no field for a site booking', () => {
+  it.each([
+    ['something to show', summary({ unreviewed: [event()] })],
+    ['an unread summary', null],
+  ])('has no field for a site booking with %s', (_name, changes) => {
     render(
       <BookingDetailPanel
-        booking={gnetBooking(summary({ unreviewed: [event()] }), { booking_source: 'online' })}
+        booking={gnetBooking(changes, { booking_source: 'online' })}
         moves={moves()}
         onPatched={vi.fn()}
       />,
     )
     expect(screen.queryByText('Partner changes')).toBeNull()
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull()
   })
 })
