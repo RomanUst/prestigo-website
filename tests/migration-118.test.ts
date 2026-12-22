@@ -74,6 +74,20 @@ const m084 = tryLoad('084_booking_statuses_status_log.sql')
 const stats = bodyIn(m118, 'stats_trips')
 const STATS_CLAUSE = '\n    AND b.is_test = false'
 
+// 089 is written with $function$ delimiters; 118 uses $$ so both text helpers can read it.
+const m089 = tryLoad('089_admin_search_bookings_hide_cancelled.sql').replace(/\$function\$/g, () => '$$')
+const search = bodyIn(m118, 'admin_search_bookings')
+const SEARCH_ARGUMENT = ',\n  p_test text DEFAULT NULL'
+const SEARCH_CLAUSE = [
+  '',
+  '      AND (',
+  "        (p_test IS DISTINCT FROM 'hide' OR b.is_test = false)",
+  "        AND (p_test IS DISTINCT FROM 'only' OR b.is_test = true)",
+  '      )',
+].join('\n')
+const NINE = '(text, text, text, text, text, text, integer, integer, boolean)'
+const TEN = '(text, text, text, text, text, text, integer, integer, boolean, text)'
+
 describe('118: scope of the file', () => {
   it('exists and is not trivially small', () => {
     expect(m118.length).toBeGreaterThan(3000)
@@ -92,6 +106,7 @@ describe('118: scope of the file', () => {
   it('creates exactly the functions of plans 100-01 and 100-02', () => {
     const names = [...m118.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
     expect(names.sort()).toEqual([
+      'admin_search_bookings',
       'driver_assignments_test_rule',
       'gnet_partner_set_test',
       'gnet_partner_test_preview',
@@ -105,8 +120,9 @@ describe('118: scope of the file', () => {
     expect(m118).not.toContain('gnet_intake_new')
   })
 
-  it('drops nothing but the new triggers', () => {
+  it('drops nothing but the new triggers and the nine-argument admin_search_bookings', () => {
     const allowed = [
+      `DROP FUNCTION IF EXISTS public.admin_search_bookings${NINE};`,
       'DROP TRIGGER IF EXISTS gnet_bookings_stamp_test ON public.gnet_bookings;',
       'DROP TRIGGER IF EXISTS driver_assignments_test_rule ON public.driver_assignments;',
     ]
@@ -383,5 +399,78 @@ describe('118 stats_trips: no test reservation in the statistics (D-06)', () => 
     for (const name of ['stats_conversion', 'stats_customers', 'stats_b2b']) {
       expect(m118, name).not.toContain(`FUNCTION public.${name}(`)
     }
+  })
+})
+
+describe('118 admin_search_bookings: the test filter of the admin list (D-13, A-01)', () => {
+  const body = norm(search)
+  /** The lines between the opening and closing parenthesis of the argument list. */
+  const args = (definition: string) =>
+    definition.slice(definition.indexOf('(') + 1, definition.indexOf('\n)')).trim().split(/,\n\s*/).map(norm)
+
+  it('drops the nine-argument form before the new definition, so a call is never ambiguous', () => {
+    const at = positions(flat, [
+      `DROP FUNCTION IF EXISTS public.admin_search_bookings${NINE};`,
+      'CREATE OR REPLACE FUNCTION public.admin_search_bookings(',
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+  })
+
+  it('takes the nine arguments of 089 with their defaults, then p_test text DEFAULT NULL', () => {
+    const before = args(bodyIn(m089, 'admin_search_bookings'))
+    expect(before).toHaveLength(9)
+    expect(args(search)).toEqual([...before, 'p_test text DEFAULT NULL'])
+    // every argument has a default: a call that names eight or nine of them still resolves
+    for (const argument of args(search)) expect(argument).toContain(' DEFAULT ')
+  })
+
+  it('is the 089 body verbatim plus one clause, delimiter normalised', () => {
+    const before = bodyIn(m089, 'admin_search_bookings')
+    expect(before).toContain('AS $$')
+    expect(search.split(SEARCH_ARGUMENT)).toHaveLength(2)
+    expect(search.split(SEARCH_CLAUSE)).toHaveLength(2)
+    expect(search.replace(SEARCH_ARGUMENT, '').replace(SEARCH_CLAUSE, '')).toBe(before)
+  })
+
+  it('filters beside the hide-cancelled group, in the one WHERE that counts and pages', () => {
+    const at = positions(body, [
+      'WITH filtered AS (',
+      "OR b.fee_case_status = 'pending' )",
+      "AND ( (p_test IS DISTINCT FROM 'hide' OR b.is_test = false) AND (p_test IS DISTINCT FROM 'only' OR b.is_test = true) )",
+      'AND ( v_like IS NULL',
+      'counted AS (',
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+    // the argument and the two comparisons: any other value filters nothing
+    expect(body.match(/p_test\b/g)).toHaveLength(3)
+  })
+
+  it('keeps the e-mail clause, the hide-cancelled group and the return shape', () => {
+    expect(search.match(/OR b\.client_email ILIKE v_like/g)).toHaveLength(1)
+    expect(body).toContain(
+      "NOT COALESCE(p_hide_cancelled, false) OR b.status <> 'cancelled' OR b.fee_case_status = 'pending'",
+    )
+    expect(body).toContain('RETURNS TABLE(rows jsonb, total_count bigint)')
+  })
+
+  it('stays SECURITY DEFINER with the search_path of 089, the one exception to the empty one', () => {
+    expect(body).toContain('SECURITY DEFINER')
+    expect(body).toContain("SET search_path TO 'public', 'pg_temp'")
+  })
+
+  it('revokes the public roles and grants service_role under the ten argument types', () => {
+    const at = positions(flat, [
+      'CREATE OR REPLACE FUNCTION public.admin_search_bookings(',
+      `REVOKE EXECUTE ON FUNCTION public.admin_search_bookings${TEN} FROM PUBLIC, anon, authenticated;`,
+    ])
+    expect(at.every((p) => p >= 0)).toBe(true)
+    expectServiceRoleOnly(`admin_search_bookings${TEN}`)
+  })
+
+  it('is the last function of the file and uses the $$ delimiter', () => {
+    const names = [...m118.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
+    expect(names.at(-1)).toBe('admin_search_bookings')
+    expect(m118).not.toContain('$function$')
+    expect(norm(latestFunctionBody('admin_search_bookings'))).toBe(body)
   })
 })
