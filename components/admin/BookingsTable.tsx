@@ -12,6 +12,7 @@ import { StatusBadge, BadgeShell } from './StatusBadge'
 import { GnetPriceMarker, gnetHasNoPrice } from './gnet/GnetBookingBits'
 import { GnetPushMarker } from './gnet/GnetPushMarker'
 import { GnetPartnerChangeMarker } from './gnet/GnetPartnerChangeMarker'
+import { GnetTestBadge } from './gnet/GnetTestBadge'
 import { PaymentStateBadge } from './PaymentStateBadge'
 import { FeeCaseBadge, CashChip, hasPendingFeeCase } from './FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from './NoShowBanner'
@@ -319,7 +320,8 @@ export default function BookingsTable({
       header: 'Ref',
       size: 160,
       cell: ({ row }) => (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 0 }}>
+        // Phase 100 (D-12): the cell wraps, so the chips drop under the reference in a tight column.
+        <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', rowGap: '4px' }}>
           <span style={{
             fontFamily: 'monospace',
             fontSize: '13px',
@@ -384,6 +386,7 @@ export default function BookingsTable({
               GNet
             </span>
           )}
+          <GnetTestBadge booking={row.original} testId={`test-badge-${row.original.id}`} />
           <GnetNewPartnerChip booking={row.original} marginLeft="8px" />
         </span>
       ),
@@ -882,6 +885,7 @@ export default function BookingsTable({
                           GNet
                         </span>
                       )}
+                      <GnetTestBadge booking={booking} testId={`test-badge-mobile-${booking.id}`} />
                       <GnetNewPartnerChip booking={booking} marginLeft="8px" />
                     </span>
                     <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', maxWidth: '100%' }}>
