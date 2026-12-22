@@ -1,19 +1,24 @@
 -- Migration 119: gnet_purge_exchange_log
 -- Phase 100 (plans 100-03, 100-04 and 100-05; CERT-01 and CERT-02) - the database side of the exchange log's limits, of
 -- GDPR erasure reaching it and of the purge of test reservations.
--- Decisions: D-20 (bodies are capped in size), D-23 (log rows are kept as long as the booking exists, no cleanup by
--- age), D-24 (erasure blanks the bodies and the message of an erased booking's log rows), A-04 and A-09.
+-- Decisions: D-14 (a purge matches only a test reservation of a test sender and stops on any trace of money), D-15
+-- (the listing carries no personal data), D-16 (evidence hold per sender), D-17 (fail closed, a record of each run),
+-- D-20 (bodies are capped in size), D-23 (log rows are kept as long as the booking exists, no cleanup by age), D-24
+-- (erasure blanks the bodies and the message of an erased booking's log rows), A-04, A-09 and A-12.
 --
 -- Schema FILE only - applied LIVE by the orchestrator through the Supabase MCP (plan 100-26), with the rolled-back smoke
 -- of plan 100-05 run right after. It is applied after 116, 117 and 118. "119" is a working number, checked again at
 -- apply time.
--- Additive for the deployed code: the log table is still empty, so its constraints and index are instant. 104-118 are
--- not edited.
+-- Additive for the deployed code: the log table is still empty, so its constraints and index are instant; the run
+-- table and the purge functions are new and the deployed code calls none of them. 104-118 are not edited.
 --
 -- What this file adds:
 --   1. gnet_exchange_log_request_body_size_check and gnet_exchange_log_response_body_size_check, and the index
 --      gnet_exchange_log_created_idx for the log tab
 --   2. public.erasure_anonymise_person(uuid)  re-created: erasure blanks the log rows of an erased booking (D-24)
+--   3. public.gnet_test_purge_runs            one row per purge run, without personal data (D-17)
+--   4. public.gnet_test_purge_scan()          internal: the one place that decides what a purge may remove
+--   5. public.gnet_test_purge_list()          the listing the owner reads; it removes nothing (D-15)
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
@@ -445,3 +450,140 @@ $$;
 -- A re-created SECURITY DEFINER function regains PUBLIC EXECUTE: revoke again, grant to the service role only.
 REVOKE EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) TO service_role;
+
+-- == 3. gnet_test_purge_runs: one row per purge run ===================================================================
+-- D-17: who, when, how many and which references - nothing about a passenger. A booking reference is not personal data.
+-- The row is written by the delete of plan 100-05 in the same transaction as the removal.
+-- Service role only: RLS with no policy denies every row, and the public keys hold no table rights either (the form of
+-- migration 116).
+CREATE TABLE IF NOT EXISTS public.gnet_test_purge_runs (
+  id                 uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  ran_at             timestamptz NOT NULL DEFAULT now(),
+  actor              text        NOT NULL
+    CONSTRAINT gnet_test_purge_runs_actor_check CHECK (char_length(actor) BETWEEN 1 AND 200),
+  partner_ids        uuid[]      NOT NULL,
+  booking_count      integer     NOT NULL
+    CONSTRAINT gnet_test_purge_runs_booking_count_check CHECK (booking_count >= 0),
+  booking_references text[]      NOT NULL,
+  fingerprint        text        NOT NULL
+);
+
+ALTER TABLE public.gnet_test_purge_runs ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON public.gnet_test_purge_runs FROM anon, authenticated;
+
+-- == 4. gnet_test_purge_scan: what a purge may remove =================================================================
+-- The single source of the match: the listing (section 5) and the delete (plan 100-05) both read it, so they can never
+-- disagree. A booking is removable only when it passes all five parts:
+--   1. it is a test booking;
+--   2. it came from GNet;
+--   3. it has a gnet_bookings row;
+--   4. the sender of that row is a test sender now;
+--   5. the sender's evidence hold is off.
+-- The hold is per sender and on by default (migration 118), and nothing in Phase 100 turns it off: a reservation that
+-- passes parts 1 to 4 under a held sender, the gnettest reservations among them, is listed as kept as evidence and can
+-- never be removable in this phase (D-16). gnet_bookings.booking_id is not unique, so a booking with a second row is
+-- judged by all of them: a row of a sender that is not a test sender takes it out, and a held sender keeps it.
+-- The answer carries references, account numbers, statuses and dates - no passenger or contact value (D-15). The
+-- fingerprint orders by id, never by a time: rows written in one transaction share their time.
+-- STABLE: one snapshot for everything it reads, and a statement that writes would raise.
+CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan()
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_removable   jsonb;
+  v_kept        jsonb;
+  v_blocked     jsonb := '[]'::jsonb;
+  v_ids         uuid[];
+  v_partner_ids uuid[];
+  v_count       integer;
+  v_fingerprint text;
+  v_status      text := 'ok';
+  v_reason      text;
+  v_detail      text;
+BEGIN
+  WITH candidate AS (
+    SELECT DISTINCT ON (b.id)
+           b.id,
+           b.booking_reference,
+           b.status,
+           b.pickup_date,
+           b.created_at,
+           p.id AS partner_id,
+           p.account_number,
+           p.evidence_hold
+      FROM public.bookings b
+      JOIN public.gnet_bookings g ON g.booking_id = b.id
+      JOIN public.gnet_partners p ON p.id = g.partner_id
+     WHERE b.is_test = true
+       AND b.booking_source = 'gnet'
+       AND p.is_test = true
+       AND NOT EXISTS (
+             SELECT 1
+               FROM public.gnet_bookings g2
+               LEFT JOIN public.gnet_partners p2 ON p2.id = g2.partner_id
+              WHERE g2.booking_id = b.id
+                AND p2.is_test IS NOT TRUE
+           )
+     ORDER BY b.id, p.evidence_hold DESC
+  ),
+  judged AS (
+    SELECT c.id,
+           c.partner_id,
+           (c.evidence_hold = false) AS released,
+           jsonb_build_object(
+             'reference',   c.booking_reference,
+             'partner',     c.account_number,
+             'status',      c.status,
+             'pickup_date', c.pickup_date,
+             'created_on',  c.created_at::date
+           ) AS entry
+      FROM candidate c
+  )
+  SELECT COALESCE(jsonb_agg(b.entry ORDER BY b.id) FILTER (WHERE b.released), '[]'::jsonb),
+         COALESCE(jsonb_agg(b.entry ORDER BY b.id) FILTER (WHERE b.released IS NOT TRUE), '[]'::jsonb),
+         COALESCE(array_agg(b.id ORDER BY b.id) FILTER (WHERE b.released), '{}'::uuid[]),
+         COALESCE(array_agg(DISTINCT b.partner_id) FILTER (WHERE b.released), '{}'::uuid[]),
+         (count(*) FILTER (WHERE b.released))::integer,
+         md5(COALESCE(string_agg(b.id::text, ',' ORDER BY b.id) FILTER (WHERE b.released), ''))
+    INTO v_removable, v_kept, v_ids, v_partner_ids, v_count, v_fingerprint
+    FROM judged b;
+
+  RETURN jsonb_build_object(
+    'status', v_status,
+    'reason', v_reason,
+    'detail', v_detail,
+    'removable', v_removable,
+    'kept_as_evidence', v_kept,
+    'blocked', v_blocked,
+    'count', v_count,
+    'fingerprint', v_fingerprint,
+    'ids', to_jsonb(v_ids),
+    'partner_ids', to_jsonb(v_partner_ids)
+  );
+END;
+$$;
+
+-- Internal: called only by the definer functions of this file, which run as their owner, so service_role loses EXECUTE
+-- too.
+REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_scan() FROM PUBLIC, anon, authenticated, service_role;
+
+-- == 5. gnet_test_purge_list: the listing =============================================================================
+-- D-15: what the owner's script prints. The scan's answer without the booking ids and the partner ids. It removes
+-- nothing.
+CREATE OR REPLACE FUNCTION public.gnet_test_purge_list()
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT public.gnet_test_purge_scan() - 'ids' - 'partner_ids';
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_list() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.gnet_test_purge_list() TO service_role;
