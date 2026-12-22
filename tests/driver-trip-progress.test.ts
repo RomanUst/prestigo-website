@@ -197,8 +197,12 @@ describe('strict request schema (D-06, DRV-03, T-87-24)', () => {
     { step: 'cancelled' },
     { progress: 'en_route' },
     { step: 'en_route', note: 'x' },
-    { action: 'ack_partner_change', assignmentId: 'x' },
-    { action: 'ack_partner_change', seen: true },
+    { action: 'ack_partner_change' },
+    { action: 'ack_partner_change', at: 'yesterday' },
+    { action: 'ack_partner_change', at: 5 },
+    { action: 'ack_partner_change', at: '2026-12-22T00:05:05' },
+    { action: 'ack_partner_change', at: '2026-12-22T00:05:05Z', assignmentId: 'x' },
+    { action: 'ack_partner_change', at: '2026-12-22T00:05:05Z', seen: true },
     { note: 'x', amount: 1 },
     {},
   ])('rejects %j with 400 Invalid payload, before any Supabase call or status write', async (body) => {
@@ -347,7 +351,9 @@ describe('driver note (DTRIP-06, D-21)', () => {
 })
 
 describe('Seen: the driver confirms a partner change (Phase 99, D-13, T-99-26)', () => {
-  const ACK = { action: 'ack_partner_change' }
+  // The exact text the database returns for created_at: six fractional digits and a numeric offset.
+  const AT = '2026-12-22T00:05:05.123456+00:00'
+  const ACK = { action: 'ack_partner_change', at: AT }
 
   /** The lookup on driver_assignments plus the one update chain on gnet_partner_events. */
   function mockAck(
@@ -358,6 +364,7 @@ describe('Seen: the driver confirms a partner change (Phase 99, D-13, T-99-26)',
       update: [] as unknown[],
       eq: [] as Array<[string, unknown]>,
       is: [] as Array<[string, unknown]>,
+      lte: [] as Array<[string, unknown]>,
       select: [] as string[],
     }
     const chain = {
@@ -367,6 +374,10 @@ describe('Seen: the driver confirms a partner change (Phase 99, D-13, T-99-26)',
       },
       is: (col: string, val: unknown) => {
         calls.is.push([col, val])
+        return chain
+      },
+      lte: (col: string, val: unknown) => {
+        calls.lte.push([col, val])
         return chain
       },
       select: (cols: string) => {
@@ -390,12 +401,15 @@ describe('Seen: the driver confirms a partner change (Phase 99, D-13, T-99-26)',
     return calls
   }
 
-  it('the schema takes the action alone', () => {
-    expect(driverTripRequestSchema.safeParse(ACK).success).toBe(true)
-    expect(driverTripRequestSchema.safeParse({ ...ACK, assignmentId: 'x' }).success).toBe(false)
-  })
+  it.each([AT, '2026-12-22T00:05:05.123456Z', '2026-12-22T00:05:05+00:00'])(
+    'the schema takes the action and the block time %s, and nothing else',
+    (at) => {
+      expect(driverTripRequestSchema.safeParse({ ...ACK, at }).success).toBe(true)
+      expect(driverTripRequestSchema.safeParse({ ...ACK, at, assignmentId: 'x' }).success).toBe(false)
+    },
+  )
 
-  it('marks every unseen applied event of the assignment from the token and answers how many', async () => {
+  it('marks the unseen applied updates up to the block time, for the assignment from the token, and answers how many', async () => {
     const calls = mockAck(makeAssignmentRow(), { data: [{ id: 'e1' }, { id: 'e2' }], error: null })
 
     const res = await callRoute(validToken, ACK)
@@ -407,13 +421,56 @@ describe('Seen: the driver confirms a partner change (Phase 99, D-13, T-99-26)',
     expect(Number.isNaN(Date.parse((calls.update[0] as { driver_seen_at: string }).driver_seen_at))).toBe(false)
     expect(calls.eq).toEqual([
       ['assignment_id', 'assign-1'],
+      ['kind', 'update'],
       ['outcome', 'applied'],
       ['driver_notice', true],
     ])
     expect(calls.is).toEqual([['driver_seen_at', null]])
+    expect(calls.lte).toEqual([['created_at', AT]])
     expect(calls.select).toEqual(['id'])
     expect(stubSupabaseFrom).not.toHaveBeenCalledWith('bookings')
     expect(mockAdvance).not.toHaveBeenCalled()
+  })
+
+  it('does not stamp a change that was created after the block the driver was shown', async () => {
+    type Row = Record<string, unknown> & { id: string; created_at: string; driver_seen_at: string | null }
+    const event = (id: string, created_at: string): Row => ({
+      id,
+      created_at,
+      assignment_id: 'assign-1',
+      kind: 'update',
+      outcome: 'applied',
+      driver_notice: true,
+      driver_seen_at: null,
+    })
+    const rows = [event('shown', AT), event('later', '2026-12-22T00:07:00.000001+00:00')]
+    stubSupabaseFrom.mockImplementation((table: string) => {
+      if (table !== 'gnet_partner_events') {
+        return { select: () => ({ eq: () => ({ single: async () => ({ data: makeAssignmentRow(), error: null }) }) }) }
+      }
+      return {
+        update: (payload: { driver_seen_at: string }) => {
+          const tests: Array<(row: Row) => boolean> = []
+          const chain = {
+            eq: (col: string, val: unknown) => (tests.push((row) => row[col] === val), chain),
+            is: (col: string, val: unknown) => (tests.push((row) => row[col] === val), chain),
+            lte: (col: string, val: string) => (tests.push((row) => Date.parse(row[col] as string) <= Date.parse(val)), chain),
+            select: async () => {
+              const hit = rows.filter((row) => tests.every((test) => test(row)))
+              hit.forEach((row) => (row.driver_seen_at = payload.driver_seen_at))
+              return { data: hit.map((row) => ({ id: row.id })), error: null }
+            },
+          }
+          return chain
+        },
+      }
+    })
+
+    const res = await callRoute(validToken, ACK)
+
+    expect(await res.json()).toEqual({ ok: true, seen: 1 })
+    expect(rows[0].driver_seen_at).not.toBeNull()
+    expect(rows[1].driver_seen_at).toBeNull()
   })
 
   it('answers seen 0 when there is nothing left to confirm', async () => {

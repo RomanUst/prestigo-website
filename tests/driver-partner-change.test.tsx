@@ -14,13 +14,14 @@ const h = vi.hoisted(() => ({
   getNoShowThresholds: vi.fn(),
   getStartGate: vi.fn(),
   getNoShowView: vi.fn(),
+  refresh: vi.fn(),
 }))
 
 vi.mock('@/components/booking/RouteMap', () => ({
   default: () => <div data-testid="route-map" role="img" aria-label="Route map" />,
 }))
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ refresh: h.refresh, push: vi.fn(), replace: vi.fn() }),
   redirect: vi.fn(),
   permanentRedirect: vi.fn(),
   usePathname: () => '/',
@@ -366,6 +367,7 @@ describe('TripScreen: the "Changed by partner" block', () => {
   beforeEach(() => {
     fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
+    h.refresh.mockClear()
   })
 
   it('names what changed in driver words, with a Seen button, above the passenger card and the sheet', () => {
@@ -422,7 +424,7 @@ describe('TripScreen: the "Changed by partner" block', () => {
     expect(screen.getByRole('button', { name: 'Mark arrival at stop 1' })).toBeEnabled()
   })
 
-  it('Seen posts only the action and the block disappears on ok', async () => {
+  it('Seen posts the action with the time of the block on screen, and the block disappears on ok', async () => {
     fetchMock.mockImplementation(() => jsonResponse(200, { ok: true, seen: 1 }))
     const user = userEvent.setup()
     render(<TripScreen {...makeProps({ partnerChange: CHANGE })} />)
@@ -434,10 +436,23 @@ describe('TripScreen: the "Changed by partner" block', () => {
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe(`/api/driver/trip/${TOKEN}/progress`)
     expect(init.method).toBe('POST')
-    expect(JSON.parse(init.body)).toEqual({ action: 'ack_partner_change' })
+    expect(JSON.parse(init.body)).toEqual({ action: 'ack_partner_change', at: AT })
+  })
+
+  it('a link that died meanwhile refreshes the page and shows no error line', async () => {
+    fetchMock.mockImplementation(() => jsonResponse(400, { error: 'invalid_token' }))
+    const user = userEvent.setup()
+    render(<TripScreen {...makeProps({ partnerChange: CHANGE })} />)
+
+    await user.click(screen.getByRole('button', { name: 'Seen' }))
+
+    await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
+    expect(within(block()).queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(block()).getByRole('button', { name: 'Seen' })).toBeEnabled()
   })
 
   it.each([
+    ['a 400 that is not a dead link', () => jsonResponse(400, { error: 'Invalid payload' })],
     ['a 500', () => jsonResponse(500, { error: 'update_failed' })],
     ['a 429', () => jsonResponse(429, { error: 'Too many requests' })],
     ['an ok status without ok: true', () => jsonResponse(200, {})],
@@ -482,5 +497,9 @@ describe('TripScreen: the "Changed by partner" block', () => {
 
     rerender(<TripScreen {...makeProps({ partnerChange: { labels: ['Flight'], at: LATER } })} />)
     expect(block()).toHaveTextContent('Changed: Flight. The details on this screen are up to date.')
+
+    // The next press confirms the new block with its own time.
+    await user.click(screen.getByRole('button', { name: 'Seen' }))
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ action: 'ack_partner_change', at: LATER })
   })
 })
