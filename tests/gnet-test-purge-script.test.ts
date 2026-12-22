@@ -275,3 +275,156 @@ describe('listing mode', () => {
     expect(r.stderr).toContain('Nothing was removed.')
   })
 })
+
+describe('delete mode', () => {
+  const PHRASE = 'DELETE 2 TEST RESERVATIONS'
+  const PURGED = { status: 'purged', count: 2, run_id: '11111111-2222-4333-8444-555555555555' }
+  const input = (typed: string) => `${KEY}\n${typed}\n`
+
+  function sentBody(call: Call): Record<string, unknown> {
+    return JSON.parse(call.args[call.args.indexOf('--data') + 1])
+  }
+
+  it('lists first, asks for the phrase with the count and then deletes with the listed count and fingerprint', () => {
+    canned('list', { body: listing() })
+    canned('delete', { body: PURGED })
+    const r = run([PROJECT_URL, '--delete'], input(PHRASE))
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('Removable (2)')
+    expect(r.stdout).toContain(PHRASE)
+    expect(r.stdout.indexOf('Removable (2)')).toBeLessThan(r.stdout.indexOf(PHRASE))
+    expect(r.stdout).toContain('Removed 2 test reservations.')
+    expect(r.stdout).toContain(PURGED.run_id)
+    expect(r.out).not.toContain('Nothing was removed')
+
+    const made = calls()
+    expect(made).toHaveLength(2)
+    expect(made[0].url).toBe(`${PROJECT_URL}/rest/v1/rpc/gnet_test_purge_list`)
+    expect(made[1].url).toBe(`${PROJECT_URL}/rest/v1/rpc/gnet_test_purge_delete`)
+    const body = sentBody(made[1])
+    expect(Object.keys(body).sort()).toEqual(['p_actor', 'p_expected_count', 'p_fingerprint'])
+    expect(body.p_expected_count).toBe(2)
+    expect(body.p_fingerprint).toBe(FINGERPRINT)
+    expect(body.p_actor).toMatch(/^gnet-test-purge:.+/)
+    expect(String(body.p_actor).length).toBeLessThanOrEqual(200)
+    expect(made[1].args).toContain('--config')
+  })
+
+  it('asks for the key once, uses it for both calls and puts it in no argument', () => {
+    canned('list', { body: listing() })
+    canned('delete', { body: PURGED })
+    const r = run([PROJECT_URL, '--delete'], input(PHRASE))
+    expect(r.code).toBe(0)
+    for (const call of calls()) {
+      expect(call.config).toContain(`header = "apikey: ${KEY}"`)
+      expect(call.config).toContain(`header = "Authorization: Bearer ${KEY}"`)
+      expect(call.config).toContain('header = "Content-Type: application/json"')
+      expect(call.env).not.toContain(KEY)
+      for (const a of call.args) expect(a).not.toContain(KEY)
+    }
+    expect(r.out).not.toContain(KEY)
+  })
+
+  it.each([
+    ['another count', `${KEY}\nDELETE 3 TEST RESERVATIONS\n`],
+    ['lower case', `${KEY}\ndelete 2 test reservations\n`],
+    ['extra text', `${KEY}\n${PHRASE} please\n`],
+    ['a trailing space', `${KEY}\n${PHRASE} \n`],
+    ['a leading space', `${KEY}\n ${PHRASE}\n`],
+    ['yes', `${KEY}\nyes\n`],
+    ['an empty line', `${KEY}\n\n`],
+    ['end of input', `${KEY}\n`],
+    ['the phrase without a line end', `${KEY}\n${PHRASE}`],
+  ])('does not delete after %s', (_name, typed) => {
+    canned('list', { body: listing() })
+    canned('delete', { body: PURGED })
+    const r = run([PROJECT_URL, '--delete'], typed)
+    expect(r.code).toBe(1)
+    expect(calls()).toHaveLength(1)
+    expect(r.out).toContain('Nothing was removed.')
+  })
+
+  it('never asks and never deletes when the listing is blocked, even with removable reservations', () => {
+    canned('list', {
+      body: listing({ status: 'blocked', reason: 'money_trace', blocked: [{ reference: 'PRG-PAID-0001', reason: 'money_trace' }] }),
+    })
+    canned('delete', { body: PURGED })
+    const r = run([PROJECT_URL, '--delete'], input(PHRASE))
+    expect(r.code).toBe(1)
+    expect(calls()).toHaveLength(1)
+    expect(r.out).not.toContain('TEST RESERVATIONS')
+    expect(r.out).toContain('Reason: money_trace')
+  })
+
+  it('stops with "nothing to remove" when the count is 0', () => {
+    canned('list', { body: listing({ removable: [], count: 0 }) })
+    canned('delete', { body: PURGED })
+    const r = run([PROJECT_URL, '--delete'], input('DELETE 0 TEST RESERVATIONS'))
+    expect(r.code).toBe(0)
+    expect(calls()).toHaveLength(1)
+    expect(r.stdout).toContain('There is nothing to remove.')
+    expect(r.out).not.toContain('DELETE 0')
+  })
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['mismatch', { status: 'mismatch', count: 3 }, 'the set changed'],
+    ['blocked', { status: 'blocked', reason: 'money_trace', detail: null }, 'Reason: money_trace'],
+    ['nothing', { status: 'nothing' }, 'no removable reservation'],
+    ['invalid', { status: 'invalid' }, 'refused the request'],
+  ])('reports the answer %s and ends non-zero', (_name, body, words) => {
+    canned('list', { body: listing() })
+    canned('delete', { body })
+    const r = run([PROJECT_URL, '--delete'], input(PHRASE))
+    expect(r.code).toBe(1)
+    expect(calls()).toHaveLength(2)
+    expect(r.out).toContain(words)
+    expect(r.out).toContain('Nothing was removed.')
+  })
+
+  it.each([400, 401, 404, 409, 500])('says nothing was removed after HTTP %i from the delete', (status) => {
+    canned('list', { body: listing() })
+    canned('delete', { status, body: { code: 'P0001', message: 'RAW-BODY-MARKER' } })
+    const r = run([PROJECT_URL, '--delete'], input(PHRASE))
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('Nothing was removed.')
+    expect(r.out).not.toContain('RAW-BODY-MARKER')
+    expect(calls()).toHaveLength(2)
+  })
+
+  it.each<[string, Answer]>([
+    ['no answer', { exit: 28 }],
+    ['a gateway error', { status: 504, raw: '<html>RAW-BODY-MARKER</html>' }],
+    ['an unreadable success', { status: 200, raw: '<html>RAW-BODY-MARKER</html>' }],
+    ['a success with an unknown status', { body: { status: 'RAW-BODY-MARKER' } }],
+  ])('does not claim that nothing was removed after %s to the delete', (_name, answer) => {
+    canned('list', { body: listing() })
+    canned('delete', answer)
+    const r = run([PROJECT_URL, '--delete'], input(PHRASE))
+    expect(r.code).toBe(3)
+    expect(r.out).not.toContain('Nothing was removed')
+    expect(r.stderr).toContain('not known')
+    expect(r.stderr).toContain('without --delete')
+    expect(r.out).not.toContain('RAW-BODY-MARKER')
+    expect(calls()).toHaveLength(2) // never sent a second time
+  })
+
+  it.each([
+    ['an unknown flag', [PROJECT_URL, '--force']],
+    ['a short flag', [PROJECT_URL, '-d']],
+    ['the flag twice', [PROJECT_URL, '--delete', '--delete']],
+    ['the flag before the address', ['--delete', PROJECT_URL]],
+    ['the flag alone', ['--delete']],
+  ])('refuses %s before asking for the key', (_name, args) => {
+    canned('list', { body: listing() })
+    const r = run(args, input(PHRASE))
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain('Usage')
+    expect(calls()).toHaveLength(0)
+  })
+
+  it('names the flag, the phrase and only the two purge functions', () => {
+    expect(text).toContain('--delete')
+    expect(text).toContain('TEST RESERVATIONS')
+    expect(text).toContain('rest/v1/rpc/gnet_test_purge_delete')
+  })
+})
