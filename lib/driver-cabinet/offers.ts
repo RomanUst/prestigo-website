@@ -9,6 +9,7 @@ import { formatVehicleLabel } from '@/lib/email'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'
 import { driverFeeLabel, dropoffText, firstNameOf, pragueDayLabel, tourDropoffText } from '@/lib/driver-cabinet/format'
+import { isTestBooking } from '@/lib/gnet-test-flag'
 
 // Minimal structural type of the service client: the tests pass an in-memory stand-in.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -19,7 +20,7 @@ type ServiceClient = { from: (table: string) => any }
  * tests/driver-cabinet-offers.test.ts asserts the recorded select strings against that list.
  */
 export const OFFER_SELECT =
-  'id, status, created_at, booking_id, bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk, trip_type, tour_title)'
+  'id, status, created_at, booking_id, bookings!inner(id, status, pickup_date, pickup_time, pickup_utc, origin_address, destination_address, client_first_name, vehicle_class, driver_price_czk, trip_type, tour_title, is_test)'
 
 export interface OfferView {
   assignmentId: string
@@ -31,6 +32,8 @@ export interface OfferView {
   firstName: string
   vehicleLabel: string
   feeLabel: string | null
+  /** A test trip (Phase 100 D-10): the card carries the TEST mark. Missing means not test. */
+  isTest?: boolean
 }
 
 interface OfferBooking {
@@ -46,6 +49,7 @@ interface OfferBooking {
   driver_price_czk: number | null
   trip_type?: string | null
   tour_title?: string | null
+  is_test?: boolean | null
 }
 
 export interface OfferRow {
@@ -114,6 +118,7 @@ export async function listLiveOffers(
     firstName: firstNameOf(booking.client_first_name),
     vehicleLabel: formatVehicleLabel(booking.vehicle_class ?? ''),
     feeLabel: driverFeeLabel(booking.driver_price_czk),
+    isTest: isTestBooking(booking),
   }))
 }
 

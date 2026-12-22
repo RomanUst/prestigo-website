@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react'
 import { Inbox } from 'lucide-react'
+import { BadgeShell } from '@/components/admin/StatusBadge'
 import type { OfferView } from '@/lib/driver-cabinet/offers'
+import { DRIVER_SCREEN_TEXT } from '@/lib/gnet-test-flag'
 
 // Phase 94 plan 94-11 (DCAB-07; D-11, D-12): one live offer. Server-compatible (no hooks): the answer buttons arrive
 // through the actions slot from the OffersList client island. An unanswered offer shows only the day and time, the
 // route, the passenger's FIRST name, the class and the driver's own fee. Nothing else is in OfferView, so nothing else
-// can be rendered here.
+// can be rendered here. A test trip (Phase 100 D-10) also carries the TEST chip above the day label.
 
 const labelMuted = {
   fontSize: 'var(--driver-fs-label)',
@@ -88,6 +90,11 @@ export default function OfferCard({ offer, actions }: { offer: OfferView; action
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
         <div style={{ minWidth: 0 }}>
+          {offer.isTest ? (
+            <div style={{ display: 'flex', marginBottom: 4 }}>
+              <BadgeShell family="neutral" label={DRIVER_SCREEN_TEXT.chip} />
+            </div>
+          ) : null}
           <div style={{ ...labelMuted, fontWeight: 500 }}>{offer.dayLabel}</div>
           <div
             style={{
