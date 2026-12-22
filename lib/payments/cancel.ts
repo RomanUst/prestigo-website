@@ -37,6 +37,7 @@ import {
   type StatusActor,
 } from '@/lib/booking-status-service'
 import { getAcceptedDriver, sendDriverCancelledEmail } from '@/lib/email'
+import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 import { logEmail } from '@/lib/email-log'
 import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
@@ -274,22 +275,36 @@ function scheduleCancelNotices(input: CancelBookingInput, applied: AppliedCancel
 /**
  * The accepted driver of the booking gets one plain email "Trip cancelled" (D-03, T-89-29): the reference, the pickup
  * time and the trip link. Nothing about money and nothing about the client beyond the reference. No accepted driver,
- * no mail. Deduped with the email log.
+ * no mail. Deduped with the email log. A driver who is not a test driver hears nothing about a test booking
+ * (Phase 100, D-09).
  */
 async function notifyAssignedDriver(bookingId: string, booking: BookingRow, cancelledBy: 'client' | 'prestigo'): Promise<void> {
-  const { data, error } = await createSupabaseServiceClient()
+  const supabase = createSupabaseServiceClient()
+  const { data, error } = await supabase
     .from('driver_assignments')
-    .select('status, trip_token, drivers!inner(name, email)')
+    .select('status, driver_id, trip_token, drivers!inner(name, email)')
     .eq('booking_id', bookingId)
     .eq('status', 'accepted')
   if (error) throw new Error('driver lookup failed')
-  const assignments = (data ?? []) as unknown as Array<{ status: string; trip_token?: string | null; drivers?: unknown }>
+  const assignments = (data ?? []) as unknown as Array<{
+    status: string
+    driver_id: string
+    trip_token?: string | null
+    drivers?: unknown
+  }>
   const driver = getAcceptedDriver(assignments)
   if (!driver?.email) return
 
   const accepted = assignments.find((a) => a.status === 'accepted')
+  if (!accepted) return
+  // Asked before logEmail: a mail that is never sent leaves no log row. The rule reads the booking flag itself, so the
+  // columns of the cancel engine stay as they are.
+  if (!(await mayNotifyDriver(supabase, { bookingId, driverId: accepted.driver_id }))) {
+    console.log(`[cancel] driver notice skipped booking=${bookingId} code=test_booking_real_driver`)
+    return
+  }
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim().replace(/\/+$/, '')
-  const tripUrl = accepted?.trip_token ? `${siteUrl}/driver/trip/${accepted.trip_token}` : null
+  const tripUrl = accepted.trip_token ? `${siteUrl}/driver/trip/${accepted.trip_token}` : null
 
   const allowed = await logEmail({ bookingId, emailType: 'driver_cancelled', recipient: driver.email })
   if (!allowed) return
