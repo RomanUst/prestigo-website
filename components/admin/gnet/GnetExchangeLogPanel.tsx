@@ -30,7 +30,7 @@ const DASH = '-'
 const COLUMNS = ['Time', 'Exchange', 'Transaction ID', 'Booking', 'Answer', 'Details'] as const
 
 const HELPER =
-  'Every request GNet sent us and every status we sent to GNet, newest first. A request that did not become a booking is kept without passenger details.'
+  'Every request GNet sent us and every status we sent to GNet, newest first. A request that did not become a booking is kept without passenger details, addresses and notes.'
 const CAPTION = 'Times are Prague time.'
 const LOAD_ERROR = 'Could not load the exchange log. Refresh to retry.'
 const REFRESH = 'Refresh log'
@@ -55,6 +55,11 @@ const EMPTY = {
   unlinked: {
     heading: 'No requests without a booking',
     body: 'Refused reservations, quotes and invalid requests appear here.',
+  },
+  // Both filters on: the exchange may exist as a booking, which the checkbox hides.
+  searchUnlinked: {
+    heading: 'No request without a booking has this transaction ID',
+    body: `The match is exact. Untick "${UNLINKED_LABEL}" to see an exchange that became a booking.`,
   },
 } as const
 
@@ -176,7 +181,14 @@ export default function GnetExchangeLogPanel() {
     void load({ ...filters, tx: null })
   }
 
-  const empty = filters.tx ? EMPTY.search : filters.unlinked ? EMPTY.unlinked : EMPTY.all
+  const empty =
+    filters.tx && filters.unlinked
+      ? EMPTY.searchUnlinked
+      : filters.tx
+        ? EMPTY.search
+        : filters.unlinked
+          ? EMPTY.unlinked
+          : EMPTY.all
 
   return (
     <div>

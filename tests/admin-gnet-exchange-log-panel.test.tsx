@@ -262,9 +262,16 @@ function type(value: string) {
   fireEvent.change(searchField(), { target: { value } })
 }
 
-/** A full page of 50 rows, newest first. */
+/** A full page of 50 rows, newest first, each as light as a row can be: no transaction id, booking or message. */
 const fullPage = (prefix: string) =>
-  Array.from({ length: 50 }, (_, i) => row({ id: `${prefix}${i}`, transactionId: `TX-${prefix}${i}` }))
+  Array.from({ length: 50 }, (_, i) => row({ id: `${prefix}${i}`, transactionId: null }))
+
+/**
+ * For the cases that render a full page. The default of 5 seconds was passed when the whole suite ran in parallel.
+ * In them a button is found by its text: a role query over 50 rows and more is the slow part.
+ */
+const FULL_PAGE_TIMEOUT = 15_000
+const pressText = (text: string) => fireEvent.click(screen.getByText(text))
 
 /** A request that stays open until the returned function is called. */
 function holdNext() {
@@ -390,6 +397,7 @@ describe('GnetExchangeLogPanel: the empty state of each filter combination (UWR-
 })
 
 describe('GnetExchangeLogPanel: only requests without a booking, and Refresh log', () => {
+  // Its own time-out: a full page of 50 rows.
   it('adds unlinked=1, reloads from the newest row and removes it again', async () => {
     await renderLog(fullPage('a'), 'CURSOR-1')
     fetchMock.mockResolvedValueOnce(page([]))
@@ -404,7 +412,7 @@ describe('GnetExchangeLogPanel: only requests without a booking, and Refresh log
     fireEvent.click(unlinkedBox())
     await loaded()
     expect(urls()[2]).toBe(API)
-  })
+  }, FULL_PAGE_TIMEOUT)
 
   it('reloads the first page with the current filters', async () => {
     await renderLog([row({ id: 'r1' })])
@@ -448,6 +456,7 @@ describe('GnetExchangeLogPanel: only requests without a booking, and Refresh log
 })
 
 describe('GnetExchangeLogPanel: Show 50 older', () => {
+  // Its own time-out: 50 rows and more, rendered several times; slow when the whole suite runs in parallel.
   it('sends the cursor with the filters, appends without a duplicate and ends with End of the log.', async () => {
     await renderLog(fullPage('a'))
     fetchMock.mockResolvedValueOnce(page(fullPage('a'), 'CUR/1='))
@@ -455,20 +464,20 @@ describe('GnetExchangeLogPanel: Show 50 older', () => {
     await loaded()
 
     fetchMock.mockResolvedValueOnce(page([row({ id: 'a49' }), row({ id: 'older' })], 'CUR-2'))
-    press('Show 50 older')
+    pressText('Show 50 older')
     await loaded()
     expect(urls()[2]).toBe(`${API}?unlinked=1&cursor=CUR%2F1%3D`)
     expect(rowIds()).toEqual([...fullPage('a').map((r) => r.id), 'older'])
     expect(screen.queryByText('End of the log.')).toBeNull()
 
     fetchMock.mockResolvedValueOnce(page([row({ id: 'oldest' })]))
-    press('Show 50 older')
+    pressText('Show 50 older')
     await loaded()
     expect(urls()[3]).toBe(`${API}?unlinked=1&cursor=CUR-2`)
     expect(rowIds().slice(-2)).toEqual(['older', 'oldest'])
-    expect(screen.queryByRole('button', { name: 'Show 50 older' })).toBeNull()
+    expect(screen.queryByText('Show 50 older')).toBeNull()
     expect(screen.getByText('End of the log.')).toBeInTheDocument()
-  })
+  }, FULL_PAGE_TIMEOUT)
 
   it('shows neither the button nor the end line for a first page shorter than a full page', async () => {
     await renderLog([row({ id: 'r1' })])
@@ -476,32 +485,35 @@ describe('GnetExchangeLogPanel: Show 50 older', () => {
     expect(screen.queryByText('End of the log.')).toBeNull()
   })
 
+  // Its own time-out: a full page of 50 rows.
   it('reads Loading... and is disabled while the older page runs; the rows stay', async () => {
     await renderLog(fullPage('a'), 'CUR-1')
     const finish = holdNext()
-    press('Show 50 older')
-    expect(button('Loading...')).toBeDisabled()
-    fireEvent.click(button('Loading...'))
+    pressText('Show 50 older')
+    expect(screen.getByText('Loading...')).toBeDisabled()
+    pressText('Loading...')
     expect(urls()).toHaveLength(2)
     expect(rowIds()).toHaveLength(50)
     await finish(page([row({ id: 'older' })]))
     expect(rowIds()).toHaveLength(51)
-  })
+  }, FULL_PAGE_TIMEOUT)
 
+  // Its own time-out: a full page of 50 rows.
   it('keeps the rows and the button when an older page fails, and tries again', async () => {
     await renderLog(fullPage('a'), 'CUR-1')
     fetchMock.mockResolvedValueOnce(response({ error: 'DB read failed' }, 500))
-    press('Show 50 older')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load older exchanges. Try again.')
+    pressText('Show 50 older')
+    const failure = await screen.findByText('Could not load older exchanges. Try again.')
+    expect(failure.getAttribute('role')).toBe('alert')
     expect(rowIds()).toHaveLength(50)
 
     fetchMock.mockResolvedValueOnce(page([row({ id: 'older' })]))
-    press('Show 50 older')
+    pressText('Show 50 older')
     await loaded()
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText('Could not load older exchanges. Try again.')).toBeNull()
     expect(rowIds()).toHaveLength(51)
     expect(urls()[2]).toBe(`${API}?cursor=CUR-1`)
-  })
+  }, FULL_PAGE_TIMEOUT)
 
   it('keeps the rows on screen when an older page holds one bad element (UWR-03)', async () => {
     await renderLog([row({ id: 'r1' })], 'CUR-1')
@@ -512,16 +524,17 @@ describe('GnetExchangeLogPanel: Show 50 older', () => {
     expect(button('Show 50 older')).toBeInTheDocument()
   })
 
+  // Its own time-out: a full page of 50 rows.
   it('drops an older page that arrives after the log was reloaded', async () => {
     await renderLog(fullPage('a'), 'CUR-1')
     const finish = holdNext()
-    press('Show 50 older')
+    pressText('Show 50 older')
     fetchMock.mockResolvedValueOnce(page([row({ id: 'fresh' })]))
-    press('Refresh log')
+    pressText('Refresh log')
     await loaded()
     await finish(page([row({ id: 'late' })]))
     expect(rowIds()).toEqual(['fresh'])
-  })
+  }, FULL_PAGE_TIMEOUT)
 })
 
 describe('GnetExchangeLogPanel: one request per press', () => {
@@ -612,15 +625,16 @@ describe('GnetExchangeLogPanel: the row detail', () => {
     expect(toggle('r1').getAttribute('aria-expanded')).toBe('false')
   })
 
+  // Its own time-out: 50 rows and an opened entry, rendered several times; slow when the whole suite runs in parallel.
   it('keeps an opened row when older rows are added', async () => {
     await renderLog(fullPage('a'), 'CUR-1')
     fetchMock.mockResolvedValueOnce(bodies())
     fireEvent.click(toggle('a0'))
     await screen.findByTestId('gnet-exchange-json-a0-request')
     fetchMock.mockResolvedValueOnce(page([row({ id: 'older' })]))
-    press('Show 50 older')
+    pressText('Show 50 older')
     await screen.findByTestId('gnet-log-row-older')
     expect(screen.getByTestId('gnet-exchange-json-a0-request')).toBeVisible()
     expect(urls()).toHaveLength(3)
-  })
+  }, FULL_PAGE_TIMEOUT)
 })
