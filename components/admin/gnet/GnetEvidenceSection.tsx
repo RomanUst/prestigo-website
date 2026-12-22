@@ -1,8 +1,8 @@
 'use client'
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { BadgeShell } from '../StatusBadge'
-import { gnetDisplay, type AdminBooking, type AdminLocationParts } from '../bookingTypes'
+import { STATUS_LABELS, gnetDisplay, type AdminBooking, type AdminLocationParts } from '../bookingTypes'
 import {
   GnetAddressParts,
   GnetAirportLine,
@@ -10,7 +10,11 @@ import {
   GnetVehicleLine,
   hasGnetNotes,
 } from './GnetBookingBits'
+import { GnetExchangeList } from './GnetExchangeList'
+import { formatExchangeTime } from './pushTime'
 import { vehicleLabel } from '@/lib/fleet'
+import type { BookingEvidence, EvidencePartnerEvent, EvidencePartnerValue } from '@/lib/gnet-exchange-read'
+import { officeFieldLabel } from '@/lib/gnet-partner-change'
 import {
   DISPLAY_NOTE_SCOPES,
   clientNameDisplay,
@@ -23,8 +27,8 @@ import {
 
 // Phase 100 plan 29 (CERT-02, D-26, D-27, A-07, A-08): everything GNet asks to see for one reservation, in a fixed order,
 // in the booking view of a GNet booking. Closed by default; while closed there is no body and no request. Read only: no
-// control here changes data. Items 1 to 5 read the booking already on screen. Partner text is React text and wraps,
-// never markup (T-100-115).
+// control here changes data. Items 1 to 5 read the booking already on screen; items 6 to 8 come from one request made on
+// opening. Every failure stays inside the section. Partner text is React text and wraps, never markup (T-100-115).
 
 const TITLE = 'GNet evidence'
 const HELPER = "The reservation as GNet's reviewer asks to see it, the partner's changes and the exchange. Read only."
@@ -42,6 +46,23 @@ const OFFICE_ONLY = 'Office only'
 const NEVER_SHOWN = 'Never shown to the driver.'
 const NOTES_FOOTER = 'To change what the driver sees, use Partner notes above.'
 const NO_NOTES = 'The partner sent no notes.'
+const CHANGED_HELPER =
+  'The partner has changed this reservation since the first request. Earlier values are under Partner changes below.'
+const RELOAD = 'Reload evidence'
+const LOAD_ERROR =
+  'Could not load the partner requests and the exchange. The fields above come from the booking and are complete.'
+const TRY_AGAIN = 'Try again'
+const REASON_SENT = 'Reason sent to the partner:'
+const VALUES_UNREADABLE = 'Old and new values could not be read. See Change history above.'
+const NO_CHANGE = 'The partner has not sent a change for this reservation.'
+const EVENTS_UNREADABLE = 'Could not read the partner requests.'
+const ANSWERED_CANCELLED = 'We answered: cancelled.'
+const STATUS_BEFORE = 'Status before the cancel:'
+const EXACT_ANSWER = 'The exact answer is in the exchange below.'
+const NO_CANCEL = 'The partner has not asked to cancel this reservation.'
+// The history field names of a partner request (migrations 116 and 117).
+const ASKED_PREFIX = 'partner_request:'
+const CANCEL_FIELD = 'partner_cancel'
 
 const HEADINGS = {
   1: ['Pickup date and time', 'FI-3'],
@@ -231,11 +252,157 @@ function Notes({ booking }: { booking: AdminBooking }) {
   )
 }
 
+function EventHeader({ family, label, at }: { family: 'ok' | 'amber' | 'danger'; label: string; at: string }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+      <BadgeShell family={family} label={label} />
+      <time dateTime={at} style={{ ...mutedLabel, fontVariantNumeric: 'tabular-nums' }}>
+        {formatExchangeTime(at)}
+      </time>
+    </div>
+  )
+}
+
+function Reason({ text }: { text: string | null }) {
+  if (!text) return null
+  return (
+    <>
+      <p style={mutedLabel}>{REASON_SENT}</p>
+      <p style={textStyle}>{text}</p>
+    </>
+  )
+}
+
+/** A value belongs to the event written at the same instant: the two strings are compared, never parsed dates. */
+function valueOf(values: EvidencePartnerValue[] | null, at: string, field: string): EvidencePartnerValue | null {
+  return values?.find((v) => v.at === at && v.field === field) ?? null
+}
+
+function PartnerChanges({
+  events,
+  values,
+}: {
+  events: EvidencePartnerEvent[] | null
+  values: EvidencePartnerValue[] | null
+}) {
+  if (events === null) return <p style={mutedText}>{EVENTS_UNREADABLE}</p>
+  const updates = events
+    .filter((e) => e.kind === 'update')
+    .map((event) => {
+      const prefix = event.outcome === 'refused' ? ASKED_PREFIX : ''
+      return { event, lines: event.fields.map((field) => ({ field, value: valueOf(values, event.at, prefix + field) })) }
+    })
+  if (updates.length === 0) return <p style={mutedText}>{NO_CHANGE}</p>
+  const incomplete = updates.some((u) => u.lines.some((l) => l.value === null))
+  return (
+    <>
+      <ol style={plainList}>
+        {updates.map(({ event, lines }) => (
+          <li key={event.id} style={{ ...column, gap: '4px' }}>
+            {event.outcome === 'refused' ? (
+              <EventHeader family="amber" label="Refused" at={event.at} />
+            ) : (
+              <EventHeader family="ok" label="Applied" at={event.at} />
+            )}
+            <Reason text={event.reasonText} />
+            {lines.map(({ field, value }) => (
+              <p key={field} style={preWrap}>
+                {value
+                  ? `${officeFieldLabel(field)}: ${value.oldValue || '-'} → ${value.newValue || '-'}`
+                  : officeFieldLabel(field)}
+              </p>
+            ))}
+          </li>
+        ))}
+      </ol>
+      {incomplete && <p style={mutedLabel}>{VALUES_UNREADABLE}</p>}
+    </>
+  )
+}
+
+function PartnerCancel({ data }: { data: BookingEvidence }) {
+  if (data.partnerEvents === null) return <p style={mutedText}>{EVENTS_UNREADABLE}</p>
+  const cancels = data.partnerEvents.filter((e) => e.kind === 'cancel')
+  if (cancels.length === 0) return <p style={mutedText}>{NO_CANCEL}</p>
+  return (
+    <>
+      <ol style={plainList}>
+        {cancels.map((event) => {
+          const before = valueOf(data.partnerValues, event.at, CANCEL_FIELD)?.oldValue
+          return (
+            <li key={event.id} style={{ ...column, gap: '4px' }}>
+              {event.outcome === 'refused' ? (
+                <>
+                  <EventHeader family="amber" label="Refused" at={event.at} />
+                  <Reason text={event.reasonText} />
+                </>
+              ) : (
+                <>
+                  <EventHeader family="danger" label="Cancelled" at={event.at} />
+                  <p style={textStyle}>{ANSWERED_CANCELLED}</p>
+                  {before && <p style={textStyle}>{`${STATUS_BEFORE} ${STATUS_LABELS[before] ?? before}.`}</p>}
+                </>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      {(data.exchanges?.length ?? 0) > 0 && <p style={mutedLabel}>{EXACT_ANSWER}</p>}
+    </>
+  )
+}
+
+type EvidenceState = { status: 'loading' } | { status: 'error' } | { status: 'loaded'; data: BookingEvidence }
+
+/** A part that is not a list reads as "could not be read", so a wrong answer never breaks the booking view. */
+function toEvidence(body: unknown): BookingEvidence {
+  if (!body || typeof body !== 'object') throw new Error('gnet_evidence_shape')
+  const answer = body as Partial<Record<keyof BookingEvidence, unknown>>
+  const list = <T,>(part: unknown): T[] | null => (Array.isArray(part) ? (part as T[]) : null)
+  return {
+    logStartsOn: typeof answer.logStartsOn === 'string' ? answer.logStartsOn : null,
+    exchanges: list(answer.exchanges),
+    partnerEvents: list(answer.partnerEvents),
+    partnerValues: list(answer.partnerValues),
+  }
+}
+
+const textButton: React.CSSProperties = {
+  ...textStyle,
+  minHeight: '44px',
+  minWidth: '44px',
+  padding: 0,
+  background: 'none',
+  border: 'none',
+  textDecoration: 'underline',
+  cursor: 'pointer',
+}
+
 export function GnetEvidenceSection({ booking }: { booking: AdminBooking }) {
   const id = booking.id
   const [open, setOpen] = useState(false)
+  const [evidence, setEvidence] = useState<EvidenceState>({ status: 'loading' })
+  // A second press before the answer must not send a second request.
+  const inFlight = useRef(false)
   const buttonId = `gnet-evidence-button-${id}`
   const bodyId = `gnet-evidence-body-${id}`
+  const data = evidence.status === 'loaded' ? evidence.data : null
+  const changed = data?.partnerEvents?.some((e) => e.kind === 'update' && e.outcome === 'applied') ?? false
+
+  async function load() {
+    if (inFlight.current) return
+    inFlight.current = true
+    setEvidence({ status: 'loading' })
+    try {
+      const res = await fetch(`/api/admin/bookings/${id}/gnet-evidence`)
+      if (!res.ok) throw new Error('gnet_evidence_fetch_failed')
+      setEvidence({ status: 'loaded', data: toEvidence(await res.json()) })
+    } catch {
+      setEvidence({ status: 'error' })
+    } finally {
+      inFlight.current = false
+    }
+  }
 
   return (
     <section data-testid={`gnet-evidence-${id}`} style={{ ...column, gap: '4px' }}>
@@ -249,7 +416,9 @@ export function GnetEvidenceSection({ booking }: { booking: AdminBooking }) {
           aria-controls={bodyId}
           onClick={(e) => {
             e.stopPropagation()
-            setOpen((v) => !v)
+            // Every opening asks again.
+            if (!open) void load()
+            setOpen(!open)
           }}
           style={{
             ...textStyle,
@@ -278,11 +447,22 @@ export function GnetEvidenceSection({ booking }: { booking: AdminBooking }) {
       <p style={mutedLabel}>{HELPER}</p>
       {open && (
         <div id={bodyId} role="region" aria-labelledby={buttonId} style={{ display: 'flex', flexDirection: 'column' }}>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              void load()
+            }}
+            style={{ ...textButton, alignSelf: 'flex-end' }}
+          >
+            {RELOAD}
+          </button>
           <Item n={1} id={id}>
             <p style={{ ...textStyle, fontVariantNumeric: 'tabular-nums' }}>
               {`${booking.pickup_date} · ${booking.pickup_time}`}
             </p>
             <p style={mutedLabel}>{PICKUP_HELPER}</p>
+            {changed && <p style={mutedLabel}>{CHANGED_HELPER}</p>}
           </Item>
           <Item n={2} id={id}>
             <Route booking={booking} />
@@ -296,11 +476,48 @@ export function GnetEvidenceSection({ booking }: { booking: AdminBooking }) {
           <Item n={5} id={id}>
             <Notes booking={booking} />
           </Item>
-          {([6, 7, 8] as const).map((n) => (
-            <Item key={n} n={n} id={id}>
-              <p style={mutedText}>{LOADING}</p>
-            </Item>
-          ))}
+          {evidence.status === 'loading' &&
+            ([6, 7, 8] as const).map((n) => (
+              <Item key={n} n={n} id={id}>
+                <p style={mutedText}>{LOADING}</p>
+              </Item>
+            ))}
+          {evidence.status === 'error' && (
+            <div
+              role="alert"
+              style={{ ...column, alignItems: 'flex-start', borderTop: '1px solid var(--admin-border)', padding: '16px 0' }}
+            >
+              <p style={{ ...textStyle, color: 'var(--status-danger-fg)' }}>{LOAD_ERROR}</p>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void load()
+                }}
+                style={textButton}
+              >
+                {TRY_AGAIN}
+              </button>
+            </div>
+          )}
+          {data && (
+            <>
+              <Item n={6} id={id}>
+                <PartnerChanges events={data.partnerEvents} values={data.partnerValues} />
+              </Item>
+              <Item n={7} id={id}>
+                <PartnerCancel data={data} />
+              </Item>
+              <Item n={8} id={id}>
+                <GnetExchangeList
+                  rows={data.exchanges}
+                  logStartsOn={data.logStartsOn}
+                  idSuffix={id}
+                  bookingCreatedAt={booking.created_at}
+                />
+              </Item>
+            </>
+          )}
         </div>
       )}
     </section>
