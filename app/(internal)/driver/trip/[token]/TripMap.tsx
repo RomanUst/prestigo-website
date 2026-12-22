@@ -1,12 +1,15 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
-import RouteMap from '@/components/booking/RouteMap'
+import RouteMap, { resolveRouteEndpoints } from '@/components/booking/RouteMap'
 import type { PlaceResult } from '@/types/booking'
 
 // UI-SPEC E2: fluid height so map, collapsed sheet and the 64px control fit a 360x640 phone.
 const MAP_HEIGHT = 'clamp(200px, 32dvh, 320px)'
+
+// How long the address lookup may take before the placeholder replaces "Loading map…".
+const LOOKUP_TIMEOUT_MS = 12_000
 
 export interface TripMapProps {
   origin: { lat: number; lng: number } | null
@@ -54,8 +57,8 @@ function formatKm(km: number): string {
 /**
  * Route map for the driver trip screen (D-18, UI-SPEC "TripScreen" row 3).
  * The distance chip sits top-left; nothing is ever positioned over the bottom of the map so the
- * Google logo and attribution stay visible (Maps ToS). With a missing coordinate pair RouteMap is
- * not mounted and a placeholder explains the Navigate fallback.
+ * Google logo and attribution stay visible (Maps ToS). A missing coordinate pair is looked up from the
+ * address; only when that finds nothing (or there is no address) a placeholder explains the Navigate fallback.
  */
 export default function TripMap({
   origin,
@@ -68,12 +71,58 @@ export default function TripMap({
   const [info, setInfo] = useState<{ km: number; min: number } | null>(null)
   const [failed, setFailed] = useState(false)
 
+  // Manual and partner bookings are stored without coordinates. When a pair is missing but the address is there,
+  // the two end points are looked up once from the addresses; the lookup is keyed on primitives, so the 30 s
+  // router.refresh() never repeats it.
+  const pLat = origin?.lat ?? null
+  const pLng = origin?.lng ?? null
+  const qLat = destination?.lat ?? null
+  const qLng = destination?.lng ?? null
+  const hasOrigin = pLat !== null && pLng !== null
+  const hasDestination = qLat !== null && qLng !== null
+  const originText = originAddress.trim()
+  const destinationText = destinationAddress.trim()
+  const lookupKey =
+    (!hasOrigin || !hasDestination) && (hasOrigin || originText !== '') && (hasDestination || destinationText !== '')
+      ? `${pLat},${pLng}|${originText}|${qLat},${qLng}|${destinationText}`
+      : null
+  const [lookup, setLookup] = useState<{
+    key: string
+    points: { origin: { lat: number; lng: number }; destination: { lat: number; lng: number } } | null
+  } | null>(null)
+
+  useEffect(() => {
+    if (lookupKey === null) return
+    let cancelled = false
+    // A Maps library that never answers (blocked, offline) must not leave "Loading map…" up forever.
+    const giveUp = setTimeout(() => {
+      if (!cancelled) setLookup((current) => (current?.key === lookupKey ? current : { key: lookupKey, points: null }))
+    }, LOOKUP_TIMEOUT_MS)
+    resolveRouteEndpoints(
+      pLat !== null && pLng !== null ? { lat: pLat, lng: pLng } : originText,
+      qLat !== null && qLng !== null ? { lat: qLat, lng: qLng } : destinationText,
+    )
+      .then((points) => {
+        if (!cancelled) setLookup({ key: lookupKey, points })
+      })
+      .catch(() => {
+        if (!cancelled) setLookup({ key: lookupKey, points: null })
+      })
+    return () => {
+      cancelled = true
+      clearTimeout(giveUp)
+    }
+  }, [lookupKey, pLat, pLng, qLat, qLng, originText, destinationText])
+
+  const found = lookup !== null && lookup.key === lookupKey ? lookup.points : null
+  const looking = lookupKey !== null && (lookup === null || lookup.key !== lookupKey)
+
   // Stable identities: RouteMap rebuilds the map whenever origin / destination change by reference,
   // and router.refresh() hands this component fresh coordinate objects every 30 s. Key on primitives.
-  const oLat = origin?.lat ?? null
-  const oLng = origin?.lng ?? null
-  const dLat = destination?.lat ?? null
-  const dLng = destination?.lng ?? null
+  const oLat = hasOrigin ? pLat : (found?.origin.lat ?? null)
+  const oLng = hasOrigin ? pLng : (found?.origin.lng ?? null)
+  const dLat = hasDestination ? qLat : (found?.destination.lat ?? null)
+  const dLng = hasDestination ? qLng : (found?.destination.lng ?? null)
   const originPlace = useMemo<PlaceResult | null>(
     () => (oLat !== null && oLng !== null ? { address: originAddress, placeId: '', lat: oLat, lng: oLng } : null),
     [oLat, oLng, originAddress],
@@ -115,8 +164,14 @@ export default function TripMap({
             lineHeight: 1.5,
           }}
         >
-          <span style={{ color: 'var(--admin-text)', fontWeight: 500 }}>Map unavailable</span>
-          <span>Use the pickup and drop-off addresses below, or tap Navigate.</span>
+          {looking ? (
+            <span role="status">Loading map…</span>
+          ) : (
+            <>
+              <span style={{ color: 'var(--admin-text)', fontWeight: 500 }}>Map unavailable</span>
+              <span>Use the pickup and drop-off addresses below, or tap Navigate.</span>
+            </>
+          )}
         </div>
       </div>
     )

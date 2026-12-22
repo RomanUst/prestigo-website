@@ -171,38 +171,59 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [noShowDialogOpen, setNoShowDialogOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  // A short vertical swipe on the sheet head opens (up) or closes (down) the details; the tap on
-  // the handle still toggles. The click that follows a swipe is swallowed so it does not undo it.
+  // A short vertical swipe opens (up) or closes (down) the details; the tap on the handle still toggles.
+  // Collapsed: the whole sheet takes the swipe. Expanded: only the sheet head, the rest scrolls.
+  // Those areas carry touch-action: none, so the browser never turns the gesture into a scroll and
+  // cancels it. The swipe is decided while the finger moves, not only when it lifts. The click that
+  // follows a swipe is swallowed so it does not undo it.
   const swipeStart = useRef<{ x: number; y: number } | null>(null)
   const swipedRef = useRef(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const sheetRef = useRef<HTMLElement>(null)
+  const trySwipe = (point: { clientX: number; clientY: number } | undefined) => {
+    const start = swipeStart.current
+    if (!start || !point) return
+    const dx = point.clientX - start.x
+    const dy = point.clientY - start.y
+    // Vertical only, past the threshold.
+    if (Math.abs(dy) < SWIPE_MIN_PX || Math.abs(dx) > Math.abs(dy)) return
+    swipeStart.current = null
+    swipedRef.current = true
+    // The synthetic click follows touchend at once; never let a stale flag eat a later click.
+    window.setTimeout(() => {
+      swipedRef.current = false
+    }, 400)
+    setExpanded(dy < 0)
+  }
   const sheetSwipe = {
     onTouchStart: (e: TouchEvent) => {
       const t = e.touches[0]
       swipeStart.current = t ? { x: t.clientX, y: t.clientY } : null
       swipedRef.current = false
     },
+    onTouchMove: (e: TouchEvent) => trySwipe(e.touches[0]),
     onTouchCancel: () => {
       swipeStart.current = null
     },
     onTouchEnd: (e: TouchEvent) => {
-      const start = swipeStart.current
+      trySwipe(e.changedTouches[0])
       swipeStart.current = null
-      const t = e.changedTouches[0]
-      if (!start || !t) return
-      const dx = t.clientX - start.x
-      const dy = t.clientY - start.y
-      // Vertical only, past the threshold; a downward drag while the page is scrolled is a scroll
-      // back up, not a request to close the details.
-      if (Math.abs(dy) < SWIPE_MIN_PX || Math.abs(dx) > Math.abs(dy)) return
-      if (dy > 0 && window.scrollY > 0) return
-      swipedRef.current = true
-      // The synthetic click follows touchend at once; never let a stale flag eat a later click.
-      window.setTimeout(() => {
-        swipedRef.current = false
-      }, 400)
-      setExpanded(dy < 0)
     },
   }
+  const sheetSwipeProps = expanded ? {} : sheetSwipe
+  const headSwipeProps = expanded ? sheetSwipe : {}
+
+  // Opening the details brings the sheet to the top of the scroll area, so they are in view at once;
+  // closing returns to the map. The first render never scrolls.
+  const expandedOnce = useRef(false)
+  useEffect(() => {
+    if (!expanded && !expandedOnce.current) return
+    expandedOnce.current = true
+    const area = scrollRef.current
+    if (!area || typeof area.scrollTo !== 'function') return
+    const calm = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    area.scrollTo({ top: expanded ? (sheetRef.current?.offsetTop ?? 0) : 0, behavior: calm ? 'auto' : 'smooth' })
+  }, [expanded])
   // The note draft lives here: it survives collapsing the sheet and router.refresh() re-renders.
   const [noteDraft, setNoteDraft] = useState(initialNote ?? '')
   // Request time from this session's 200 answer; the refreshed server props take over afterwards.
@@ -550,6 +571,7 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
           completedAt,
         }}
         {...(cash ? { token, cash } : {})}
+        {...(backHref ? { backHref } : {})}
       />
     )
   }
@@ -561,13 +583,29 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
         width: '100%',
         maxWidth: 480,
         margin: '0 auto',
-        minHeight: '100dvh',
+        // The screen is exactly one viewport tall and never scrolls as a document: the content scrolls
+        // inside, the step control below it is a plain row at the bottom and cannot move.
+        height: '100dvh',
+        overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
         fontFamily: 'var(--font-montserrat)',
         color: 'var(--admin-text)',
       }}
     >
+      <div
+        ref={scrollRef}
+        data-testid="driver-trip-scroll"
+        style={{
+          position: 'relative',
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          overscrollBehavior: 'contain',
+          WebkitOverflowScrolling: 'touch',
+        }}
+      >
+      <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
       <header
         style={{
           boxSizing: 'border-box',
@@ -634,17 +672,20 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
       />
 
       <section
+        ref={sheetRef}
         aria-label="Trip"
+        {...sheetSwipeProps}
         style={{
           boxSizing: 'border-box',
           flex: 1,
+          touchAction: expanded ? 'auto' : 'none',
           marginTop: 16,
           background: 'var(--admin-surface)',
           border: '1px solid var(--admin-border)',
           borderBottom: 'none',
           borderRadius: 'var(--admin-radius-lg) var(--admin-radius-lg) 0 0',
           boxShadow: 'var(--admin-shadow-sheet)',
-          padding: '16px 24px 0',
+          padding: '16px 24px',
           display: 'flex',
           flexDirection: 'column',
           gap: 16,
@@ -662,8 +703,9 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
             }
             setExpanded((v) => !v)
           }}
-          {...sheetSwipe}
+          {...headSwipeProps}
           style={{
+            touchAction: 'none',
             boxSizing: 'border-box',
             alignSelf: 'center',
             width: '100%',
@@ -686,8 +728,8 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
         </button>
 
         <div
-          {...sheetSwipe}
-          style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}
+          {...headSwipeProps}
+          style={{ touchAction: 'none', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}
         >
           <div>
             <div
@@ -816,19 +858,26 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
           />
         ) : null}
 
-        <div
-          style={{
-            position: 'sticky',
-            bottom: 0,
-            zIndex: 2,
-            marginTop: 'auto',
-            background: 'var(--admin-surface)',
-            padding: '16px 0 calc(16px + env(safe-area-inset-bottom))',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
+      </section>
+      </div>
+      </div>
+
+      {/* Always the last row of the screen: outside the scroll area, so it never moves with the content. */}
+      <div
+        data-testid="driver-step-bar"
+        style={{
+          boxSizing: 'border-box',
+          flexShrink: 0,
+          background: 'var(--admin-surface)',
+          borderTop: '1px solid var(--admin-border)',
+          borderLeft: '1px solid var(--admin-border)',
+          borderRight: '1px solid var(--admin-border)',
+          padding: '16px 24px calc(16px + env(safe-area-inset-bottom))',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+        }}
+      >
           {banner ? (
             <div
               role={banner.kind === 'danger' ? 'alert' : 'status'}
@@ -850,8 +899,7 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
             </div>
           ) : null}
           <SlideToAdvance label={slideLabel} state={slideState} secondaryLine={secondaryLine} onActivate={activate} />
-        </div>
-      </section>
+      </div>
 
       <div aria-live="polite" style={visuallyHidden}>
         {announcement}

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { Banknote, CircleCheck } from 'lucide-react'
 import type { DriverTripCash } from '@/lib/driver-trip-step'
 import { BUSINESS_TEL_URL } from '@/lib/contact-channels'
@@ -13,6 +14,8 @@ export interface TripCompletedProps {
   /** Phase 89 (D-11): the trip token and the cash facts, present only for a cash_guarantee booking. */
   token?: string
   cash?: DriverTripCash
+  /** Set by the driver cabinet only: the ride list, so the closed screen is never a dead end. */
+  backHref?: string
 }
 
 // D-17: shown for a completed trip. The in-session variant (right after the driver completes) adds
@@ -29,7 +32,7 @@ const CASH_ERROR_WAIT = 'A card payment is being checked. Try again in a minute.
 const CASH_ERROR_RATE = 'Too many taps. Wait a moment.'
 const CASH_ERROR_OTHER = 'Could not send your answer. Try again.'
 
-export default function TripCompleted({ variant, summary, token, cash }: TripCompletedProps) {
+export default function TripCompleted({ variant, summary, token, cash, backHref }: TripCompletedProps) {
   const [settled, setSettled] = useState(cash?.state === 'settled')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -245,6 +248,32 @@ export default function TripCompleted({ variant, summary, token, cash }: TripCom
             </p>
           </section>
         )
+      ) : null}
+
+      {backHref ? (
+        <Link
+          href={backHref}
+          data-driver-focus=""
+          style={{
+            boxSizing: 'border-box',
+            width: '100%',
+            minHeight: 48,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '0 16px',
+            borderRadius: 'var(--admin-radius-md)',
+            border: '1px solid var(--admin-accent)',
+            background: 'var(--admin-accent)',
+            color: 'var(--admin-on-accent)',
+            fontSize: 'var(--driver-fs-body)',
+            fontWeight: 500,
+            lineHeight: 1.5,
+            textDecoration: 'none',
+          }}
+        >
+          Back to my rides
+        </Link>
       ) : null}
 
       <a
