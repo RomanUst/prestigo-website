@@ -25,7 +25,7 @@ import { attachGnetInfo } from '@/lib/gnet-booking-info'
 import { attachReservationContent } from '@/lib/reservation-content'
 import { attachTripVehicles } from '@/lib/fleet-vehicle'
 import { LANDING_OFFSETS, pickupFromLanding } from '@/lib/airport-pickup'
-import { parseTestFilter } from '@/lib/gnet-test-flag'
+import { isTestBooking, parseTestFilter } from '@/lib/gnet-test-flag'
 
 // The status change itself (VALID_TRANSITIONS check, write, side effects) lives in
 // lib/booking-status-service.ts (Phase 87 D-01). VALID_TRANSITIONS is the canonical
@@ -320,21 +320,27 @@ export async function GET(request: Request) {
   )
 
   // p_test comes with migration 121. The KPI cards send test=hide on every load, so while the database answers
-  // "function not found" (PostgREST PGRST202, Postgres 42883) the call is made once more without it. That second
-  // answer is UNFILTERED, which is what this page showed before the flag existed.
+  // "function not found" (PostgREST PGRST202, also a stale schema cache; Postgres 42883) the call is made once more
+  // without it. The database does not filter that second answer, so the route filters the page itself by the stored
+  // flag (live since migration 107) and tells the caller: the total and the paging still count every booking.
+  let testFilterFallback = false
   if (testFilter && (dbError?.code === 'PGRST202' || dbError?.code === '42883')) {
     console.warn(`[admin/bookings] p_test unavailable code=${dbError.code}`)
+    testFilterFallback = true
     ;({ data, error: dbError } = await supabase.rpc('admin_search_bookings', searchArgs))
   }
 
   if (dbError) {
-    console.error('[admin/bookings.GET] RPC failed:', dbError.message)
+    console.error(`[admin/bookings.GET] RPC failed: code=${dbError.code || 'unknown'}`)
     return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
   }
 
   // admin_search_bookings returns a single row: { rows: JSONB[], total_count: bigint }
   const row = Array.isArray(data) && data.length > 0 ? data[0] : null
-  const rpcRows: Array<{ id: string }> = Array.isArray(row?.rows) ? row.rows : []
+  const answeredRows: Array<{ id: string; is_test?: unknown }> = Array.isArray(row?.rows) ? row.rows : []
+  const rpcRows = testFilterFallback
+    ? answeredRows.filter((r) => isTestBooking(r) === (testFilter === 'only'))
+    : answeredRows
   const total = row?.total_count != null ? Number(row.total_count) : 0
 
   // Phase 91 (STOP-04): every row carries its stops (ordered by position, [] when none) from the one loader.
@@ -353,7 +359,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
   }
 
-  return NextResponse.json({ bookings, total, page, limit })
+  return NextResponse.json({ bookings, total, page, limit, ...(testFilterFallback ? { testFilterFallback } : {}) })
 }
 
 export async function PATCH(request: Request) {
