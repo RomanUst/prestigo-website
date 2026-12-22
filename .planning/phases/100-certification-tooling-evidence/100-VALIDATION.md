@@ -180,6 +180,58 @@ Each "❌ W0" file is created by the first task that lists it (tests written fir
 
 ---
 
+## Gap-Closure Round (plans 100-30 to 100-42, from the code review of 2026-12-22)
+
+Added by the planner on 2026-12-22. One row per task; the full commands are in each plan's `<verify>`. Dispositions of
+all 44 findings: `100-REVIEW-DISPOSITION.md`. Every row is a TDD task (failing test first) except the mechanical
+tasks of plan 100-30 and the smoke-only tasks, which are file checks.
+
+| Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
+|---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
+| 100-30-T1 | 100-30 | 1 | CERT-01, CERT-02 | T-100-116..119 | The two migrations of this phase sort after the live migration of main; tests and smokes follow them. | file check + migration text | `npx vitest run tests/migration-121.test.ts tests/migration-122.test.ts tests/migration-115.test.ts` | ❌ W0 (moved files) | ⬜ pending |
+| 100-30-T2 | 100-30 | 1 | CERT-01, CERT-02 | T-100-116..119 | No code comment, test or apply-day document names the old numbers. | file check (negative search) | see plan (search over app/api, components/admin, lib, scripts, tests) | ✅ | ⬜ pending |
+| 100-30-T3 | 100-30 | 1 | CERT-01 | T-100-116..119 | The list function keeps the live pickup-time order; a later re-definition without this phase's clauses fails a test. | migration text | `npx vitest run tests/migration-121.test.ts tests/migration-redefinition-guard.test.ts tests/admin-search-bookings-pickup-time-sort.test.ts` | ❌ W0 | ⬜ pending |
+| 100-31-T1 | 100-31 | 2 | CERT-01 | T-100-120..124 | A sender marked by mistake is restored by one call that refuses in every doubtful case. | migration text | `npx vitest run tests/migration-121.test.ts` | ✅ | ⬜ pending |
+| 100-31-T2 | 100-31 | 2 | CERT-01 | T-100-120..124 | The switch locks in id order, marks only GNet bookings and answers the true total. | migration text | `npx vitest run tests/migration-121.test.ts tests/admin-gnet-partner-test.test.ts` | ✅ | ⬜ pending |
+| 100-31-T3 | 100-31 | 2 | CERT-01 | T-100-120..124 | The live apply can prove the restore and its refusals. | file check (smoke steps) | see plan (loop over the tokens of `100-02-smoke-121.sql`) | ✅ | ⬜ pending |
+| 100-32-T1 | 100-32 | 2 | CERT-01 | T-100-125..129 | A new booking reference in any migration from 116 on fails a test until the purge knows it. | migration text | `npx vitest run tests/migration-122.test.ts` | ✅ | ⬜ pending |
+| 100-32-T2 | 100-32 | 2 | CERT-01, CERT-02 | T-100-125..129 | The listing counts test reservations of switched-off senders; the size checks cannot abort the file. | migration text | `npx vitest run tests/migration-122.test.ts tests/gnet-test-purge-script.test.ts` | ✅ | ⬜ pending |
+| 100-32-T3 | 100-32 | 2 | CERT-01 | T-100-125..129 | The smoke runs the two-sender rule and the reference block without locking bookings. | file check (smoke steps) | see plan (loop over the tokens of `100-05-smoke-122.sql`) | ✅ | ⬜ pending |
+| 100-33-T1 | 100-33 | 3 | CERT-01 | T-100-130..133 | A 5xx on the delete is reported as unknown, never as "nothing was removed". | script unit | `npx vitest run tests/gnet-test-purge-script.test.ts` | ✅ | ⬜ pending |
+| 100-33-T2 | 100-33 | 3 | CERT-01 | T-100-130..133 | A delete can only be confirmed from a terminal. | script unit | `npx vitest run tests/gnet-test-purge-script.test.ts` | ✅ | ⬜ pending |
+| 100-33-T3 | 100-33 | 3 | CERT-01 | T-100-130..133 | The owner sees how many reservations no list shows. | script unit | `npx vitest run tests/gnet-test-purge-script.test.ts` | ✅ | ⬜ pending |
+| 100-34-T1 | 100-34 | 3 | CERT-02 | T-100-134..137 | A refused request leaves ids, codes, counts and times in the log and no free text. | unit (table-driven) | `npx vitest run tests/gnet-exchange-log.test.ts` | ✅ | ⬜ pending |
+| 100-34-T2 | 100-34 | 3 | CERT-02 | T-100-134..137 | No body and no column of an exchange without a booking holds freely typed text. | unit (table-driven) | `npx vitest run tests/gnet-exchange-log.test.ts tests/gnet-exchange-writer.test.ts` | ✅ | ⬜ pending |
+| 100-35-T1 | 100-35 | 4 | CERT-02 | T-100-138..143 | An answer of GNet is filtered whatever form it takes. | unit | `npx vitest run tests/gnet-exchange-log.test.ts tests/gnet-client.test.ts` | ✅ | ⬜ pending |
+| 100-35-T2 | 100-35 | 4 | CERT-02 | T-100-138..143 | The key filter knows the common names and spares ordinary words. | unit | `npx vitest run tests/gnet-exchange-log.test.ts` | ✅ | ⬜ pending |
+| 100-35-T3 | 100-35 | 4 | CERT-02 | T-100-138..143 | "Too large" and "erased" cannot be faked or mis-read. | unit | `npx vitest run tests/gnet-exchange-log.test.ts tests/admin-gnet-exchange-log.test.ts` | ✅ | ⬜ pending |
+| 100-36-T1 | 100-36 | 5 | CERT-02 | T-100-144..147 | A late request for an erased booking is recorded without personal data; the inbound write is bounded. | unit | `npx vitest run tests/gnet-exchange-writer.test.ts tests/gnet-exchange-log.test.ts` | ✅ | ⬜ pending |
+| 100-36-T2 | 100-36 | 5 | CERT-02 | T-100-144..147 | The outbound writer takes the same decision; our own credential values are never stored. | unit | `npx vitest run tests/gnet-exchange-writer.test.ts tests/gnet-push-engine.test.ts` | ✅ | ⬜ pending |
+| 100-36-T3 | 100-36 | 5 | CERT-02 | T-100-144..147 | An invalid request about a known reservation is findable by a safe transaction id. | route unit | `npx vitest run tests/gnet-farmin.test.ts` | ✅ | ⬜ pending |
+| 100-37-T1 | 100-37 | 3 | CERT-01 | T-100-148..152 | The list never shows a row the chip excludes and says when the database could not filter. | route unit | `npx vitest run tests/admin-bookings.test.ts` | ✅ | ⬜ pending |
+| 100-37-T2 | 100-37 | 3 | CERT-01 | T-100-148..152 | The restore is reachable only through the guarded route; the switch answers the true total. | route unit | `npx vitest run tests/admin-gnet-partner-test.test.ts` | ✅ | ⬜ pending |
+| 100-37-T3 | 100-37 | 3 | CERT-01 | T-100-148..152 | Two crossing office actions cannot leave a test driver on a real trip. | route unit | `npx vitest run tests/admin-drivers.test.ts` | ✅ | ⬜ pending |
+| 100-38-T1 | 100-38 | 6 | CERT-02 | T-100-153..156 | A malformed element in a log answer reads as "could not be read". | component | `npx vitest run tests/gnet-exchange-list.test.tsx tests/admin-gnet-exchange-log-panel.test.tsx` | ✅ | ⬜ pending |
+| 100-38-T2 | 100-38 | 6 | CERT-02 | T-100-153..156 | The tab never denies an exchange that exists; its test file is stable under load. | component | `npx vitest run tests/admin-gnet-exchange-log-panel.test.tsx` | ✅ | ⬜ pending |
+| 100-38-T3 | 100-38 | 6 | CERT-02 | T-100-153..156 | A render fault in the tab stays in the tab. | component | `npx vitest run tests/admin-section-boundary.test.tsx` | ❌ W0 | ⬜ pending |
+| 100-39-T1 | 100-39 | 7 | CERT-02 | T-100-157..160 | The evidence says "could not read" when it could not read. | component | `npx vitest run tests/gnet-evidence-section.test.tsx` | ✅ | ⬜ pending |
+| 100-39-T2 | 100-39 | 7 | CERT-02 | T-100-157..160 | What does not follow the poll is dated and reloadable. | component | `npx vitest run tests/gnet-evidence-section.test.tsx` | ✅ | ⬜ pending |
+| 100-39-T3 | 100-39 | 7 | CERT-02 | T-100-157..160 | A malformed evidence answer or a fault stays inside the section. | component | `npx vitest run tests/gnet-evidence-section.test.tsx tests/booking-detail-panel.test.tsx` | ✅ | ⬜ pending |
+| 100-40-T1 | 100-40 | 6 | CERT-01 | T-100-161..164 | The switch never claims an outcome it cannot know. | component | `npx vitest run tests/admin-gnet-partners-page.test.tsx` | ✅ | ⬜ pending |
+| 100-40-T2 | 100-40 | 6 | CERT-01 | T-100-161..164 | A sender marked by mistake is put right in two explicit steps with the count shown first. | component | `npx vitest run tests/admin-gnet-partners-page.test.tsx` | ✅ | ⬜ pending |
+| 100-40-T3 | 100-40 | 6 | CERT-01 | T-100-161..164 | A repeated switch gives the true total; a cut list says it is cut. | component | `npx vitest run tests/admin-gnet-partners-page.test.tsx` | ✅ | ⬜ pending |
+| 100-41-T1 | 100-41 | 6 | CERT-01 | T-100-165..166 | The dialog says the driver list could not be read instead of claiming there is no test driver. | component | `npx vitest run tests/assign-driver-dialog.test.tsx tests/DriverAssignmentSection.test.tsx` | ✅ | ⬜ pending |
+| 100-41-T2 | 100-41 | 6 | CERT-01 | T-100-165..166 | After a rule refusal the office chooses from the current drivers. | component | `npx vitest run tests/assign-driver-dialog.test.tsx tests/DriverAssignmentSection.test.tsx` | ✅ | ⬜ pending |
+| 100-42-T1 | 100-42 | 7 | CERT-01 | T-100-167..168 | The filter chip never claims more than the database did. | component | `npx vitest run tests/bookings-test-filter.test.tsx` | ✅ | ⬜ pending |
+| 100-42-T2 | 100-42 | 7 | CERT-02 | T-100-167..168 | An exchange or evidence module that reaches driver code through any import chain fails a test. | static scan | `npx vitest run tests/driver-trip-test-mark.test.tsx` | ✅ | ⬜ pending |
+
+Manual-only after this round (added to the table above): the smokes of 121 and 122 with their new steps
+(`search_sort_time`, the five restore and switch steps, `purge_two_senders`, `purge_reference_stops`); the comparison
+of the live `admin_search_bookings` with file 120 before the apply (plan 100-26, step 1b); the browser checks listed
+in the summaries of plans 100-38 to 100-42.
+
+---
+
 ## Validation Sign-Off
 
 - [ ] All tasks have `<automated>` verify or Wave 0 dependencies

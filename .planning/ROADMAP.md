@@ -423,7 +423,7 @@ Plans:
   3. The booking view shows in one place every field GNet asks to see as evidence: pickup time, addresses and stops, passengers, requested type and class dispatched, notes, the applied UPDATE and the cancel answer (FI-3, FI-4, FI-5, FI-6, FI-7, FI-20, FI-23).
   4. The booking view shows the exchange with GNet in time order — what arrived, what we answered, what we sent — for the admin only and without credentials or tokens.
 
-**Plans**: 27/29 plans executed (27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
+**Plans**: 27/42 plans executed (27/29 of the first round: 27 autonomous in 7 waves, one executor at a time; 100-26 live apply and 100-27 owner actions are not autonomous and nothing autonomous depends on them; 13 gap-closure plans 100-30..100-42 from 100-REVIEW.md, 100-REVIEW-SERVER.md and 100-REVIEW-UI.md, not yet executed). Revised after the plan check of 2026-12-22: 100-19 and 100-23 were split, the new plans are 100-28 and 100-29.
 
 Plans:
 **Wave 1**
@@ -467,11 +467,26 @@ Plans:
 **Wave 7** *(blocked on Wave 6 completion)*
 - [x] 100-29-PLAN.md — "GNet evidence" section (eight items, closed by default) and its mount in the booking view (split from 100-23)
 
-**Wave 8** *(blocked on Wave 7 completion)*
-- [ ] 100-26-PLAN.md — [BLOCKING, not autonomous] Live apply of 118 and 119 after 116 / 117: decision checkpoint, catalogue pre-check, grants, RLS, smokes 118 / 119 + 116 / 117 re-run, purge listing only, deploy order
+**Wave 8** *(blocked on Wave 7 completion; 100-26 now runs after the gap-closure plans)*
+- [ ] 100-26-PLAN.md — [BLOCKING, not autonomous] Live apply of 121 and 122 (renumbered from 118 and 119) after 116 / 117: decision checkpoint, comparison of the live admin_search_bookings with file 120, catalogue pre-check, grants (eleven functions), RLS, smokes 121 / 122 + 116 / 117 re-run, purge listing only, deploy order 116, 117, 121, 122 (depends on gap plans 100-30..100-42)
 
 **Wave 9** *(blocked on Wave 8 completion)*
-- [ ] 100-27-PLAN.md — [not autonomous] Owner actions: every provisional choice, the added GNet support question, deploy-day order, purge dry run, browser, device and robot checks
+- [ ] 100-27-PLAN.md — [not autonomous] Owner actions: every provisional choice (the gap-closure round included), the added GNet support question, deploy-day order, purge dry run, browser, device and robot checks
+
+**Gap closure** *(from code review, see 100-REVIEW-DISPOSITION.md; one executor at a time; this phase's migrations are renumbered 118 to 121 and 119 to 122 so that they sort after main's live migration 120; SQL fixes go into the unapplied 121 and 122; none depends on 100-26 or 100-27)*
+- [ ] 100-30-PLAN.md — Renumbering and base (wave 1, first and alone): migrations, tests and smokes moved to 121 / 122, every reference updated, admin_search_bookings rebuilt from the 120 body, guard against later re-definitions, smoke step for the pickup-time order (CR-01)
+- [ ] 100-31-PLAN.md — Migration 121 (wave 2): restore of a sender marked test by mistake, ordered locks and source filter of the switch, true total on a repeat, smoke steps (WR-02, IN-05, SIN-09)
+- [ ] 100-32-PLAN.md — Migration 122 (wave 2): allow-list guard over every migration from 116 on, count of reservations under switched-off senders, size checks that cannot abort the file, smoke steps for the two-sender rule and references, no lock on bookings (WR-01, WR-03, IN-01, IN-04, IN-07)
+- [ ] 100-33-PLAN.md — Owner purge script (wave 3): delete only from a terminal, 5xx is "outcome unknown", count of switched-off senders printed (IN-02, IN-03, IN-04)
+- [ ] 100-34-PLAN.md — Exchange log, requests without a booking (wave 3): strict allow-list by path and value shape, unknown keys replaced, safe transaction id (SWR-01, SIN-05)
+- [ ] 100-37-PLAN.md — Admin routes (wave 3): truthful fallback of the test filter, restore route and true totals, second read in the Test driver switch (SWR-04, WR-02, SIN-08, SIN-09, SIN-11)
+- [ ] 100-35-PLAN.md — Exchange log, redaction (wave 4): GNet answers parsed before they are cut and redacted as text, wider credential names, ordinary words spared, reserved too-large marker, one definition of erased (SWR-03, SIN-01, SIN-02, SIN-04, SIN-06, SIN-07, SIN-13, UIN-06)
+- [ ] 100-36-PLAN.md — Exchange log, writers (wave 5): rows of an erased booking stored without personal data, bounded inbound write, our own credential values never stored, transaction id of an invalid payload (SWR-02, SIN-01, SIN-03, SIN-05)
+- [ ] 100-38-PLAN.md — Exchange list and Exchange log tab (wave 6): list answers checked element by element, section error boundary, truthful combined empty state, stable panel tests (UWR-03, UWR-06, UWR-08, UIN-07)
+- [ ] 100-40-PLAN.md — Test sender switch on screen (wave 6): "could not confirm" instead of "nothing was changed", the restore question after switching off, true totals, cut list named (UWR-04, WR-02, SIN-09, UIN-04)
+- [ ] 100-41-PLAN.md — Assignment dialog (wave 6): "drivers could not be loaded" told apart from "no test driver", fresh driver list after a rule refusal (UWR-07, UIN-05)
+- [ ] 100-39-PLAN.md — GNet evidence section (wave 7): "could not read" told apart from "the partner sent none", notes of older reservations, load time with reload, checked lists inside a boundary, Refused chip per contract (UWR-01, UWR-02, UWR-03, UIN-01, UIN-02, UIN-03)
+- [ ] 100-42-PLAN.md — Bookings list and static scan (wave 7): "Test filter unavailable" sign, admin-only scan over the import graph of the driver roots with name pins (SWR-04, UWR-05)
 
 **UI hint**: yes
 **Security-relevant**: yes — commit with `security:` prefix. The exchange log holds partner passengers' names and phone numbers: admin-only, no secrets stored, with a check whether the erasure process must reach it; the purge command must be impossible to point at real bookings.

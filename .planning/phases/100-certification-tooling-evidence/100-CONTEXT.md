@@ -332,3 +332,27 @@ not consulted; every item is `(provisional — owner to confirm)` and belongs to
 - Triggers: `bookings`: `bookings_crm_sync`, `bookings_gcal_sync`, `bookings_lead_outbox` (row, after),
   `bookings_status_log`; `driver_assignments`: `driver_assignments_gcal_sync`. None on `gnet_bookings`.
   The purge must account for what these triggers do on DELETE (calendar webhook, CRM and lead outbox).
+
+---
+
+## Orchestrator addendum after the code review (2026-12-22)
+
+Decisions taken for the gap-closure round (plans 100-30 to 100-42). The owner was not consulted; every item is
+`(provisional — owner to confirm)`. The full list, with alternatives, is in `100-REVIEW-DISPOSITION.md`.
+
+- **A-13 (corrects A-09, migration numbers and order):** `origin/main` was merged into this branch and brought
+  migration 120 (`admin_search_bookings` ordered by pickup time), which is live on production. This phase's two
+  migrations are therefore renumbered: 118 becomes **121** (`121_gnet_test_flag.sql`) and 119 becomes **122**
+  (`122_gnet_purge_exchange_log.sql`), with their tests and smokes. Wherever this file, the research, the pattern
+  map or the plans and summaries 100-01 to 100-29 say 118 or 119, they mean 121 and 122. **Apply and deploy order:
+  116, 117, 121, 122, then the code the same day.** `admin_search_bookings` in 121 is the 120 body plus `p_test`
+  (this replaces the A-12 sentence about reading file 089).
+- **A-14 (adds to D-03, keeps it):** switching a sender OFF still un-marks nothing. A sender that was marked by
+  mistake has an explicit, separate restore (per sender, refused while the sender is on or while a test driver is
+  assigned). D-05 is unchanged: no control for a single booking.
+- **A-15 (narrows A-04 and replaces choice 5 of plan 100-06):** an exchange row without a booking keeps only known
+  non-personal structural values (ids, codes, counts, times, the sender's account number). Addresses, landmarks,
+  cities, flights, notes, person containers under any key and every unknown field are replaced by the marker.
+- **A-16 (adds to D-24):** an exchange row written for a booking that is already erased is stored like a row without
+  a booking; the decision is taken at write time, after the answer to GNet.
+- **A-17 (adds to D-15):** delete mode of the purge script runs only from a terminal.
