@@ -29,7 +29,9 @@ const TEST_HELPER_ON =
 const TEST_SERVICE_RECORD = 'The service record cannot be a test sender.'
 const COUNTING = 'Counting the reservations of this partner...'
 const COUNT_ERROR = 'Could not count the reservations. Go back and try again.'
+// Said only when it is proven: the server refused, or the state read after a failure shows the old state.
 const SWITCH_ERROR = 'Could not change the test sender setting. Nothing was changed. Try again.'
+const SWITCH_UNKNOWN = 'Could not confirm the change. Close this window and check the partner before trying again.'
 const TURN_ON_LINES = [
   'New reservations from this partner arrive marked TEST.',
   'TEST reservations stay out of statistics. Their events are removed from the office calendar.',
@@ -75,6 +77,32 @@ export function testSenderAnnouncement(name: string, isTest: boolean, marked: nu
   const base = `${name} is now a test sender.`
   if (marked <= 0) return base
   return `${base} ${marked === 1 ? '1 reservation' : `${marked} reservations`} marked TEST.`
+}
+
+/** The read-only preview answer of one partner, or null when it cannot be read. */
+async function readPreview(partnerId: string): Promise<Partial<GnetPartnerTestPreview> | null> {
+  try {
+    const res = await fetch(`${PARTNERS_API}/${partnerId}/test`)
+    if (!res.ok) return null
+    return (await res.json()) as Partial<GnetPartnerTestPreview>
+  } catch {
+    return null
+  }
+}
+
+/** The preview the step works with; null without the two counts, because then there is nothing to confirm. */
+function toPreview(json: Partial<GnetPartnerTestPreview> | null): GnetPartnerTestPreview | null {
+  if (typeof json?.reservationsTotal !== 'number' || typeof json.reservationsToMark !== 'number') return null
+  return {
+    isServiceRecord: json.isServiceRecord === true,
+    isTest: json.isTest === true,
+    reservationsTotal: json.reservationsTotal,
+    reservationsToMark: json.reservationsToMark,
+    withRealDriverCount: typeof json.withRealDriverCount === 'number' ? json.withRealDriverCount : 0,
+    withRealDriver: Array.isArray(json.withRealDriver) ? json.withRealDriver : [],
+    reservationsToRestore: typeof json.reservationsToRestore === 'number' ? json.reservationsToRestore : 0,
+    withTestDriverCount: typeof json.withTestDriverCount === 'number' ? json.withTestDriverCount : 0,
+  }
 }
 
 export type PartnerFormMode = 'add' | 'edit'
@@ -139,6 +167,8 @@ interface GnetPartnerFormProps {
   onTestPending: (pending: boolean) => void
   /** The server has set the flag; `marked` reservations became TEST. */
   onTestChanged: (partner: GnetPartnerRow, isTest: boolean, marked: number) => void
+  /** A change could not be confirmed: what the list shows may be wrong. */
+  onTestUnconfirmed: () => void
 }
 
 export default function GnetPartnerForm({
@@ -148,6 +178,7 @@ export default function GnetPartnerForm({
   onStepTitle,
   onTestPending,
   onTestChanged,
+  onTestUnconfirmed,
 }: GnetPartnerFormProps) {
   const mode: PartnerFormMode = partner ? 'edit' : 'add'
   const [values, setValues] = useState<PartnerFormValues>({
@@ -287,6 +318,7 @@ export default function GnetPartnerForm({
         turnOn={confirmTurnOn}
         onBack={leaveTestStep}
         onPending={onTestPending}
+        onUnconfirmed={onTestUnconfirmed}
         onDone={(marked) => {
           setIsTest(confirmTurnOn)
           onTestChanged(partner, confirmTurnOn, marked)
@@ -454,19 +486,22 @@ export default function GnetPartnerForm({
 
 /**
  * The confirm step (D-03). It reads the counts first; the confirm button stays disabled until they are in (T11).
- * The server does the whole switch in one call, so the step shows either success or "Nothing was changed".
+ * The server does the whole switch in one call. After a lost answer or a server failure the state is read once, and
+ * the step shows success, a proven "Nothing was changed", or "Could not confirm" (UWR-04).
  */
 function TestSenderStep({
   partnerId,
   turnOn,
   onBack,
   onPending,
+  onUnconfirmed,
   onDone,
 }: {
   partnerId: string
   turnOn: boolean
   onBack: () => void
   onPending: (pending: boolean) => void
+  onUnconfirmed: () => void
   onDone: (marked: number) => void
 }) {
   const [preview, setPreview] = useState<GnetPartnerTestPreview | null>(null)
@@ -484,35 +519,30 @@ function TestSenderStep({
 
   useEffect(() => {
     let cancelled = false
-    async function loadCounts() {
-      try {
-        const res = await fetch(`${PARTNERS_API}/${partnerId}/test`)
-        if (!res.ok) throw new Error(`status ${res.status}`)
-        const json = (await res.json()) as Partial<GnetPartnerTestPreview>
-        // Without the counts there is nothing to confirm.
-        if (typeof json.reservationsTotal !== 'number' || typeof json.reservationsToMark !== 'number') {
-          throw new Error('no counts in the answer')
-        }
-        if (cancelled) return
-        setPreview({
-          isServiceRecord: json.isServiceRecord === true,
-          isTest: json.isTest === true,
-          reservationsTotal: json.reservationsTotal,
-          reservationsToMark: json.reservationsToMark,
-          withRealDriverCount: typeof json.withRealDriverCount === 'number' ? json.withRealDriverCount : 0,
-          withRealDriver: Array.isArray(json.withRealDriver) ? json.withRealDriver : [],
-          reservationsToRestore: typeof json.reservationsToRestore === 'number' ? json.reservationsToRestore : 0,
-          withTestDriverCount: typeof json.withTestDriverCount === 'number' ? json.withTestDriverCount : 0,
-        })
-      } catch {
-        if (!cancelled) setCountError(true)
-      }
-    }
-    void loadCounts()
+    void readPreview(partnerId).then((json) => {
+      if (cancelled) return
+      const counts = toPreview(json)
+      if (counts) setPreview(counts)
+      else setCountError(true)
+    })
     return () => {
       cancelled = true
     }
   }, [partnerId])
+
+  /** The write may have happened: read the state once before saying anything about it. */
+  async function settleUnknownSwitch() {
+    const state = (await readPreview(partnerId))?.isTest
+    if (state === turnOn) {
+      // How many reservations this request marked is not known, so no count is claimed.
+      onDone(0)
+    } else if (typeof state === 'boolean') {
+      setSwitchError(SWITCH_ERROR)
+    } else {
+      setSwitchError(SWITCH_UNKNOWN)
+      onUnconfirmed()
+    }
+  }
 
   async function confirm() {
     if (!preview || inFlight.current) return
@@ -521,19 +551,22 @@ function TestSenderStep({
     onPending(true)
     setSwitchError(null)
     try {
+      // null: the request threw, so whether it reached the server is not known.
       const res = await fetch(`${PARTNERS_API}/${partnerId}/test`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_test: turnOn }),
-      })
+      }).catch(() => null)
+      if (!res || res.status >= 500) {
+        await settleUnknownSwitch()
+        return
+      }
       const json = (await res.json().catch(() => ({}))) as { marked?: unknown; error?: unknown }
       if (!res.ok) {
         setSwitchError(res.status === 422 && json.error === 'service_record' ? TEST_SERVICE_RECORD : SWITCH_ERROR)
         return
       }
       onDone(typeof json.marked === 'number' ? json.marked : 0)
-    } catch {
-      setSwitchError(SWITCH_ERROR)
     } finally {
       inFlight.current = false
       setPending(false)

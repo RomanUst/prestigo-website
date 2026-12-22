@@ -60,6 +60,8 @@ export default function GnetPartnersPanel() {
   // Title of the partner form's confirm step (Test sender), which lives inside the same modal.
   const [stepTitle, setStepTitle] = useState<string | null>(null)
   const testPendingRef = useRef(false)
+  // Set when a Test sender change could not be confirmed: the rows are read again when the window closes.
+  const rowsStaleRef = useRef(false)
   const editButtons = useRef(new Map<string, HTMLButtonElement>())
   const reviewingRef = useRef(new Set<string>())
 
@@ -82,6 +84,20 @@ export default function GnetPartnersPanel() {
     void load()
   }, [load])
 
+  // Reads the rows again without the loading row, so the buttons stay mounted and keep the focus.
+  const refreshRows = useCallback(async () => {
+    try {
+      const res = await fetch(PARTNERS_API)
+      if (!res.ok) throw new Error(`status ${res.status}`)
+      const json = (await res.json()) as { partners?: GnetPartnerRow[] }
+      if (!Array.isArray(json.partners)) throw new Error('no partners in response')
+      setPartners(json.partners)
+      setLoadError(false)
+    } catch {
+      setLoadError(true)
+    }
+  }, [])
+
   const rows = useMemo(() => sortPartners(partners), [partners])
 
   // After Mark reviewed the pressed button unmounts: hand focus to the same row's Edit button.
@@ -103,6 +119,14 @@ export default function GnetPartnersPanel() {
     if (testPendingRef.current) return
     setStepTitle(null)
     setForm(null)
+    // "Check the partner" must lead to the stored state, not to the rows loaded before the change (UWR-04).
+    if (!rowsStaleRef.current) return
+    rowsStaleRef.current = false
+    void refreshRows()
+  }, [refreshRows])
+
+  const handleTestUnconfirmed = useCallback(() => {
+    rowsStaleRef.current = true
   }, [])
 
   const handleStepTitle = useCallback((title: string | null) => {
@@ -275,6 +299,7 @@ export default function GnetPartnersPanel() {
             onStepTitle={handleStepTitle}
             onTestPending={handleTestPending}
             onTestChanged={handleTestChanged}
+            onTestUnconfirmed={handleTestUnconfirmed}
           />
         )}
       </Modal>
