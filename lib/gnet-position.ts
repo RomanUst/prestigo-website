@@ -100,8 +100,10 @@ export type PositionFailureCode =
 interface PositionSendFacts {
   /** When this send started. */
   startedAt: Date
-  /** True only when a sign-in made by this call succeeded. */
+  /** True only when a sign-in made by this call succeeded. It does not say why: an empty cache needs one too. */
   renewed: boolean
+  /** True only when the location service answered 401 during this send, whatever happened after it. */
+  unauthorized: boolean
   /** GNet's answer with the token taken out, cut to 2000 characters, or null when there is none. */
   answerText: string | null
 }
@@ -121,13 +123,18 @@ interface SendState {
   refusal: { answerText: string | null } | null
 }
 
+/** The facts every result carries. */
+function facts(state: SendState, answerText: string | null): PositionSendFacts {
+  return { startedAt: state.startedAt, renewed: state.renewed, unauthorized: state.refusal !== null, answerText }
+}
+
 function failed(
   state: SendState,
   code: PositionFailureCode,
   httpStatus: number | null = null,
   answerText: string | null = null,
 ): PositionSendResult {
-  return { delivered: false, code, httpStatus, startedAt: state.startedAt, renewed: state.renewed, answerText }
+  return { delivered: false, code, httpStatus, ...facts(state, answerText) }
 }
 
 /** The end of a send that GNet refused and that no repeat delivered. */
@@ -223,7 +230,7 @@ async function post(state: SendState, url: string, token: string, body: Position
   }
   const answerText = text === '' ? null : withoutToken(text, token).slice(0, ANSWER_MAX_CHARS)
   if (status === 200 && saysOk(text)) {
-    return { delivered: true, httpStatus: status, startedAt: state.startedAt, renewed: state.renewed, answerText }
+    return { delivered: true, httpStatus: status, ...facts(state, answerText) }
   }
   return failed(state, codeFor(status), status, answerText)
 }
