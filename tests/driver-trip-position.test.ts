@@ -236,3 +236,303 @@ describe('one accepted position: answered at once, relayed after the answer (D-1
     expect((await route()).maxDuration).toBe(20)
   })
 })
+
+// ── Task 2: the guards, every answer code and the isolation from the steps ──────
+
+const GATE_REASONS = [
+  'bad_kind',
+  'not_driver',
+  'not_gnet',
+  'exchange_closed',
+  'outside_window',
+  'later_planned',
+  'en_route_pending',
+  'paced',
+]
+/** Nothing of the request and nothing of the gate's answer but its status word may leave the route. */
+const SECRETS = [String(LAT), String(LNG), ASSIGNMENT_ID, BOOKING_ID, TRANSACTION_ID, ...GATE_REASONS]
+
+/** Every console call of a case, as one text each, errors with their message and stack. */
+let logLines: string[]
+
+const captureConsole = () => {
+  logLines = []
+  for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      logLines.push(
+        args.map((a) => (a instanceof Error ? `${a.message} ${a.stack}` : JSON.stringify(a) ?? String(a))).join(' '),
+      )
+    })
+  }
+}
+
+/** Sends a body and reads the answer, after checking that the answer and the log lines carry no value. */
+async function send(body: unknown, options: Parameters<typeof post>[1] = {}) {
+  const response = await post(body, options)
+  const text = await response.text()
+  await runScheduled()
+  expectNoValues(text, options.token ?? TRIP_TOKEN)
+  return { status: response.status, body: JSON.parse(text) as unknown }
+}
+
+function expectNoValues(answer: string, token: string) {
+  for (const secret of SECRETS) {
+    expect(answer, secret).not.toContain(secret)
+    for (const line of logLines) expect(line, secret).not.toContain(secret)
+  }
+  for (const line of logLines) expect(line).not.toContain(token)
+}
+
+const gateAnswers = (data: unknown) => {
+  gate = async () => ({ data, error: null })
+}
+const gateFails = (code: string, message = `failed for ${TRANSACTION_ID} at ${LAT}, ${LNG}`) => {
+  gate = async () => ({ data: null, error: { code, message } })
+}
+
+const nothingWasAsked = () => {
+  expect(doubles.createClient).not.toHaveBeenCalled()
+  expect(doubles.rpc).not.toHaveBeenCalled()
+  expect(doubles.after).not.toHaveBeenCalled()
+  expect(requests).toEqual([])
+}
+
+describe('the guards in front of the gate (D-15, D-16, D-17, D-25)', () => {
+  beforeEach(captureConsole)
+
+  it('refuses a body above 1000 bytes before anything else', async () => {
+    const answer = await send(position(), { headers: { 'content-length': '1001' } })
+
+    expect(answer).toEqual({ status: 413, body: { error: 'Payload too large' } })
+    expect(doubles.checkRateLimit).not.toHaveBeenCalled()
+    nothingWasAsked()
+  })
+
+  describe.each([
+    ['not set', undefined],
+    ['empty', ''],
+    ['off', 'off'],
+    ['ON in capitals', 'ON'],
+    ['true', 'true'],
+  ])('with the switch %s', (_name, value) => {
+    it.each([
+      ['a position', position()],
+      ['a state report', { state: 'denied' }],
+    ])('answers unavailable to %s and does nothing else', async (_what, body) => {
+      vi.stubEnv('GNET_POSITION_SHARING', value)
+
+      expect(await send(body)).toEqual({ status: 200, body: { status: 'unavailable' } })
+      expect(doubles.checkRateLimit).not.toHaveBeenCalled()
+      nothingWasAsked()
+    })
+  })
+
+  it('answers 429 to a request over the limit of its own key, without a database call', async () => {
+    doubles.checkRateLimit.mockResolvedValue({ allowed: false, remaining: 0, limit: 30 })
+
+    expect(await send(position())).toEqual({ status: 429, body: { error: 'Too many requests' } })
+    expect(doubles.checkRateLimit.mock.calls).toEqual([['/api/driver/trip/position', CLIENT_IP]])
+    nothingWasAsked()
+  })
+
+  it('lets the request through when the limiter rejects', async () => {
+    doubles.checkRateLimit.mockRejectedValue(new Error(`no limiter for ${LAT}`))
+
+    expect(await send(position())).toEqual({ status: 200, body: { status: 'accepted' } })
+    expect(gateCalls()).toHaveLength(1)
+  })
+
+  it('lets the request through when the limiter has not answered after 1.5 seconds, not before', async () => {
+    vi.useFakeTimers()
+    doubles.checkRateLimit.mockReturnValue(new Promise(() => {}))
+    await route()
+
+    const pending = post(position())
+    await vi.advanceTimersByTimeAsync(1_499)
+    expect(gateCalls()).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(await (await pending).json()).toEqual({ status: 'accepted' })
+    expect(gateCalls()).toHaveLength(1)
+  })
+
+  it.each(['not-a-uuid', '12345', `${TRIP_TOKEN}x`])('answers invalid_token to the token %s', async (token) => {
+    expect(await send(position(), { token })).toEqual({ status: 400, body: { error: 'invalid_token' } })
+    nothingWasAsked()
+  })
+
+  it('answers Invalid JSON to a body that is not JSON', async () => {
+    expect(await send('{"lat": 50.087451,')).toEqual({ status: 400, body: { error: 'Invalid JSON' } })
+    nothingWasAsked()
+  })
+
+  it.each<[string, unknown]>([
+    ['an extra key', { ...position(), speed: 12 }],
+    ['a clock time of the phone', { ...position(), at: '2026-12-23T10:00:00Z' }],
+    ['a missing age', { lat: LAT, lng: LNG, accuracy: 12 }],
+    ['lat 0', { ...position(), lat: 0 }],
+    ['lng 0', { ...position(), lng: 0 }],
+    ['lat out of range', { ...position(), lat: 90.5 }],
+    ['a lat that is not finite', `{"lat":1e999,"lng":${LNG},"accuracy":12,"ageMs":800}`],
+    ['a lat as a text', { ...position(), lat: String(LAT) }],
+    ['accuracy 1001', { ...position(), accuracy: 1001 }],
+    ['ageMs 60001', { ...position(), ageMs: 60001 }],
+    ['both shapes mixed', { ...position(), state: 'denied' }],
+    ['state sharing', { state: 'sharing' }],
+    ['a state with an extra key', { state: 'denied', lat: LAT }],
+    ['an empty object', {}],
+    ['an array', [position()]],
+    ['null', null],
+  ])('answers Invalid payload to %s', async (_name, body) => {
+    expect(await send(body)).toEqual({ status: 400, body: { error: 'Invalid payload' } })
+    nothingWasAsked()
+  })
+})
+
+describe('what the gate answers, as the phone is told (D-18)', () => {
+  beforeEach(captureConsole)
+
+  const ids = { assignment_id: ASSIGNMENT_ID, booking_id: BOOKING_ID, transaction_id: TRANSACTION_ID }
+  const table: [string, unknown, number, unknown][] = [
+    ['noted', { status: 'noted' }, 200, { status: 'accepted' }],
+    ['wait, EN_ROUTE pending', { status: 'wait', reason: 'en_route_pending' }, 200, { status: 'wait' }],
+    ['wait, paced', { status: 'wait', reason: 'paced' }, 200, { status: 'wait' }],
+    ['closed, not GNet', { status: 'closed', reason: 'not_gnet' }, 200, { status: 'closed' }],
+    ['closed, exchange closed', { status: 'closed', reason: 'exchange_closed' }, 200, { status: 'closed' }],
+    ['closed, outside the window', { status: 'closed', reason: 'outside_window' }, 200, { status: 'closed' }],
+    ['closed, a later code planned', { status: 'closed', reason: 'later_planned' }, 200, { status: 'closed' }],
+    ['refused, not the driver', { status: 'refused', reason: 'not_driver' }, 400, { error: 'invalid_token' }],
+    ['refused, bad kind', { status: 'refused', reason: 'bad_kind' }, 400, { error: 'Invalid payload' }],
+    ['refused, unknown reason', { status: 'refused', reason: 'other', ...ids }, 500, { error: 'update_failed' }],
+    ['an unknown status', { status: 'something', ...ids }, 500, { error: 'update_failed' }],
+    ['no answer at all', null, 500, { error: 'update_failed' }],
+  ]
+
+  it.each(table)('%s: a position gets its answer and relays nothing', async (_name, data, status, body) => {
+    gateAnswers(data)
+
+    expect(await send(position())).toEqual({ status, body })
+    expect(doubles.after).not.toHaveBeenCalled()
+    expect(gnetCalls()).toEqual([])
+    expect(resultCalls()).toEqual([])
+  })
+
+  it('accepted: a position gets accepted and one relay is scheduled', async () => {
+    expect(await send(position())).toEqual({ status: 200, body: { status: 'accepted' } })
+    expect(doubles.after).toHaveBeenCalledTimes(1)
+    expect(locationCalls()).toHaveLength(1)
+  })
+
+  describe.each(['denied', 'unavailable'])('a state report (%s)', (state) => {
+    it.each<[string, unknown, number, unknown]>([['accepted', accepted().data, 200, { status: 'accepted' }], ...table])(
+      'gate answer %s: the same answer table, and nothing is relayed',
+      async (_name, data, status, body) => {
+        gateAnswers(data)
+
+        expect(await send({ state })).toEqual({ status, body })
+        expect(gateCalls()).toEqual([['driver_position_report', { p_trip_token: TRIP_TOKEN, p_kind: state }]])
+        expect(doubles.after).not.toHaveBeenCalled()
+        expect(gnetCalls()).toEqual([])
+      },
+    )
+  })
+})
+
+describe('a database that fails or is slow (A-09, D-25, A-08)', () => {
+  beforeEach(captureConsole)
+
+  it.each(['PGRST202', '42883'])('answers unavailable while the function is not live (%s)', async (code) => {
+    gateFails(code)
+
+    expect(await send(position())).toEqual({ status: 200, body: { status: 'unavailable' } })
+    expect(doubles.after).not.toHaveBeenCalled()
+  })
+
+  it('answers wait after a lock wait over 1 second', async () => {
+    gateFails('55P03')
+
+    expect(await send(position())).toEqual({ status: 200, body: { status: 'wait' } })
+    expect(doubles.after).not.toHaveBeenCalled()
+  })
+
+  it('answers wait when the database call was aborted', async () => {
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort())
+    gateFails('', 'AbortError: This operation was aborted')
+
+    expect(await send(position())).toEqual({ status: 200, body: { status: 'wait' } })
+    expect(doubles.after).not.toHaveBeenCalled()
+  })
+
+  it('answers wait when the database has not answered after 2 seconds, not before', async () => {
+    vi.useFakeTimers()
+    gate = () => new Promise(() => {})
+    await route()
+
+    let answered = false
+    const pending = post(position()).then((response) => {
+      answered = true
+      return response
+    })
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(answered).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+
+    const response = await pending
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(JSON.parse(text)).toEqual({ status: 'wait' })
+    expectNoValues(text, TRIP_TOKEN)
+    expect(doubles.after).not.toHaveBeenCalled()
+  })
+
+  it.each(['23505', 'PGRST301', ''])('answers update_failed to another database error (code "%s")', async (code) => {
+    gateFails(code)
+
+    expect(await send(position())).toEqual({ status: 500, body: { error: 'update_failed' } })
+    expect(doubles.after).not.toHaveBeenCalled()
+    expect(logLines).toEqual([expect.stringContaining(`[driver/position] report failed code=${code || 'unknown'}`)])
+  })
+
+  it('answers update_failed when the call itself throws, and logs no message of it', async () => {
+    gate = async () => {
+      throw new Error(`no database for ${TRIP_TOKEN} at ${LAT}`)
+    }
+
+    expect(await send(position())).toEqual({ status: 500, body: { error: 'update_failed' } })
+    expect(logLines).toEqual([expect.stringContaining('[driver/position] report failed code=exception')])
+  })
+
+  it('still answers accepted when the relay cannot be scheduled, and logs one code', async () => {
+    doubles.after.mockImplementation(() => {
+      throw new Error(`after() outside a request, ${TRANSACTION_ID}`)
+    })
+
+    expect(await send(position())).toEqual({ status: 200, body: { status: 'accepted' } })
+    expect(logLines).toEqual([expect.stringContaining('[driver/position] schedule failed')])
+    expect(gnetCalls()).toEqual([])
+  })
+})
+
+describe('source gates: positions and steps stay apart (D-08, D-14, D-32)', () => {
+  const imports = (file: string) =>
+    [...source(file).matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
+
+  it.each(['app/api/driver/trip/[token]/progress/route.ts', 'lib/driver-trip-step.ts'])(
+    '%s imports no position module',
+    (file) => {
+      expect(imports(file).length).toBeGreaterThan(0)
+      expect(imports(file).filter((spec) => spec.includes('gnet-position'))).toEqual([])
+    },
+  )
+
+  it('the position route imports the relay and the rules, and no log, client, token or push module', () => {
+    const specifiers = imports('app/api/driver/trip/[token]/position/route.ts')
+
+    expect(specifiers).toEqual(expect.arrayContaining(['@/lib/gnet-position', '@/lib/gnet-position-rules']))
+    expect(specifiers.filter((s) => /gnet-exchange|gnet-client|gnet-token|gnet-push/.test(s))).toEqual([])
+  })
+
+  it('the position route never reads the test flag', () => {
+    expect(source('app/api/driver/trip/[token]/position/route.ts')).not.toMatch(/is_?test/i)
+  })
+})
