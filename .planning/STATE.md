@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 100
 current_phase_name: Certification Tooling & Evidence
 status: executing
-stopped_at: Completed 100-18-PLAN.md
-last_updated: "2026-12-22T16:25:01.605Z"
+stopped_at: Completed 100-24-PLAN.md
+last_updated: "2026-12-22T16:32:10.469Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 100 execution started
-state_head: aba1f872bab5f071faa2e0ae491768f71c9dbb11
+state_head: 94f44296be6f64e6ebdc4b8c4bdbf872b87b8fbd
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 126
-  completed_plans: 119
+  completed_plans: 120
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 100 (Certification Tooling & Evidence) — EXECUTING
-Plan: 24 of 29
+Plan: 25 of 29
 Status: Ready to execute
 Last activity: 2026-12-22 — Phase 100 execution started
 
@@ -335,6 +335,7 @@ Recent decisions affecting current work:
 - [Phase 100]: 100-15: a partner notice held back by the test-driver rule counts as handled (stamped, never re-sent) and the office 'Changed by partner' mail says the driver was not told
 - [Phase 100]: 100-15: the new GNet partner account mail is never prefixed with [TEST] (the account cannot be a test sender yet) - provisional owner choice
 - [Phase 100]: 100-18: a test calendar block carries the month-item aria-label of the UI contract; blocks that are not test stay without an aria-label. UI choices 5 and 6 are provisional (owner review).
+- [Phase 100]: 100-24: the Exchange log tab is read only, searches the whole transaction id on submit, drops the answer of a replaced load; the GNet section subtitle now names the log
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -526,8 +527,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T16:25:01.374Z
-Stopped at: Completed 100-18-PLAN.md
+Last session: 2026-12-22T16:32:10.277Z
+Stopped at: Completed 100-24-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -719,6 +720,7 @@ Resume file: None
 | Phase 100 P25 | 8 min | 3 tasks | 2 files |
 | Phase 100 P15 | 9min | 3 tasks | 7 files |
 | Phase 100 P18 | 5 min | 3 tasks | 7 files |
+| Phase 100 P24 | 6 min | 2 tasks | 7 files |
 
 ## Operator Next Steps
 
