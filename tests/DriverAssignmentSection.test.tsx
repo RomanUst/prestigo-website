@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DriverAssignmentSection } from '@/components/admin/DriverAssignmentSection'
+import { DriverPickerDialog } from '@/components/admin/DriverPickerDialog'
 
 const DRIVER = '11111111-1111-1111-1111-111111111111'
 
@@ -447,5 +448,113 @@ describe('DriverAssignmentSection - vehicle row and change modes (Phase 98 S6)',
     await waitFor(() => expect(onAssigned).toHaveBeenCalledWith('en_route'))
     const post = fetchCalls().find((c) => c.url.endsWith('/assign'))
     expect(JSON.parse(post!.init.body as string)).toEqual({ driver_id: 'other-driver', vehicle_id: 'v-e1' })
+  })
+})
+
+// Phase 100 plan 28 (S8, A-06, D-09): the mismatch of a test booking, and the flag handed to the dialog.
+describe('DriverAssignmentSection - test booking (A-06)', () => {
+  let originalFetch: typeof fetch
+  beforeEach(() => {
+    originalFetch = global.fetch
+  })
+  afterEach(() => {
+    global.fetch = originalFetch
+    vi.clearAllMocks()
+  })
+
+  const SENTENCE = 'This driver gets no notices about this TEST reservation. Change the driver to a test driver.'
+  const REAL = { id: DRIVER, name: 'Test Driver', active: true, phone: '+420111', default_vehicle_id: null, is_test: false }
+  const TESTER = { id: 'd-tina', name: 'Tina Tester', active: true, phone: '+420222', default_vehicle_id: null, is_test: true }
+
+  // The drivers list is what the mismatch is read from, so every case waits until the dialog data has arrived.
+  async function renderSection(stub: Stub, bookingIsTest: boolean | undefined) {
+    stubRoutes(stub)
+    render(<DriverAssignmentSection bookingId="b1" bookingStatus="assigned" bookingIsTest={bookingIsTest} />)
+    await screen.findByRole('button', { name: 'Change driver' })
+    await userEvent.click(screen.getByRole('button', { name: 'Change driver' }))
+    const dialog = screen.getByRole('dialog')
+    await waitFor(() => expect(within(dialog).queryByText('Loading...')).toBeNull())
+    return dialog
+  }
+
+  it.each([
+    ['a driver marked not test', REAL],
+    ['a driver row without the field (before migration 118)', { ...REAL, is_test: undefined }],
+    ['a switched-off driver who is not test', { ...REAL, active: false }],
+  ])('a test booking with %s shows the chip and the sentence', async (_name, row) => {
+    await renderSection({ assignment: assignedRow(), drivers: [row, TESTER] }, true)
+    expect(screen.getByText('Not a test driver')).toBeTruthy()
+    const line = screen.getByTestId('assignment-test-mismatch')
+    expect(line.textContent).toBe(SENTENCE)
+    expect(line.getAttribute('role')).toBeNull()
+    // the chip follows the driver's name; nothing is blocked
+    const chip = screen.getByText('Not a test driver')
+    const name = screen.getByText('Test Driver', { selector: 'span' })
+    expect(name.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Change driver' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it.each([
+    ['a test booking with a test driver', { ...REAL, is_test: true }, true],
+    ['a real booking with a real driver', REAL, false],
+    ['a real booking with a test driver', { ...REAL, is_test: true }, false],
+    ['a booking without the flag', REAL, undefined],
+  ])('%s shows no chip and no sentence', async (_name, row, bookingIsTest) => {
+    await renderSection({ assignment: assignedRow(), drivers: [row] }, bookingIsTest)
+    expect(screen.queryByTestId('assignment-test-mismatch')).toBeNull()
+    expect(screen.queryByText('Not a test driver')).toBeNull()
+  })
+
+  it('shows nothing for a driver who is not in the loaded list', async () => {
+    await renderSection({ assignment: assignedRow(), drivers: [TESTER] }, true)
+    expect(screen.queryByTestId('assignment-test-mismatch')).toBeNull()
+  })
+
+  it.each([
+    ['still loading', () => new Promise(() => {})],
+    ['failed', () => Promise.resolve({ ok: false, json: async () => ({}) })],
+  ])('shows nothing while the drivers list is %s', async (_name, answer) => {
+    stubRoutes({ assignment: assignedRow() })
+    const routed = global.fetch
+    global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) =>
+      url === '/api/admin/drivers' ? answer() : routed(url, init),
+    ) as unknown as typeof fetch
+    render(<DriverAssignmentSection bookingId="b1" bookingStatus="assigned" bookingIsTest />)
+    await screen.findByRole('button', { name: 'Change driver' })
+    expect(screen.queryByTestId('assignment-test-mismatch')).toBeNull()
+    expect(screen.queryByText('Not a test driver')).toBeNull()
+  })
+
+  it('passes the flag to the dialog: a test booking is offered test drivers only', async () => {
+    const dialog = await renderSection({ assignment: assignedRow(), drivers: [REAL, TESTER] }, true)
+    expect(within(dialog).getByRole('option', { name: 'Tina Tester' })).toBeTruthy()
+    expect(within(dialog).queryByRole('option', { name: 'Test Driver' })).toBeNull()
+    expect(within(dialog).getByText('Test booking: only drivers marked Test driver are listed.')).toBeTruthy()
+  })
+
+  it('makes the same three requests as before, none with a query', async () => {
+    stubRoutes({ assignment: assignedRow(), drivers: [REAL] })
+    render(<DriverAssignmentSection bookingId="b1" bookingStatus="assigned" bookingIsTest />)
+    await screen.findByTestId('assignment-test-mismatch')
+    expect(fetchCalls().map((c) => c.url).sort()).toEqual([
+      '/api/admin/bookings/b1/assignment',
+      '/api/admin/drivers',
+      '/api/admin/fleet',
+    ])
+  })
+
+  it('the board picker hands the flag of its booking to the section', async () => {
+    stubRoutes({ assignment: null, drivers: [REAL, TESTER] })
+    render(
+      <DriverPickerDialog
+        booking={{ id: 'b1', booking_reference: 'PRE-TEST', status: 'confirmed', is_test: true }}
+        onClose={() => {}}
+        onAssigned={() => {}}
+      />,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Assign driver' }))
+    const select = (await screen.findByLabelText('Driver')) as HTMLSelectElement
+    await waitFor(() => expect(within(select).queryByText('Loading...')).toBeNull())
+    expect(Array.from(select.options).map((o) => o.value).filter(Boolean)).toEqual(['d-tina'])
   })
 })

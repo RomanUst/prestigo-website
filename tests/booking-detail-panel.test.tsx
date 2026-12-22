@@ -142,6 +142,22 @@ describe('BookingDetailPanel', () => {
     expect((screen.getByPlaceholderText(/e\.g\. 1000/) as HTMLInputElement).value).toBe('900')
   })
 
+  it('hands the test flag of the booking to the assignment section (A-06)', async () => {
+    const answer = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) })
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith('/assignment')) {
+        return answer({
+          assignment: { id: 'a1', driver_id: 'd1', status: 'accepted', trip_token: '', drivers: { name: 'Rita Real', email: 'r@example.com' } },
+          booking: { vehicle_class: 'business', booking_source: 'gnet' },
+        })
+      }
+      if (url === '/api/admin/drivers') return answer({ data: [{ id: 'd1', name: 'Rita Real', is_test: false }] })
+      return answer({})
+    }))
+    render(<BookingDetailPanel booking={makeBooking({ is_test: true })} moves={fakeMoves()} onPatched={vi.fn()} />)
+    expect(await screen.findByTestId('assignment-test-mismatch')).toBeDefined()
+  })
+
   describe('operator notes', () => {
     it('sends one PATCH after 800 ms of idle and reports it through onPatched', async () => {
       vi.useFakeTimers()
