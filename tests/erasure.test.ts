@@ -197,6 +197,7 @@ function makeErasure(
         audit_values_scrubbed: 0,
         email_log_scrubbed: 0,
         gnet_payloads_scrubbed: 0,
+        exchange_log_scrubbed: 0,
         trip_notes_scrubbed: 0,
         identity_deleted: req?.identity ? 1 : 0,
         consents_scrubbed: 0,

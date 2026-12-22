@@ -46,6 +46,8 @@ export interface AnonymiseCounts {
   audit_values_scrubbed: number
   email_log_scrubbed: number
   gnet_payloads_scrubbed: number
+  /** Phase 100 (migration 119): GNet exchange-log rows whose bodies and message were blanked. */
+  exchange_log_scrubbed: number
   trip_notes_scrubbed: number
   identity_deleted: number
   /** Phase 89 (migration 088): the payment flow's own personal data. */
@@ -180,6 +182,7 @@ const COUNT_KEYS: ReadonlyArray<keyof AnonymiseCounts> = [
   'audit_values_scrubbed',
   'email_log_scrubbed',
   'gnet_payloads_scrubbed',
+  'exchange_log_scrubbed',
   'trip_notes_scrubbed',
   'identity_deleted',
   'consents_scrubbed',
