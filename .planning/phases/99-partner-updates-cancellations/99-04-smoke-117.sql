@@ -12,9 +12,13 @@
 --   unchanged              the request a NEW stored answers unchanged, and so does the same UPDATE sent twice: no history
 --                          row and no event (idempotency)
 --   applied_diff           A (confirmed, far pickup): a time change answers updated with one change, one history row and
---                          one applied event
+--                          one applied event; after the confirm a time change queues no price job
 --   order                  changes come in the fixed field order, note slots last
 --   stops_removed          removing every stop writes one 'stops' row whose new value is NULL
+--   price_confirmed_lock   A (confirmed, no agreed price, nothing delivered): a new drop-off asks for a reference figure
+--                          with the price check set and leaves the booking amount (D-18)
+--   reference_state        that call cleared the old figure and left the run pending under the answered key, whose outbox
+--                          row is open
 --   driver_notice          A with an accepted assignment: a time change tells the driver, a luggage change does not (D-12)
 --   note_hidden            new note text arrives hidden, the name sign stays visible (D-10)
 --   refused_near_no_trace  B (confirmed, pickup in 30 minutes): an unchanged request answers unchanged; a change is refused
@@ -24,6 +28,10 @@
 --   pending_near_applied   D (pending, pickup in 10 minutes): applied (D-06)
 --   release_unconfirmed    D with a business_van vehicle asked for first_class: driver and vehicle removed, status kept
 --   price_unlocked         D (no agreed price, nothing delivered): re-price, amount cleared, price state pending (D-18)
+--   price_enqueued         D: a route change answers reprice with a price_key, and the outbox holds that pending row
+--   unchanged_price_key    D: the same request again answers unchanged with the key of the last applied update, twice, also
+--                          next to a newer row of another event type; with every price row sent the key is JSON null
+--   needs_price_ignored    D updated with the fifth argument false is still re-priced
 --   closed                 E (cancelled): answered closed, nothing written
 --   release_class          F (assigned, business_van vehicle) asked for first_class: back to confirmed through the status
 --                          writer, assignment declined and released, history and event rows (D-09)
@@ -35,6 +43,13 @@
 --   no_gnet_push           no update call planned anything for GNet (D-08, D-09)
 --   calendar_trigger       the office calendar trigger watches pickup_date and pickup_time (D-14)
 --   grants                 only service_role may call gnet_apply_update; nobody but the owner may call the three helpers
+--
+-- Price jobs and the clock. The block is one transaction, so every outbox row has the same created_at, and every price
+-- job of one booking and one kind collides on the clock second and moves to the next one. gnet_apply_update tries ten
+-- seconds and then raises an error that is not a SMOKE token: keep every booking at 8 applied price-relevant updates
+-- (a changed date, time, trip type, hours, duration, class, address or route) at most. Applied price-relevant updates per
+-- booking, with the jobs they queue: A 5 (3 reference), B 0, C 0, D 5 (5 re-price), E 0, F 1 (1 reference),
+-- G 1 (1 reference), H 2 (1 reference), I 2 (1 reference). Every NEW also left its own open row gnet.price:<booking id>.
 DO $$
 DECLARE
   r        text := '';
@@ -84,6 +99,8 @@ DECLARE
   asgF     uuid;
   asgG     uuid;
   j        jsonb;
+  j2       jsonb;
+  pkey     text;
   st_before jsonb;
   st_after  jsonb;
   names    text[];
@@ -230,7 +247,8 @@ BEGIN
      OR jsonb_typeof(j -> 'assignment') IS DISTINCT FROM 'null'
      OR jsonb_typeof(j -> 'release') IS DISTINCT FROM 'null'
      OR (j ->> 'driver_notice') IS DISTINCT FROM 'false'
-     OR j ->> 'price_job' IS DISTINCT FROM 'reprice'
+     OR jsonb_typeof(j -> 'price_job') IS DISTINCT FROM 'null'
+     OR jsonb_typeof(j -> 'price_key') IS DISTINCT FROM 'null'
      OR (j ->> 'price_check') IS DISTINCT FROM 'false'
      OR (j ->> 'pickup_moved_inside_hour') IS DISTINCT FROM 'false' THEN
     RAISE EXCEPTION 'SMOKE_FAIL_117 applied_diff answer %', j;
@@ -252,7 +270,8 @@ BEGIN
   j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
   SELECT count(*) INTO n FROM public.booking_edit_audit_log WHERE booking_id = bkA;
   SELECT count(*) INTO n2 FROM public.gnet_partner_events WHERE booking_id = bkA;
-  IF j ->> 'status' IS DISTINCT FROM 'unchanged' OR j ? 'price_job' OR n <> 1 OR n2 <> 1 THEN
+  IF j ->> 'status' IS DISTINCT FROM 'unchanged' OR j ? 'price_job' OR n <> 1 OR n2 <> 1
+     OR j ->> 'price_key' IS DISTINCT FROM 'gnet.price:' || bkA::text THEN
     RAISE EXCEPTION 'SMOKE_FAIL_117 unchanged repeat % history=% events=%', j, n, n2;
   END IF;
   r := r || 'unchanged ';
@@ -287,6 +306,33 @@ BEGIN
     RAISE EXCEPTION 'SMOKE_FAIL_117 stops_removed % rows=% stops=%', j, n, n2;
   END IF;
   r := r || 'stops_removed ';
+
+  -- Step 6a: price_confirmed_lock (A is still confirmed: no agreed price, no CONFIRMED delivered).
+  UPDATE public.bookings SET amount_eur = 300 WHERE id = bkA;
+  UPDATE public.gnet_bookings
+     SET reference_amount_eur = 450, reference_calc_state = 'done', reference_job_key = 'smoke-old-job'
+   WHERE booking_id = bkA;
+  a_flat := a_flat || jsonb_build_object('destination_address', 'Smoke D');
+  j := public.gnet_apply_update(bkA, a_flat, a_cont, a_snap, true);
+  SELECT amount_eur INTO amount FROM public.bookings WHERE id = bkA;
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR j ->> 'booking_status' IS DISTINCT FROM 'confirmed'
+     OR j ->> 'price_job' IS DISTINCT FROM 'reference' OR (j ->> 'price_check') IS DISTINCT FROM 'true'
+     OR amount IS DISTINCT FROM 300 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_confirmed_lock % amount=%', j, amount;
+  END IF;
+  r := r || 'price_confirmed_lock ';
+
+  -- Step 6b: reference_state (what that call left for the reference run).
+  SELECT count(*) INTO n FROM public.gnet_bookings
+   WHERE booking_id = bkA AND reference_amount_eur IS NULL AND reference_calc_state = 'pending'
+     AND reference_job_key = j ->> 'price_key';
+  SELECT count(*) INTO n2 FROM public.integration_outbox
+   WHERE idempotency_key = j ->> 'price_key' AND event_type = 'gnet.price' AND aggregate_type = 'booking'
+     AND aggregate_id = bkA AND status = 'pending';
+  IF j ->> 'price_key' IS NULL OR j ->> 'price_key' NOT LIKE 'gnet.price:' || bkA::text || ':c%' OR n <> 1 OR n2 <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 reference_state % gnet=% outbox=%', j, n, n2;
+  END IF;
+  r := r || 'reference_state ';
 
   -- Step 7: driver_notice.
   PERFORM public.advance_booking_status(bkA, 'confirmed', 'assigned', 'admin', actor, 'smoke_test',
@@ -430,6 +476,48 @@ BEGIN
     RAISE EXCEPTION 'SMOKE_FAIL_117 price_unlocked % amount=% state=%', j, amount, s;
   END IF;
   r := r || 'price_unlocked ';
+
+  -- Step 13a: price_enqueued (the job is in the outbox when the answer arrives).
+  d_flat := d_flat || jsonb_build_object('destination_address', 'Smoke D');
+  j := public.gnet_apply_update(bkD, d_flat, content, d_snap, true);
+  pkey := j ->> 'price_key';
+  SELECT count(*) INTO n FROM public.integration_outbox
+   WHERE idempotency_key = pkey AND event_type = 'gnet.price' AND aggregate_type = 'booking'
+     AND aggregate_id = bkD AND status = 'pending';
+  IF j ->> 'status' IS DISTINCT FROM 'updated' OR j ->> 'price_job' IS DISTINCT FROM 'reprice'
+     OR pkey IS NULL OR pkey NOT LIKE 'gnet.price:' || bkD::text || ':u%' OR n <> 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 price_enqueued % outbox=%', j, n;
+  END IF;
+  r := r || 'price_enqueued ';
+
+  -- Step 13b: unchanged_price_key (D holds the row of its NEW and re-price rows only: the largest key is the newest). The
+  -- row of another event type would sort first without the event-type filter.
+  PERFORM public.outbox_enqueue('gnet.push', 'booking', bkD, 'gnet.push:' || bkD::text || ':s9999999999', now());
+  j := public.gnet_apply_update(bkD, d_flat, content, d_snap, true);
+  j2 := public.gnet_apply_update(bkD, d_flat, content, d_snap, true);
+  IF j ->> 'status' IS DISTINCT FROM 'unchanged' OR j ->> 'price_key' IS DISTINCT FROM pkey
+     OR j2 ->> 'status' IS DISTINCT FROM 'unchanged' OR j2 ->> 'price_key' IS DISTINCT FROM pkey THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 unchanged_price_key expected=% first=% second=%', pkey, j, j2;
+  END IF;
+  UPDATE public.integration_outbox SET status = 'sent' WHERE aggregate_id = bkD AND event_type = 'gnet.price';
+  j := public.gnet_apply_update(bkD, d_flat, content, d_snap, true);
+  IF j ->> 'status' IS DISTINCT FROM 'unchanged' OR jsonb_typeof(j -> 'price_key') IS DISTINCT FROM 'null' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 unchanged_price_key nothing open %', j;
+  END IF;
+  r := r || 'unchanged_price_key ';
+
+  -- Step 13c: needs_price_ignored (the fifth argument is false, the booking is not locked).
+  UPDATE public.bookings SET amount_eur = 400 WHERE id = bkD;
+  UPDATE public.gnet_bookings SET price_calc_state = 'done' WHERE booking_id = bkD;
+  d_flat := d_flat || jsonb_build_object('origin_address', 'Smoke E');
+  j := public.gnet_apply_update(bkD, d_flat, content, d_snap, false);
+  SELECT amount_eur INTO amount FROM public.bookings WHERE id = bkD;
+  SELECT price_calc_state INTO s FROM public.gnet_bookings WHERE booking_id = bkD;
+  IF j ->> 'price_job' IS DISTINCT FROM 'reprice' OR j ->> 'price_key' IS NULL OR j ->> 'price_key' = pkey
+     OR amount IS NOT NULL OR s IS DISTINCT FROM 'pending' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_117 needs_price_ignored % amount=% state=%', j, amount, s;
+  END IF;
+  r := r || 'needs_price_ignored ';
 
   -- Step 14: closed.
   j := public.gnet_apply_update(bkE, far_b || jsonb_build_object('pickup_time', '14:00'), content, snap, true);

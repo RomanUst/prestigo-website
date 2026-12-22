@@ -14,6 +14,10 @@
 -- window between this apply and the code deploy the old route reads a refused or unchanged answer as an unknown answer and
 -- answers 503, so GNet retries.
 --
+-- The price job of an UPDATE is queued here, in the transaction of the write (integration_outbox), and no longer by the
+-- route: a request that committed and whose answer was lost still leaves its job. The route only publishes the key this
+-- function answers; a repeated UPDATE gets the key of the job that is still open and publishes it again.
+--
 -- The threshold is judged on the stored pickup in gnet_bookings.pickup_tz, never on bookings.pickup_utc. The office
 -- calendar needs nothing here: the write sets the columns bookings_gcal_sync already watches (D-14).
 --
@@ -21,8 +25,9 @@
 --   1. public.gnet_change_snapshot(uuid)     internal helper: the stored trip as one object of field texts
 --   2. public.gnet_change_diff(jsonb, jsonb) internal helper: what differs, in a fixed order, with the driver-visible flag
 --   3. public.gnet_update_write(...)         internal helper: the three writes of the 110 UPDATE, with no decision
---   4. public.gnet_apply_update(...)         re-created: locks, decides, writes or refuses, records and answers in one
---                                            transaction (refusal D-06/D-07, class release D-09, price lock D-18)
+--   4. public.gnet_apply_update(...)         re-created: locks, decides, writes or refuses, records, queues the price job
+--                                            and answers in one transaction (refusal D-06/D-07, class release D-09,
+--                                            price lock D-18)
 --
 -- Rules kept here: every object name is schema qualified; SECURITY DEFINER functions set an empty search_path and are
 -- never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a re-created definer function
@@ -231,14 +236,16 @@ REVOKE EXECUTE ON FUNCTION public.gnet_update_write(uuid, jsonb, jsonb, jsonb) F
 -- pickup in gnet_bookings.pickup_tz. There is one exception handler, for the dry run of a refused request; every other
 -- error rolls the whole UPDATE back, the route answers 503 and GNet retries the whole request. Nothing is planned for
 -- GNet here (D-08, D-09).
--- Answers: {status: closed} | {status: unchanged, booking_reference, booking_status} |
+-- Answers: {status: closed} | {status: unchanged, booking_reference, booking_status, price_key} |
 --   {status: refused, reason, booking_reference, booking_status, event_id, changes} |
 --   {status: updated, booking_reference, booking_status, event_id, changes,
 --    assignment: {assignment_id, driver_id, assignment_status} | null, driver_notice,
 --    release: {booking_id, booking_reference, assignment_id, driver_id, previous_status, pickup_date, pickup_time} | null,
---    price_job: 'reprice' | 'reference' | null, price_check, pickup_moved_inside_hour}
+--    price_job: 'reprice' | 'reference' | null, price_key, price_check, pickup_moved_inside_hour}
 --   with changes = [{field, old, new, driver_visible}]. booking_status is the status after the call; the release carries
---   the status and the pickup the removed driver knew.
+--   the status and the pickup the removed driver knew. price_key is the outbox key to publish: in an updated answer the
+--   job this call queued (null exactly when price_job is null); in an unchanged answer the newest gnet.price job of the
+--   booking that is still pending or processing, or null.
 CREATE OR REPLACE FUNCTION public.gnet_apply_update(
   p_booking_id  uuid,
   p_booking     jsonb,
@@ -274,6 +281,9 @@ DECLARE
   v_driver_notice     boolean;
   v_locked            boolean;
   v_price_job         text;
+  v_open_key          text;
+  v_price_key         text;
+  v_price_sec         bigint;
   v_price_check       boolean := false;
   v_moved_inside_hour boolean := false;
   v_event_id          uuid;
@@ -299,6 +309,18 @@ BEGIN
   END IF;
   v_booking_status := v_status;
 
+  -- The price job that is still open, read once under the row locks. Both unchanged answers hand it back, so a retry of
+  -- an UPDATE whose publish was lost publishes it again. Rows written in one transaction share created_at: the key breaks
+  -- the tie, so every call answers the same row.
+  SELECT o.idempotency_key INTO v_open_key
+    FROM public.integration_outbox o
+   WHERE o.event_type = 'gnet.price'
+     AND o.aggregate_type = 'booking'
+     AND o.aggregate_id = p_booking_id
+     AND o.status IN ('pending', 'processing')
+   ORDER BY o.created_at DESC, o.idempotency_key DESC
+   LIMIT 1;
+
   -- D-06: a pending or unpaid booking answers NULL at any time; confirmed and assigned from 1 hour before pickup, and a
   -- trip the driver has left for, do not.
   v_reason := public.gnet_partner_refusal(v_status, v_date, v_time, v_tz, now());
@@ -319,7 +341,7 @@ BEGIN
 
     -- A request that asks for nothing new is not a refused change.
     IF jsonb_array_length(v_changes) = 0 THEN
-      RETURN jsonb_build_object('status', 'unchanged', 'booking_reference', v_ref, 'booking_status', v_status);
+      RETURN jsonb_build_object('status', 'unchanged', 'booking_reference', v_ref, 'booking_status', v_status, 'price_key', v_open_key);
     END IF;
 
     v_fields := ARRAY(
@@ -358,7 +380,7 @@ BEGIN
 
   -- Nothing changed: success, no history row, no event, no price job (a repeated UPDATE lands here).
   IF jsonb_array_length(v_changes) = 0 THEN
-    RETURN jsonb_build_object('status', 'unchanged', 'booking_reference', v_ref, 'booking_status', v_status);
+    RETURN jsonb_build_object('status', 'unchanged', 'booking_reference', v_ref, 'booking_status', v_status, 'price_key', v_open_key);
   END IF;
 
   v_fields := ARRAY(
@@ -416,11 +438,13 @@ BEGIN
     SELECT 1 FROM jsonb_array_elements(v_changes) AS c(e) WHERE (c.e ->> 'driver_visible')::boolean
   );
 
-  -- D-18. A price is locked once it is agreed by hand or was delivered to the partner with CONFIRMED. A locked price is
-  -- never re-priced: a changed route, class or duration only asks for a reference figure (the old figure is cleared, a
-  -- failed reference run must not leave it standing). An unlocked booking is re-priced as before (110).
+  -- D-18. A price is locked once it is agreed by hand, once the office has confirmed (any status after pending and
+  -- unpaid), or once CONFIRMED was delivered to the partner. The status is tested next to the delivered row because the
+  -- push plan runs after the status write and can fail, so the row can be missing while the booking is confirmed. After
+  -- that the amount moves only by the office's hand: a changed route, class or duration only asks for a reference figure
+  -- and sets the price check, and a changed date or time alone asks for nothing. An unlocked booking is always re-priced.
   IF v_fields && ARRAY['pickup_date', 'pickup_time', 'trip_type', 'hours', 'booked_minutes', 'vehicle_class', 'origin_address', 'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'route_points'] THEN
-    v_locked := COALESCE(v_agreed, 0) > 0 OR EXISTS (
+    v_locked := COALESCE(v_agreed, 0) > 0 OR v_status NOT IN ('pending', 'unpaid') OR EXISTS (
       SELECT 1 FROM public.gnet_status_pushes p
        WHERE p.booking_id = p_booking_id AND p.code = 'CONFIRMED' AND p.state = 'delivered'
     );
@@ -428,9 +452,8 @@ BEGIN
       IF v_fields && ARRAY['trip_type', 'hours', 'booked_minutes', 'vehicle_class', 'origin_address', 'destination_address', 'pickup_parts', 'dropoff_parts', 'stops', 'route_points'] THEN
         v_price_job := 'reference';
         v_price_check := true;
-        UPDATE public.gnet_bookings SET reference_amount_eur = NULL WHERE booking_id = p_booking_id;
       END IF;
-    ELSIF COALESCE(p_needs_price, false) THEN
+    ELSE
       v_price_job := 'reprice';
       -- The stored figure belongs to the trip as it was: while the booking waits for the office it is cleared.
       UPDATE public.bookings
@@ -438,6 +461,28 @@ BEGIN
        WHERE id = p_booking_id
          AND status = 'pending';
       UPDATE public.gnet_bookings SET price_calc_state = 'pending' WHERE booking_id = p_booking_id;
+    END IF;
+
+    -- The job is queued in this transaction: the answer can be lost, the row cannot. A key is one second of one kind (u
+    -- re-price, c reference); a taken second (outbox_enqueue answers false) moves to the next one. With no key free the
+    -- whole UPDATE rolls back and GNet retries it.
+    IF v_price_job IS NOT NULL THEN
+      v_price_sec := floor(extract(epoch FROM clock_timestamp()))::bigint;
+      FOR i IN 0..9 LOOP
+        v_price_key := 'gnet.price:' || p_booking_id::text || CASE WHEN v_price_job = 'reference' THEN ':c' ELSE ':u' END || (v_price_sec + i)::text;
+        EXIT WHEN public.outbox_enqueue('gnet.price', 'booking', p_booking_id, v_price_key, now());
+        v_price_key := NULL;
+      END LOOP;
+      IF v_price_key IS NULL THEN
+        RAISE EXCEPTION 'gnet_apply_update: price job of booking % not queued', p_booking_id;
+      END IF;
+      -- The old reference figure is cleared, so a failed run does not leave it standing; only the job of this key may
+      -- write the new one.
+      IF v_price_job = 'reference' THEN
+        UPDATE public.gnet_bookings
+           SET reference_amount_eur = NULL, reference_calc_state = 'pending', reference_job_key = v_price_key
+         WHERE booking_id = p_booking_id;
+      END IF;
     END IF;
   END IF;
 
@@ -469,6 +514,7 @@ BEGIN
     'driver_notice', v_driver_notice,
     'release', v_release,
     'price_job', v_price_job,
+    'price_key', v_price_key,
     'price_check', v_price_check,
     'pickup_moved_inside_hour', v_moved_inside_hour
   );
