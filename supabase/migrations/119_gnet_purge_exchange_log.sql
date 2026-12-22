@@ -61,8 +61,9 @@ CREATE INDEX IF NOT EXISTS gnet_exchange_log_created_idx
 
 -- == 2. erasure_anonymise_person =====================================================================================
 -- D-24: the 115 definition copied character for character, with three insertions: one counter, one statement directly
--- after the one that empties gnet_bookings.raw_payload, and one returned key (exchange_log_scrubbed). The log rows stay
--- (time, direction, kind and HTTP status are kept); their bodies and message are blanked.
+-- after the one that empties gnet_bookings.raw_payload, and one statement that adds the returned key
+-- exchange_log_scrubbed (a statement of its own, so every statement of the earlier bodies stays verbatim). The log rows
+-- stay (time, direction, kind and HTTP status are kept); their bodies and message are blanked.
 -- A row without a booking is not reachable here, which is why the writer stores such a row without passenger values
 -- (A-04, plan 100-06).
 
@@ -406,7 +407,6 @@ BEGIN
     'audit_values_scrubbed', n_audit,
     'email_log_scrubbed', n_mail,
     'gnet_payloads_scrubbed', n_gnet,
-    'exchange_log_scrubbed', n_xlog,
     'trip_notes_scrubbed', n_notes,
     'identity_deleted', n_ident
   );
@@ -427,6 +427,10 @@ BEGIN
   v_counts := v_counts || jsonb_build_object(
     'quotes_deleted', n_quotes_deleted,
     'quotes_anonymised', n_quotes_anonymised
+  );
+
+  v_counts := v_counts || jsonb_build_object(
+    'exchange_log_scrubbed', n_xlog
   );
 
   UPDATE public.erasure_requests e

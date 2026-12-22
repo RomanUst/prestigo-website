@@ -141,10 +141,13 @@ describe('119 erasure_anonymise_person reaches the exchange log (D-24)', () => {
     '     AND (x.request_body IS NOT NULL OR x.response_body IS NOT NULL OR x.message IS NOT NULL);\n' +
     '  GET DIAGNOSTICS n_xlog = ROW_COUNT;\n'
 
-  const KEY = "    'exchange_log_scrubbed', n_xlog,\n"
+  // The counter key goes in a statement of its own, after the quote counters (as 089 and 091 added theirs):
+  // the older erasure tests require every statement of the earlier bodies to stay verbatim in the latest one.
+  const REPORT =
+    '  v_counts := v_counts || jsonb_build_object(\n' + "    'exchange_log_scrubbed', n_xlog\n" + '  );\n'
 
-  // Comment lines are stripped by loadMigration, so the added statement is followed by one blank line.
-  const ADDED = [COUNTER, `${STATEMENT}\n`, KEY]
+  // Comment lines are stripped by loadMigration, so each added statement is followed by one blank line.
+  const ADDED = [COUNTER, `${STATEMENT}\n`, `${REPORT}\n`]
 
   it('is the 115 definition verbatim plus exactly three insertions', () => {
     expect(body115).not.toBe('')
@@ -177,8 +180,18 @@ describe('119 erasure_anonymise_person reaches the exchange log (D-24)', () => {
     expect(body119).not.toContain('DELETE FROM public.gnet_exchange_log')
   })
 
-  it('reports the count as exchange_log_scrubbed', () => {
-    expect(norm(body119)).toContain("'exchange_log_scrubbed', n_xlog")
+  it('reports the count as exchange_log_scrubbed, in the object it returns and records', () => {
+    const at = body119.indexOf(REPORT)
+    expect(at).toBeGreaterThan(body119.indexOf('v_counts := jsonb_build_object('))
+    expect(at).toBeLessThan(body119.indexOf('UPDATE public.erasure_requests e'))
+  })
+
+  it('keeps the first counter statement of 115 verbatim', () => {
+    const start = body115.indexOf('  v_counts := jsonb_build_object(')
+    expect(start).toBeGreaterThan(0)
+    const first = body115.slice(start, body115.indexOf(');', start) + 2)
+    expect(first).toContain("'identity_deleted', n_ident")
+    expect(body119).toContain(first)
   })
 
   it('stays SECURITY DEFINER and service_role only after re-creation', () => {
