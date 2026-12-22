@@ -4,6 +4,8 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { legacyVehicleText, type Driver } from './DriverForm'
 import { vehicleShortLabel } from '@/lib/fleet'
 import { DriverCabinetCell } from './DriverCabinetCell'
+import { BadgeShell } from './StatusBadge'
+import { TEST_DRIVER_LABEL } from '@/lib/gnet-test-flag'
 
 type DriversTableProps = {
   drivers: Driver[]
@@ -173,7 +175,17 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
           <tbody>
             {drivers.map(driver => (
               <tr key={driver.id}>
-                <td style={cellStyle}>{driver.name}</td>
+                <td style={cellStyle}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                    <span>{driver.name}</span>
+                    {/* Phase 100 (D-08): a row without the field is not a test driver */}
+                    {driver.is_test === true && (
+                      <span data-testid={`driver-test-${driver.id}`} style={{ display: 'inline-flex', maxWidth: '100%' }}>
+                        <BadgeShell family="neutral" label={TEST_DRIVER_LABEL} />
+                      </span>
+                    )}
+                  </div>
+                </td>
                 <td style={cellStyle}>{driver.email}</td>
                 <td style={cellStyle}>
                   {driver.phone || (
