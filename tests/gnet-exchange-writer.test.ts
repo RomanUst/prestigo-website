@@ -20,7 +20,14 @@ vi.mock('next/server', () => ({
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: mockCreateClient }))
 
 import { recordInboundExchange, recordOutboundExchanges } from '@/lib/gnet-exchange-writer'
-import { buildInboundRow, buildOutboundRow, newFarmInTrace, type ExchangeAttempt, type FarmInTrace } from '@/lib/gnet-exchange-log'
+import {
+  TOO_LARGE_MARKER_KEY,
+  buildInboundRow,
+  buildOutboundRow,
+  newFarmInTrace,
+  type ExchangeAttempt,
+  type FarmInTrace,
+} from '@/lib/gnet-exchange-log'
 
 const RECEIVED_AT = new Date('2026-12-22T10:00:00.123Z')
 const BOOKING_ID = '3b0f2c1e-5d3a-4e8b-9c7d-1a2b3c4d5e6f'
@@ -189,7 +196,7 @@ describe('recordInboundExchange: what the row holds', () => {
   it('a body above the cap is stored as the truncated marker', async () => {
     const big = { transactionId: 'tx-001', filler: 'x'.repeat(70_000) }
     const row = await record(trace({ requestBody: big }), Response.json(answerBody))
-    expect(row.request_body).toEqual({ truncated: true, bytes: JSON.stringify(big).length })
+    expect(row.request_body).toEqual({ [TOO_LARGE_MARKER_KEY]: true, bytes: JSON.stringify(big).length })
   })
 })
 

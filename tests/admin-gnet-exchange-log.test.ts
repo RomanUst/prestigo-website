@@ -12,6 +12,7 @@ vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => ({ from: m
 
 import { GET as getOne } from '@/app/api/admin/gnet/exchange-log/[id]/route'
 import { GET as getPage } from '@/app/api/admin/gnet/exchange-log/route'
+import { TOO_LARGE_MARKER_KEY } from '@/lib/gnet-exchange-log'
 
 const xid = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`
 
@@ -162,7 +163,7 @@ describe('GET /api/admin/gnet/exchange-log/[id]', () => {
   })
 
   it('says too_large with the byte count for the truncation marker', async () => {
-    const body = await view({ request_body: { truncated: true, bytes: 70000 } })
+    const body = await view({ request_body: { [TOO_LARGE_MARKER_KEY]: true, bytes: 70000 } })
     expect(body.request).toEqual({ state: 'too_large', bytes: 70000 })
   })
 

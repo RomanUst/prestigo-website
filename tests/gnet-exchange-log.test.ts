@@ -23,6 +23,8 @@ import {
   REDACTED_MARKER,
   TOO_DEEP_MARKER,
   UNKNOWN_KEY_PLACEHOLDER,
+  RESERVED_KEY_PREFIX,
+  TOO_LARGE_MARKER_KEY,
   UNLINKED_ANSWER_PATHS,
   UNLINKED_KNOWN_KEYS,
   UNLINKED_REQUEST_PATHS,
@@ -72,6 +74,9 @@ const outbound = (over: Partial<Parameters<typeof buildOutboundRow>[0]> = {}) =>
     attempt: attempt(),
     ...over,
   })
+
+/** The stored form of a body above the cap. */
+const tooLarge = (bytes: number) => ({ [TOO_LARGE_MARKER_KEY]: true, bytes })
 
 describe('kinds and labels', () => {
   it('names the inbound and the outbound kinds', () => {
@@ -141,12 +146,19 @@ describe('capBody', () => {
   })
 
   it('replaces a body one byte above the cap', () => {
-    expect(capBody(sized(EXCHANGE_BODY_MAX_BYTES + 1))).toEqual({ truncated: true, bytes: 64001 })
+    expect(capBody(sized(EXCHANGE_BODY_MAX_BYTES + 1))).toEqual(tooLarge(64001))
   })
 
   it('counts UTF-8 bytes, not characters', () => {
     const value = { a: 'é'.repeat(32000) }
-    expect(capBody(value)).toEqual({ truncated: true, bytes: 64008 })
+    expect(capBody(value)).toEqual(tooLarge(64008))
+  })
+
+  it('marks a body that is too large under a reserved key and keeps the byte count, nothing else', () => {
+    const marker = capBody(sized(EXCHANGE_BODY_MAX_BYTES + 1)) as Record<string, unknown>
+    expect(Object.keys(marker)).toEqual([TOO_LARGE_MARKER_KEY, 'bytes'])
+    expect(TOO_LARGE_MARKER_KEY.startsWith(RESERVED_KEY_PREFIX)).toBe(true)
+    expect(RESERVED_KEY_PREFIX).toBe('$prestigo')
   })
 
   it('gives no body for a value that cannot be serialised, and never throws', () => {
@@ -221,7 +233,21 @@ describe('buildInboundRow', () => {
 
   it('stores a body above the cap as the marker', () => {
     const row = buildInboundRow(trace({ requestBody: { a: 'x'.repeat(70000) } }), OK_ANSWER)
-    expect(row.request_body).toEqual({ truncated: true, bytes: 70008 })
+    expect(row.request_body).toEqual(tooLarge(70008))
+  })
+
+  it('cleans its own message and transaction id of what Postgres refuses', () => {
+    const row = buildInboundRow(trace({ transactionId: 'tx\u0000-\ud8001' }), {
+      status: 200,
+      body: { success: false, message: 'no\u0000pe \udc00done' },
+    })
+    expect(row.transaction_id).toBe('tx-1')
+    expect(row.message).toBe('nope done')
+  })
+
+  it('measures the transaction id after the cleaning', () => {
+    const id = `${'t'.repeat(200)}\u0000`
+    expect(buildInboundRow(trace({ transactionId: id }), OK_ANSWER).transaction_id).toBe('t'.repeat(200))
   })
 })
 
@@ -341,7 +367,7 @@ describe('buildOutboundRow: a long, wrapped or non-JSON answer keeps no credenti
   })
 
   it('stores an answer above the body cap as the marker', () => {
-    expect(answered('a'.repeat(70000))).toEqual({ truncated: true, bytes: 70002 })
+    expect(answered('a'.repeat(70000))).toEqual(tooLarge(70002))
   })
 })
 
@@ -413,15 +439,16 @@ describe('exchangeResult', () => {
 })
 
 describe('isErasedExchange', () => {
-  it('is true only when request, answer and message are all empty', () => {
+  it('is true only when request, answer and message are all NULL', () => {
     expect(isErasedExchange({ request_body: null, response_body: null, message: null })).toBe(true)
-    expect(isErasedExchange({ request_body: null, response_body: null, message: '' })).toBe(true)
+    expect(isErasedExchange({})).toBe(true)
   })
 
   it.each([
     { request_body: {}, response_body: null, message: null },
     { request_body: null, response_body: 'text', message: null },
     { request_body: null, response_body: null, message: 'invalid_json' },
+    { request_body: null, response_body: null, message: '' },
     { request_body: false, response_body: null, message: null },
   ])('is false for %o', (row) => {
     expect(isErasedExchange(row)).toBe(false)
@@ -440,20 +467,49 @@ describe('bodyView', () => {
   })
 
   it('says too_large for the truncation marker, with the byte count', () => {
-    expect(bodyView({ truncated: true, bytes: 70008 }, false)).toEqual({ state: 'too_large', bytes: 70008 })
+    expect(bodyView(tooLarge(70008), false)).toEqual({ state: 'too_large', bytes: 70008 })
   })
 
   it.each([
     [{ a: 1 }],
-    [{ truncated: true }],
-    [{ truncated: true, bytes: 'many' }],
-    [{ truncated: true, bytes: 5, other: 1 }],
+    [{ truncated: true, bytes: 5 }],
+    [{ [TOO_LARGE_MARKER_KEY]: true }],
+    [{ [TOO_LARGE_MARKER_KEY]: true, bytes: 'many' }],
+    [{ [TOO_LARGE_MARKER_KEY]: 'yes', bytes: 5 }],
+    [{ [TOO_LARGE_MARKER_KEY]: true, bytes: 5, other: 1 }],
     ['text'],
     [0],
     [false],
     [[1, 2]],
   ])('returns %o as json', (value) => {
     expect(bodyView(value, false)).toEqual({ state: 'json', value })
+  })
+})
+
+// == The reserved form cannot come from outside (SIN-06, UIN-06) =====================================================
+
+describe('a body of an outside party cannot imitate the too-large marker', () => {
+  const imitation = { [TOO_LARGE_MARKER_KEY]: true, bytes: 5 }
+  const renamed = { [UNKNOWN_KEY_PLACEHOLDER]: true, bytes: 5 }
+
+  it('renames an incoming key with the reserved prefix at any depth', () => {
+    const input = { list: [{ deep: imitation }], [RESERVED_KEY_PREFIX]: 'x', [`$pres\u0000tigo_other`]: 1 }
+    const out = redactCredentials(input) as Record<string, unknown>
+    expect(Object.keys(out)).toEqual(['list', UNKNOWN_KEY_PLACEHOLDER])
+    expect(out.list).toEqual([{ deep: renamed }])
+  })
+
+  it('stores an imitation in an answer of GNet as json under the placeholder', () => {
+    const row = outbound({ attempt: attempt({ responseText: JSON.stringify(imitation) }) })
+    expect(row.response_body).toEqual(renamed)
+    expect(bodyView(row.response_body, false)).toEqual({ state: 'json', value: renamed })
+  })
+
+  it('stores an imitation in a request as json, with and without a booking', () => {
+    expect(buildInboundRow(trace({ requestBody: imitation }), OK_ANSWER).request_body).toEqual(renamed)
+    const unlinked = buildInboundRow(trace({ requestBody: imitation, bookingId: null }), OK_ANSWER).request_body
+    expect(bodyView(unlinked, false).state).toBe('json')
+    expect(Object.keys(unlinked as object)).not.toContain(TOO_LARGE_MARKER_KEY)
   })
 })
 
