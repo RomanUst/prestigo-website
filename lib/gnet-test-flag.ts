@@ -77,6 +77,11 @@ export const TEST_FILTER_EMPTY = {
   heading: 'No test bookings',
   body: 'Test bookings come from partners marked Test sender. Try Past or All, or switch back to With test.',
 } as const
+/** SWR-04: the database could not apply the test filter; the list route filtered the rows of the page only. */
+export const TEST_FILTER_UNAVAILABLE = {
+  heading: 'Test filter unavailable',
+  body: 'The database could not filter by test bookings. The rows on this page are filtered; the page count includes every booking. Reload the page to try again.',
+} as const
 
 /** D-09: the server refusals, keyed by the codes of assignmentRuleError. */
 export const ASSIGNMENT_RULE_MESSAGES = {

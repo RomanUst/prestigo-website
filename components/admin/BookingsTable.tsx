@@ -32,7 +32,13 @@ import {
 } from './bookingTypes'
 import { vehicleShortLabel } from '@/lib/fleet'
 import { clientNameDisplay, leadPassengerLabel, passengerDisplayName } from '@/lib/reservation-display'
-import { TEST_FILTER_CHIPS, TEST_FILTER_EMPTY, TEST_FILTER_GROUP_LABEL, type TestFilter } from '@/lib/gnet-test-flag'
+import {
+  TEST_FILTER_CHIPS,
+  TEST_FILTER_EMPTY,
+  TEST_FILTER_GROUP_LABEL,
+  TEST_FILTER_UNAVAILABLE,
+  type TestFilter,
+} from '@/lib/gnet-test-flag'
 
 type Booking = AdminBooking
 
@@ -203,6 +209,8 @@ export default function BookingsTable({
   // Phase 100 (D-13): test reservations are listed unless hidden or isolated. The list's own state, like 'Unpaid': not
   // in the URL and not shared with the Board and the Calendar. null is 'With test' and sends nothing.
   const [testFilter, setTestFilter] = useState<TestFilter | null>(null)
+  // SWR-04: the last answer said the database could not apply the filter (its page count includes every booking).
+  const [testFilterUnavailable, setTestFilterUnavailable] = useState(false)
   const [search, setSearch] = useState(deepLinkSearch || initialSearch)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -342,6 +350,7 @@ export default function BookingsTable({
       setFetchFailed(false)
       setBookings(data.bookings ?? [])
       setTotal(data.total ?? 0)
+      setTestFilterUnavailable(data.testFilterFallback === true)
     } catch (err) {
       if (seq !== fetchSeqRef.current || silent) return
       console.error('fetchBookings error', err)
@@ -800,7 +809,11 @@ export default function BookingsTable({
                 key={chip.label}
                 type="button"
                 aria-pressed={isActive}
-                onClick={() => { setTestFilter(chip.value); setPage(0) }}
+                onClick={() => {
+                  setTestFilter(chip.value)
+                  setPage(0)
+                  if (chip.value === null) setTestFilterUnavailable(false)
+                }}
                 style={filterChipStyle(isActive)}
               >
                 {chip.label}
@@ -809,6 +822,17 @@ export default function BookingsTable({
           })}
         </div>
       </div>
+
+      {/* SWR-04: the chip must not claim more than the database did. Once, for both layouts; not a live region. */}
+      {testFilterUnavailable && (
+        <div
+          data-testid="test-filter-unavailable"
+          style={{ marginBottom: '16px', fontFamily: 'var(--font-montserrat)', fontSize: '13px', lineHeight: 1.5 }}
+        >
+          <div style={{ fontWeight: 600, color: 'var(--status-warn-fg)' }}>{TEST_FILTER_UNAVAILABLE.heading}</div>
+          <div style={{ color: 'var(--warmgrey)' }}>{TEST_FILTER_UNAVAILABLE.body}</div>
+        </div>
+      )}
 
       {/* Mobile card layout */}
       {!isMobile ? null : (
