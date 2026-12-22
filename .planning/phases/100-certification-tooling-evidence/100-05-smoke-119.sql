@@ -8,8 +8,11 @@
 -- No real personal data: Smoke / Test / +999000000000 / example.invalid only. Throwaway GNet bookings are made through
 -- gnet_intake_new (transaction ids SMOKE-100-05-A..D, accounts SMOKE-100-05-T, -H and -R). It names no real reference
 -- and it never calls the delete on a row it did not create: it stops first.
--- The erasure step holds the identity lock until the block ends, so identity resolution waits for that moment. Run the
--- smoke when no robot run is in progress.
+-- The erasure step holds the identity lock until the block ends, so identity resolution waits for that moment. The last
+-- data step holds a short lock on bookings: it creates a helper table with a foreign key to bookings, which waits for
+-- every open writing transaction there and makes new writers (intake, site bookings, payment webhooks) queue behind it.
+-- Run the smoke when no robot run is in progress. If that lock is not free within 3 seconds the block ends with a plain
+-- lock_not_available error, neither SMOKE_OK nor SMOKE_FAIL: nothing was changed, run it again.
 -- What it proves (one token per rule):
 --   log_size_check             a body above 131072 bytes is refused by the exchange log, a small one is accepted
 --   erasure_scrubs_log         the erasure function blanks the log rows of an erased booking, by booking id and by
@@ -22,6 +25,17 @@
 --   purge_wrong_fingerprint    a fingerprint that differs from the listing removes nothing
 --   purge_money_stops          one payment trace on one booking stops the whole run
 --   purge_unknown_column       an unlisted table with a booking id column stops the whole run
+--   purge_only_smoke_rows_again  the same check again, directly before the one call that is meant to delete
+--   purge_real_ids_kept        every booking that was not a test booking before the delete is still there after it
+--   purge_deletes_all          the delete removes T1 and T2 from every table of its list, log rows and outbox included
+--   purge_others_kept          H1, R1 with every dependant row, the three senders and the contact identity stay
+--   purge_run_record           one run row with count, references, fingerprint and actor, without personal data
+--   purge_again_nothing        the same call again removes nothing and writes no second run row
+--   purge_unknown_dependent    an unlisted foreign key to bookings stops the whole run
+--   triggers_absent            no trigger fires on DELETE on bookings, gnet_bookings or driver_assignments
+--   rls                        the run record table denies anon and authenticated everything
+--   grants                     anon and authenticated execute none of the four functions; service_role executes the
+--                              listing, the delete and the erasure, not the internal scan
 -- The one booking whose hold is released belongs to the smoke's own throwaway sender T. Nothing else in Phase 100 turns
 -- an evidence hold off.
 DO $$
@@ -61,6 +75,9 @@ DECLARE
   b        uuid;
   by_id    text[];
   r1_rows  jsonb := '{}'::jsonb;
+  real_ids uuid[];
+  runs     integer;
+  run      jsonb;
   listing  jsonb;
   j        jsonb;
   n        integer;
@@ -323,6 +340,159 @@ BEGIN
   END IF;
   DROP TABLE public.smoke_100_05_col;
   r := r || 'purge_unknown_column ';
+
+  -- What must survive the delete: every booking that is not a test booking, by id, so that a booking another session
+  -- creates meanwhile cannot disturb the check.
+  real_ids := ARRAY(SELECT bo.id FROM public.bookings bo WHERE bo.is_test = false);
+  SELECT count(*) INTO runs FROM public.gnet_test_purge_runs;
+
+  -- Step 11: purge_only_smoke_rows_again, directly before the one call that is meant to delete.
+  listing := public.gnet_test_purge_list();
+  SELECT count(*) INTO n FROM jsonb_array_elements(listing -> 'removable') AS e(entry)
+   WHERE ((e.entry ->> 'reference') IN (ref_t1, ref_t2)) IS NOT TRUE;
+  n2 := jsonb_array_length(listing -> 'blocked');
+  IF n <> 0 OR n2 <> 0 OR listing ->> 'status' IS DISTINCT FROM 'ok'
+     OR (listing ->> 'count')::integer IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_only_smoke_rows_again other removable=% blocked=% status=% count=%',
+      n, n2, listing ->> 'status', listing ->> 'count';
+  END IF;
+  r := r || 'purge_only_smoke_rows_again ';
+
+  -- The delete, with the count and the fingerprint of the listing just read.
+  j := public.gnet_test_purge_delete((listing ->> 'count')::integer, listing ->> 'fingerprint', purger);
+
+  -- Step 12: purge_real_ids_kept.
+  SELECT count(*) INTO n FROM unnest(real_ids) AS x(id)
+   WHERE NOT EXISTS (SELECT 1 FROM public.bookings bo WHERE bo.id = x.id);
+  IF NOT bk_r1 = ANY (real_ids) OR n <> 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_real_ids_kept missing=%', n;
+  END IF;
+  r := r || 'purge_real_ids_kept ';
+
+  -- Step 13: purge_deletes_all.
+  IF j ->> 'status' IS DISTINCT FROM 'purged' OR (j ->> 'count')::integer IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_deletes_all answer %', j;
+  END IF;
+  FOREACH s IN ARRAY by_id LOOP
+    EXECUTE format('SELECT count(*) FROM public.%I x WHERE x.booking_id = ANY ($1)', s) INTO n USING ARRAY[bk_t1, bk_t2];
+    IF n <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 purge_deletes_all % rows=%', s, n; END IF;
+  END LOOP;
+  SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bk_t1, bk_t2);
+  SELECT count(*) INTO n2 FROM public.integration_outbox o
+   WHERE o.aggregate_type = 'booking' AND o.aggregate_id IN (bk_t1, bk_t2);
+  -- By row id and by transaction id: a row that only lost its booking link would still be there.
+  SELECT count(*) INTO n3 FROM public.gnet_exchange_log x
+   WHERE x.id IN (xl_t1, xl_t1tx) OR x.transaction_id IN ('SMOKE-100-05-A', 'SMOKE-100-05-B');
+  IF n <> 0 OR n2 <> 0 OR n3 <> 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_deletes_all bookings=% outbox=% log_rows=%', n, n2, n3;
+  END IF;
+  r := r || 'purge_deletes_all ';
+
+  -- Step 14: purge_others_kept.
+  SELECT count(*) INTO n FROM public.bookings bo WHERE bo.id IN (bk_h1, bk_r1);
+  SELECT count(*) INTO n2 FROM public.gnet_bookings g WHERE g.booking_id IN (bk_h1, bk_r1);
+  IF n <> 2 OR n2 <> 2 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 purge_others_kept bookings=% gnet=%', n, n2; END IF;
+  FOREACH s IN ARRAY by_id LOOP
+    EXECUTE format('SELECT count(*) FROM public.%I x WHERE x.booking_id = $1', s) INTO n USING bk_r1;
+    IF n IS DISTINCT FROM (r1_rows ->> s)::integer THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_119 purge_others_kept % rows=% before=%', s, n, r1_rows ->> s;
+    END IF;
+  END LOOP;
+  SELECT count(*) INTO n FROM public.integration_outbox o WHERE o.aggregate_type = 'booking' AND o.aggregate_id = bk_r1;
+  SELECT count(*) INTO n2 FROM public.gnet_exchange_log x WHERE x.id IN (xl_r1, xl_r1tx);
+  SELECT count(*) INTO n3 FROM public.gnet_partners p WHERE p.id IN (pid_t, pid_h, pid_r);
+  IF n IS DISTINCT FROM (r1_rows ->> 'integration_outbox')::integer OR n2 <> 2 OR n3 <> 3 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_others_kept outbox=% log_rows=% senders=%', n, n2, n3;
+  END IF;
+  SELECT count(*) INTO n FROM public.contact_identities c WHERE c.id = ident;
+  IF n <> 1 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 purge_others_kept identity=%', n; END IF;
+  r := r || 'purge_others_kept ';
+
+  -- Step 15: purge_run_record.
+  SELECT count(*) INTO n FROM public.gnet_test_purge_runs;
+  SELECT to_jsonb(p) INTO run FROM public.gnet_test_purge_runs p WHERE p.id = (j ->> 'run_id')::uuid;
+  IF n IS DISTINCT FROM runs + 1 OR run IS NULL
+     OR (run ->> 'booking_count')::integer IS DISTINCT FROM 2
+     OR jsonb_array_length(run -> 'booking_references') IS DISTINCT FROM 2
+     OR (run -> 'booking_references' ?& ARRAY[ref_t1, ref_t2]) IS NOT TRUE
+     OR run ->> 'fingerprint' IS DISTINCT FROM listing ->> 'fingerprint'
+     OR run ->> 'actor' IS DISTINCT FROM purger
+     OR run -> 'partner_ids' IS DISTINCT FROM jsonb_build_array(pid_t) THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_run_record written=% run=%', n - runs, run;
+  END IF;
+  IF position('Smoke' IN run::text) > 0 OR position('999000000' IN run::text) > 0
+     OR position('example.invalid' IN run::text) > 0 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_run_record personal data in the record';
+  END IF;
+  r := r || 'purge_run_record ';
+
+  -- Step 16: purge_again_nothing.
+  j := public.gnet_test_purge_delete((listing ->> 'count')::integer, listing ->> 'fingerprint', purger);
+  SELECT count(*) INTO n FROM public.gnet_test_purge_runs;
+  IF (j ->> 'status' IN ('mismatch', 'nothing')) IS NOT TRUE OR n IS DISTINCT FROM runs + 1 THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_again_nothing % written=%', j, n - runs;
+  END IF;
+  r := r || 'purge_again_nothing ';
+
+  -- Step 17: purge_unknown_dependent. The LAST data step: the foreign key below locks bookings until the block ends,
+  -- which is why the wait for it is capped. A lock_not_available error is not caught: run the smoke again.
+  PERFORM set_config('lock_timeout', '3000', true);
+  CREATE TABLE public.smoke_100_05_dep (parent_id uuid REFERENCES public.bookings(id));
+  j := public.gnet_test_purge_list();
+  IF j ->> 'status' IS DISTINCT FROM 'blocked' OR j ->> 'reason' IS DISTINCT FROM 'unknown_dependent'
+     OR j ->> 'detail' IS DISTINCT FROM 'smoke_100_05_dep' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_unknown_dependent listing status=% reason=% detail=%',
+      j ->> 'status', j ->> 'reason', j ->> 'detail';
+  END IF;
+  j := public.gnet_test_purge_delete(0, md5(''), purger);
+  IF j ->> 'status' IS DISTINCT FROM 'blocked' OR j ->> 'reason' IS DISTINCT FROM 'unknown_dependent' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 purge_unknown_dependent delete %', j;
+  END IF;
+  r := r || 'purge_unknown_dependent ';
+
+  -- Step 18: triggers_absent.
+  SELECT count(*) INTO n FROM pg_trigger t
+   WHERE NOT t.tgisinternal AND (t.tgtype::integer & 8) <> 0
+     AND t.tgrelid IN ('public.bookings'::regclass, 'public.gnet_bookings'::regclass,
+                       'public.driver_assignments'::regclass);
+  IF n <> 0 THEN RAISE EXCEPTION 'SMOKE_FAIL_119 triggers_absent delete_triggers=%', n; END IF;
+  r := r || 'triggers_absent ';
+
+  -- Step 19: rls.
+  SELECT count(*) INTO n FROM pg_class c
+   WHERE c.oid = 'public.gnet_test_purge_runs'::regclass AND c.relrowsecurity;
+  SELECT count(*) INTO n2 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'gnet_test_purge_runs';
+  IF n <> 1 OR n2 <> 0
+     OR has_table_privilege('anon', 'public.gnet_test_purge_runs', 'SELECT, INSERT, UPDATE, DELETE')
+     OR has_table_privilege('authenticated', 'public.gnet_test_purge_runs', 'SELECT, INSERT, UPDATE, DELETE') THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 rls enabled=% policies=%', n, n2;
+  END IF;
+  r := r || 'rls ';
+
+  -- Step 20: grants.
+  FOREACH s IN ARRAY ARRAY[
+    'public.gnet_test_purge_scan()',
+    'public.gnet_test_purge_list()',
+    'public.gnet_test_purge_delete(integer, text, text)',
+    'public.erasure_anonymise_person(uuid)'
+  ] LOOP
+    IF has_function_privilege('anon', s, 'EXECUTE') OR has_function_privilege('authenticated', s, 'EXECUTE') THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_119 grants public role can execute %', s;
+    END IF;
+  END LOOP;
+  FOREACH s IN ARRAY ARRAY[
+    'public.gnet_test_purge_list()',
+    'public.gnet_test_purge_delete(integer, text, text)',
+    'public.erasure_anonymise_person(uuid)'
+  ] LOOP
+    IF NOT has_function_privilege('service_role', s, 'EXECUTE') THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_119 grants service_role cannot execute %', s;
+    END IF;
+  END LOOP;
+  IF has_function_privilege('service_role', 'public.gnet_test_purge_scan()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_119 grants service_role can execute the internal scan';
+  END IF;
+  r := r || 'grants ';
 
   -- Roll everything back.
   RAISE EXCEPTION 'SMOKE_OK_119 %', r;
