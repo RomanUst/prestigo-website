@@ -82,6 +82,18 @@ describe('116 additive columns (D-15, D-18)', () => {
     expect(flat).toContain('ALTER TABLE public.gnet_bookings ADD COLUMN IF NOT EXISTS reference_amount_eur integer')
     expect(flat).toContain('CHECK (reference_amount_eur IS NULL OR reference_amount_eur > 0)')
   })
+
+  it('adds gnet_bookings.reference_calc_state: NULL, pending, done or failed (UWR-05)', () => {
+    expect(flat).toContain(
+      "ALTER TABLE public.gnet_bookings ADD COLUMN IF NOT EXISTS reference_calc_state text CONSTRAINT gnet_bookings_reference_calc_state_check CHECK (reference_calc_state IS NULL OR reference_calc_state IN ('pending', 'done', 'failed'));",
+    )
+  })
+
+  it('adds gnet_bookings.reference_job_key: NULL or 1 to 120 characters (IN-02)', () => {
+    expect(flat).toContain(
+      'ALTER TABLE public.gnet_bookings ADD COLUMN IF NOT EXISTS reference_job_key text CONSTRAINT gnet_bookings_reference_job_key_check CHECK (reference_job_key IS NULL OR char_length(reference_job_key) BETWEEN 1 AND 120);',
+    )
+  })
 })
 
 describe('116 gnet_partner_events table', () => {
@@ -108,6 +120,7 @@ describe('116 gnet_partner_events table', () => {
       'reviewed_at timestamptz,',
       'reviewed_by uuid,',
       'driver_seen_at timestamptz,',
+      'notified_at timestamptz,',
     ]) {
       expect(table).toContain(col)
     }
@@ -137,6 +150,20 @@ describe('116 gnet_partner_events table', () => {
     )
   })
 
+  it('indexes the events whose notices are not all sent yet (CR-01)', () => {
+    expect(flat).toContain(
+      'CREATE INDEX IF NOT EXISTS gnet_partner_events_unnotified_idx ON public.gnet_partner_events (booking_id) WHERE notified_at IS NULL;',
+    )
+  })
+
+  it('leaves notified_at to the notice code: no function of the file touches it', () => {
+    expect(table).toContain('notified_at timestamptz')
+    for (const body of [refusal, assignment, cancel, allows, reviewed]) {
+      expect(body).not.toBe('')
+      expect(body).not.toContain('notified_at')
+    }
+  })
+
   it('is closed to the public roles: RLS on, no policy, no table rights', () => {
     expect(flat).toContain('ALTER TABLE public.gnet_partner_events ENABLE ROW LEVEL SECURITY;')
     expect(flat).toContain('REVOKE ALL ON public.gnet_partner_events FROM anon, authenticated;')
@@ -159,9 +186,19 @@ describe('116 gnet_partner_refusal: the one threshold rule (D-01..D-04)', () => 
   })
 
   it('reads the pickup in its own zone, falling back to Europe/Prague', () => {
-    expect(refusal).toContain('FROM pg_catalog.pg_timezone_names n WHERE n.name = p_pickup_tz')
-    expect(refusal).toContain("'Europe/Prague'")
+    expect(refusal).toContain("v_tz text := 'Europe/Prague';")
+    expect(refusal).toContain(
+      "IF NULLIF(btrim(p_pickup_tz), '') IS NOT NULL THEN BEGIN PERFORM now() AT TIME ZONE p_pickup_tz; v_tz := p_pickup_tz; EXCEPTION WHEN others THEN NULL; END; END IF;",
+    )
     expect(refusal).toContain('AT TIME ZONE v_tz')
+  })
+
+  it('tests the zone with that one call and reads no catalogue view (IN-05)', () => {
+    expect(refusal).not.toBe('')
+    expect(refusal).not.toContain('pg_timezone_names')
+    expect(refusal).not.toContain('pg_catalog.')
+    expect(refusal).not.toMatch(/\bSELECT\b/)
+    expect(refusal.match(/AT TIME ZONE p_pickup_tz/g)).toHaveLength(1)
   })
 
   it('refuses confirmed and assigned from exactly one hour before pickup (D-01)', () => {
@@ -232,9 +269,13 @@ describe('116 gnet_apply_cancel: one locked decision (CHG-02)', () => {
     expect(cancel).not.toContain('pickup_utc')
   })
 
+  /** The refused branch: from its IF up to the first statement of the accepted path. */
+  const refusedStart = cancel.indexOf('IF v_reason IS NOT NULL THEN')
+  const refusedBranch = cancel.slice(refusedStart, cancel.indexOf('v_adv := public.advance_booking_status(', refusedStart))
+
   it('a refusal writes one event and one audit row and leaves the status alone (D-05)', () => {
-    const start = cancel.indexOf('IF v_reason IS NOT NULL THEN')
-    const branch = cancel.slice(start, cancel.indexOf('END IF;', start))
+    const start = refusedStart
+    const branch = refusedBranch
     expect(start).toBeGreaterThan(0)
     expect(positions(branch, [
       'INSERT INTO public.gnet_partner_events',
@@ -248,6 +289,35 @@ describe('116 gnet_apply_cancel: one locked decision (CHG-02)', () => {
     ])).not.toContain(-1)
     expect(branch).not.toContain('advance_booking_status')
     expect(branch).not.toContain('gnet_mark_partner_cancel')
+  })
+
+  it('reads the newest refused cancel event of the booking before it writes (WR-06)', () => {
+    expect(refusedBranch).toContain(
+      "SELECT e.id, e.reason_code, e.reviewed_at, e.created_at INTO v_last_id, v_last_reason, v_last_reviewed_at, v_last_created_at FROM public.gnet_partner_events e WHERE e.booking_id = p_booking_id AND e.kind = 'cancel' AND e.outcome = 'refused' ORDER BY e.created_at DESC, e.id DESC LIMIT 1;",
+    )
+  })
+
+  it('reuses that event for the same reason while it is unreviewed and younger than 10 minutes, else writes both rows', () => {
+    const at = positions(refusedBranch, [
+      'ORDER BY e.created_at DESC, e.id DESC LIMIT 1;',
+      "IF v_last_id IS NOT NULL AND v_last_reason = v_reason AND v_last_reviewed_at IS NULL AND v_last_created_at > now() - interval '10 minutes' THEN",
+      'v_event_id := v_last_id;',
+      'ELSE',
+      'INSERT INTO public.gnet_partner_events',
+      'RETURNING id INTO v_event_id;',
+      'INSERT INTO public.booking_edit_audit_log',
+      'END IF;',
+      "RETURN jsonb_build_object( 'status', 'refused',",
+    ])
+    expect(at).not.toContain(-1)
+    expect(refusedBranch.match(/INSERT INTO/g)).toHaveLength(2)
+  })
+
+  it('answers a refusal with the same keys whether the event is new or reused', () => {
+    expect(refusedBranch.match(/RETURN jsonb_build_object\(/g)).toHaveLength(1)
+    expect(refusedBranch).toContain(
+      "RETURN jsonb_build_object( 'status', 'refused', 'reason', v_reason, 'booking_reference', v_ref, 'booking_status', v_status, 'event_id', v_event_id, 'pickup_date', v_date, 'pickup_time', v_time );",
+    )
   })
 
   it('an accepted cancel goes through the single writer, closes the exchange and records it, in that order', () => {
