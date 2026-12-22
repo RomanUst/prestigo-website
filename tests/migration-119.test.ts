@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
 
 // Phase 100, plan 100-03: text contract of migration 119 (the exchange log: size caps, time index, erasure).
-// Plans 100-04 and 100-05 add the purge to the same file and extend these tests.
+// Plan 100-04 adds the purge scan and its listing; plan 100-05 adds the delete to the same file and extends these tests.
 // Nothing here touches a database; the live proof is the rolled-back smoke of plan 100-05.
 
 const FILE = '119_gnet_purge_exchange_log.sql'
@@ -56,7 +56,7 @@ describe('119: header', () => {
     expect(header).toContain('plans 100-03, 100-04 and 100-05')
     expect(header).toContain('CERT-01 and CERT-02')
     expect(header).toContain('Decisions:')
-    for (const id of ['D-20', 'D-23', 'D-24']) expect(header, id).toContain(id)
+    for (const id of ['D-14', 'D-15', 'D-16', 'D-17', 'D-20', 'D-23', 'D-24']) expect(header, id).toContain(id)
   })
 
   it('says it is a schema file only, applied after 116, 117 and 118', () => {
@@ -91,7 +91,7 @@ describe('119: scope of the file', () => {
 
   it('creates exactly the functions of this file', () => {
     const names = [...m119.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map((m) => m[1])
-    expect(names.sort()).toEqual(['erasure_anonymise_person'])
+    expect(names.sort()).toEqual(['erasure_anonymise_person', 'gnet_test_purge_list', 'gnet_test_purge_scan'])
   })
 })
 
@@ -201,5 +201,185 @@ describe('119 erasure_anonymise_person reaches the exchange log (D-24)', () => {
     expect(m119).toContain(revoke)
     expect(m119).toContain('GRANT EXECUTE ON FUNCTION public.erasure_anonymise_person(uuid) TO service_role;')
     expect(m119.indexOf(revoke)).toBeGreaterThan(m119.indexOf('CREATE OR REPLACE FUNCTION public.erasure_anonymise_person('))
+  })
+})
+
+// -- The purge (plan 100-04): what may ever be removed -----------------------------------------------------------------
+// There is no analog in the repo (no function deletes a booking with its dependants), so every guard has its own case.
+
+const scan = bodyIn(m119, 'gnet_test_purge_scan')
+const scanFlat = norm(scan)
+const list = bodyIn(m119, 'gnet_test_purge_list')
+const listFlat = norm(list)
+
+const WRITE_STATEMENT = /\b(INSERT\s+INTO|UPDATE\s+[\w.]+\s|DELETE\s+FROM|TRUNCATE)\b/i
+
+const PERSONAL = [
+  'client_first_name',
+  'client_last_name',
+  'client_phone',
+  'client_email',
+  'origin_address',
+  'destination_address',
+  'contact_name',
+  'contact_email',
+  'contact_phone',
+]
+
+describe('119 gnet_test_purge_runs: the run record holds nothing personal (D-17)', () => {
+  const start = m119.indexOf('CREATE TABLE IF NOT EXISTS public.gnet_test_purge_runs (')
+  const table = start < 0 ? '' : m119.slice(start, m119.indexOf('\n);', start) + 3)
+  const columns = [...table.matchAll(/^ {2}([a-z_]+)\s+(?:uuid|timestamptz|text|integer)/gm)].map((m) => m[1])
+
+  it('has exactly who, when, how many, which references and the fingerprint', () => {
+    expect(columns).toEqual([
+      'id',
+      'ran_at',
+      'actor',
+      'partner_ids',
+      'booking_count',
+      'booking_references',
+      'fingerprint',
+    ])
+  })
+
+  it('types and checks every column', () => {
+    const t = norm(table)
+    expect(t).toContain('id uuid PRIMARY KEY DEFAULT gen_random_uuid(),')
+    expect(t).toContain('ran_at timestamptz NOT NULL DEFAULT now(),')
+    expect(t).toContain(
+      'actor text NOT NULL CONSTRAINT gnet_test_purge_runs_actor_check CHECK (char_length(actor) BETWEEN 1 AND 200),',
+    )
+    expect(t).toContain('partner_ids uuid[] NOT NULL,')
+    expect(t).toContain(
+      'booking_count integer NOT NULL CONSTRAINT gnet_test_purge_runs_booking_count_check CHECK (booking_count >= 0),',
+    )
+    expect(t).toContain('booking_references text[] NOT NULL,')
+    expect(t).toContain('fingerprint text NOT NULL );')
+  })
+
+  it('denies every row and every public table right (the 116 form: RLS on, no policy)', () => {
+    expect(flat).toContain('ALTER TABLE public.gnet_test_purge_runs ENABLE ROW LEVEL SECURITY;')
+    expect(flat).toContain('REVOKE ALL ON public.gnet_test_purge_runs FROM anon, authenticated;')
+    expect(m119).not.toMatch(/CREATE POLICY/i)
+  })
+
+  it('has no column the catalogue check would take for a booking id', () => {
+    for (const column of columns) expect(column).not.toMatch(/(^|_)booking_ids?$/)
+  })
+})
+
+describe('119 gnet_test_purge_scan: the five-part match and the hold (D-14, D-16)', () => {
+  it('is the latest definition, internal, SECURITY DEFINER, empty search_path and STABLE (it cannot write)', () => {
+    expect(scan).not.toBe('')
+    expect(latestFunctionBody('gnet_test_purge_scan')).toBe(scan)
+    expect(scanFlat).toContain(
+      "CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan() RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = ''",
+    )
+    expect(scan).not.toMatch(WRITE_STATEMENT)
+  })
+
+  it('1: the booking is a test booking', () => {
+    expect(scanFlat).toContain('WHERE b.is_test = true ')
+  })
+
+  it('2: the booking came from GNet', () => {
+    expect(scanFlat).toContain("AND b.booking_source = 'gnet' ")
+  })
+
+  it('3: it has a gnet_bookings row, by an inner join', () => {
+    expect(scanFlat).toContain('FROM public.bookings b JOIN public.gnet_bookings g ON g.booking_id = b.id ')
+    expect(scanFlat).not.toContain('LEFT JOIN public.gnet_bookings')
+  })
+
+  it('4: the sender of that row is a test sender now', () => {
+    expect(scanFlat).toContain('JOIN public.gnet_partners p ON p.id = g.partner_id ')
+    expect(scanFlat).toContain('AND p.is_test = true ')
+  })
+
+  it('4, fail closed: a booking with a second GNet row of another kind of sender is not a candidate', () => {
+    expect(scanFlat).toContain(
+      'AND NOT EXISTS ( SELECT 1 FROM public.gnet_bookings g2 LEFT JOIN public.gnet_partners p2 ON p2.id = g2.partner_id WHERE g2.booking_id = b.id AND p2.is_test IS NOT TRUE )',
+    )
+  })
+
+  it('5: only a sender with the hold off releases; a held sender wins when a booking has two rows', () => {
+    expect(scanFlat).toContain('(c.evidence_hold = false) AS released')
+    expect(scanFlat).toContain('SELECT DISTINCT ON (b.id) ')
+    expect(scanFlat).toContain('ORDER BY b.id, p.evidence_hold DESC')
+  })
+
+  it('splits the candidates: released ones are removable, every other one is kept as evidence', () => {
+    expect(scanFlat).toMatch(
+      /COALESCE\(jsonb_agg\(b\.entry ORDER BY b\.id\) FILTER \(WHERE b\.released[^)]*\), '\[\]'::jsonb\),/,
+    )
+    expect(scanFlat).toContain(
+      "COALESCE(jsonb_agg(b.entry ORDER BY b.id) FILTER (WHERE b.released IS NOT TRUE), '[]'::jsonb),",
+    )
+  })
+
+  it('lists a reference, the account number, the status and two days - nothing else', () => {
+    expect(scanFlat).toContain(
+      "jsonb_build_object( 'reference', c.booking_reference, 'partner', c.account_number, 'status', c.status, 'pickup_date', c.pickup_date, 'created_on', c.created_at::date ) AS entry",
+    )
+  })
+
+  it('counts the removable bookings and fingerprints their ids in id order, empty text when there is none', () => {
+    expect(scanFlat).toMatch(/\(count\(\*\) FILTER \(WHERE b\.released[^)]*\)\)::integer,/)
+    expect(scanFlat).toMatch(
+      /md5\(COALESCE\(string_agg\(b\.id::text, ',' ORDER BY b\.id\) FILTER \(WHERE b\.released[^)]*\), ''\)\)/,
+    )
+    expect(scan).not.toMatch(/ORDER BY[^)\n]*created_at/)
+  })
+
+  it('returns ids and partner ids of the removable bookings for the delete', () => {
+    expect(scanFlat).toMatch(/array_agg\(b\.id ORDER BY b\.id\) FILTER \(WHERE b\.released[^)]*\)/)
+    expect(scanFlat).toMatch(/array_agg\(DISTINCT b\.partner_id\) FILTER \(WHERE b\.released[^)]*\)/)
+    expect(scanFlat).toContain("'ids', to_jsonb(v_ids), 'partner_ids', to_jsonb(v_partner_ids)")
+  })
+
+  it('answers status, reason, detail, the three lists, count and fingerprint', () => {
+    expect(scanFlat).toContain(
+      "RETURN jsonb_build_object( 'status', v_status, 'reason', v_reason, 'detail', v_detail, 'removable', v_removable, 'kept_as_evidence', v_kept, 'blocked', v_blocked, 'count', v_count, 'fingerprint', v_fingerprint,",
+    )
+  })
+
+  it('names no personal column', () => {
+    expect(scan).not.toBe('')
+    for (const column of PERSONAL) expect(scan, column).not.toContain(column)
+  })
+
+  it('is the only place the hold is read, and nothing in the file writes it (D-16)', () => {
+    const uses = (t: string) => t.match(/evidence_hold/g)?.length ?? 0
+    expect(uses(scan)).toBeGreaterThan(0)
+    expect(uses(m119)).toBe(uses(scan))
+    expect(m119).not.toMatch(/UPDATE\s+public\.gnet_partners/i)
+    expect(m119).not.toMatch(/INSERT\s+INTO\s+public\.gnet_partners/i)
+  })
+
+  it('is callable by nobody but definer functions: revoked from service_role too, no GRANT', () => {
+    const revoke =
+      'REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_scan() FROM PUBLIC, anon, authenticated, service_role;'
+    expect(m119).toContain(revoke)
+    expect(m119.indexOf(revoke)).toBeGreaterThan(m119.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan('))
+    expect(m119).not.toMatch(/GRANT [^;]*gnet_test_purge_scan/)
+  })
+})
+
+describe('119 gnet_test_purge_list: the listing (D-15)', () => {
+  it('is the scan answer without ids and partner_ids, and writes nothing', () => {
+    expect(list).not.toBe('')
+    expect(listFlat).toContain("AS $$ SELECT public.gnet_test_purge_scan() - 'ids' - 'partner_ids'; $$;")
+    expect(listFlat).toContain(
+      "CREATE OR REPLACE FUNCTION public.gnet_test_purge_list() RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''",
+    )
+    expect(list).not.toMatch(WRITE_STATEMENT)
+  })
+
+  it('is callable by the service role only', () => {
+    const revoke = 'REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_list() FROM PUBLIC, anon, authenticated;'
+    expect(m119).toContain(revoke)
+    expect(m119.indexOf(revoke)).toBeGreaterThan(m119.indexOf('CREATE OR REPLACE FUNCTION public.gnet_test_purge_list('))
+    expect(m119).toContain('GRANT EXECUTE ON FUNCTION public.gnet_test_purge_list() TO service_role;')
   })
 })
