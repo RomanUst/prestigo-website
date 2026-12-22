@@ -448,6 +448,104 @@ describe('a test reservation and the office calendar (100-08)', () => {
   })
 })
 
+const TEST_CALENDAR_ID = 'robot@group.calendar.google.com'
+const TEST_EVENTS_URL = eventsUrlOf(TEST_CALENDAR_ID)
+const TEST_EVENT_URL = `${TEST_EVENTS_URL}/${calendarEventId(BOOKING_ID)}`
+const testRow = (over: Record<string, unknown> = {}) => ({ data: { ...BOOKING, is_test: true, ...over }, error: null })
+
+describe('the optional test calendar (100-08)', () => {
+  beforeEach(() => {
+    vi.stubEnv('GOOGLE_CALENDAR_TEST_ID', TEST_CALENDAR_ID)
+  })
+
+  it('removes an active test booking from the office calendar, then writes the same event to the test calendar', async () => {
+    mockMaybeSingle.mockResolvedValue(testRow())
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted', reason: 'test_calendar' })
+    expect(requests()).toEqual([
+      ['DELETE', OFFICE_EVENT_URL],
+      ['PUT', TEST_EVENT_URL],
+    ])
+    expect(JSON.parse(apiCalls()[1].body!)).toEqual(
+      JSON.parse(JSON.stringify(buildCalendarEvent({ ...BOOKING, stops: [], landing: null }))),
+    )
+  })
+
+  it('inserts into the test calendar with the same event id when the event is not there yet', async () => {
+    mockMaybeSingle.mockResolvedValue(testRow())
+    responder = (c) => new Response('{}', { status: c.method === 'PUT' ? 404 : 200 })
+    await syncBookingToCalendar(BOOKING_ID)
+    expect(requests()[2]).toEqual(['POST', TEST_EVENTS_URL])
+    expect(JSON.parse(apiCalls()[2].body!).id).toBe(calendarEventId(BOOKING_ID))
+  })
+
+  it('removes a test booking that is not active from both calendars', async () => {
+    mockMaybeSingle.mockResolvedValue(testRow({ status: 'cancelled' }))
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted', reason: 'test_booking' })
+    expect(requests()).toEqual([
+      ['DELETE', OFFICE_EVENT_URL],
+      ['DELETE', TEST_EVENT_URL],
+    ])
+  })
+
+  it('removes a missing booking row from both calendars', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted' })
+    expect(requests()).toEqual([
+      ['DELETE', OFFICE_EVENT_URL],
+      ['DELETE', TEST_EVENT_URL],
+    ])
+  })
+
+  it('reports a missing row with no event anywhere as nothing to delete', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    responder = () => new Response('', { status: 404 })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'skipped', reason: 'no_event' })
+  })
+
+  it('removes a missing row from the office calendar only without the setting', async () => {
+    vi.stubEnv('GOOGLE_CALENDAR_TEST_ID', '')
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted' })
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+
+  it.each([
+    ['confirmed', 'PUT'],
+    ['cancelled', 'DELETE'],
+  ])('sends nothing to the test calendar for a %s booking that is not test', async (status, method) => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, status, is_test: false }, error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    expect(requests()).toEqual([[method, OFFICE_EVENT_URL]])
+  })
+
+  it.each([
+    ['empty', ''],
+    ['blank', '  \n '],
+    // The office calendar named as the test calendar would put robot bookings into it.
+    ['the office calendar itself', ' OPS@group.calendar.google.com\n'],
+  ])('treats a setting that is %s as absent', async (_label, value) => {
+    vi.stubEnv('GOOGLE_CALENDAR_TEST_ID', value)
+    mockMaybeSingle.mockResolvedValue(testRow())
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted', reason: 'test_booking' })
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+
+  it.each([
+    ['update', 'confirmed', 'PUT'],
+    ['insert', 'confirmed', 'POST'],
+    ['delete', 'cancelled', 'DELETE'],
+  ])('throws on a failed test calendar %s and writes nothing to the office calendar', async (word, status, failing) => {
+    mockMaybeSingle.mockResolvedValue(testRow({ status }))
+    responder = (c) => {
+      if (!c.url.startsWith(TEST_EVENTS_URL)) return new Response('{}', { status: 200 })
+      if (c.method === failing) return new Response('', { status: 403 })
+      return new Response('{}', { status: c.method === 'PUT' ? 404 : 200 })
+    }
+    await expect(syncBookingToCalendar(BOOKING_ID)).rejects.toThrow(`Calendar ${word} failed: 403`)
+    expect(requests().filter(([, url]) => !url.startsWith(TEST_EVENTS_URL))).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+})
+
 // ── Webhook route ────────────────────────────────────────────────────────────
 
 function req(body: unknown, auth?: string) {
