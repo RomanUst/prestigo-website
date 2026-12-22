@@ -8,6 +8,8 @@
 # Listing: it asks the database (gnet_test_purge_list, migration 122) which reservations a purge would remove, which
 # are kept as evidence and which block a purge, and prints them. The rules live in the database: this script only shows
 # their answer.
+# A sender must be switched on to have its reservations listed. Reservations of a switched-off sender are counted in one
+# line, not listed.
 #
 # Delete: the same listing first. Then, only when nothing blocks and the count is above 0, you type
 # DELETE <count> TEST RESERVATIONS with the count just printed. The call (gnet_test_purge_delete) carries the count and
@@ -127,6 +129,13 @@ table("Removable", a.removable, five, fiveHeads)
 table("Kept as evidence", a.kept_as_evidence, five, fiveHeads)
 table("Blocked", a.blocked, ["reference", "reason"], "reference | reason")
 lines.push("", "Removable count: " + show(a.count))
+const off = a.sender_off_count
+if (Number.isInteger(off) && off > 0) {
+  const one = off === 1
+  lines.push("Not listed: " + show(off) + (one ? " test reservation of a sender that is" : " test reservations of senders that are") +
+    " switched off. " + (one ? "It" : "They") + " cannot be removed. Switch the sender on to list " + (one ? "it" : "them") +
+    ", or restore " + (one ? "it" : "them") + " to real in the admin.")
+}
 if (a.status === "blocked") {
   lines.push("BLOCKED: the database refuses a purge. Reason: " + show(a.reason))
   if (a.detail) lines.push("Detail: " + show(a.detail))
