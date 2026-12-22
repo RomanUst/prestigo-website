@@ -936,6 +936,265 @@ describe('the account slot (D-24, A-05)', () => {
   })
 })
 
+// ── 101-13 Task 2: every other answer, the 4-second rule, what never happens ────
+
+/** Every answer of a send that is not a delivery, with the code it ends as. */
+const OTHER_ANSWERS = [
+  [400, 'http_400'],
+  [403, 'http_403'],
+  [404, 'http_404'],
+  [409, 'http_409'],
+  [429, 'http_429'],
+  [499, 'http_499'],
+  [500, 'http_5xx'],
+  [502, 'http_5xx'],
+  [503, 'http_5xx'],
+  [201, 'bad_answer'],
+  [302, 'bad_answer'],
+] as [number, string][]
+
+/** The location service answers, but the 3-second cut-off of the request is shortened so a case need not wait. */
+function hangingLocation() {
+  const real = AbortSignal.timeout.bind(AbortSignal)
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => real(ms === 3_000 ? 20 : ms))
+  world.location = hangUntilAborted
+  return timeout
+}
+
+const CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'] as const
+
+/** Spies on every console method; the returned function lists what was logged so far, one string per line. */
+function captureConsole() {
+  const spies = CONSOLE_METHODS.map((method) => vi.spyOn(console, method).mockImplementation(() => {}))
+  return () => spies.flatMap((spy) => spy.mock.calls).map((call) => call.map((part) => JSON.stringify(part)).join(' '))
+}
+
+describe('every other answer of GNet is one request and one code (D-19, D-13)', () => {
+  beforeEach(() => world.put(SHARED_TOKEN_KEY, TOKEN))
+
+  /** One request, no second cache read, no guard, no sign-in. */
+  function expectNothingFurther() {
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(cacheReads()).toHaveLength(1)
+    expect(guardCommands()).toHaveLength(0)
+    expect(world.loginCalls()).toHaveLength(0)
+  }
+
+  it.each(OTHER_ANSWERS)('a %i ends as %s, also when a renewal would be allowed', async (status, code) => {
+    world.location = () => new Response(JSON.stringify({ error: 'no' }), { status })
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toMatchObject({ delivered: false, code, httpStatus: status, renewed: false, answerText: '{"error":"no"}' })
+    expectNothingFurther()
+  })
+
+  it('a rejected request ends as network', async () => {
+    world.location = () => Promise.reject(new TypeError('fetch failed'))
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toMatchObject(notSent('network'))
+    expectNothingFurther()
+  })
+
+  it('a request cut off after 3 seconds ends as timeout', async () => {
+    const timeout = hangingLocation()
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toMatchObject(notSent('timeout'))
+    expect(timeout).toHaveBeenCalledWith(3000)
+    expectNothingFurther()
+  })
+
+  it('every code fits the database column', async () => {
+    for (const code of [...OTHER_ANSWERS.map(([, c]) => c), 'http_401', 'network', 'timeout', 'config', 'token', 'token_wait', 'slot_busy', 'slot_unavailable', 'late']) {
+      expect(code).toMatch(/^[a-z0-9_]{1,40}$/)
+    }
+  })
+})
+
+describe('a position that waited more than 4 seconds is not sent (Pitfall 15)', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['Date'] })
+    INPUT = position()
+    world.put(SHARED_TOKEN_KEY, TOKEN)
+  })
+
+  /** Moves the clock to this long after the position arrived. */
+  const waited = (ms: number) => vi.setSystemTime(INPUT.receivedAt.getTime() + ms)
+
+  const SLOW = {
+    slot: () => {
+      world.upstash = (command) => (command[1] === SLOT_KEY ? void waited(slowMs) : undefined)
+    },
+    'cache read': () => {
+      world.upstash = (command) => (command[0] === 'GET' ? void waited(slowMs) : undefined)
+    },
+    'sign-in': () => {
+      world.kv.delete(SHARED_TOKEN_KEY)
+      world.core = () => {
+        waited(slowMs)
+        return json({ success: true, legacy: TOKEN })
+      }
+    },
+  }
+  let slowMs = 0
+
+  it.each(Object.keys(SLOW) as (keyof typeof SLOW)[])('sends at 4000 ms when the %s took the time', async (step) => {
+    slowMs = 4_000
+    SLOW[step]()
+    const { sendPosition } = await sender()
+
+    expect(await sendPosition(INPUT)).toMatchObject({ delivered: true })
+    expect(world.locationCalls()).toHaveLength(1)
+  })
+
+  it.each(Object.keys(SLOW) as (keyof typeof SLOW)[])('ends as late at 4001 ms when the %s took the time', async (step) => {
+    slowMs = 4_001
+    SLOW[step]()
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: false, code: 'late', httpStatus: null, answerText: null })
+    expect(result.renewed).toBe(step === 'sign-in')
+    expect(world.locationCalls()).toHaveLength(0)
+  })
+
+  it('does not apply to the one repeat after a 401', async () => {
+    locationAnswers(
+      () => {
+        waited(7_000)
+        world.put(SHARED_TOKEN_KEY, NEW_TOKEN)
+        return unauthorized()
+      },
+      () => json({ status: 'OK' }),
+    )
+    const { sendPosition } = await sender()
+
+    expect(await sendPosition(renewing())).toMatchObject({ delivered: true })
+    expect(world.locationCalls()).toHaveLength(2)
+  })
+})
+
+describe('sendPosition never rejects', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    world.put(SHARED_TOKEN_KEY, TOKEN)
+  })
+
+  /** A fetch that throws before it returns a promise, for the addresses the test picks. */
+  function throwingFetch(picks: (url: string) => boolean) {
+    vi.stubGlobal('fetch', (input: unknown, init?: RequestInit) => {
+      if (picks(String(input))) throw new TypeError('thrown before any promise')
+      return world.fetch(input, init)
+    })
+  }
+
+  it('when every fetch throws synchronously', async () => {
+    throwingFetch(() => true)
+    const { sendPosition } = await sender()
+    await expect(sendPosition(renewing())).resolves.toMatchObject(notSent('slot_unavailable'))
+  })
+
+  it('when the request to the location service throws synchronously', async () => {
+    throwingFetch((url) => url === LOCATION)
+    const { sendPosition } = await sender()
+    await expect(sendPosition(renewing())).resolves.toMatchObject(notSent('network'))
+  })
+
+  it.each([
+    [200, { delivered: false, code: 'bad_answer', httpStatus: 200 }],
+    [503, { delivered: false, code: 'http_5xx', httpStatus: 503 }],
+  ])('when the body of a %i cannot be read', async (status, expected) => {
+    world.location = () => ({ status, text: () => Promise.reject(new Error('body')) }) as unknown as Response
+    const { sendPosition } = await sender()
+    await expect(sendPosition(renewing())).resolves.toMatchObject({ ...expected, answerText: null })
+  })
+
+  it('when the cache read answers something that is not JSON', async () => {
+    world.put(GUARD_KEY, '1')
+    world.upstash = (command) => (command[0] === 'GET' ? new Response('<html>', { status: 200 }) : undefined)
+    const { sendPosition } = await sender()
+    await expect(sendPosition(renewing())).resolves.toMatchObject(notSent('token_wait'))
+  })
+
+  it.each([
+    ['the cache read', 'readCachedGnetToken', 'bad_answer'],
+    ['the sign-in', 'getGnetToken', 'token'],
+  ] as const)('when the token module throws something that is not an Error from %s', async (_name, fn, code) => {
+    world.kv.delete(SHARED_TOKEN_KEY)
+    const tokens = await import('@/lib/gnet-token')
+    const thrown = vi.spyOn(tokens, fn).mockImplementation(() => Promise.reject('not an Error'))
+    const { sendPosition } = await sender()
+
+    await expect(sendPosition(renewing())).resolves.toMatchObject(notSent(code))
+    expect(thrown).toHaveBeenCalled()
+    expect(world.locationCalls()).toHaveLength(0)
+  })
+})
+
+describe('what a failing send leaves behind (T-101-71)', () => {
+  beforeEach(() => world.put(SHARED_TOKEN_KEY, TOKEN))
+
+  const echoing = (status: number): Answer => (init) =>
+    json({ error: `bad token ${(init.headers as Record<string, string>).token.toUpperCase()}` }, status)
+
+  const FAILURES: [string, () => void][] = [
+    ...OTHER_ANSWERS.filter(([status]) => status !== 302).map(
+      ([status, code]): [string, () => void] => [code + ' ' + status, () => (world.location = echoing(status))],
+    ),
+    ['network', () => (world.location = () => Promise.reject(new TypeError(`fetch failed ${TOKEN}`)))],
+    ['timeout', () => void hangingLocation()],
+    ['http_401', () => (world.location = echoing(401))],
+    ['slot_busy', () => (world.upstash = (command) => (command[1] === SLOT_KEY ? json({ result: null }) : undefined))],
+    ['slot_unavailable', () => (world.upstash = (command) => (command[1] === SLOT_KEY ? json({}, 500) : undefined))],
+  ]
+
+  it.each(FAILURES)('%s: no token in the result or a log line, at most one line, no coordinate', async (_name, arrange) => {
+    const logged = captureConsole()
+    arrange()
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result.delivered).toBe(false)
+    const lines = logged()
+    const everything = [JSON.stringify(result), ...lines].join('\n').toLowerCase()
+    expect(everything).not.toContain(TOKEN.toLowerCase())
+    // The sender writes no line of its own: the one line of a failed position is the relay's, with its booking id.
+    expect(lines).toEqual([])
+    expect(lines.join('\n')).not.toContain(String(LAT))
+    expect(lines.join('\n')).not.toContain(String(LNG))
+  })
+
+  it('a delivery writes no line', async () => {
+    const logged = captureConsole()
+    const { sendPosition } = await sender()
+
+    expect(await sendPosition(INPUT)).toMatchObject({ delivered: true })
+    expect(logged()).toEqual([])
+  })
+})
+
+describe('the order of a send (101-13)', () => {
+  it('is the slot, the cache read, then the request to the location service', async () => {
+    world.put(SHARED_TOKEN_KEY, TOKEN)
+    const { sendPosition } = await sender()
+
+    await sendPosition(INPUT)
+
+    expect(world.calls.map((c) => c.url)).toEqual([UPSTASH, `${UPSTASH}/get/${encodeURIComponent(SHARED_TOKEN_KEY)}`, LOCATION])
+    expect(world.commands()).toEqual([SLOT_COMMAND, ['GET', SHARED_TOKEN_KEY]])
+  })
+})
+
 describe('static pins of the two new modules', () => {
   const source = (file: string) => readFileSync(path.resolve(__dirname, '..', file), 'utf8')
 
@@ -945,6 +1204,13 @@ describe('static pins of the two new modules', () => {
     expect(text).not.toMatch(/\b(DEL|GETDEL|UNLINK)\b/)
     expect(text).not.toMatch(/\/del\//)
     expect([...new Set(text.match(/prestigo:[a-z:]+/g))].sort()).toEqual([GUARD_KEY, SLOT_KEY])
+  })
+
+  it('no console call of the sender names a coordinate or a token', () => {
+    const calls = source('lib/gnet-position.ts').match(/console\.\w+\(.*$/gm) ?? []
+    for (const call of calls) {
+      expect(call).not.toMatch(/\b(lat|lng|latitude|longitude|input|body|token|fresh|cached|refusedToken|answerText)\b/)
+    }
   })
 
   it('the slot key is a literal of its own, outside the prefix of the rate limiter', () => {
