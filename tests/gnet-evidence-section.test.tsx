@@ -232,7 +232,8 @@ describe('GnetEvidenceSection: items 1 to 5 from the booking on screen', () => {
   })
 
   it('item 4 says when the requested type was not recorded and no vehicle is chosen', () => {
-    render(<GnetEvidenceSection booking={booking({ gnet: null, trip_vehicle: null })} />)
+    const gnet = { ...booking().gnet!, requested_vehicle_type: null }
+    render(<GnetEvidenceSection booking={booking({ gnet, trip_vehicle: null })} />)
     open()
     expect(itemText(4)).toContain('The requested type was not recorded for this reservation.')
     expect(itemText(4)).toContain('Assigned vehicle: not chosen.')
@@ -294,6 +295,97 @@ describe('GnetEvidenceSection: items 1 to 5 from the booking on screen', () => {
   })
 })
 
+// UWR-01: the loader puts a reservation object (and a gnet object) on every GNet row it could read, so a missing one
+// means the read failed. That is not the same as "the partner sent nothing".
+describe('GnetEvidenceSection: could not read is not "none"', () => {
+  const NOT_READ = 'Could not read this part. Reload the bookings list.'
+  const VEHICLE_NOT_READ = "Could not read the partner's vehicle request. Reload the bookings list."
+  const OLD_LABEL = 'Notes (stored before per-field notes)'
+  const unread = () => booking({ reservation: undefined })
+
+  const show = (bk: AdminBooking) => {
+    render(<GnetEvidenceSection booking={bk} />)
+    open()
+  }
+
+  it('item 3 without the content says it could not be read and keeps the count and the lead name', () => {
+    show(unread())
+    expect(itemText(3)).toContain(NOT_READ)
+    expect(itemText(3)).toContain('2 passengers.')
+    expect(itemText(3)).toContain('Ada Lovelace')
+    expect(itemText(3)).not.toContain('No passenger list stored.')
+  })
+
+  it('item 5 without the content says it could not be read, not that the partner sent no notes', () => {
+    show(booking({ reservation: undefined, special_requests: 'Old text' }))
+    expect(itemText(5)).toContain(NOT_READ)
+    expect(itemText(5)).not.toContain('The partner sent no notes.')
+    expect(itemText(5)).not.toContain(OLD_LABEL)
+  })
+
+  it('content that was read and is empty keeps the two "none" sentences', () => {
+    show(booking({ reservation: reservation({ passengers: [], notes: [], nameSign: null }), special_requests: '' }))
+    expect(itemText(3)).toContain('No passenger list stored. 2 passengers.')
+    expect(itemText(5)).toContain('The partner sent no notes.')
+    expect(itemText(3) + itemText(5)).not.toContain('Could not read')
+  })
+
+  it('item 5 shows the old Notes field of an older reservation as wrapped text', () => {
+    show(booking({ reservation: reservation({ notes: [], nameSign: null }), special_requests: 'Gate 2\nTwo large bags' }))
+    const label = within(item(5)).getByText(OLD_LABEL)
+    const text = label.nextElementSibling as HTMLElement
+    expect(text.textContent).toBe('Gate 2\nTwo large bags')
+    expect(text.style.whiteSpace).toBe('pre-wrap')
+    expect(itemText(5)).not.toContain('The partner sent no notes.')
+    expect(itemText(5)).not.toContain('No passenger list stored.')
+    expect(itemText(5)).not.toMatch(/Shown to the driver|Hidden from the driver|To change what the driver sees/)
+  })
+
+  it('a name sign stays beside the old Notes field', () => {
+    show(booking({ reservation: reservation({ notes: [] }), special_requests: 'Gate 2' }))
+    expect(itemText(5)).toContain('LOVELACE / Analytical Ltd')
+    expect(itemText(5)).toContain(OLD_LABEL)
+    expect(itemText(5)).toContain('Gate 2')
+  })
+
+  it('does not repeat the old field when there are note rows', () => {
+    show(booking({ special_requests: 'Old text' }))
+    expect(item(5).querySelectorAll('li')).toHaveLength(9)
+    expect(itemText(5)).not.toContain(OLD_LABEL)
+    expect(itemText(5)).not.toContain('Old text')
+  })
+
+  it.each([
+    ['null', null],
+    ['missing', undefined],
+  ])('item 4 with the GNet info %s says the vehicle request could not be read', (_name, gnet) => {
+    show(booking({ gnet: gnet as null }))
+    expect(itemText(4)).toContain(VEHICLE_NOT_READ)
+    expect(itemText(4)).not.toContain('The requested type was not recorded')
+    expect(itemText(4)).toMatch(/Assigned vehicle: .*Mercedes-Benz.*E-Class/)
+  })
+
+  it.each([
+    ['both read', {}, true],
+    ['the content not read', { reservation: undefined }, false],
+    ['the GNet info not read', { gnet: null }, false],
+  ])('the load error claims the fields above only with %s', async (_name, over, claims) => {
+    fetchMock.mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }))
+    show(booking(over as Partial<AdminBooking>))
+    const alert = await screen.findByRole('alert')
+    const sentence = alert.querySelector('p')?.textContent
+    const short = 'Could not load the partner requests and the exchange.'
+    expect(sentence).toBe(claims ? `${short} The fields above come from the booking.` : short)
+  })
+
+  it('shows text of the old field that looks like markup as text', () => {
+    const attack = '<img src=x onerror=alert(1)><script>alert(2)</script>'
+    show(booking({ reservation: reservation({ notes: [], nameSign: null }), special_requests: attack }))
+    expect(item(5).querySelector('img, script')).toBeNull()
+    expect(itemText(5)).toContain(attack)
+  })
+})
+
 describe('GnetEvidenceSection: read only and quiet', () => {
   it('adds no status region and no duplicate id when it opens (T17)', () => {
     render(<GnetEvidenceSection booking={booking()} />)
@@ -326,8 +418,7 @@ const CANCELLED_AT = '2026-12-25T10:00:00.000004+00:00'
 const UPDATE_REASON = 'Change refused: pickup is less than 1 hour away. Please contact Prestigo dispatch.'
 const CANCEL_REASON = 'Cancellation refused: the driver is on the way or the trip is in progress. Please contact Prestigo dispatch.'
 const VALUES_UNREADABLE = 'Old and new values could not be read. See Change history above.'
-const LOAD_ERROR =
-  'Could not load the partner requests and the exchange. The fields above come from the booking and are complete.'
+const LOAD_ERROR = 'Could not load the partner requests and the exchange. The fields above come from the booking.'
 const POINTER = 'The exact answer is in the exchange below.'
 const CHANGED_HELPER =
   'The partner has changed this reservation since the first request. Earlier values are under Partner changes below.'
