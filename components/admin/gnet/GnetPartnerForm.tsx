@@ -48,6 +48,8 @@ const UNDER_LIST =
   'These drivers stay assigned and get no more notices about these trips. Change each of them to a test driver.'
 // The list is not filtered by status, so it can hold finished trips: the advice above is not for them.
 const FINISHED_NOTE = 'Completed, cancelled and no-show trips need no change.'
+// The preview lists at most 200 of them; the heading gives the full number.
+const CUT_LIST = 'The first 200 are listed.'
 const RESTORE_CONTROL = 'Restore TEST reservations to real...'
 const RESTORE_BODY =
   'Restore them only if this partner was marked as a test sender by mistake. If this is the certification test sender, leave them TEST. Switching the sender on again marks them TEST again.'
@@ -83,12 +85,16 @@ export function realDriverHeading(count: number): string | null {
     : `${count} of these reservations have a driver who is not a test driver:`
 }
 
-/** The sentence announced by the panel once the server has answered. */
-export function testSenderAnnouncement(name: string, isTest: boolean, marked: number): string {
+/** The sentence announced by the panel once the server has answered. `testTotal`: TEST reservations of the partner. */
+export function testSenderAnnouncement(name: string, isTest: boolean, marked: number, testTotal = 0): string {
   if (!isTest) return `${name} is no longer a test sender.`
   const base = `${name} is now a test sender.`
-  if (marked <= 0) return base
-  return `${base} ${marked === 1 ? '1 reservation' : `${marked} reservations`} marked TEST.`
+  if (marked > 0) return `${base} ${marked === 1 ? '1 reservation' : `${marked} reservations`} marked TEST.`
+  // Nothing marked by this switch does not mean that nothing is TEST (SIN-09).
+  if (testTotal <= 0) return base
+  return testTotal === 1
+    ? `${base} 1 reservation of this partner is marked TEST.`
+    : `${base} ${testTotal} reservations of this partner are marked TEST.`
 }
 
 export function restoreHeading(count: number): string {
@@ -204,8 +210,8 @@ interface GnetPartnerFormProps {
   onStepTitle: (title: string | null) => void
   /** True while the switch request runs: the panel must not close the modal. */
   onTestPending: (pending: boolean) => void
-  /** The server has set the flag; `marked` reservations became TEST. */
-  onTestChanged: (partner: GnetPartnerRow, isTest: boolean, marked: number) => void
+  /** The server has set the flag; `marked` reservations became TEST, `testTotal` of the partner's are TEST now. */
+  onTestChanged: (partner: GnetPartnerRow, isTest: boolean, marked: number, testTotal: number) => void
   /** A change could not be confirmed: what the list shows may be wrong. */
   onTestUnconfirmed: () => void
   /** The server has made `restored` reservations of the sender real again. */
@@ -362,9 +368,9 @@ export default function GnetPartnerForm({
         onBack={leaveTestStep}
         onPending={onTestPending}
         onUnconfirmed={onTestUnconfirmed}
-        onSwitched={(marked) => {
+        onSwitched={(marked, testTotal) => {
           setIsTest(step === 'on')
-          onTestChanged(partner, step === 'on', marked)
+          onTestChanged(partner, step === 'on', marked, testTotal)
         }}
         // The switch is done: the title of its confirm step would be wrong over the restore question.
         onAsk={() => onStepTitle(null)}
@@ -557,7 +563,7 @@ function TestSenderStep({
   onBack: () => void
   onPending: (pending: boolean) => void
   onUnconfirmed: () => void
-  onSwitched: (marked: number) => void
+  onSwitched: (marked: number, testTotal: number) => void
   /** The step stays open after a switch OFF, now as the restore question. */
   onAsk: () => void
   onRestored: (restored: number) => void
@@ -595,8 +601,8 @@ function TestSenderStep({
   }, [partnerId])
 
   /** The switch happened. After OFF the step stays open while some reservations are still TEST (D-03, WR-02). */
-  function finishSwitch(marked: number, counts: GnetPartnerTestPreview) {
-    onSwitched(marked)
+  function finishSwitch(marked: number, testTotal: number, counts: GnetPartnerTestPreview) {
+    onSwitched(marked, testTotal)
     if (turnOn || counts.reservationsToRestore <= 0) {
       onBack()
       return
@@ -611,8 +617,9 @@ function TestSenderStep({
     const json = await readPreview(partnerId)
     const state = json?.isTest
     if (state === turnOn) {
-      // How many reservations this request marked is not known, so no count is claimed.
-      finishSwitch(0, toPreview(json) ?? before)
+      // How many reservations this request marked is not known; the state read tells how many are TEST.
+      const now = toPreview(json)
+      finishSwitch(0, now ? now.reservationsTotal - now.reservationsToMark : 0, now ?? before)
     } else if (typeof state === 'boolean') {
       setSwitchError(SWITCH_ERROR)
     } else {
@@ -638,12 +645,13 @@ function TestSenderStep({
         await settleUnknownSwitch(preview)
         return
       }
-      const json = (await res.json().catch(() => ({}))) as { marked?: unknown; error?: unknown }
+      const json = (await res.json().catch(() => ({}))) as { marked?: unknown; testTotal?: unknown; error?: unknown }
       if (!res.ok) {
         setSwitchError(res.status === 422 && json.error === 'service_record' ? TEST_SERVICE_RECORD : SWITCH_ERROR)
         return
       }
-      finishSwitch(typeof json.marked === 'number' ? json.marked : 0, preview)
+      const marked = typeof json.marked === 'number' ? json.marked : 0
+      finishSwitch(marked, typeof json.testTotal === 'number' ? json.testTotal : 0, preview)
     } finally {
       inFlight.current = false
       setPending(false)
@@ -786,6 +794,9 @@ function TestSenderStep({
                 </tbody>
               </table>
             </div>
+            {preview.withRealDriverCount > preview.withRealDriver.length && (
+              <p style={{ ...paragraph, color: 'var(--admin-text-muted)' }}>{CUT_LIST}</p>
+            )}
             <p style={paragraph}>{UNDER_LIST}</p>
             {hasFinishedTrip && <p style={{ ...paragraph, color: 'var(--admin-text-muted)' }}>{FINISHED_NOTE}</p>}
           </>

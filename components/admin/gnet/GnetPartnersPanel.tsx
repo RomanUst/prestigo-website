@@ -145,10 +145,13 @@ export default function GnetPartnersPanel() {
   }, [])
 
   // The server has set the flag: the row gains or loses its chip and the result is announced. No refetch.
-  const handleTestChanged = useCallback((partner: GnetPartnerRow, isTest: boolean, marked: number) => {
-    setPartners((prev) => prev.map((p) => (p.id === partner.id ? { ...p, is_test: isTest } : p)))
-    setAnnouncement(testSenderAnnouncement(partner.name, isTest, marked))
-  }, [])
+  const handleTestChanged = useCallback(
+    (partner: GnetPartnerRow, isTest: boolean, marked: number, testTotal: number) => {
+      setPartners((prev) => prev.map((p) => (p.id === partner.id ? { ...p, is_test: isTest } : p)))
+      setAnnouncement(testSenderAnnouncement(partner.name, isTest, marked, testTotal))
+    },
+    [],
+  )
 
   // A restore changes no row: the chip follows the sender's flag, which the restore does not touch.
   const handleTestRestored = useCallback((partner: GnetPartnerRow, restored: number) => {
