@@ -20,6 +20,9 @@ const { sendStub, logEmailStub, state } = vi.hoisted(() => {
     flags: null as unknown,
     joinSelects: [] as string[],
     updateCalls: 0,
+    // Phase 100 (D-09): the separate drivers.is_test read of lib/gnet-test-flag-read.ts.
+    driverFlag: { data: null as unknown, error: null as unknown },
+    driverFlagReads: [] as string[],
   }
   return { sendStub: vi.fn(), logEmailStub: vi.fn(), state }
 })
@@ -46,6 +49,18 @@ vi.mock('@/lib/supabase', () => ({
           select: () => ({
             eq: () => ({
               single: () => Promise.resolve({ data: { notification_flags: state.flags }, error: null }),
+            }),
+          }),
+        }
+      }
+      if (table === 'drivers') {
+        return {
+          select: (cols: string) => ({
+            eq: () => ({
+              maybeSingle: () => {
+                state.driverFlagReads.push(cols)
+                return Promise.resolve(state.driverFlag)
+              },
             }),
           }),
         }
@@ -114,6 +129,7 @@ import {
   type ReminderEmailBooking,
 } from '@/lib/email'
 import goldenAssignment from './fixtures/driver-assignment-email-golden.json'
+import { sendDriverAcceptedTripEmail } from '@/lib/driver-accept-email'
 
 const assignmentId = 'a1a2a3a4-0000-4000-8000-000000000001'
 const bookingId = 'b0000001-0000-4000-8000-000000000001'
@@ -194,6 +210,8 @@ beforeEach(() => {
   state.flags = null
   state.joinSelects = []
   state.updateCalls = 0
+  state.driverFlag = { data: { is_test: false }, error: null }
+  state.driverFlagReads = []
   logEmailStub.mockResolvedValue(true)
   sendStub.mockResolvedValue({ data: { id: 'em_1' }, error: null })
   loadStopsSafeMock.mockResolvedValue([])
@@ -440,6 +458,52 @@ describe('87-15 guards', () => {
       expect(l).not.toContain('+420')
     }
     logSpy.mockRestore()
+  })
+})
+
+// ─── Phase 100 (D-09): a test booking e-mails only a test driver ────────────
+
+describe('100-11 accept email on a test booking', () => {
+  it('real driver: not sent, reported as skipped, the acceptance stays, one code-only log line', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    state.joinRow = joinRow({}, { is_test: true })
+    await accept()
+    expect(state.updateCalls).toBe(1)
+    expect(sendStub).not.toHaveBeenCalled()
+    // A notice that was never sent leaves no e-mail log row.
+    expect(logEmailStub).not.toHaveBeenCalled()
+    expect(logSpy.mock.calls).toEqual([
+      [`[driver-accept] assignment=${assignmentId} booking=${bookingId} outcome=test_booking_real_driver`],
+    ])
+    await expect(sendDriverAcceptedTripEmail(assignmentId)).resolves.toBe('skipped')
+    logSpy.mockRestore()
+  })
+
+  it('test driver: sent as before (D-08)', async () => {
+    state.joinRow = joinRow({}, { is_test: true })
+    state.driverFlag = { data: { is_test: true }, error: null }
+    await expect(sendDriverAcceptedTripEmail(assignmentId)).resolves.toBe('sent')
+    expect(sendStub).toHaveBeenCalledTimes(1)
+    expect(sendStub.mock.calls[0][0].to).toEqual(['petr@example.com'])
+  })
+
+  it('real booking, real driver: sent, the driver flag is not read and never rides in the join', async () => {
+    state.joinRow = joinRow({}, { is_test: false })
+    await accept()
+    expect(sendStub).toHaveBeenCalledTimes(1)
+    expect(state.driverFlagReads).toEqual([])
+    expect(state.joinSelects[0]).toContain('is_test')
+    expect(state.joinSelects[0]).toContain('drivers(name, email)')
+  })
+
+  it('the driver flag cannot be read: sent', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.joinRow = joinRow({}, { is_test: true })
+    state.driverFlag = { data: null, error: { code: '42703' } }
+    await accept()
+    expect(sendStub).toHaveBeenCalledTimes(1)
+    expect(state.driverFlagReads).toEqual(['is_test'])
+    errSpy.mockRestore()
   })
 })
 
