@@ -134,7 +134,7 @@ if (Number.isInteger(off) && off > 0) {
   const one = off === 1
   lines.push("Not listed: " + show(off) + (one ? " test reservation of a sender that is" : " test reservations of senders that are") +
     " switched off. " + (one ? "It" : "They") + " cannot be removed. Switch the sender on to list " + (one ? "it" : "them") +
-    ", or restore " + (one ? "it" : "them") + " to real in the admin.")
+    ". Restore " + (one ? "it" : "them") + " to real in the admin only if that sender was marked test by mistake, never for the certification test sender.")
 }
 if (a.status === "blocked") {
   lines.push("BLOCKED: the database refuses a purge. Reason: " + show(a.reason))
