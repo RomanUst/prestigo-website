@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import { useBookingPanel } from '../BookingPanelProvider'
-import { NO_VEHICLE_HELPER, STATUS_LABELS, gnetDisplay, lacksVehicle, showsPaymentBadge, tourDisplay, vehicleClassMap, type AdminBooking } from '../bookingTypes'
+import { NO_VEHICLE_HELPER, STATUS_LABELS, VEHICLE_UNREAD_TEXT, gnetDisplay, lacksVehicle, showsPaymentBadge, tourDisplay, vehicleClassMap, vehicleUnread, type AdminBooking } from '../bookingTypes'
 import { GnetPriceMarker, gnetHasNoPrice } from '../gnet/GnetBookingBits'
 import { GnetPushMarker } from '../gnet/GnetPushMarker'
 import { GnetPartnerChangeMarker } from '../gnet/GnetPartnerChangeMarker'
@@ -337,6 +337,18 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
       node: (
         <span data-testid={`board-no-vehicle-${b.id}`} title={NO_VEHICLE_HELPER}>
           <BadgeShell family="amber" label="No vehicle" />
+        </span>
+      ),
+    })
+  }
+  // Phase 100: the same place when the car could not be read, so the card does not claim there is none.
+  if (vehicleUnread(b)) {
+    flags.push({
+      key: 'vehicle-unread',
+      label: 'Vehicle not read',
+      node: (
+        <span data-testid={`board-vehicle-unread-${b.id}`} title={VEHICLE_UNREAD_TEXT}>
+          <BadgeShell family="neutral" label="Vehicle not read" />
         </span>
       ),
     })

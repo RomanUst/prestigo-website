@@ -28,6 +28,8 @@ import {
   gnetDisplay,
   lacksVehicle,
   NO_VEHICLE_HELPER,
+  VEHICLE_UNREAD_TEXT,
+  vehicleUnread,
   type AdminBooking,
 } from './bookingTypes'
 import { vehicleShortLabel } from '@/lib/fleet'
@@ -64,14 +66,21 @@ function leadNameOf(b: Booking): string {
 
 // Phase 98 (D-02, D-06): muted second line under the class label. The short label of the assigned car when there is
 // one; muted "No vehicle" when a driver is set on a trip that is not over and no car was chosen; nothing otherwise.
+// Phase 100: when that car could not be read, the line says so instead of "No vehicle".
 // Text only, no chip (the Phase 95 rule against chip stacks in the class cell).
 function TripVehicleLine({ booking }: { booking: Booking }) {
-  const text = booking.trip_vehicle ? vehicleShortLabel(booking.trip_vehicle) : lacksVehicle(booking) ? 'No vehicle' : null
+  const text = booking.trip_vehicle
+    ? vehicleShortLabel(booking.trip_vehicle)
+    : lacksVehicle(booking)
+      ? 'No vehicle'
+      : vehicleUnread(booking)
+        ? VEHICLE_UNREAD_TEXT
+        : null
   if (!text) return null
   return (
     <div
       data-testid={`trip-vehicle-line-${booking.id}`}
-      title={booking.trip_vehicle ? undefined : NO_VEHICLE_HELPER}
+      title={lacksVehicle(booking) ? NO_VEHICLE_HELPER : undefined}
       style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)', overflowWrap: 'anywhere' }}
     >
       {text}

@@ -1,7 +1,7 @@
 'use client'
 import React, { useEffect, useRef, useState } from 'react'
 import { BadgeShell, type BadgeFamily } from '../StatusBadge'
-import type { AdminBooking } from '../bookingTypes'
+import { VEHICLE_UNREAD_TEXT, type AdminBooking } from '../bookingTypes'
 import { GnetCloseTripDialog } from './GnetCloseTripDialog'
 import { formatPushTime } from './pushTime'
 import { formatCloseAmount } from '@/lib/gnet-close-lines'
@@ -116,7 +116,7 @@ function CloseVersionRow({ bookingId, version }: { bookingId: string; version: C
 }
 
 export interface GnetPushBlockProps {
-  booking: Pick<AdminBooking, 'id' | 'status' | 'gnet' | 'driver_id' | 'trip_vehicle'>
+  booking: Pick<AdminBooking, 'id' | 'status' | 'gnet' | 'driver_id' | 'trip_vehicle' | 'trip_vehicle_unread'>
   onPatched: (id: string, patch: Partial<AdminBooking>) => void
 }
 
@@ -237,11 +237,18 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
             </div>
           )}
           {partnerLine && <span data-testid={`gnet-push-partner-${id}`}>{partnerLine}</span>}
-          {booking.driver_id && booking.trip_vehicle === null && (
-            <span data-testid={`gnet-push-no-vehicle-${id}`} style={mutedLabel}>
-              Vehicle: not chosen. GNet has no vehicle details.
-            </span>
-          )}
+          {/* Phase 100: a failed read also leaves trip_vehicle null, and it must not read as "not chosen". */}
+          {booking.driver_id &&
+            booking.trip_vehicle === null &&
+            (booking.trip_vehicle_unread ? (
+              <span data-testid={`gnet-push-vehicle-unread-${id}`} style={mutedLabel}>
+                {VEHICLE_UNREAD_TEXT}
+              </span>
+            ) : (
+              <span data-testid={`gnet-push-no-vehicle-${id}`} style={mutedLabel}>
+                Vehicle: not chosen. GNet has no vehicle details.
+              </span>
+            ))}
           {(push.declined || awaitingClose) && (
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
               {push.declined && (

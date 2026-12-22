@@ -2,7 +2,7 @@
 import React, { useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { BadgeShell } from '../StatusBadge'
-import { STATUS_LABELS, gnetDisplay, type AdminBooking, type AdminLocationParts } from '../bookingTypes'
+import { STATUS_LABELS, VEHICLE_UNREAD_TEXT, gnetDisplay, type AdminBooking, type AdminLocationParts } from '../bookingTypes'
 import {
   GnetAddressParts,
   GnetAirportLine,
@@ -41,7 +41,6 @@ const NO_PASSENGER_LIST = 'No passenger list stored.'
 const NOT_READ = 'Could not read this part. Reload the bookings list.'
 const PARTS_NOT_READ =
   'Could not read the structured address parts of the pickup and drop-off. Reload the bookings list.'
-const ASSIGNED_NOT_READ = 'Could not read the assigned vehicle. Reload the bookings list.'
 const VEHICLE_NOT_READ = "Could not read the partner's vehicle request. Reload the bookings list."
 const OLD_NOTES_LABEL = 'Notes (stored before per-field notes)'
 const NO_REQUESTED_TYPE = 'The requested type was not recorded for this reservation.'
@@ -222,7 +221,7 @@ function Vehicle({ booking }: { booking: AdminBooking }) {
         gnetDisplay(booking).requestedType === null && <p style={mutedText}>{NO_REQUESTED_TYPE}</p>
       )}
       {booking.trip_vehicle_unread && !booking.trip_vehicle ? (
-        <p style={mutedText}>{ASSIGNED_NOT_READ}</p>
+        <p style={mutedText}>{VEHICLE_UNREAD_TEXT}</p>
       ) : (
         <p style={textStyle}>
           {`${ASSIGNED_VEHICLE} ${booking.trip_vehicle ? vehicleLabel(booking.trip_vehicle) : NOT_CHOSEN}`}

@@ -161,7 +161,7 @@ export interface AdminBooking {
   // Phase 98 (D-02): the fleet vehicle of the booking's current assignment, attached by the list and dispatch routes.
   // null when there is no driver, no vehicle was chosen, or the read failed; absent on old fixtures.
   trip_vehicle?: AdminTripVehicle | null
-  // Phase 100: set only when the vehicle read failed, so the GNet evidence never says "not chosen" for an unread one.
+  // Phase 100: set only when the vehicle read failed, so no screen says "not chosen" or "No vehicle" for an unread one.
   trip_vehicle_unread?: boolean
   // Phase 92 (migration 091): set on a booking created from an accepted quote (QUOTE-05). quote_deposit_minor is this
   // trip's share of the quote deposit in the quote's currency (bigint: JSON number, or a string on some paths).
@@ -214,13 +214,26 @@ export { hasCancelMoney, showsPaymentBadge } from './bookingMoves'
 /** Phase 98 (D-06): the chip title, also the helper sentence of the list and the panel. */
 export const NO_VEHICLE_HELPER = 'Vehicle not chosen. Open the booking and choose one.'
 
-/**
- * Phase 98 (D-06): a driver is assigned, the read says no vehicle was chosen (null, not absent) and the trip is not over.
- * A booking whose list read did not carry trip_vehicle (undefined) never shows the mark.
- */
-export function lacksVehicle(b: AdminBooking): boolean {
+/** Phase 100: what a screen says when the assigned vehicle could not be read. */
+export const VEHICLE_UNREAD_TEXT = 'Could not read the assigned vehicle. Reload the bookings list.'
+
+/** A driver is assigned, the row has no vehicle (null, not absent) and the trip is not over. */
+function driverWithoutVehicle(b: AdminBooking): boolean {
   if (!b.driver_id || b.trip_vehicle !== null) return false
   return !(isBookingStatus(b.status) && TERMINAL_BOOKING_STATUSES.has(b.status))
+}
+
+/**
+ * Phase 98 (D-06): a driver is assigned, the read says no vehicle was chosen and the trip is not over. A booking whose
+ * list read did not carry trip_vehicle (undefined), or whose vehicle read failed, never shows the mark.
+ */
+export function lacksVehicle(b: AdminBooking): boolean {
+  return !b.trip_vehicle_unread && driverWithoutVehicle(b)
+}
+
+/** The same trip when the vehicle read failed: whether a car was chosen is not known. */
+export function vehicleUnread(b: AdminBooking): boolean {
+  return b.trip_vehicle_unread === true && driverWithoutVehicle(b)
 }
 
 export const vehicleClassMap: Record<string, string> = {
