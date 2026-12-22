@@ -1393,3 +1393,65 @@ describe('Phase 100 (D-11): "[TEST] " in the partner change alerts', () => {
     expect(mockOfficeAlert.mock.calls[0][0]).toHaveProperty('isTest', true)
   })
 })
+
+// ── Plan 100-15: the office mail never says a driver was told when the test-driver rule held the notice back ───────
+
+describe('Phase 100 (D-09): what the office is told about a blocked driver notice', () => {
+  const BLOCKED_CHANGE = 'Driver told about the change: no (this is a test reservation and he is not a test driver)'
+  const BLOCKED_REMOVAL = 'The removed driver is not told: this is a test reservation and he is not a test driver.'
+  const REMOVAL_TOLD = 'The removed driver is told that the trip was taken off his list.'
+
+  /** The alert the notice module built, and the lines of the real mail made from it. */
+  async function officeSees(world: World, outcome: PartnerUpdateOutcome) {
+    serve(world)
+    await notifyPartnerUpdate({ bookingId: 'b-1', outcome })
+    const alert = mockOfficeAlert.mock.calls[0][0]
+    const { sendGnetPartnerChangeAlert } = await vi.importActual<typeof import('@/lib/email')>('@/lib/email')
+    sendStub.mockClear()
+    await sendGnetPartnerChangeAlert(alert)
+    return { alert, lines: (sendStub.mock.calls[0][0] as { text: string }).text.split('\n') }
+  }
+
+  let logSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    logSpy.mockRestore()
+  })
+
+  it('a change: the accepted real driver is reported as not told, with the reason', async () => {
+    const { alert, lines } = await officeSees({ bookingIsTest: true }, updatedOutcome())
+    expect(alert).toMatchObject({ driverName: 'Jan', driverNotified: false, driverHeldAsTest: true })
+    expect(lines).toContain(BLOCKED_CHANGE)
+    expect(lines.filter((l) => l.startsWith('Driver told about the change'))).toEqual([BLOCKED_CHANGE])
+  })
+
+  it('a class change: the removed real driver is reported as not told', async () => {
+    const { alert, lines } = await officeSees({ bookingIsTest: true }, released())
+    expect(alert).toMatchObject({ assignmentRemoved: true, driverHeldAsTest: true })
+    expect(lines).toContain(BLOCKED_REMOVAL)
+    expect(lines).not.toContain(REMOVAL_TOLD)
+  })
+
+  it.each<[string, World]>([
+    ['the test driver of a test reservation', { bookingIsTest: true, driverIsTest: true }],
+    ['a real reservation', {}],
+    ['a driver flag that cannot be read', { bookingIsTest: true, flagError: 'drivers' }],
+  ])('%s: the lines say the driver is told, as before', async (_case, world) => {
+    const changed = await officeSees(world, updatedOutcome())
+    expect(changed.alert.driverNotified).toBe(true)
+    expect(changed.alert.driverHeldAsTest).toBeUndefined()
+    expect(changed.lines).toContain('Driver told about the change: yes')
+    mockOfficeAlert.mockClear()
+    const removed = await officeSees(world, released())
+    expect(removed.alert.driverHeldAsTest).toBeUndefined()
+    expect(removed.lines).toContain(REMOVAL_TOLD)
+  })
+
+  it('a change the driver was never going to hear about keeps its own reason', async () => {
+    const { alert, lines } = await officeSees({ bookingIsTest: true }, updatedOutcome({ driverNotice: false }))
+    expect(alert.driverHeldAsTest).toBeUndefined()
+    expect(lines).toContain('Driver told about the change: no (nothing he sees changed, or he has not accepted the trip)')
+  })
+})
