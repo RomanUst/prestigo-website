@@ -70,7 +70,7 @@ const rule = fn('driver_assignments_test_rule')
 
 describe('118: scope of the file', () => {
   it('exists and is not trivially small', () => {
-    expect(m118.length).toBeGreaterThan(1000)
+    expect(m118.length).toBeGreaterThan(3000)
   })
 
   it('uses TEXT + CHECK, never an ENUM type', () => {

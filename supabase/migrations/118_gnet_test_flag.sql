@@ -18,6 +18,7 @@
 --   3. public.gnet_stamp_test_booking()             trigger gnet_bookings_stamp_test: the intake stamp
 --   4. public.gnet_partner_test_preview(uuid)       read-only counts for the confirm step of the switch
 --   5. public.gnet_partner_set_test(...)            the sender switch: one locked decision
+--   6. public.driver_assignments_test_rule()        trigger of the same name: test trip and test driver go together
 --
 -- Rules kept here: TEXT + CHECK, never ENUM; every object name is schema qualified; SECURITY DEFINER functions set an
 -- empty search_path and are never executable by PUBLIC, anon or authenticated (REVOKE after every CREATE OR REPLACE: a
@@ -219,3 +220,46 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.gnet_partner_set_test(uuid, boolean, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.gnet_partner_set_test(uuid, boolean, uuid) TO service_role;
+
+-- == 6. driver_assignments_test_rule: a test trip takes a test driver, a real trip never does =========================
+-- D-08 and D-09, both directions. The rule is checked when an assignment is written, not when a flag changes: a real
+-- driver who was already on a reservation when its sender was flagged stays assigned (A-06), and the send-time guard of
+-- plans 100-09 to 100-15 keeps him silent. A NULL booking_id or driver_id, or a row that is not found, passes: an
+-- assignment whose booking was removed keeps a NULL link.
+-- The smokes of 116 and 117 insert drivers and bookings that are both not test, so they still pass.
+-- The message is fixed and holds no row data. The error code is check_violation (23514), so the smoke can catch exactly
+-- this refusal and the assign route can tell it from any other database error.
+CREATE OR REPLACE FUNCTION public.driver_assignments_test_rule()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_booking_test boolean;
+  v_driver_test  boolean;
+BEGIN
+  SELECT b.is_test INTO v_booking_test
+    FROM public.bookings b
+   WHERE b.id = NEW.booking_id;
+
+  SELECT d.is_test INTO v_driver_test
+    FROM public.drivers d
+   WHERE d.id = NEW.driver_id;
+
+  IF v_booking_test <> v_driver_test THEN
+    RAISE EXCEPTION 'test_driver_rule' USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.driver_assignments_test_rule() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS driver_assignments_test_rule ON public.driver_assignments;
+CREATE TRIGGER driver_assignments_test_rule
+  BEFORE INSERT OR UPDATE OF driver_id, booking_id
+  ON public.driver_assignments
+  FOR EACH ROW
+  EXECUTE FUNCTION public.driver_assignments_test_rule();
