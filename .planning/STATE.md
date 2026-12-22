@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 99
 current_phase_name: Partner Updates & Cancellations
 status: executing
-stopped_at: Completed 99-16-PLAN.md
-last_updated: "2026-12-22T01:53:50.106Z"
+stopped_at: Completed 99-17-PLAN.md
+last_updated: "2026-12-22T02:03:46.010Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase 99 execution started
-state_head: 6b51d9b1e1e5892c96a8148a6040bfee673836a3
+state_head: 052eb44a6d0b54a9a51c8ca1eb94fedfc3ce0b71
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 97
-  completed_plans: 94
+  completed_plans: 95
   percent: 13
 ---
 
@@ -294,6 +294,8 @@ Recent decisions affecting current work:
 - [Phase 99]: 99-15: parseUpdateAnswer is strict about price_key on updated (503, the retry lands on unchanged) and lenient on unchanged (a 503 would loop)
 - [Phase 99]: 99-16: an unsent partner notice is sent only when GNet repeats the request within 1 hour; notified_at records a complete notice; no sweep
 - [Phase 99]: 99-16: a failed read of what a notice needs leaves the event unsent; a repeat inside 10 minutes of a failed send still stamps it, because email_log records attempts (open for the orchestrator)
+- [Phase 99]: 99-17: 'Reviewed' confirms only the partner events on screen (owner choice 7, provisional); it still clears a price check whose figure has not arrived
+- [Phase 99]: 99-17: the driver mark shows only on an open trip whose driver is the one told; route body limit raised to 5 KB for 100 event ids
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -485,8 +487,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-22T01:53:49.941Z
-Stopped at: Completed 99-16-PLAN.md
+Last session: 2026-12-22T02:03:45.847Z
+Stopped at: Completed 99-17-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -653,6 +655,7 @@ Resume file: None
 | Phase 99 P20 | 4min | 2 tasks | 5 files |
 | Phase 99 P15 | 5 min | 3 tasks | 7 files |
 | Phase 99 P16 | 6min | 2 tasks | 8 files |
+| Phase 99 P17 | 8 min | 3 tasks | 9 files |
 
 ## Operator Next Steps
 
