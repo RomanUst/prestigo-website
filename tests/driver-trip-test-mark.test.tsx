@@ -313,7 +313,8 @@ function evidenceImports(source: string): string[] {
 }
 
 // What driver code must not reach through any chain of imports. The writer is not here: the driver's step reaches it
-// through the status service and the push engine, and it only writes.
+// through the status service and the push engine, the position route reaches it through the position relay
+// (Phase 101), and both only write.
 const FORBIDDEN_IN_CLOSURE = EVIDENCE_MODULES.filter((module) => module !== 'gnet-exchange-writer')
 
 /** The repository file an import specifier means, or null for a package and for a file that is not there. */
@@ -506,16 +507,26 @@ describe('the exchange log and the evidence are admin only (T14, D-25)', () => {
     expect(found[0]).toMatch(/^(app|components|lib\/driver-cabinet).* -> lib\/reservation-content\.ts -> lib\/gnet-exchange-read\.ts$/)
   })
 
-  it('the exchange writer is reached through the push engine: a write-only path, which is allowed', () => {
+  it('the exchange writer is reached by the push engine and the position relay: two write-only paths, allowed', () => {
     const reached = driverClosure()
     expect(reached.has('lib/gnet-exchange-writer.ts')).toBe(true)
-    // The driver's step pushes the status to the partner, and the push engine records it. Nothing else in the closure
-    // imports the writer.
+    // The driver's step pushes the status to the partner and the push engine records it; the position route relays a
+    // position and the relay records the first one. Nothing else in the closure imports the writer. Sorted, because the
+    // order in which the walk meets the two files is not the point.
     const importers = [...reached.keys()].filter((file) =>
       importSpecifiers(readRepo(file)).map(moduleName).includes('gnet-exchange-writer'),
     )
-    expect(importers).toEqual(['lib/gnet-push.ts'])
-    expect(chainTo(reached, 'lib/gnet-exchange-writer.ts')).toContain('lib/driver-trip-step.ts -> lib/gnet-push.ts')
+    expect(importers.sort()).toEqual(['lib/gnet-position.ts', 'lib/gnet-push.ts'])
+    const edges = [
+      ['lib/driver-trip-step.ts', 'lib/gnet-push.ts'],
+      ['lib/gnet-push.ts', 'lib/gnet-exchange-writer.ts'],
+      ['app/api/driver/trip/[token]/position/route.ts', 'lib/gnet-position.ts'],
+      ['lib/gnet-position.ts', 'lib/gnet-exchange-writer.ts'],
+    ]
+    for (const [from, to] of edges) {
+      expect(reached.has(from), from).toBe(true)
+      expect(importSpecifiers(readRepo(from)).map((spec) => resolveImport(spec, from, isRepoFile)), from).toContain(to)
+    }
   })
 
   it('no file of the closure names the log table or the log and evidence addresses, the writer apart', () => {

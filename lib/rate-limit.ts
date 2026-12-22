@@ -44,6 +44,7 @@ const LIMITS: Record<string, number> = {
   '/api/driver/respond':         10, // SEC-02: prevent token oracle enumeration
   '/api/driver/trip/progress':   20, // DTRIP-08: driver taps through up to 5 states, higher than respond's 10
   '/api/driver/trip/help':       10, // Phase 87 UAT gap 3: Help chat opens, a few per trip; token-gated identity mint
+  '/api/driver/trip/position':   30, // Phase 101 (D-17): its own key so position traffic never spends the step taps' 20; fail-open, the 10 s floor in SQL is the control
   '/api/driver/cabinet/request-code':        5, // Phase 94 (DCAB-13): per IP, each call may mail a sign-in code; fail-closed
   '/api/driver/cabinet/request-code#email':  3, // Phase 94 (DCAB-13): codes per hashed email address per 10 min (see WINDOWS_MS); bounds mail bombing of one driver inbox
   '/api/driver/cabinet/verify':             10, // Phase 94 (DCAB-13): per IP, bounds code guessing across codes; the per-code cap of 5 lives in consume_driver_login_code; fail-closed
