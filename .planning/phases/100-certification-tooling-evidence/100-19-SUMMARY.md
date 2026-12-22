@@ -141,13 +141,13 @@ Each task has a `test(100-19)` commit before its `fix(100-19)` commit (the plan 
 
 ## Verification
 
-- 18 test files that cover or mention the changed modules, plus the colour guard: all pass except the 2 known cancel-dialog cases of `tests/BookingsTable.test.tsx` (not edited).
+- 27 test files that cover or mention the changed modules, including the colour guard: all pass except the 2 known cancel-dialog cases of `tests/BookingsTable.test.tsx` (not edited).
 - `npx tsc --noEmit`: 25 errors, the baseline, all in `tests/`. ESLint on the changed files: clean.
 - Not checked (no dev server for executors): the look of the note and the chip in a browser - deploy-day list of plan 100-27.
 
 ## Requirements
 
-`CERT-01` is not marked complete here if sibling plans that declare it are still open.
+`CERT-01` is not marked complete: sibling plans that declare it are still open (`requirements.ready-ids` answers 0 of 1).
 
 ## Issues Encountered
 
