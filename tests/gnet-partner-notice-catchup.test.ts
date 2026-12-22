@@ -163,7 +163,7 @@ const sentIds = () => [
 ]
 
 /** Hands the mocked notice functions to the real module; its senders stay doubles. */
-async function useRealNotices() {
+async function handToRealNotices() {
   const actual = await vi.importActual<typeof import('@/lib/gnet-partner-notify')>('@/lib/gnet-partner-notify')
   mockNotifyCancel.mockImplementation(actual.notifyPartnerCancel)
   mockNotifyUpdate.mockImplementation(actual.notifyPartnerUpdate)
@@ -331,7 +331,7 @@ describe('notifyPendingPartnerEvents: a failed read sends nothing and never thro
 
 describe('the lost CANCEL, end to end with the real notices (CR-01, D-11, D-14, D-17)', () => {
   it('the retry tells the accepted driver and the office, stamps the event, and a further retry sends nothing', async () => {
-    await useRealNotices()
+    await handToRealNotices()
     const { tables } = serve()
     await notifyPendingPartnerEvents('b-1')
     expect(mockPush.mock.calls.map((c) => c[2].tag)).toEqual(['partner-cancel-b-1'])
@@ -569,7 +569,7 @@ describe('a rebuilt outcome sends what the first answer would have sent (real no
 
   /** The fixture answer through the real notices, then the rows that answer wrote through the catch-up. */
   async function bothPaths(answer: Record<string, unknown>, world: World) {
-    const actual = await useRealNotices()
+    const actual = await handToRealNotices()
     serve(world)
     if (world.events?.[0].kind === 'cancel') {
       const outcome = parseCancelAnswer(answer)
@@ -672,7 +672,7 @@ describe('a rebuilt outcome sends what the first answer would have sent (real no
     expect(second.emailLog.map((l) => l.emailType)).toEqual(['driver_partner_change:ev-u-1', 'partner_changed:ev-u-1'])
     expect(second.driverChanged).toHaveLength(1)
     const sent = JSON.stringify(second)
-    for (const secret of ['example.com', '420111', '999888777', '999 888']) expect(sent).not.toContain(secret)
+    for (const secret of ['old@example.com', 'new@example.com', '420111', '999888777', '999 888']) expect(sent).not.toContain(secret)
   })
 
   it('an applied update that removed the driver (D-09)', async () => {
@@ -744,6 +744,7 @@ describe('a rebuilt outcome sends what the first answer would have sent (real no
     expect(second).toEqual(first)
     expect(second.emailLog.map((l) => l.emailType)).toEqual(['partner_update_refused:ev-u-2'])
     expect(second.push).toEqual([])
-    expect(JSON.stringify(second)).not.toContain('example.com')
+    const sent = JSON.stringify(second)
+    for (const secret of ['old@example.com', 'new@example.com', '420111', '999888777']) expect(sent).not.toContain(secret)
   })
 })

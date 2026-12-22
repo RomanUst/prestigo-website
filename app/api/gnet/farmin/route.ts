@@ -512,8 +512,10 @@ export async function POST(req: Request): Promise<Response> {
     // UPDATE is answered 'unchanged' with the key of the job that is still open, so a lost answer or a lost publish is
     // made good by GNet's retry. Publishing a key twice is harmless to the dispatcher.
     if (outcome.priceKey) dispatchAfterResponse(outcome.priceKey)
-    // 'unchanged' is the same success with no notice.
+    // 'unchanged' is the same success with nothing new to tell. It is also what GNet's retry of a lost answer gets, so it
+    // sends whatever the first request did not (CR-01).
     if (outcome.status === 'updated') schedulePartnerUpdateNotice(stored.booking_id, outcome)
+    else schedulePartnerNoticeCatchup(stored.booking_id)
 
     return Response.json(
       {

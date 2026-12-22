@@ -10,8 +10,15 @@
 // codes only, never partner or database text.
 
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { notifyPartnerCancel } from '@/lib/gnet-partner-notify'
-import { PARTNER_REFUSAL_REASONS, type PartnerCancelOutcome, type PartnerRefusalReason } from '@/lib/gnet-partner-change'
+import { notifyPartnerCancel, notifyPartnerUpdate } from '@/lib/gnet-partner-notify'
+import {
+  isDriverVisibleField,
+  PARTNER_REFUSAL_REASONS,
+  type PartnerCancelOutcome,
+  type PartnerChange,
+  type PartnerRefusalReason,
+  type PartnerUpdateOutcome,
+} from '@/lib/gnet-partner-change'
 
 export const CATCHUP_WINDOW_MS = 60 * 60 * 1000
 export const CATCHUP_LIMIT = 5
@@ -41,6 +48,16 @@ export interface PartnerBookingRow {
   pickup_date: string | null
   pickup_time: string | null
 }
+
+/** A booking_edit_audit_log row of the event: the old and new value of one field. */
+export interface PartnerHistoryRow {
+  field: string
+  old_value: string | null
+  new_value: string | null
+}
+
+/** A refused request writes its history under this prefix (migration 117). */
+const REQUEST_PREFIX = 'partner_request:'
 
 const EVENT_COLUMNS =
   'id, kind, outcome, reason_code, fields, driver_notice, assignment_id, driver_id, assignment_removed, price_check, ' +
@@ -74,6 +91,71 @@ export function rebuildCancelOutcome(
   return { status: 'cancelled', previousStatus: event.previous_status, assignment, ...trip }
 }
 
+/**
+ * The answer gnet_apply_update gave for this event, or null when the rows do not say enough. The field names come from
+ * the event and only the values from the history, so a scrubbed or missing value shows as empty and never drops a field
+ * the driver must hear about. The price job is not a notice and is not rebuilt.
+ */
+export function rebuildUpdateOutcome(
+  bookingId: string,
+  event: PartnerEventRow,
+  booking: PartnerBookingRow,
+  assignmentStatus: string | null,
+  history: PartnerHistoryRow[],
+): PartnerUpdateOutcome | null {
+  const fields = event.fields ?? []
+  if (fields.length === 0) return null
+  const refused = event.outcome === 'refused'
+  if (!refused && event.outcome !== 'applied') return null
+
+  const rows = new Map(history.map((row) => [row.field, row]))
+  const changes: PartnerChange[] = fields.map((field) => {
+    const row = rows.get(refused ? `${REQUEST_PREFIX}${field}` : field)
+    return { field, old: row?.old_value ?? null, new: row?.new_value ?? null, driverVisible: isDriverVisibleField(field) }
+  })
+  const base = { reference: booking.booking_reference, eventId: event.id, changes }
+
+  if (refused) {
+    if (!isReason(event.reason_code) || !event.previous_status) return null
+    return { status: 'refused', reason: event.reason_code, bookingStatus: event.previous_status, ...base }
+  }
+
+  let release: Extract<PartnerUpdateOutcome, { status: 'updated' }>['release'] = null
+  if (event.assignment_removed) {
+    if (!event.previous_status) return null
+    // The pickup the removed driver knew: the old value where this request changed it.
+    const known = (field: 'pickup_date' | 'pickup_time') =>
+      (fields.includes(field) ? rows.get(field)?.old_value : booking[field]) ?? ''
+    release = {
+      bookingId,
+      reference: booking.booking_reference,
+      assignmentId: event.assignment_id ?? '',
+      driverId: event.driver_id,
+      previousStatus: event.previous_status,
+      pickupDate: known('pickup_date'),
+      pickupTime: known('pickup_time'),
+    }
+  }
+
+  const assignment =
+    !event.assignment_removed && event.assignment_id && assignmentStatus
+      ? { assignmentId: event.assignment_id, driverId: event.driver_id, assignmentStatus }
+      : null
+
+  return {
+    status: 'updated',
+    bookingStatus: booking.status,
+    assignment,
+    driverNotice: event.driver_notice,
+    release,
+    priceJob: null,
+    priceKey: null,
+    priceCheck: event.price_check,
+    pickupMovedInsideHour: event.pickup_moved_inside_hour,
+    ...base,
+  }
+}
+
 const logFailure = (what: string, ids: string, code: string | undefined) =>
   console.error(`[gnet-partner-notice-catchup] ${what} failed ${ids} code=${code ?? 'unknown'}`)
 
@@ -92,18 +174,52 @@ async function readAssignmentStatus(
   return (data as { status?: string } | null)?.status ?? null
 }
 
+/**
+ * The history rows of one event. One call writes the event and its rows with the same now(), so changed_at = created_at
+ * picks exactly them; the timestamp is passed back as it was read. Undefined when it cannot be read.
+ */
+async function readHistory(
+  supabase: ServiceClient,
+  bookingId: string,
+  event: PartnerEventRow,
+): Promise<PartnerHistoryRow[] | undefined> {
+  const { data, error } = await supabase
+    .from('booking_edit_audit_log')
+    .select('field, old_value, new_value')
+    .eq('booking_id', bookingId)
+    .eq('source', 'gnet_partner')
+    .eq('changed_at', event.created_at)
+  if (error) {
+    logFailure('history read', `booking=${bookingId} event=${event.id}`, error.code)
+    return undefined
+  }
+  return (data ?? []) as PartnerHistoryRow[]
+}
+
 async function sendEvent(
   supabase: ServiceClient,
   bookingId: string,
   event: PartnerEventRow,
   booking: PartnerBookingRow,
 ): Promise<void> {
-  if (event.kind !== 'cancel') return
-  const status = await readAssignmentStatus(supabase, bookingId, event.assignment_id)
+  const incomplete = () => logFailure('rebuild', `booking=${bookingId} event=${event.id}`, 'incomplete_row')
+  // A removed driver's assignment is no longer the trip's: it is not read.
+  const assignmentId = event.assignment_removed ? null : event.assignment_id
+  const status = await readAssignmentStatus(supabase, bookingId, assignmentId)
   if (status === undefined) return
-  const outcome = rebuildCancelOutcome(event, booking, status)
-  if (!outcome) return logFailure('rebuild', `booking=${bookingId} event=${event.id}`, 'incomplete_row')
-  await notifyPartnerCancel({ bookingId, outcome })
+
+  if (event.kind === 'cancel') {
+    const outcome = rebuildCancelOutcome(event, booking, status)
+    if (!outcome) return incomplete()
+    await notifyPartnerCancel({ bookingId, outcome })
+    return
+  }
+
+  const history = await readHistory(supabase, bookingId, event)
+  if (!history) return
+  const outcome = rebuildUpdateOutcome(bookingId, event, booking, status, history)
+  if (!outcome) return incomplete()
+  await notifyPartnerUpdate({ bookingId, outcome })
 }
 
 /** Sends the notices of the booking's recent events that have no notified_at, oldest first. */
