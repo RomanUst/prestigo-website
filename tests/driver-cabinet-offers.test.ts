@@ -144,6 +144,7 @@ describe('listLiveOffers', () => {
         firstName: 'Jan',
         vehicleLabel: 'Business Van',
         feeLabel: formatCZK(2500),
+        isTest: false,
       },
     ])
   })
