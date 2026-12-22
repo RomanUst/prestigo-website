@@ -503,7 +503,35 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: TBD
+**Plans**: 12 plans (10 autonomous in 5 waves, one executor at a time; running them in number order 101-01 to 101-10 is also a valid order: SQL, server, phone, dispatch, owner script; 101-11 live apply and 101-12 owner actions are not autonomous and nothing autonomous depends on them). Minimal version per D-01; every owner choice is provisional.
+
+Plans:
+**Wave 1**
+- [ ] 101-01-PLAN.md — Migration 123, part 1: nine gps_ delivery-fact columns on the assignment and the gate function driver_position_report (trip token, current driver, GNet source, exactly one open GNet row, EN_ROUTE-to-on-board window closed for good, 10-second floor)
+- [ ] 101-03-PLAN.md — Pure rules module (switch `on`, strict body, bounds, wire body) and the bounded sender to GNet's location service: token renewal on 401 only with the database's permission, no retry, 8-second deadline, one-per-second account slot
+- [ ] 101-04-PLAN.md — Exchange log: kind position_push, a row builder that cannot store a coordinate, keep-list for GNet's answer, bounded writer; the two pinned assertions updated
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 101-02-PLAN.md — Migration 123, part 2: outcome function driver_position_result (first delivery, first refusal, 15-minute renewal pause) and the rolled-back smoke 123 (thirty-six steps)
+- [ ] 101-10-PLAN.md — Owner-run script scripts/gnet-position-check.sh: one sign-in, one fixed public position, read-back, named verdicts; tested against a fake curl only
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 101-05-PLAN.md — Route POST /api/driver/trip/[token]/position: guards, one SQL decision, one-word answers, relay after the answer with its outcome recorded and at most two masked log rows; own limiter key; static scan of the driver closure updated
+- [ ] 101-08-PLAN.md — Dispatch data: position summary computed at read time (arriving, none for N min, not shared, waiting, not started, ended, could not be read) through a separate tolerant read inside attachGnetInfo
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 101-06-PLAN.md — Client hook useDriverPosition: one watch, fresh fix after 20 s, send every 30 s, foreground only with a wake lock, error states and reports, clean stop
+- [ ] 101-09-PLAN.md — Dispatch screen: the line "Driver position" in the booking view and the chip "No position" on the board card
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 101-07-PLAN.md — Trip screen: hook mounted for partner trips while the switch is on, status line with its sentences, the notice in the "On my way" dialog; steps never wait for a position
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 101-11-PLAN.md — [BLOCKING, not autonomous] Live apply of 123 after 116, 117, 121, 122: decision checkpoint (expected today: hold), numbering and catalogue pre-checks, schema cache reload, grants, smoke 123 and smoke 122 re-run, deploy order with position sharing switched off
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 101-12-PLAN.md — [not autonomous] Owner actions: every provisional choice and sentence, the position check (Check A, B, C), six questions added to the GNet support e-mail, deploy-day order, phone checks, Upstash and legal checks, note for Phase 102
+
 **Security-relevant**: yes — commit with `security:` prefix. A new authenticated write path from the driver's phone that forwards to a partner; it must be bound to the driver's own assignment, rate-limited and unusable outside the EN_ROUTE-to-on-board window.
 **Cut rule**: The only check graded as a warning (FI-17) and the largest single item. If it is cut, no other phase changes and Phase 102 accepts FI-17 as a known warning.
 **Research before planning**: What a PWA can keep sending when the screen sleeps or the app is in the background (wake lock, foreground-only limits), and how GNet's position endpoint paces updates.
