@@ -6,6 +6,7 @@ import { Modal } from '@/components/admin/Modal'
 import { BadgeShell } from '@/components/admin/StatusBadge'
 import GnetPartnerForm from '@/components/admin/gnet/GnetPartnerForm'
 import type { GnetPartnerRow } from '@/lib/gnet-admin-schemas'
+import { TEST_SENDER_LABEL } from '@/lib/gnet-test-flag'
 
 // Phase 95-09 (MAP-02, D-02, D-03, D-04, D-05): the Partners tab of the admin "GNet" section.
 // Admin copy is English literals (the admin is not localised). Colours come from --admin-* / --status-* tokens only.
@@ -296,6 +297,11 @@ function PartnerRow({
             {partner.name}
           </span>
           {isServiceRecord && <BadgeShell family="neutral" label="Service record" />}
+          {partner.is_test === true && (
+            <span data-testid={`gnet-partner-test-${partner.id}`}>
+              <BadgeShell family="neutral" label={TEST_SENDER_LABEL} />
+            </span>
+          )}
         </div>
       </td>
       <td

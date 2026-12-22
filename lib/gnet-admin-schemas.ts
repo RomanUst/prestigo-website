@@ -36,6 +36,8 @@ export interface GnetPartnerRow {
   note: string | null
   review_state: 'to_review' | 'reviewed'
   source: 'auto' | 'admin' | 'migration'
+  /** Test sender (Phase 100, D-03). Read only here: it is set through the partner's own test route. */
+  is_test?: boolean
   created_at: string
   updated_at: string
 }
