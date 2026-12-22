@@ -693,3 +693,39 @@ Known, written down, not built. Nothing here is a task for you.
   apply-day smokes and these checks can.
 - The paging of the log and the read of a driver's trips have never run against the real database.
 - Some log lines older than this phase still print database text.
+
+## Deferred to deploy day
+
+Nothing below is passed.
+
+- [ ] Live apply of 116, 117, 121, 122 and the smokes of 121 and 122, plus the two Phase 99 smokes again — plan 100-26
+      (on hold); truth: the schema is live, locked down and proven before the code ships
+- [ ] Purge listing shows every gnettest reservation as kept as evidence, nothing removable — plans 100-04, 100-05,
+      100-25 (section 5); truth: the hold protects the evidence
+- [ ] Sender switch and its confirm step (checks 8, 17) — plan 100-16; truth: switching on marks all existing
+      reservations after a count was shown
+- [ ] Test driver and the assignment rule on a robot reservation (checks 6, 24) — plans 100-09, 100-10, 100-28; truth:
+      a test booking takes only a test driver, both ways
+- [ ] Real drivers silent, test driver notified (checks 26, 27, 29) — plans 100-09, 100-11, 100-12, 100-15
+- [ ] Office calendar (check 28) — plan 100-08; truth: a test reservation has no office calendar event
+- [ ] Statistics (check 30) — plans 100-02, 100-08; truth: test reservations are in no revenue figure
+- [ ] The marks on list, board, calendar, header, booking view and driver screens (checks 1 to 7, 13, 14) — plans
+      100-17, 100-18, 100-19, 100-20, 100-21
+- [ ] Evidence section, exchange list with Copy JSON, log tab (checks 9 to 12, 15, 16, 25) — plans 100-22, 100-23,
+      100-29, 100-24
+- [ ] Exchange rows written by a real robot run, inbound and outbound: one row per request and per push attempt
+      (check 32) — plans 100-13, 100-14
+- [ ] CX-1 and CX-3 still Pass (check 31) — truth: the test flag changes nothing GNet sees
+- [ ] Pickup-time order of the bookings list unchanged after the apply — plans 100-30, 100-43
+- [ ] The restore question after switching a sender off, looked at only as far as its first screen and never confirmed
+      on gnettest or on any real partner (checks 20, 21) — plans 100-31, 100-37, 100-40
+- [ ] A refused request in the Exchange log tab stored without address, names or notes (check 34) — plan 100-34
+- [ ] After the first robot run on production, one inbound and one outbound exchange of a live booking opened in the
+      booking view: the request shows the real values, not only "[not stored]", and the function log holds no line with
+      the code `erased_check` (check 33) — plan 100-36
+- [ ] Right after the deploy, "Only test" pressed in the bookings list: rows are listed and the sign "Test filter
+      unavailable" is not shown, which proves the schema reload of the live apply worked (check 35; rows appear once a
+      sender is switched on) — plans 100-26, 100-37, 100-42
+- [ ] Evidence items with their load time and "Reload evidence" (check 19) — plan 100-39
+- [ ] Browser checks of the gap-closure screens (checks 18 to 23) — plans 100-38, 100-39, 100-40, 100-41, 100-42
+- [ ] GNet support answers the e-mail of section 3 (first send it: `support_email=later`)
