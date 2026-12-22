@@ -20,9 +20,11 @@ import { createSupabaseServiceClient } from '@/lib/supabase'
 import {
   buildInboundRow,
   buildOutboundRow,
+  buildPositionRow,
   type ExchangeAttempt,
   type ExchangeLogInsert,
   type FarmInTrace,
+  type PositionExchangeInput,
 } from '@/lib/gnet-exchange-log'
 
 /** One write of one exchange takes this long at most, its reads included. */
@@ -143,5 +145,17 @@ export async function recordOutboundExchanges(input: {
     // One read for the call, under the same budget as the insert.
     const options = { scrub: await isErasedBooking(db, push.bookingId), secrets: ownSecretValues() }
     return insertRows(db, attempts.map((attempt) => buildOutboundRow({ ...push, attempt }, options)))
+  })
+}
+
+/**
+ * One masked row for one driver position sent on (Phase 101, D-29). Settles within WRITE_BUDGET_MS and never rejects
+ * (D-21). No after() here: the relay already runs after the answer. No erased-booking read either: the row holds no
+ * personal data whatever the state of the booking, which saves one read per row.
+ */
+export async function recordPositionExchange(input: PositionExchangeInput): Promise<void> {
+  await withinBudget(async () => {
+    const db = createSupabaseServiceClient()
+    return insertRows(db, buildPositionRow(input, { secrets: ownSecretValues() }))
   })
 }

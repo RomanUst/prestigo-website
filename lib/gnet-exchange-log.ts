@@ -13,8 +13,8 @@ import { stripUnsafeText } from '@/lib/gnet-farmin-schema'
 export const INBOUND_EXCHANGE_KINDS = ['new', 'update', 'cancel', 'quote', 'invalid'] as const
 export type InboundExchangeKind = (typeof INBOUND_EXCHANGE_KINDS)[number]
 
-/** One per kind of ledger row (gnet_status_pushes.kind). */
-export const OUTBOUND_EXCHANGE_KINDS = ['status_push', 'status_update'] as const
+/** One per kind of ledger row (gnet_status_pushes.kind), and position_push: a driver position has no ledger row. */
+export const OUTBOUND_EXCHANGE_KINDS = ['status_push', 'status_update', 'position_push'] as const
 export type OutboundExchangeKind = (typeof OUTBOUND_EXCHANGE_KINDS)[number]
 
 export type ExchangeKind = InboundExchangeKind | OutboundExchangeKind
@@ -29,6 +29,7 @@ export const EXCHANGE_KIND_LABELS: Record<ExchangeKind, string> = {
   invalid: 'Invalid request',
   status_push: 'Status',
   status_update: 'Details update',
+  position_push: 'Driver position',
 }
 
 /** A stored kind without a label is shown as stored, with "_" read as a space. */
@@ -551,6 +552,62 @@ export function buildOutboundRow(
     request_body: storedBody(attempt.body, bookingId, 'request', options),
     response_body: storedBody(parseAnswerText(attempt.responseText, options.secrets), bookingId, 'request', options),
     created_at: storedTime(attempt.startedAt),
+  }
+}
+
+/**
+ * What is known about one driver position that was sent on (Phase 101, D-29). It has NO field for a latitude or a
+ * longitude: that, and not a later scrub, is what keeps a position out of the log (D-26, D-27).
+ */
+export type PositionExchangeInput = {
+  bookingId: string
+  transactionId: string
+  /** The time that went on the wire: YYYY-MM-DDTHH:MM:SSZ. */
+  locationDateTime: string
+  /** When the send started. */
+  startedAt: Date
+  /** null when the request got no answer. */
+  httpStatus: number | null
+  ok: boolean
+  answerText: string | null
+}
+
+/** Of GNet's answer only its status code word is kept; an answer that is not so shaped is not stored. */
+function positionAnswer(text: string | null, secrets?: readonly string[]): unknown {
+  const answer = redactCredentials(parseAnswerText(text, secrets), secrets)
+  if (answer === null) return null
+  const status = field(answer, 'status')
+  return isCodeValue(status) ? { status } : NOT_STORED_MARKER
+}
+
+/**
+ * The row of one driver position. The request body is built here from its four keys and never taken from the wire
+ * body: the two coordinates are the marker. The row holds no personal data whatever the state of the booking, so no
+ * erased-booking read is needed for it.
+ */
+export function buildPositionRow(
+  input: PositionExchangeInput,
+  options: Pick<ExchangeRowOptions, 'secrets'> = {},
+): ExchangeLogInsert {
+  const { bookingId, httpStatus, ok } = input
+  const transactionId = storedTransactionId(input.transactionId, bookingId)
+  return {
+    booking_id: bookingId,
+    transaction_id: transactionId,
+    direction: 'out',
+    kind: 'position_push',
+    http_status: httpStatus,
+    success: ok,
+    // Our own words only, like every outbound row.
+    message: `POSITION ${exchangeResult({ direction: 'out', success: ok, httpStatus })}`,
+    request_body: capBody({
+      transactionId,
+      latitude: REDACTED_MARKER,
+      longitude: REDACTED_MARKER,
+      locationDateTime: input.locationDateTime,
+    }),
+    response_body: capBody(positionAnswer(input.answerText, options.secrets)),
+    created_at: storedTime(input.startedAt),
   }
 }
 
