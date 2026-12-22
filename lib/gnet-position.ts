@@ -51,7 +51,9 @@
  */
 import { getGnetToken, readCachedGnetToken } from '@/lib/gnet-token'
 import { REDACTED_MARKER } from '@/lib/gnet-exchange-log'
+import { recordPositionExchange } from '@/lib/gnet-exchange-writer'
 import { buildPositionWireBody, type PositionWireBody } from '@/lib/gnet-position-rules'
+import { createSupabaseServiceClient } from '@/lib/supabase'
 
 const DEFAULT_LOCATION_URL = 'https://location.grdd.net/api/GGPS.svc'
 /** Cut-off of one request to the location service. */
@@ -69,6 +71,8 @@ const LOGIN_GUARD_KEY = 'prestigo:gnet:position:login'
 const LOGIN_GUARD_SECONDS = 900
 const LOGIN_GUARD_TIMEOUT_MS = 1_000
 const ANSWER_MAX_CHARS = 2000
+/** The write of the outcome: its wait and the abort of its database request. */
+const RECORD_TIMEOUT_MS = 2_000
 
 export interface PositionSendInput {
   transactionId: string
@@ -300,5 +304,71 @@ export async function sendPosition(input: PositionSendInput): Promise<PositionSe
     return await Promise.race([deliver(state, input).catch(() => stopped('bad_answer')), deadline])
   } finally {
     clearTimeout(timer)
+  }
+}
+
+export interface PositionRelayInput extends PositionSendInput {
+  assignmentId: string
+  bookingId: string
+}
+
+/**
+ * The code stored with the outcome, null for a plain delivery (A-01). Stored http_401 starts the assignment's 15 minute
+ * renewal pause, so a delivery carries it only when a sign-in was really spent because GNet refused the token.
+ */
+function recordedCode(sent: PositionSendResult): PositionFailureCode | null {
+  if (!sent.delivered) return sent.unauthorized ? 'http_401' : sent.code
+  return sent.unauthorized && sent.renewed ? 'http_401' : null
+}
+
+/** Whether this outcome is the first of its kind for the assignment, or the code of why it was not recorded. */
+type Recorded = { firstOfKind: boolean } | { failure: string }
+
+/** One call of public.driver_position_result, given up after 2 seconds. Never rejects, never tries again. */
+async function recordOutcome(assignmentId: string, delivered: boolean, code: string | null): Promise<Recorded> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const budget = new Promise<Recorded>((resolve) => {
+    timer = setTimeout(() => resolve({ failure: 'timeout' }), RECORD_TIMEOUT_MS)
+  })
+  const write = async (): Promise<Recorded> => {
+    // The signal cancels the database request: a slow database is not left with running position calls.
+    const signal = AbortSignal.timeout(RECORD_TIMEOUT_MS)
+    const { data, error } = await createSupabaseServiceClient()
+      .rpc('driver_position_result', { p_assignment_id: assignmentId, p_delivered: delivered, p_error: code })
+      .abortSignal(signal)
+    if (error) return { failure: signal.aborted ? 'timeout' : error.code || 'unknown' }
+    const answer = data as { status?: unknown; first_delivered?: unknown; first_refused?: unknown } | null
+    if (answer?.status !== 'recorded') return { failure: 'bad_answer' }
+    return { firstOfKind: answer.first_delivered === true || answer.first_refused === true }
+  }
+  try {
+    return await Promise.race([write().catch((): Recorded => ({ failure: 'exception' })), budget])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * The one call the position route runs after its answer: send, record what GNet said, and write the masked log row of
+ * the first delivery and the first refusal. Never rejects, queues nothing and tries nothing again: a position is
+ * worthless after a minute and GNet keeps only the latest (D-19, D-23).
+ */
+export async function relayPosition(input: PositionRelayInput): Promise<void> {
+  try {
+    const sent = await sendPosition(input)
+    const outcome = await recordOutcome(input.assignmentId, sent.delivered, recordedCode(sent))
+    if ('firstOfKind' in outcome && outcome.firstOfKind) {
+      await recordPositionExchange({
+        bookingId: input.bookingId,
+        transactionId: input.transactionId,
+        locationDateTime: buildPositionWireBody(input).locationDateTime,
+        startedAt: sent.startedAt,
+        httpStatus: sent.httpStatus,
+        ok: sent.delivered,
+        answerText: sent.answerText,
+      })
+    }
+  } catch {
+    // Nothing above rejects by contract, and the writer logs its own failures. This keeps the promise of this function.
   }
 }
