@@ -13,6 +13,7 @@ import {
 import { GnetExchangeList } from './GnetExchangeList'
 import { formatExchangeTime } from './pushTime'
 import { vehicleLabel } from '@/lib/fleet'
+import { isExchangeRow } from '@/lib/gnet-exchange-log'
 import type { BookingEvidence, EvidencePartnerEvent, EvidencePartnerValue } from '@/lib/gnet-exchange-read'
 import { officeFieldLabel } from '@/lib/gnet-partner-change'
 import {
@@ -282,7 +283,7 @@ function Notes({ booking }: { booking: AdminBooking }) {
   )
 }
 
-function EventHeader({ family, label, at }: { family: 'ok' | 'amber' | 'danger'; label: string; at: string }) {
+function EventHeader({ family, label, at }: { family: 'ok' | 'danger'; label: string; at: string }) {
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
       <BadgeShell family={family} label={label} />
@@ -330,7 +331,7 @@ function PartnerChanges({
         {updates.map(({ event, lines }) => (
           <li key={event.id} style={{ ...column, gap: '4px' }}>
             {event.outcome === 'refused' ? (
-              <EventHeader family="amber" label="Refused" at={event.at} />
+              <EventHeader family="danger" label="Refused" at={event.at} />
             ) : (
               <EventHeader family="ok" label="Applied" at={event.at} />
             )}
@@ -354,6 +355,8 @@ function PartnerCancel({ data }: { data: BookingEvidence }) {
   if (data.partnerEvents === null) return <p style={mutedText}>{EVENTS_UNREADABLE}</p>
   const cancels = data.partnerEvents.filter((e) => e.kind === 'cancel')
   if (cancels.length === 0) return <p style={mutedText}>{NO_CANCEL}</p>
+  // Only an inbound cancel holds our answer: status pushes and other requests do not (a cancel older than the log).
+  const answerLogged = data.exchanges?.some((row) => row.direction === 'in' && row.kind === 'cancel') ?? false
   return (
     <>
       <ol style={plainList}>
@@ -363,7 +366,7 @@ function PartnerCancel({ data }: { data: BookingEvidence }) {
             <li key={event.id} style={{ ...column, gap: '4px' }}>
               {event.outcome === 'refused' ? (
                 <>
-                  <EventHeader family="amber" label="Refused" at={event.at} />
+                  <EventHeader family="danger" label="Refused" at={event.at} />
                   <Reason text={event.reasonText} />
                 </>
               ) : (
@@ -377,7 +380,7 @@ function PartnerCancel({ data }: { data: BookingEvidence }) {
           )
         })}
       </ol>
-      {(data.exchanges?.length ?? 0) > 0 && <p style={mutedLabel}>{EXACT_ANSWER}</p>}
+      {answerLogged && <p style={mutedLabel}>{EXACT_ANSWER}</p>}
     </>
   )
 }
@@ -386,16 +389,44 @@ function PartnerCancel({ data }: { data: BookingEvidence }) {
 type Answer = { data: BookingEvidence; loadedAt: string }
 type EvidenceState = { answer: Answer | null; running: boolean; failed: boolean }
 
-/** A part that is not a list reads as "could not be read", so a wrong answer never breaks the booking view. */
+const isText = (value: unknown): value is string => typeof value === 'string'
+const isTextOrNull = (value: unknown): boolean => value === null || isText(value)
+
+// Every value an item prints or compares is checked: one wrong element would otherwise throw during render.
+function isPartnerEvent(value: unknown): value is EvidencePartnerEvent {
+  if (!value || typeof value !== 'object') return false
+  const event = value as Record<keyof EvidencePartnerEvent, unknown>
+  return (
+    isText(event.id) &&
+    isText(event.at) &&
+    isText(event.kind) &&
+    isText(event.outcome) &&
+    isTextOrNull(event.reasonText) &&
+    Array.isArray(event.fields) &&
+    event.fields.every(isText)
+  )
+}
+
+function isPartnerValue(value: unknown): value is EvidencePartnerValue {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Record<keyof EvidencePartnerValue, unknown>
+  return isText(row.at) && isText(row.field) && isTextOrNull(row.oldValue) && isTextOrNull(row.newValue)
+}
+
+/** null means "could not be read": also a list with one element of the wrong shape. */
+function checkedList<T>(part: unknown, ok: (value: unknown) => value is T): T[] | null {
+  return Array.isArray(part) && part.every(ok) ? part : null
+}
+
+/** A part that is not a checked list reads as "could not be read", so a wrong answer never breaks the booking view. */
 function toEvidence(body: unknown): BookingEvidence {
   if (!body || typeof body !== 'object') throw new Error('gnet_evidence_shape')
   const answer = body as Partial<Record<keyof BookingEvidence, unknown>>
-  const list = <T,>(part: unknown): T[] | null => (Array.isArray(part) ? (part as T[]) : null)
   return {
     logStartsOn: typeof answer.logStartsOn === 'string' ? answer.logStartsOn : null,
-    exchanges: list(answer.exchanges),
-    partnerEvents: list(answer.partnerEvents),
-    partnerValues: list(answer.partnerValues),
+    exchanges: checkedList(answer.exchanges, isExchangeRow),
+    partnerEvents: checkedList(answer.partnerEvents, isPartnerEvent),
+    partnerValues: checkedList(answer.partnerValues, isPartnerValue),
   }
 }
 
