@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
 const idSchema = z.string().uuid()
 
 const PARTNER_COLUMNS =
-  'id, account_number, name, contact_name, contact_email, contact_phone, note, review_state, source, created_at, updated_at'
+  'id, account_number, name, contact_name, contact_email, contact_phone, note, review_state, source, is_test, created_at, updated_at'
 
 async function guard(): Promise<{ userId: string | null } | NextResponse> {
   const { user, error } = await getAdminUser()
