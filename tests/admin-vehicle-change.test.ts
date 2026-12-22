@@ -57,6 +57,9 @@ let assignmentInserts: number
 let audits: Array<Record<string, unknown>>
 let auditError: { message: string } | null
 let booking: Record<string, unknown> | null
+// Phase 100 (D-09): the separate drivers.is_test read of lib/gnet-test-flag-read.ts.
+let driverFlag: { data: { is_test: boolean } | null; error: { code: string } | null }
+let driverFlagReads: Array<[string, string]>
 
 const req = (body: unknown, rawBody?: string) =>
   new Request(`http://localhost/api/admin/bookings/${bookingId}/vehicle`, {
@@ -78,6 +81,18 @@ function install(over: Record<string, unknown> = {}) {
   h.from.mockImplementation((table: string) => {
     if (table === 'bookings') {
       return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: booking, error: null }) }) }) }
+    }
+    if (table === 'drivers') {
+      return {
+        select: (cols: string) => ({
+          eq: (_c: string, id: string) => ({
+            maybeSingle: async () => {
+              driverFlagReads.push([cols, id])
+              return driverFlag
+            },
+          }),
+        }),
+      }
     }
     if (table === 'fleet_vehicles') {
       return {
@@ -125,6 +140,8 @@ beforeEach(() => {
   assignmentInserts = 0
   audits = []
   auditError = null
+  driverFlag = { data: { is_test: false }, error: null }
+  driverFlagReads = []
   h.adminUser.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
   h.push.mockResolvedValue(undefined)
   h.driverPush.mockResolvedValue({ sent: 1, pruned: 0 })
@@ -343,6 +360,48 @@ describe('PATCH /api/admin/bookings/[id]/vehicle: request handling', () => {
     const res = await run({ vehicle_id: V2 })
     expect(res.status).toBe(500)
     expect(assignmentUpdates).toEqual([])
+    errorSpy.mockRestore()
+  })
+})
+
+describe('PATCH /api/admin/bookings/[id]/vehicle: no notice to a real driver about a test booking (D-09)', () => {
+  it('test booking, real driver: saved and answered as before, no driver push, one code-only log line', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    install({ is_test: true })
+    const res = await run({ vehicle_id: V2 })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, vehicle: FLEET[V2], booking_status: 'en_route' })
+    expect(assignmentUpdates).toEqual([{ patch: { vehicle_id: V2 }, eq: ['id', assignmentId] }])
+    expect(h.driverPush).not.toHaveBeenCalled()
+    // D-04: the flag changes nothing GNet sees.
+    expect(h.push).toHaveBeenCalledTimes(1)
+    expect(driverFlagReads).toEqual([['is_test', driverId]])
+    expect(logSpy.mock.calls).toEqual([[`[vehicle] notice skipped booking=${bookingId} code=test_booking_real_driver`]])
+    logSpy.mockRestore()
+  })
+
+  it('test booking, test driver: the push is sent as before (D-08)', async () => {
+    install({ is_test: true })
+    driverFlag = { data: { is_test: true }, error: null }
+    expect((await run({ vehicle_id: V2 })).status).toBe(200)
+    expect(h.driverPush).toHaveBeenCalledTimes(1)
+    expect(h.driverPush.mock.calls[0][1]).toBe(driverId)
+    expect(h.driverPush.mock.calls[0][2]).toMatchObject({ title: 'Vehicle changed' })
+  })
+
+  it('real booking, real driver: the push is sent and the driver flag is not read', async () => {
+    install({ is_test: false })
+    expect((await run({ vehicle_id: V2 })).status).toBe(200)
+    expect(h.driverPush).toHaveBeenCalledTimes(1)
+    expect(driverFlagReads).toEqual([])
+  })
+
+  it('the driver flag cannot be read: the push is sent', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    install({ is_test: true })
+    driverFlag = { data: null, error: { code: '42703' } }
+    expect((await run({ vehicle_id: V2 })).status).toBe(200)
+    expect(h.driverPush).toHaveBeenCalledTimes(1)
     errorSpy.mockRestore()
   })
 })
