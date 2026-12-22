@@ -991,6 +991,53 @@ describe('BookingPanelProvider', () => {
       expect(screen.queryByText('Test sender')).toBeNull()
     })
 
+    // Phase 100 plan 19 (D-12): the note that says a reservation is a test.
+    const NOTE = 'Test booking. Not counted in statistics, not in the office calendar. Only a test driver can be assigned.'
+
+    it('shows the test note as the first element of a test booking, above the no-show banner', () => {
+      render(
+        <BookingDetailPanel
+          booking={makeBooking({ is_test: true, status: 'on_location', no_show_requested_at: '2026-05-01T08:30:00Z' })}
+          moves={fakeMoves()}
+          onPatched={vi.fn()}
+        />,
+      )
+      const note = screen.getByTestId('booking-test-note-b1')
+      expect(note.textContent).toBe(NOTE)
+      const panel = screen.getByTestId('booking-detail-panel')
+      expect(panel.firstElementChild).toBe(note)
+      expect(panel.children.length).toBeGreaterThan(1)
+      expect(note.getAttribute('role')).toBeNull()
+      expect(note.getAttribute('aria-live')).toBeNull()
+      expect(note.querySelector('button, a, svg')).toBeNull()
+    })
+
+    it.each([
+      ['not test', { is_test: false }],
+      ['without the field', {}],
+    ])('shows no test note for a booking %s', (_name, flag) => {
+      render(<BookingDetailPanel booking={makeBooking(flag)} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.queryByTestId('booking-test-note-b1')).toBeNull()
+      expect(screen.queryByText(NOTE)).toBeNull()
+    })
+
+    it('adds no live region with the test note', () => {
+      const live = '[role="status"], [role="alert"], [aria-live]'
+      const plain = render(<BookingDetailPanel booking={makeBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
+      const before = plain.container.querySelectorAll(live).length
+      plain.unmount()
+      const marked = render(<BookingDetailPanel booking={makeBooking({ is_test: true })} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.getByTestId('booking-test-note-b1')).toBeDefined()
+      expect(marked.container.querySelectorAll(live).length).toBe(before)
+    })
+
+    // Phase 100 plan 19 (S13, D-29): the push block is the working tool; the exchange list is the record.
+    it("labels the push block 'GNet status delivery'", () => {
+      render(<BookingDetailPanel booking={makeBooking({ booking_source: 'gnet', gnet: gnetSnap() })} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.getByText('GNet status delivery')).toBeDefined()
+      expect(screen.queryByText('GNet exchange')).toBeNull()
+    })
+
     it('omits the Partner row and shows no GNet rows for a site booking', () => {
       render(<BookingDetailPanel booking={makeBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
       expect(screen.queryByTestId('gnet-vehicle-line-b1')).toBeNull()
