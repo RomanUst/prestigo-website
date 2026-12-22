@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
-import type { ExchangeRow } from '@/lib/gnet-exchange-log'
+import { render, screen, within, fireEvent, act } from '@testing-library/react'
+import type { BodyView, ExchangeRow } from '@/lib/gnet-exchange-log'
 import { GnetExchangeList, GnetExchangeEntry } from '@/components/admin/gnet/GnetExchangeList'
 import { formatExchangeTime, formatExchangeDate } from '@/components/admin/gnet/pushTime'
 
@@ -213,5 +215,229 @@ describe('GnetExchangeList: empty and failure states', () => {
     expect(screen.getByText('Could not read the exchange log.')).toBeTruthy()
     expect(screen.queryByText(/No exchange/)).toBeNull()
     expect(screen.getByText(FOOTER)).toBeTruthy()
+  })
+})
+
+// == JSON on demand ===================================================================================================
+
+const TIME = '22 Dec 2026, 14:30:05'
+const showName = (line: string) => `Show JSON: ${line}, New reservation, ${TIME}`
+const hideName = (line: string) => `Hide JSON: ${line}, New reservation, ${TIME}`
+const copyName = (line: string) => `Copy JSON: ${line}, New reservation, ${TIME}`
+
+const json = (value: unknown): BodyView => ({ state: 'json', value })
+
+function answerWith(request: BodyView, answer: BodyView) {
+  return { ok: true, status: 200, json: async () => ({ request, answer }) }
+}
+
+const press = async (name: string) => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }))
+  })
+}
+
+const box = (side: 'request' | 'answer', id = 'r1') => screen.queryByTestId(`gnet-exchange-json-${id}-${side}`)
+
+const writeText = vi.fn()
+
+function stubClipboard() {
+  writeText.mockReset()
+  writeText.mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+}
+
+describe('GnetExchangeEntry: JSON on demand', () => {
+  beforeEach(() => {
+    stubClipboard()
+    fetchMock.mockResolvedValue(answerWith(json({ action: 'NEW', passengers: [1] }), json({ success: true })))
+  })
+
+  it('loads both bodies of the row with one request on the first press; later presses only open and close', async () => {
+    list([row({ id: 'r1' })])
+    const show = screen.getByRole('button', { name: showName('Received') })
+    expect(show.getAttribute('aria-expanded')).toBe('false')
+    const region = document.getElementById(show.getAttribute('aria-controls') as string)
+    expect(region).toBeTruthy()
+    expect(box('request')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Copy JSON/ })).toBeNull()
+
+    await press(showName('Received'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/gnet/exchange-log/r1')
+    expect(screen.getByRole('button', { name: hideName('Received') }).getAttribute('aria-expanded')).toBe('true')
+    expect(region?.contains(box('request'))).toBe(true)
+    expect(box('answer')).toBeNull()
+
+    await press(showName('We answered'))
+    expect(box('answer')?.textContent).toBe(JSON.stringify({ success: true }, null, 2))
+    await press(hideName('Received'))
+    expect(box('request')).toBeNull()
+    await press(showName('Received'))
+    expect(box('request')).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the body indented inside a scrolling pre that the keyboard reaches (T25)', async () => {
+    list([row({ id: 'r1' })])
+    await press(showName('Received'))
+    const pre = box('request') as HTMLElement
+    expect(pre.tagName).toBe('PRE')
+    expect(pre.textContent).toBe(JSON.stringify({ action: 'NEW', passengers: [1] }, null, 2))
+    expect(pre.style.maxHeight).toBe('320px')
+    expect(pre.style.overflow).toBe('auto')
+    expect(pre.style.whiteSpace).toBe('pre-wrap')
+    expect(pre.getAttribute('tabindex')).toBe('0')
+    expect(pre.getAttribute('aria-label')).toBe(`JSON: Received, New reservation, ${TIME}`)
+  })
+
+  it('creates no element from markup or script text in a body (T20)', async () => {
+    const hostile = { note: '<img src=x onerror=alert(1)>', other: '<script>alert(2)</script>', link: 'https://x.test' }
+    fetchMock.mockResolvedValue(answerWith(json(hostile), json('<script>alert(3)</script>')))
+    const { container } = list([row({ id: 'r1' })])
+    await press(showName('Received'))
+    await press(showName('We answered'))
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('script')).toBeNull()
+    expect(container.querySelector('a')).toBeNull()
+    expect(box('request')?.textContent).toContain('<img src=x onerror=alert(1)>')
+    expect(box('request')?.textContent).toContain('<script>alert(2)</script>')
+    expect(box('request')?.children).toHaveLength(0)
+    expect(box('answer')?.children).toHaveLength(0)
+  })
+
+  it('shows a body stored as text as that text, not as a quoted JSON string', async () => {
+    fetchMock.mockResolvedValue(answerWith(json({}), json('<html>\n"502"')))
+    list([row({ id: 'r1' })])
+    await press(showName('We answered'))
+    expect(box('answer')?.textContent).toBe('<html>\n"502"')
+  })
+
+  it('copies exactly the text of the pre and says Copied for two seconds (T23)', async () => {
+    vi.useFakeTimers()
+    try {
+      list([row({ id: 'r1' })])
+      await press(showName('Received'))
+      await press(copyName('Received'))
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText.mock.calls[0][0]).toBe(box('request')?.textContent)
+      expect(screen.getByText('Copied')).toBeTruthy()
+      expect(screen.queryByText('Copy JSON')).toBeNull()
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(screen.getByRole('button', { name: copyName('Received') }).textContent).toBe('Copy JSON')
+      expect(screen.queryByRole('status')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says Copy failed when the clipboard refuses, and keeps the JSON', async () => {
+    writeText.mockRejectedValue(new Error('denied'))
+    list([row({ id: 'r1' })])
+    await press(showName('Received'))
+    await press(copyName('Received'))
+    expect(screen.getByText('Copy failed')).toBeTruthy()
+    expect(box('request')).toBeTruthy()
+  })
+
+  it.each([
+    ['none', { state: 'none' }, 'No body recorded.'],
+    ['too_large', { state: 'too_large', bytes: 70001 }, 'Too large to store (70001 bytes). Not recorded.'],
+    ['erased', { state: 'erased' }, ERASED],
+  ] as [string, BodyView, string][])('shows a sentence and no copy button for the body state %s', async (_s, view, text) => {
+    fetchMock.mockResolvedValue(answerWith(view, json({ success: true })))
+    list([row({ id: 'r1' })])
+    await press(showName('Received'))
+    expect(screen.getByText(text)).toBeTruthy()
+    expect(box('request')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Copy JSON/ })).toBeNull()
+  })
+
+  it('shows each legend line only when its marker is in the text', async () => {
+    const redacted = '[redacted] is a value that looked like a credential. It was not stored.'
+    const notStored =
+      '[not stored] is a passenger or contact value. It is not kept for a request that did not become a booking.'
+    fetchMock.mockResolvedValue(answerWith(json({ token: '[redacted]' }), json({ name: '[not stored]' })))
+    list([row({ id: 'r1' })])
+    await press(showName('Received'))
+    expect(screen.getByText(redacted)).toBeTruthy()
+    expect(screen.queryByText(notStored)).toBeNull()
+    await press(showName('We answered'))
+    expect(screen.getByText(notStored)).toBeTruthy()
+    expect(screen.getAllByText(redacted)).toHaveLength(1)
+  })
+
+  it('shows the error with a retry, keeps the entry, and asks again only on Try again', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({ error: 'DB read failed' }) })
+    list([row({ id: 'r1', message: 'kept' })])
+    await press(showName('Received'))
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('Could not load this JSON.')
+    expect(box('request')).toBeNull()
+    expect(within(entry('r1')).getByText('HTTP 200')).toBeTruthy()
+    expect(within(entry('r1')).getByText('kept')).toBeTruthy()
+    await press('Try again')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(box('request')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('treats an answer of another shape as a load error', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ rows: [] }) })
+    list([row({ id: 'r1' })])
+    await press(showName('Received'))
+    expect(screen.getByRole('alert').textContent).toContain('Could not load this JSON.')
+  })
+
+  it('sends nothing for a second press while the request runs', async () => {
+    let finish: (value: unknown) => void = () => {}
+    fetchMock.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    list([row({ id: 'r1' })])
+    await press(showName('Received'))
+    expect(screen.getByText('Loading JSON...')).toBeTruthy()
+    await press(showName('We answered'))
+    await press(hideName('Received'))
+    await press(showName('Received'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      finish(answerWith(json({ a: 1 }), json({ b: 2 })))
+    })
+    expect(box('request')).toBeTruthy()
+    expect(box('answer')).toBeTruthy()
+    expect(screen.queryByText('Loading JSON...')).toBeNull()
+  })
+
+  it('opens both boxes at once with one request when asked to (the log tab)', async () => {
+    await act(async () => {
+      render(
+        <ol>
+          <GnetExchangeEntry row={row({ id: 'r1' })} defaultOpen />
+        </ol>,
+      )
+    })
+    expect(box('request')).toBeTruthy()
+    expect(box('answer')).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for nothing for an erased row, opened by default or not', async () => {
+    await act(async () => {
+      render(
+        <ol>
+          <GnetExchangeEntry row={row({ id: 'r1', erased: true })} defaultOpen />
+        </ol>,
+      )
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('GnetExchangeList source (T21)', () => {
+  it('uses no raw-HTML prop', () => {
+    const source = readFileSync(join(__dirname, '..', 'components/admin/gnet/GnetExchangeList.tsx'), 'utf8')
+    expect(source).not.toContain('dangerouslySetInnerHTML')
+    expect(source).not.toContain('innerHTML')
   })
 })
