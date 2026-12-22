@@ -986,9 +986,8 @@ describe('Test sender confirm step (S6)', () => {
     expect(testSwitch(dialog)).toHaveFocus()
     expect(within(screen.getByTestId('gnet-partner-row-bot')).getByTestId('gnet-partner-test-bot')).toBeInTheDocument()
     const live = document.querySelector('[aria-live]') as HTMLElement
-    expect(live.textContent).toMatch(/^Robot Co is now a test sender\./)
-    // The screen does not know how many were marked by this request, so it claims none.
-    expect(live.textContent).not.toMatch(/reservations? marked TEST/)
+    // How many this request marked is not known; the state read tells how many reservations are TEST.
+    expect(live.textContent).toBe('Robot Co is now a test sender. 5 reservations of this partner are marked TEST.')
     expect(laterCalls()).toEqual(['POST', 'GET'])
     expect(fetchMock.mock.calls[3][0]).toBe('/api/admin/gnet/partners/bot/test')
   })
@@ -1073,6 +1072,44 @@ describe('Test sender confirm step (S6)', () => {
 
     await act(async () => resolve(jsonResponse(preview({ isTest: false }))))
     expect(within(dialog).getByRole('alert').textContent).toBe(SWITCH_ERROR)
+  })
+
+  it.each([
+    [{ marked: 0, testTotal: 27 }, 'Robot Co is now a test sender. 27 reservations of this partner are marked TEST.'],
+    [{ marked: 0, testTotal: 1 }, 'Robot Co is now a test sender. 1 reservation of this partner is marked TEST.'],
+    [{ marked: 0, testTotal: 0 }, 'Robot Co is now a test sender.'],
+    [{ marked: 0 }, 'Robot Co is now a test sender.'],
+    [{ marked: 3, testTotal: 27 }, 'Robot Co is now a test sender. 3 reservations marked TEST.'],
+  ])('announces a switch on answered with %o truthfully (SIN-09)', async (body, sentence) => {
+    const dialog = await openStep(bot)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'on', ...body }))
+    fireEvent.click(button(dialog, 'Mark as test sender'))
+    expect((await screen.findByText(sentence)).getAttribute('aria-live')).toBe('polite')
+  })
+
+  it('says under a cut list that only the first 200 are listed (UIN-04)', async () => {
+    const withRealDriver = Array.from({ length: 200 }, (_, i) => ({
+      reference: `PRG-${i}`,
+      status: 'assigned',
+      pickupDate: '2027-01-05',
+    }))
+    const dialog = await openStep(bot, preview({ withRealDriverCount: 250, withRealDriver }))
+    const note = within(dialog).getByText('The first 200 are listed.')
+    expect(note.style.color).toBe('var(--admin-text-muted)')
+    const table = within(dialog).getByRole('table')
+    expect(table.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const advice = within(dialog).getByText(UNDER_LIST)
+    expect(note.compareDocumentPosition(advice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('has no such line under a complete list', async () => {
+    const withRealDriver = Array.from({ length: 12 }, (_, i) => ({
+      reference: `PRG-${i}`,
+      status: 'assigned',
+      pickupDate: '2027-01-05',
+    }))
+    const dialog = await openStep(bot, preview({ withRealDriverCount: 12, withRealDriver }))
+    expect(within(dialog).queryByText(/are listed/)).toBeNull()
   })
 
   it('keeps what was typed, and Save changes never carries a test field (T12)', async () => {
@@ -1434,5 +1471,17 @@ describe('Test sender sentences (plural forms)', () => {
     expect(testSenderAnnouncement('Robot Co', true, 1)).toBe('Robot Co is now a test sender. 1 reservation marked TEST.')
     expect(testSenderAnnouncement('Robot Co', true, 2)).toBe('Robot Co is now a test sender. 2 reservations marked TEST.')
     expect(testSenderAnnouncement('Robot Co', false, 0)).toBe('Robot Co is no longer a test sender.')
+    // A switch that marked nothing gives the number of TEST reservations of the partner, when there are some.
+    expect(testSenderAnnouncement('Robot Co', true, 0, 27)).toBe(
+      'Robot Co is now a test sender. 27 reservations of this partner are marked TEST.',
+    )
+    expect(testSenderAnnouncement('Robot Co', true, 0, 1)).toBe(
+      'Robot Co is now a test sender. 1 reservation of this partner is marked TEST.',
+    )
+    expect(testSenderAnnouncement('Robot Co', true, 0, 0)).toBe('Robot Co is now a test sender.')
+    expect(testSenderAnnouncement('Robot Co', true, 2, 27)).toBe(
+      'Robot Co is now a test sender. 2 reservations marked TEST.',
+    )
+    expect(testSenderAnnouncement('Robot Co', false, 0, 27)).toBe('Robot Co is no longer a test sender.')
   })
 })
