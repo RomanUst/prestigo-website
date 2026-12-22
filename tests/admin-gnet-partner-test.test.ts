@@ -17,6 +17,7 @@ import { partnerPatchSchema } from '@/lib/gnet-admin-schemas'
 // GET previews what the switch would do, POST sets it; both only through the functions of migration 121.
 // Plan 37 (WR-02, SIN-09): POST { restore: true } gives a wrongly marked sender its reservations back as real, and the
 // switch answers how many reservations are test.
+// The restore body carries the partner's account number; the route compares it with the stored one before any call.
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const URL_ = `https://rideprestigo.com/api/admin/gnet/partners/${ID}/test`
@@ -237,6 +238,8 @@ describe('POST /api/admin/gnet/partners/[id]/test (switch)', () => {
     ['a restore together with the switch', { restore: true, is_test: false }],
     ['a restore with a forged actor', { restore: true, actor: 'someone-else' }],
     ['a restore with a forged p_actor', { restore: true, p_actor: 'someone-else' }],
+    ['a restore with the right number and a forged actor', { restore: true, accountNumber: 'ACC-BOT', actor: 'x' }],
+    ['a restore whose account number is not a string', { restore: true, accountNumber: 7 }],
   ])('422 for %s, and the function is never called', async (_name, body) => {
     const res = await POST(postReq({ body: JSON.stringify(body) }), params())
     expect(res.status).toBe(422)
@@ -323,11 +326,21 @@ describe('POST /api/admin/gnet/partners/[id]/test (switch)', () => {
 })
 
 describe('POST /api/admin/gnet/partners/[id]/test { restore: true } (WR-02)', () => {
-  const restoreReq = (init: RequestInit = {}) => postReq({ body: JSON.stringify({ restore: true }), ...init })
+  const restoreBody = { restore: true, accountNumber: 'ACC-BOT' }
+  const restoreReq = (init: RequestInit = {}) => postReq({ body: JSON.stringify(restoreBody), ...init })
+  const mockSelect = vi.fn()
+  const mockEq = vi.fn()
+  const mockMaybeSingle = vi.fn()
+  /** What the server reads for this partner: its stored account number. */
+  const stored = (data: unknown, error: unknown = null) => mockMaybeSingle.mockResolvedValue({ data, error })
   const answer = (data: unknown) => mockRpc.mockResolvedValue({ data, error: null })
 
   beforeEach(() => {
     answer({ status: 'restored', restored: 4 })
+    mockFrom.mockReturnValue({ select: mockSelect })
+    mockSelect.mockReturnValue({ eq: mockEq })
+    mockEq.mockReturnValue({ maybeSingle: mockMaybeSingle })
+    stored({ account_number: 'ACC-BOT' })
   })
 
   it.each([
@@ -350,15 +363,74 @@ describe('POST /api/admin/gnet/partners/[id]/test { restore: true } (WR-02)', ()
     nothingTouched()
   })
 
-  it('calls gnet_partner_restore_real once, with the operator id of the session, and nothing else', async () => {
+  it('reads the stored account number of that partner, then calls gnet_partner_restore_real once', async () => {
     const res = await POST(restoreReq(), params())
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(mockRpc).toHaveBeenCalledTimes(1)
     expect(mockRpc).toHaveBeenCalledWith('gnet_partner_restore_real', { p_partner_id: ID, p_actor: 'admin-1' })
-    expect(mockFrom).not.toHaveBeenCalled()
+    expect(mockFrom.mock.calls).toEqual([['gnet_partners']])
+    expect(mockSelect).toHaveBeenCalledWith('account_number')
+    expect(mockEq).toHaveBeenCalledWith('id', ID)
+    expect(mockMaybeSingle.mock.invocationCallOrder[0]).toBeLessThan(mockRpc.mock.invocationCallOrder[0])
     expect(await res.json()).toEqual({ status: 'restored', restored: 4 })
     expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  it('accepts the number with surrounding spaces', async () => {
+    const res = await POST(restoreReq({ body: JSON.stringify({ restore: true, accountNumber: '  ACC-BOT ' }) }), params())
+    expect(res.status).toBe(200)
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+  })
+
+  /** Refused by the route itself: 422, one fixed code, and the function is never called. */
+  async function refused(body: unknown) {
+    const res = await POST(restoreReq({ body: JSON.stringify(body) }), params())
+    expect(res.status).toBe(422)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({ error: 'account_number_mismatch' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  }
+
+  it.each([
+    ['no account number', { restore: true }],
+    ['an empty one', { restore: true, accountNumber: '' }],
+    ['spaces only', { restore: true, accountNumber: '   ' }],
+    ['a wrong one', { restore: true, accountNumber: 'ACC-OTHER' }],
+    ['another letter case', { restore: true, accountNumber: 'acc-bot' }],
+    ['a part of it', { restore: true, accountNumber: 'ACC-BO' }],
+    ['more than it', { restore: true, accountNumber: 'ACC-BOT-2' }],
+  ])('422 account_number_mismatch for %s, before any function call', async (_name, body) => {
+    await refused(body)
+  })
+
+  it.each([
+    ['no account number sent', { restore: true }],
+    ['an empty one', { restore: true, accountNumber: '' }],
+    ['the dash the edit form shows', { restore: true, accountNumber: '-' }],
+    ['the word null', { restore: true, accountNumber: 'null' }],
+  ])('a partner without an account number cannot be restored: %s', async (_name, body) => {
+    stored({ account_number: null })
+    await refused(body)
+  })
+
+  it('404 for an unknown partner, before any function call', async () => {
+    stored(null)
+    const res = await POST(restoreReq(), params())
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'Partner not found' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('500 when the account number cannot be read: no function call, the code only in the log', async () => {
+    stored(null, { code: '57014', message: 'canceled with secret text' })
+    const res = await POST(restoreReq(), params())
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'DB read failed' })
+    expect(mockRpc).not.toHaveBeenCalled()
+    expect(errorSpy.mock.calls).toEqual([
+      [`[admin/gnet/partners/[id]/test.POST] restore read failed partner=${ID} code=57014`],
+    ])
   })
 
   it.each([

@@ -1163,6 +1163,7 @@ const RESTORE_4 = 'Also restore its 4 reservations to real'
 const BLOCKED_2 = '2 of them have a test driver assigned. Change the driver first.'
 const NOTHING = 'This partner has no reservations marked TEST.'
 const STILL_TEST = 'This partner is a test sender again. Turn the switch off first.'
+const ACCOUNT_MISMATCH = 'The account number does not match this partner. Nothing was restored.'
 
 /** The counts of a sender with 4 reservations to restore. */
 const restorable = (over: Record<string, unknown> = {}) =>
@@ -1241,6 +1242,16 @@ describe('Restoring the TEST reservations of a sender (WR-02)', () => {
     expect(button(dialog, RESTORE_4)).not.toBeDisabled()
   })
 
+  it('sends what the operator typed, for the server to check', async () => {
+    const dialog = await switchedOff()
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'restored', restored: 4 }))
+    typeAccount(dialog, '  ACC-BOT ')
+    fireEvent.click(button(dialog, RESTORE_4))
+    await screen.findByText('4 reservations of Robot Co restored to real.')
+    expect(restorePosts()).toHaveLength(1)
+    expect(JSON.parse(restorePosts()[0][1].body)).toEqual({ restore: true, accountNumber: '  ACC-BOT ' })
+  })
+
   it('closes on the safe button and sends nothing, whatever was typed', async () => {
     const dialog = await switchedOff()
     typeAccount(dialog, 'ACC-BOT')
@@ -1268,7 +1279,7 @@ describe('Restoring the TEST reservations of a sender (WR-02)', () => {
     const [url, init] = fetchMock.mock.calls[3]
     expect(url).toBe('/api/admin/gnet/partners/bot/test')
     expect(init.method).toBe('POST')
-    expect(JSON.parse(init.body)).toEqual({ restore: true })
+    expect(JSON.parse(init.body)).toEqual({ restore: true, accountNumber: 'ACC-BOT' })
     expect(button(dialog, 'Restoring...')).toBeDisabled()
     expect(button(dialog, LEAVE)).toBeDisabled()
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -1324,6 +1335,7 @@ describe('Restoring the TEST reservations of a sender (WR-02)', () => {
       '1 of them has a test driver assigned. Change the driver first.',
     ],
     ['409 still_test', answer(409, { error: 'still_test' }), STILL_TEST],
+    ['422 account_number_mismatch', answer(422, { error: 'account_number_mismatch' }), ACCOUNT_MISMATCH],
     ['422', answer(422, { error: 'service_record' }), SERVICE_RECORD_TEXT],
     ['404', answer(404, { error: 'Partner not found' }), SWITCH_ERROR],
     ['a thrown request', lost, SWITCH_UNKNOWN],
