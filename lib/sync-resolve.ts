@@ -9,6 +9,7 @@ import type { IdentityStore, ResolveResult } from '@/lib/identity-store'
  * identity_resolve_user: email rule, one global advisory lock, the RPC reads the source row itself)
  * and fans out the per-person `sync.espo` / `sync.chatwoot` rows. A booking with no usable email gets
  * one orphan `sync.espo` row keyed by the booking so its CBooking still syncs without a Contact.
+ * A test booking (bookings.is_test) is skipped before any of this (A-05).
  *
  * No CRM is called here and no EspoCRM gate applies: resolution only touches Supabase, so it keeps
  * running (and the fan-out rows keep queueing) while the CRM is down or unconfigured.
@@ -38,6 +39,11 @@ async function resolveBooking(
   row: OutboxRow,
   d: OutcomeDeps & { identity: IdentityStore },
 ): Promise<DispatchResult> {
+  // A-05: a test reservation gets no identity link and no chat contact (the purge cannot remove them).
+  // Only a stored true skips; a missing row is still answered by the resolver below as source_missing.
+  const booking = await d.store.readBooking(row.aggregate_id)
+  if (booking?.is_test === true) return skip(row, d, 'test_booking')
+
   const r = await d.identity.resolveBooking(row.aggregate_id)
 
   switch (r.outcome) {
