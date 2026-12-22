@@ -251,6 +251,43 @@ describe('buildInboundRow', () => {
   })
 })
 
+describe('buildInboundRow: the scrub option (plan 100-36, SWR-02)', () => {
+  const personal = {
+    transactionId: 'tx-1',
+    passengers: [{ firstName: 'Jane', lastName: 'Passenger', phoneNumber: '+420777000111', email: 'jane@example.com' }],
+    notes: [{ type: 'DRIVER', message: 'Call Peter Booker' }],
+    locations: { pickup: { address: 'Vinohradska 12, Praha' } },
+  }
+  const linked = trace({ kind: 'update', requestBody: personal })
+
+  it('scrubs both bodies of a row with a booking like those of a row without one; the link stays', () => {
+    const scrubbed = buildInboundRow(linked, OK_ANSWER, { scrub: true })
+    const unlinked = buildInboundRow({ ...linked, bookingId: null }, OK_ANSWER)
+
+    expect(scrubbed.request_body).toEqual(unlinked.request_body)
+    expect(scrubbed.response_body).toEqual(unlinked.response_body)
+    for (const value of ['Jane', 'Passenger', '+420777000111', 'jane@example.com', 'Peter', 'Vinohradska']) {
+      expect(JSON.stringify(scrubbed)).not.toContain(value)
+    }
+    expect({ ...scrubbed, request_body: null, response_body: null }).toEqual({
+      ...buildInboundRow(linked, OK_ANSWER), request_body: null, response_body: null,
+    })
+    expect(scrubbed).toMatchObject({ booking_id: 'b-1', transaction_id: 'tx-1' })
+  })
+
+  it('keeps the transaction id of the booking also when it is not in id shape', () => {
+    const row = buildInboundRow({ ...linked, transactionId: 'tx 1 of the partner' }, OK_ANSWER, { scrub: true })
+    expect(row.transaction_id).toBe('tx 1 of the partner')
+  })
+
+  it('without options, or with scrub false, the row is the one of today', () => {
+    const plain = buildInboundRow(linked, OK_ANSWER)
+    expect(plain.request_body).toEqual(personal)
+    expect(buildInboundRow(linked, OK_ANSWER, {})).toEqual(plain)
+    expect(buildInboundRow(linked, OK_ANSWER, { scrub: false })).toEqual(plain)
+  })
+})
+
 describe('buildOutboundRow', () => {
   it('builds the row of one attempt', () => {
     expect(outbound()).toEqual({

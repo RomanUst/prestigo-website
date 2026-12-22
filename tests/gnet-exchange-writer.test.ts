@@ -4,10 +4,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 const afterCallbacks: Array<() => unknown> = []
 let afterShouldThrow = false
 
-const { mockCreateClient, mockFrom, mockInsert } = vi.hoisted(() => ({
+const { mockCreateClient, mockFrom, mockInsert, mockSelect, mockEq, mockMaybeSingle } = vi.hoisted(() => ({
   mockCreateClient: vi.fn(),
   mockFrom: vi.fn(),
   mockInsert: vi.fn(),
+  mockSelect: vi.fn(),
+  mockEq: vi.fn(),
+  mockMaybeSingle: vi.fn(),
 }))
 
 vi.mock('next/server', () => ({
@@ -81,7 +84,14 @@ beforeEach(() => {
   mockFrom.mockReset()
   mockInsert.mockReset()
   mockInsert.mockResolvedValue({ error: null })
-  mockFrom.mockReturnValue({ insert: mockInsert })
+  // The one read of the writer: select anonymised_at of the booking. By default the booking is not erased.
+  mockSelect.mockReset()
+  mockEq.mockReset()
+  mockMaybeSingle.mockReset()
+  mockSelect.mockReturnValue({ eq: mockEq })
+  mockEq.mockReturnValue({ maybeSingle: mockMaybeSingle })
+  mockMaybeSingle.mockResolvedValue({ data: { anonymised_at: null }, error: null })
+  mockFrom.mockImplementation((table: string) => (table === 'bookings' ? { select: mockSelect } : { insert: mockInsert }))
   mockCreateClient.mockReturnValue({ from: mockFrom })
   for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
@@ -114,7 +124,7 @@ describe('recordInboundExchange: after the answer', () => {
     const row = await record(t, res)
 
     expect(mockCreateClient).toHaveBeenCalledTimes(1)
-    expect(mockFrom.mock.calls).toEqual([['gnet_exchange_log']])
+    expect(mockFrom.mock.calls).toEqual([['bookings'], ['gnet_exchange_log']])
     expect(row).toEqual(buildInboundRow(t, { status: 200, body: answerBody }))
     expect(row).toMatchObject({
       direction: 'in', kind: 'new', booking_id: BOOKING_ID, transaction_id: 'tx-001', http_status: 200,
@@ -253,6 +263,155 @@ describe('recordInboundExchange: never throws', () => {
     await expect(flushAfter()).resolves.toBeUndefined()
     expect(mockInsert).not.toHaveBeenCalled()
     expectOneCodeLine('exception')
+  })
+})
+
+// == An erased booking (plan 100-36, SWR-02, D-24) and the bound of the inbound write (SIN-03) =======================
+
+const PERSONAL_BODY = {
+  transactionId: 'tx-001',
+  passengers: [{ firstName: 'Jane', lastName: 'Passenger', phoneNumber: '+420777000111', email: 'jane@example.com' }],
+  notes: [{ type: 'DRIVER', message: 'Call Peter Booker on +420777000222' }],
+  locations: { pickup: { address: 'Vinohradska 12, Praha', time: '2099-05-10T14:30:00' } },
+  preferredVehicleType: 'SEDAN',
+}
+const PERSONAL_VALUES = [
+  'Jane', 'Passenger', '+420777000111', 'jane@example.com', 'Peter', 'Booker', '+420777000222', 'Vinohradska',
+]
+
+function expectScrubbed(row: Record<string, unknown>): void {
+  const text = JSON.stringify([row.request_body, row.response_body])
+  for (const personal of PERSONAL_VALUES) expect(text).not.toContain(personal)
+  expect(row).toMatchObject({ booking_id: BOOKING_ID, transaction_id: 'tx-001' })
+}
+
+const erased = { data: { anonymised_at: '2026-12-01T08:00:00.000Z' }, error: null }
+const personalTrace = (over: Partial<FarmInTrace> = {}) => trace({ requestBody: PERSONAL_BODY, ...over })
+const erasedCheckLine = (code: string) => ['error', `[gnet/exchange-log] erased_check failed code=${code}`]
+const writeFailedLine = (code: string) => ['error', `[gnet/exchange-log] write failed code=${code}`]
+
+describe('recordInboundExchange: the booking is asked whether it is erased', () => {
+  it('one read of anonymised_at by the booking id, inside the callback and not before', async () => {
+    recordInboundExchange(personalTrace(), Response.json(answerBody))
+    expect(mockCreateClient).not.toHaveBeenCalled()
+    expect(mockSelect).not.toHaveBeenCalled()
+
+    await flushAfter()
+    expect(mockSelect.mock.calls).toEqual([['anonymised_at']])
+    expect(mockEq.mock.calls).toEqual([['id', BOOKING_ID]])
+    expect(mockMaybeSingle).toHaveBeenCalledTimes(1)
+  })
+
+  it('not erased: the row holds the full redacted bodies and nothing is logged', async () => {
+    const row = await record(personalTrace(), Response.json(answerBody))
+    expect(row.request_body).toEqual(PERSONAL_BODY)
+    expect(row.response_body).toEqual(answerBody)
+    expect(logged).toEqual([])
+  })
+
+  it('erased: no name, phone, e-mail, note or address; the link, the transaction id and the rest stay', async () => {
+    mockMaybeSingle.mockResolvedValue(erased)
+    const t = personalTrace({ kind: 'update' })
+    const row = await record(t, Response.json(answerBody))
+
+    expectScrubbed(row)
+    expect(row).toEqual(buildInboundRow(t, { status: 200, body: answerBody }, { scrub: true }))
+    expect(row).toMatchObject({ kind: 'update', http_status: 200, message: answerBody.message })
+    expect(logged).toEqual([])
+  })
+
+  it('no booking row is found: scrubbed, and nothing is logged', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    expectScrubbed(await record(personalTrace(), Response.json(answerBody)))
+    expect(logged).toEqual([])
+  })
+
+  it.each([
+    ['the database answers an error', () => mockMaybeSingle.mockResolvedValue({
+      data: null, error: { code: '42703', message: `column of ${BOOKING_ID} Jane Passenger` },
+    }), '42703'],
+    ['the error has no code', () => mockMaybeSingle.mockResolvedValue({
+      data: null, error: { message: 'Jane Passenger' },
+    }), 'unknown'],
+    ['the read rejects', () => mockMaybeSingle.mockRejectedValue(new Error('fetch failed: Jane tx-001')), 'exception'],
+    ['the read throws', () => mockSelect.mockImplementation(() => { throw new Error('no select for Jane') }), 'exception'],
+  ])('the flag cannot be read (%s): scrubbed, with exactly one line', async (_name, arrange, code) => {
+    arrange()
+    expectScrubbed(await record(personalTrace(), Response.json(answerBody)))
+    expect(logged).toEqual([erasedCheckLine(code)])
+  })
+
+  it('a failed read and a refused insert have one line each', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: null, error: { code: '42501' } })
+    mockInsert.mockResolvedValue({ error: { code: '23514' } })
+    await record(personalTrace(), Response.json(answerBody))
+    expect(logged).toEqual([erasedCheckLine('42501'), writeFailedLine('23514')])
+  })
+
+  it('a trace without a booking makes no read at all', async () => {
+    const row = await record(personalTrace({ bookingId: null }), Response.json(answerBody))
+    expect(mockFrom.mock.calls).toEqual([['gnet_exchange_log']])
+    expect(mockSelect).not.toHaveBeenCalled()
+    expect(row.booking_id).toBeNull()
+    expect(JSON.stringify(row.request_body)).not.toContain('Jane')
+  })
+})
+
+describe('recordInboundExchange: the read and the insert share 2 seconds (SIN-03)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** Runs the callback and reports whether it has settled after `ms`. */
+  function run(): { done: Promise<void>; isSettled: () => boolean } {
+    recordInboundExchange(personalTrace(), Response.json(answerBody))
+    let settled = false
+    const done = flushAfter().then(() => { settled = true })
+    return { done, isSettled: () => settled }
+  }
+
+  it.each([
+    ['the read', () => mockMaybeSingle.mockReturnValue(new Promise(() => {}))],
+    ['the insert', () => mockInsert.mockReturnValue(new Promise(() => {}))],
+  ])('gives up when %s never answers, with one timeout line', async (_name, hang) => {
+    hang()
+    const { done, isSettled } = run()
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(isSettled()).toBe(false)
+    expect(logged).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(done).resolves.toBeUndefined()
+    expect(logged).toEqual([writeFailedLine('timeout')])
+  })
+
+  it('the time of the read counts: 1.5 s of it leave the insert half a second', async () => {
+    mockMaybeSingle.mockReturnValue(
+      new Promise((resolve) => setTimeout(() => resolve({ data: { anonymised_at: null }, error: null }), 1500)),
+    )
+    mockInsert.mockReturnValue(new Promise((resolve) => setTimeout(() => resolve({ error: null }), 600)))
+    const { done, isSettled } = run()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(isSettled()).toBe(true)
+    await done
+    expect(logged).toEqual([writeFailedLine('timeout')])
+  })
+
+  it('an insert that fails after the 2 seconds adds no second line', async () => {
+    mockInsert.mockReturnValue(new Promise((_, reject) => setTimeout(() => reject(new Error('late Jane')), 5000)))
+    const { done } = run()
+    await vi.advanceTimersByTimeAsync(6000)
+    await expect(done).resolves.toBeUndefined()
+    expect(logged).toEqual([writeFailedLine('timeout')])
+  })
+
+  it('leaves no timer behind when both answer in time', async () => {
+    const { done } = run()
+    await done
+    expect(vi.getTimerCount()).toBe(0)
+    expect(logged).toEqual([])
   })
 })
 
