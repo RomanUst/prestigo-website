@@ -4,7 +4,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, RefreshCw } from 'lucide-react'
 import { Modal } from '@/components/admin/Modal'
 import { BadgeShell } from '@/components/admin/StatusBadge'
-import GnetPartnerForm, { testSenderAnnouncement } from '@/components/admin/gnet/GnetPartnerForm'
+import GnetPartnerForm, {
+  restoreAnnouncement,
+  testSenderAnnouncement,
+} from '@/components/admin/gnet/GnetPartnerForm'
 import type { GnetPartnerRow } from '@/lib/gnet-admin-schemas'
 import { TEST_SENDER_LABEL } from '@/lib/gnet-test-flag'
 
@@ -137,12 +140,19 @@ export default function GnetPartnersPanel() {
 
   const handleTestPending = useCallback((pending: boolean) => {
     testPendingRef.current = pending
+    // A request that writes is starting: clear the region, so the same result sentence is announced again.
+    if (pending) setAnnouncement('')
   }, [])
 
   // The server has set the flag: the row gains or loses its chip and the result is announced. No refetch.
   const handleTestChanged = useCallback((partner: GnetPartnerRow, isTest: boolean, marked: number) => {
     setPartners((prev) => prev.map((p) => (p.id === partner.id ? { ...p, is_test: isTest } : p)))
     setAnnouncement(testSenderAnnouncement(partner.name, isTest, marked))
+  }, [])
+
+  // A restore changes no row: the chip follows the sender's flag, which the restore does not touch.
+  const handleTestRestored = useCallback((partner: GnetPartnerRow, restored: number) => {
+    setAnnouncement(restoreAnnouncement(partner.name, restored))
   }, [])
 
   const markReviewed = useCallback(async (id: string) => {
@@ -300,6 +310,7 @@ export default function GnetPartnersPanel() {
             onTestPending={handleTestPending}
             onTestChanged={handleTestChanged}
             onTestUnconfirmed={handleTestUnconfirmed}
+            onTestRestored={handleTestRestored}
           />
         )}
       </Modal>

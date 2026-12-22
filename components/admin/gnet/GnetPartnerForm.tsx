@@ -13,6 +13,10 @@ import { BOOKING_STATUS_LABELS, TERMINAL_BOOKING_STATUSES, isBookingStatus } fro
 // Phase 100 plan 16 (D-03): the Test sender switch of the edit form. It never flips by itself and is not part of
 // Save changes: a press shows a confirm step inside the same modal, which reads the counts first and then sends one
 // request to the partner's own test route. References and dates are React text only (T-100-75).
+//
+// Phase 100 plan 40 (WR-02): switching off un-marks nothing (D-03), so the same step then asks whether the TEST
+// reservations stay TEST or go back to real. A partner that is off opens the same question from a control under its
+// switch. The typed account number is a guard of this screen only: nothing typed is sent.
 
 const PARTNERS_API = '/api/admin/gnet/partners'
 
@@ -25,7 +29,7 @@ const ACCOUNT_HELPER_EDIT = 'The account number cannot be changed after the part
 const TEST_HELPER_OFF =
   "Turn on for GNet's robot or another test account. Its reservations are marked TEST and stay out of statistics, the office calendar and real drivers' notices."
 const TEST_HELPER_ON =
-  'On. New reservations from this partner arrive marked TEST. Turning it off does not unmark reservations that are already TEST.'
+  'On. New reservations from this partner arrive marked TEST. Turning it off affects only new reservations; restoring the marked ones to real is a separate step.'
 const TEST_SERVICE_RECORD = 'The service record cannot be a test sender.'
 const COUNTING = 'Counting the reservations of this partner...'
 const COUNT_ERROR = 'Could not count the reservations. Go back and try again.'
@@ -37,13 +41,21 @@ const TURN_ON_LINES = [
   'TEST reservations stay out of statistics. Their events are removed from the office calendar.',
   'Only a driver marked Test driver can be assigned to them.',
   'GNet still receives every answer and every status as usual.',
-  'This cannot be undone here. Turning the switch off later only affects new reservations.',
+  'Turning the switch off later affects only new reservations. Restoring the marked ones to real is a separate step.',
 ]
 const TURN_OFF_LINE = 'New reservations from this partner will count as real: statistics, office calendar and real drivers.'
 const UNDER_LIST =
   'These drivers stay assigned and get no more notices about these trips. Change each of them to a test driver.'
 // The list is not filtered by status, so it can hold finished trips: the advice above is not for them.
 const FINISHED_NOTE = 'Completed, cancelled and no-show trips need no change.'
+const RESTORE_CONTROL = 'Restore TEST reservations to real...'
+const RESTORE_BODY =
+  'Restore them only if this partner was marked as a test sender by mistake. If this is the certification test sender, leave them TEST. Switching the sender on again marks them TEST again.'
+const RESTORE_FIELD_ID = 'gnet-partner-restore-confirm'
+const RESTORE_FIELD_LABEL = 'Type the account number to restore'
+const LEAVE_TEST = 'Leave them TEST'
+const NOTHING_TO_RESTORE = 'This partner has no reservations marked TEST.'
+const STILL_TEST = 'This partner is a test sender again. Turn the switch off first.'
 
 /** How many reservations turning the switch on will mark. */
 export function reservationCountLine(total: number, toMark: number): string {
@@ -78,6 +90,33 @@ export function testSenderAnnouncement(name: string, isTest: boolean, marked: nu
   if (marked <= 0) return base
   return `${base} ${marked === 1 ? '1 reservation' : `${marked} reservations`} marked TEST.`
 }
+
+export function restoreHeading(count: number): string {
+  return count === 1
+    ? '1 reservation of this partner is still marked TEST.'
+    : `${count} reservations of this partner are still marked TEST.`
+}
+
+export function restoreWarning(count: number): string {
+  const subject = count === 1 ? 'it, this 1 reservation' : `them, these ${count} reservations`
+  return `If you restore ${subject} will count in revenue statistics, appear in the office calendar and take real drivers again.`
+}
+
+export function restoreButtonLabel(count: number): string {
+  return `Also restore its ${count === 1 ? '1 reservation' : `${count} reservations`} to real`
+}
+
+export function restoreBlockedLine(count: number): string {
+  return `${count === 1 ? '1 of them has' : `${count} of them have`} a test driver assigned. Change the driver first.`
+}
+
+/** The sentence announced by the panel once reservations were restored. */
+export function restoreAnnouncement(name: string, restored: number): string {
+  return `${restored === 1 ? '1 reservation' : `${restored} reservations`} of ${name} restored to real.`
+}
+
+/** 'on' and 'off' confirm the switch; 'restore' opens the restore question of a partner that is off. */
+type TestStep = 'on' | 'off' | 'restore'
 
 /** The read-only preview answer of one partner, or null when it cannot be read. */
 async function readPreview(partnerId: string): Promise<Partial<GnetPartnerTestPreview> | null> {
@@ -169,6 +208,8 @@ interface GnetPartnerFormProps {
   onTestChanged: (partner: GnetPartnerRow, isTest: boolean, marked: number) => void
   /** A change could not be confirmed: what the list shows may be wrong. */
   onTestUnconfirmed: () => void
+  /** The server has made `restored` reservations of the sender real again. */
+  onTestRestored: (partner: GnetPartnerRow, restored: number) => void
 }
 
 export default function GnetPartnerForm({
@@ -179,6 +220,7 @@ export default function GnetPartnerForm({
   onTestPending,
   onTestChanged,
   onTestUnconfirmed,
+  onTestRestored,
 }: GnetPartnerFormProps) {
   const mode: PartnerFormMode = partner ? 'edit' : 'add'
   const [values, setValues] = useState<PartnerFormValues>({
@@ -199,8 +241,8 @@ export default function GnetPartnerForm({
   const nameRef = useRef<HTMLInputElement>(null)
   // The stored flag, as last confirmed by the server.
   const [isTest, setIsTest] = useState(partner?.is_test === true)
-  // Non-null while the confirm step is shown; the value is the direction it was opened for.
-  const [confirmTurnOn, setConfirmTurnOn] = useState<boolean | null>(null)
+  // Non-null while the step is shown; the value says what it was opened for.
+  const [step, setStep] = useState<TestStep | null>(null)
   const switchRef = useRef<HTMLInputElement>(null)
   const backToSwitchRef = useRef(false)
 
@@ -211,15 +253,15 @@ export default function GnetPartnerForm({
 
   useEffect(() => {
     // Coming back from the confirm step, focus returns to the control that opened it.
-    if (confirmTurnOn !== null || !backToSwitchRef.current) return
+    if (step !== null || !backToSwitchRef.current) return
     backToSwitchRef.current = false
     switchRef.current?.focus()
-  }, [confirmTurnOn])
+  }, [step])
 
   function openTestStep() {
     if (!partner) return
     const turnOn = !isTest
-    setConfirmTurnOn(turnOn)
+    setStep(turnOn ? 'on' : 'off')
     onStepTitle(
       turnOn ? `Mark ${partner.name} as test sender?` : `Stop marking ${partner.name} as test sender?`,
     )
@@ -227,7 +269,7 @@ export default function GnetPartnerForm({
 
   function leaveTestStep() {
     backToSwitchRef.current = true
-    setConfirmTurnOn(null)
+    setStep(null)
     onStepTitle(null)
   }
 
@@ -311,19 +353,22 @@ export default function GnetPartnerForm({
 
   // The step replaces the form inside the same modal. The typed values live in this component's state, so they are
   // still there when the form comes back.
-  if (partner && confirmTurnOn !== null) {
+  if (partner && step !== null) {
     return (
       <TestSenderStep
         partnerId={partner.id}
-        turnOn={confirmTurnOn}
+        accountNumber={partner.account_number ?? ''}
+        mode={step}
         onBack={leaveTestStep}
         onPending={onTestPending}
         onUnconfirmed={onTestUnconfirmed}
-        onDone={(marked) => {
-          setIsTest(confirmTurnOn)
-          onTestChanged(partner, confirmTurnOn, marked)
-          leaveTestStep()
+        onSwitched={(marked) => {
+          setIsTest(step === 'on')
+          onTestChanged(partner, step === 'on', marked)
         }}
+        // The switch is done: the title of its confirm step would be wrong over the restore question.
+        onAsk={() => onStepTitle(null)}
+        onRestored={(restored) => onTestRestored(partner, restored)}
       />
     )
   }
@@ -457,6 +502,11 @@ export default function GnetPartnerForm({
               <div id="gnet-partner-is-test-help" style={helperStyle}>
                 {isTest ? TEST_HELPER_ON : TEST_HELPER_OFF}
               </div>
+              {!isTest && (
+                <button type="button" onClick={() => setStep('restore')} disabled={saving} style={textButton}>
+                  {RESTORE_CONTROL}
+                </button>
+              )}
             </div>
           ))}
 
@@ -488,22 +538,36 @@ export default function GnetPartnerForm({
  * The confirm step (D-03). It reads the counts first; the confirm button stays disabled until they are in (T11).
  * The server does the whole switch in one call. After a lost answer or a server failure the state is read once, and
  * the step shows success, a proven "Nothing was changed", or "Could not confirm" (UWR-04).
+ * After a switch OFF, and when opened in 'restore' mode, it asks the restore question (WR-02).
  */
 function TestSenderStep({
   partnerId,
-  turnOn,
+  accountNumber,
+  mode,
   onBack,
   onPending,
   onUnconfirmed,
-  onDone,
+  onSwitched,
+  onAsk,
+  onRestored,
 }: {
   partnerId: string
-  turnOn: boolean
+  accountNumber: string
+  mode: TestStep
   onBack: () => void
   onPending: (pending: boolean) => void
   onUnconfirmed: () => void
-  onDone: (marked: number) => void
+  onSwitched: (marked: number) => void
+  /** The step stays open after a switch OFF, now as the restore question. */
+  onAsk: () => void
+  onRestored: (restored: number) => void
 }) {
+  const turnOn = mode === 'on'
+  // True while the restore question is shown.
+  const [asking, setAsking] = useState(mode === 'restore')
+  const [typed, setTyped] = useState('')
+  // How many have a test driver, when the restore answer said so; the preview's number otherwise.
+  const [refusedWithTestDriver, setRefusedWithTestDriver] = useState<number | null>(null)
   const [preview, setPreview] = useState<GnetPartnerTestPreview | null>(null)
   const [countError, setCountError] = useState(false)
   const [pending, setPending] = useState(false)
@@ -513,9 +577,9 @@ function TestSenderStep({
   const safeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    // Default focus on the safe choice.
+    // Default focus on the safe choice: on opening, and again when the restore question replaces the confirm.
     safeRef.current?.focus()
-  }, [])
+  }, [asking])
 
   useEffect(() => {
     let cancelled = false
@@ -530,12 +594,25 @@ function TestSenderStep({
     }
   }, [partnerId])
 
+  /** The switch happened. After OFF the step stays open while some reservations are still TEST (D-03, WR-02). */
+  function finishSwitch(marked: number, counts: GnetPartnerTestPreview) {
+    onSwitched(marked)
+    if (turnOn || counts.reservationsToRestore <= 0) {
+      onBack()
+      return
+    }
+    setPreview(counts)
+    setAsking(true)
+    onAsk()
+  }
+
   /** The write may have happened: read the state once before saying anything about it. */
-  async function settleUnknownSwitch() {
-    const state = (await readPreview(partnerId))?.isTest
+  async function settleUnknownSwitch(before: GnetPartnerTestPreview) {
+    const json = await readPreview(partnerId)
+    const state = json?.isTest
     if (state === turnOn) {
       // How many reservations this request marked is not known, so no count is claimed.
-      onDone(0)
+      finishSwitch(0, toPreview(json) ?? before)
     } else if (typeof state === 'boolean') {
       setSwitchError(SWITCH_ERROR)
     } else {
@@ -558,7 +635,7 @@ function TestSenderStep({
         body: JSON.stringify({ is_test: turnOn }),
       }).catch(() => null)
       if (!res || res.status >= 500) {
-        await settleUnknownSwitch()
+        await settleUnknownSwitch(preview)
         return
       }
       const json = (await res.json().catch(() => ({}))) as { marked?: unknown; error?: unknown }
@@ -566,7 +643,59 @@ function TestSenderStep({
         setSwitchError(res.status === 422 && json.error === 'service_record' ? TEST_SERVICE_RECORD : SWITCH_ERROR)
         return
       }
-      onDone(typeof json.marked === 'number' ? json.marked : 0)
+      finishSwitch(typeof json.marked === 'number' ? json.marked : 0, preview)
+    } finally {
+      inFlight.current = false
+      setPending(false)
+      onPending(false)
+    }
+  }
+
+  const toRestore = preview?.reservationsToRestore ?? 0
+  const withTestDriver = refusedWithTestDriver ?? preview?.withTestDriverCount ?? 0
+  // A guard of the screen only (the database has none once the sender is off): compared as it is, never sent.
+  const typedMatches = accountNumber !== '' && typed.trim() === accountNumber
+  const restoreDisabled = pending || toRestore <= 0 || withTestDriver > 0 || !typedMatches
+
+  async function restore() {
+    if (restoreDisabled || inFlight.current) return
+    inFlight.current = true
+    setPending(true)
+    onPending(true)
+    setSwitchError(null)
+    try {
+      const res = await fetch(`${PARTNERS_API}/${partnerId}/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ restore: true }),
+      }).catch(() => null)
+      const json = (res ? await res.json().catch(() => null) : null) as {
+        status?: unknown
+        restored?: unknown
+        error?: unknown
+        withTestDriver?: unknown
+      } | null
+
+      if (res?.ok && json?.status === 'restored' && typeof json.restored === 'number') {
+        onRestored(json.restored)
+        onBack()
+        return
+      }
+      // Anything that is not a refusal (4xx) may have written: claim nothing.
+      if (!res || res.status < 400 || res.status >= 500) {
+        setSwitchError(SWITCH_UNKNOWN)
+        onUnconfirmed()
+        return
+      }
+      if (json?.error === 'test_driver_assigned' && typeof json.withTestDriver === 'number') {
+        setRefusedWithTestDriver(json.withTestDriver)
+      } else if (json?.error === 'still_test') {
+        setSwitchError(STILL_TEST)
+        // Someone switched it on since the list was read.
+        onUnconfirmed()
+      } else {
+        setSwitchError(json?.error === 'service_record' ? TEST_SERVICE_RECORD : SWITCH_ERROR)
+      }
     } finally {
       inFlight.current = false
       setPending(false)
@@ -575,7 +704,7 @@ function TestSenderStep({
   }
 
   const alreadyMarked = preview ? preview.reservationsTotal - preview.reservationsToMark : 0
-  const realHeading = preview && turnOn ? realDriverHeading(preview.withRealDriverCount) : null
+  const realHeading = preview && turnOn && !asking ? realDriverHeading(preview.withRealDriverCount) : null
   const hasFinishedTrip = (preview?.withRealDriver ?? []).some(
     (t) => isBookingStatus(t.status) && TERMINAL_BOOKING_STATUSES.has(t.status),
   )
@@ -587,6 +716,9 @@ function TestSenderStep({
     : pending
       ? 'Saving...'
       : 'Stop marking as test'
+  // The restore question keeps them TEST by default; with nothing to restore there is nothing to leave.
+  let safeLabel = turnOn ? 'Keep as it is' : 'Keep as test sender'
+  if (asking) safeLabel = preview && toRestore <= 0 ? 'Keep as it is' : LEAVE_TEST
 
   return (
     // A form only for the sticky action row of the modal; nothing is ever submitted through it.
@@ -600,7 +732,7 @@ function TestSenderStep({
           </div>
         )}
 
-        {preview && turnOn && (
+        {preview && turnOn && !asking && (
           <>
             <p style={paragraph}>{reservationCountLine(preview.reservationsTotal, preview.reservationsToMark)}</p>
             {alreadyMarked > 0 && <p style={paragraph}>{alreadyMarkedLine(alreadyMarked)}</p>}
@@ -612,7 +744,7 @@ function TestSenderStep({
           </>
         )}
 
-        {preview && !turnOn && (
+        {preview && !turnOn && !asking && (
           <>
             <p style={paragraph}>{TURN_OFF_LINE}</p>
             {alreadyMarked > 0 && <p style={paragraph}>{staysTestLine(alreadyMarked)}</p>}
@@ -659,6 +791,37 @@ function TestSenderStep({
           </>
         )}
 
+        {preview && asking && toRestore <= 0 && <p style={paragraph}>{NOTHING_TO_RESTORE}</p>}
+
+        {preview && asking && toRestore > 0 && (
+          <>
+            <p style={{ ...paragraph, fontWeight: 'var(--admin-fw-strong)' }}>{restoreHeading(toRestore)}</p>
+            <p style={paragraph}>{restoreWarning(toRestore)}</p>
+            <p style={paragraph}>{RESTORE_BODY}</p>
+            {withTestDriver > 0 && (
+              <p role={refusedWithTestDriver === null ? undefined : 'alert'} style={blockedParagraph}>
+                {restoreBlockedLine(withTestDriver)}
+              </p>
+            )}
+            <p style={paragraph}>{`Account number of this partner: ${accountNumber}`}</p>
+            <div>
+              <label htmlFor={RESTORE_FIELD_ID} style={labelStyle}>
+                {RESTORE_FIELD_LABEL}
+              </label>
+              <input
+                id={RESTORE_FIELD_ID}
+                type="text"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                style={{ ...inputBaseStyle, minHeight: '44px', fontWeight: 400, fontFamily: 'monospace' }}
+                {...focusRingHandlers}
+              />
+            </div>
+          </>
+        )}
+
         {switchError && (
           <div role="alert" style={{ ...errorStyle, marginTop: 0, fontSize: 'var(--admin-fs-body)' }}>
             {switchError}
@@ -674,20 +837,39 @@ function TestSenderStep({
           disabled={pending}
           style={{ ...secondaryButton, opacity: pending ? 0.6 : 1, cursor: pending ? 'default' : 'pointer' }}
         >
-          {turnOn ? 'Keep as it is' : 'Keep as test sender'}
+          {safeLabel}
         </button>
-        <button
-          type="button"
-          onClick={() => void confirm()}
-          disabled={confirmDisabled}
-          style={{
-            ...(turnOn ? dangerButton : primaryButton),
-            opacity: confirmDisabled ? 0.6 : 1,
-            cursor: confirmDisabled ? 'default' : 'pointer',
-          }}
-        >
-          {confirmLabel}
-        </button>
+        {!asking && (
+          <button
+            key="switch"
+            type="button"
+            onClick={() => void confirm()}
+            disabled={confirmDisabled}
+            style={{
+              ...(turnOn ? dangerButton : primaryButton),
+              opacity: confirmDisabled ? 0.6 : 1,
+              cursor: confirmDisabled ? 'default' : 'pointer',
+            }}
+          >
+            {confirmLabel}
+          </button>
+        )}
+        {/* Its own key: a second click on the confirm button must not land on this one. */}
+        {asking && toRestore > 0 && (
+          <button
+            key="restore"
+            type="button"
+            onClick={() => void restore()}
+            disabled={restoreDisabled}
+            style={{
+              ...dangerButton,
+              opacity: restoreDisabled ? 0.6 : 1,
+              cursor: restoreDisabled ? 'default' : 'pointer',
+            }}
+          >
+            {pending ? 'Restoring...' : restoreButtonLabel(toRestore)}
+          </button>
+        )}
       </div>
     </form>
   )
@@ -746,6 +928,19 @@ const helperStyle: React.CSSProperties = {
   marginTop: '4px',
 }
 
+const textButton: React.CSSProperties = {
+  minHeight: '44px',
+  padding: 0,
+  background: 'transparent',
+  border: 'none',
+  textAlign: 'left',
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: 'var(--admin-fs-body)',
+  fontWeight: 'var(--admin-fw-strong)',
+  color: 'var(--admin-accent-text)',
+  cursor: 'pointer',
+}
+
 const switchLabelStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -765,6 +960,11 @@ const paragraph: React.CSSProperties = {
   color: 'var(--admin-text)',
   margin: 0,
   overflowWrap: 'anywhere',
+}
+
+const blockedParagraph: React.CSSProperties = {
+  ...paragraph,
+  color: 'var(--status-danger-fg)',
 }
 
 const headCell: React.CSSProperties = {
