@@ -482,7 +482,7 @@ describe('DriverAssignmentSection - test booking (A-06)', () => {
     ['a driver row without the field (before migration 118)', { ...REAL, is_test: undefined }],
     ['a switched-off driver who is not test', { ...REAL, active: false }],
   ])('a test booking with %s shows the chip and the sentence', async (_name, row) => {
-    await renderSection({ assignment: assignedRow(), drivers: [row, TESTER] }, true)
+    const dialog = await renderSection({ assignment: assignedRow(), drivers: [row, TESTER] }, true)
     expect(screen.getByText('Not a test driver')).toBeTruthy()
     const line = screen.getByTestId('assignment-test-mismatch')
     expect(line.textContent).toBe(SENTENCE)
@@ -491,7 +491,10 @@ describe('DriverAssignmentSection - test booking (A-06)', () => {
     const chip = screen.getByText('Not a test driver')
     const name = screen.getByText('Test Driver', { selector: 'span' })
     expect(name.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect((screen.getByRole('button', { name: 'Change driver' }) as HTMLButtonElement).disabled).toBe(false)
+    const sectionButtons = screen
+      .getAllByRole('button', { name: 'Change driver' })
+      .filter((b) => !dialog.contains(b)) as HTMLButtonElement[]
+    expect(sectionButtons.map((b) => b.disabled)).toEqual([false])
   })
 
   it.each([

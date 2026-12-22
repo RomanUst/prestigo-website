@@ -763,6 +763,7 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
       <DriverAssignmentSection
         bookingId={booking.id}
         bookingStatus={booking.status}
+        bookingIsTest={isTestBooking(booking)}
         onAssigned={handleAssigned}
       />
 

@@ -10,6 +10,7 @@ import {
 } from '@/components/admin/AssignDriverDialog'
 import { TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { isUpgrade, vehicleLabel, type FleetVehicleRow } from '@/lib/fleet'
+import { canNotifyDriver, NOT_TEST_DRIVER_LABEL, NOT_TEST_DRIVER_TEXT } from '@/lib/gnet-test-flag'
 
 interface Assignment {
   id: string
@@ -39,6 +40,8 @@ type Mode = 'loading' | 'no-assignment' | 'assigned'
 interface DriverAssignmentSectionProps {
   bookingId: string
   bookingStatus: string
+  /** Phase 100 D-09: the flag of the booking the parent holds; absent means not test. */
+  bookingIsTest?: boolean
   /** The status the assign route reports for the booking: 'assigned' on a first assignment, unchanged otherwise. */
   onAssigned?: (newStatus: string) => void
 }
@@ -94,11 +97,13 @@ const mutedTextStyle: React.CSSProperties = {
   color: 'var(--admin-text-muted)',
 }
 
-export function DriverAssignmentSection({ bookingId, bookingStatus, onAssigned }: DriverAssignmentSectionProps) {
+export function DriverAssignmentSection({ bookingId, bookingStatus, bookingIsTest = false, onAssigned }: DriverAssignmentSectionProps) {
   // All hooks MUST come first — before any conditional return (Rules of Hooks)
   const [assignment, setAssignment] = useState<Assignment | null>(null)
   const [facts, setFacts] = useState<BookingFacts>({ vehicleClass: null, bookingSource: null })
   const [drivers, setDrivers] = useState<AssignDialogDriver[]>([])
+  // A-06: the Test driver flag of every loaded driver, switched-off ones too; null until the list has been read.
+  const [testDriverById, setTestDriverById] = useState<Record<string, boolean> | null>(null)
   const [vehicles, setVehicles] = useState<FleetVehicleRow[]>([])
   const [mode, setMode] = useState<Mode>('loading')
   const [driversLoading, setDriversLoading] = useState(true)
@@ -137,14 +142,21 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, onAssigned }
           const data = await driversRes.json()
           const activeDrivers: AssignDialogDriver[] = (data.data ?? [])
             .filter((d: { active?: boolean }) => d.active !== false)
-            .map((d: { id: string; name: string; cabinet_enabled?: boolean; phone?: string | null; default_vehicle_id?: string | null }) => ({
+            .map((d: { id: string; name: string; cabinet_enabled?: boolean; phone?: string | null; default_vehicle_id?: string | null; is_test?: boolean }) => ({
               id: d.id,
               name: d.name,
               cabinet_enabled: d.cabinet_enabled === true,
               phone: d.phone ?? null,
               default_vehicle_id: d.default_vehicle_id ?? null,
+              is_test: d.is_test === true,
             }))
           setDrivers(activeDrivers)
+          // The list is every column of drivers; a row without is_test (before migration 118) is not a test driver.
+          setTestDriverById(
+            Object.fromEntries(
+              (data.data ?? []).map((d: { id: string; is_test?: boolean }) => [d.id, d.is_test === true]),
+            ),
+          )
         }
       } catch {
         // the dialog then shows an empty driver list
@@ -260,12 +272,16 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, onAssigned }
 
   const isPartner = facts.bookingSource === 'gnet'
   const vehicle = assignment?.fleet_vehicles ?? null
+  // A-06: an assignment made before the booking became test. Information only; the send-time guard keeps him silent.
+  const driverIsTest = assignment ? testDriverById?.[assignment.driver_id] : undefined
+  const testMismatch = driverIsTest !== undefined && !canNotifyDriver({ bookingIsTest, driverIsTest })
   const dialogEl = (
     <AssignDriverDialog
       open={dialog.open}
       mode={dialog.mode}
       bookingId={bookingId}
       booking={facts}
+      bookingIsTest={bookingIsTest}
       current={
         assignment
           ? {
@@ -292,6 +308,7 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, onAssigned }
           <span style={{ fontSize: '13px', fontWeight: 300, color: 'var(--offwhite)' }}>
             {assignment.drivers?.name ?? 'Unknown driver'}
           </span>
+          {testMismatch && <BadgeShell family="amber" label={NOT_TEST_DRIVER_LABEL} />}
           <StatusBadge
             variant={getStatusBadgeVariant(assignment.status)}
             label={assignment.status}
@@ -321,6 +338,21 @@ export function DriverAssignmentSection({ bookingId, bookingStatus, onAssigned }
             Change driver
           </button>
         </div>
+        {testMismatch && (
+          <div
+            data-testid="assignment-test-mismatch"
+            style={{
+              fontFamily: 'var(--font-montserrat)',
+              fontSize: 'var(--admin-fs-label)',
+              fontWeight: 400,
+              color: 'var(--admin-text-muted)',
+              marginTop: '4px',
+              overflowWrap: 'anywhere',
+            }}
+          >
+            {NOT_TEST_DRIVER_TEXT}
+          </div>
+        )}
         {/* Phase 98 S6: the vehicle row. React text only; the label wraps. */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '16px' }}>
           <span
