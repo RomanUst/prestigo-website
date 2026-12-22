@@ -40,6 +40,14 @@
  *
  * The whole send ends within 8 seconds and starts no request of its own after that. A request already inside the token
  * module cannot be recalled, which is why the guard is taken first.
+ *
+ * Freshness (Pitfall 15). The first request to the location service is not started when more than 4 seconds have
+ * passed since the position arrived (a slow slot, a slow cache or a sign-in took them): the send ends as late and the
+ * next position replaces it. The one repeat after a 401 is bounded by the deadline only. So a position reaches GNet at
+ * most about 7 seconds after it arrived, or 8 with a repeat.
+ *
+ * Nothing is retried (D-19): a 4xx is http_ plus the status, a 5xx is http_5xx, a request with no answer is network or
+ * timeout. Only the 4xx codes are refusals by GNet. This file writes no log line: the caller logs a failed position.
  */
 import { getGnetToken, readCachedGnetToken } from '@/lib/gnet-token'
 import { REDACTED_MARKER } from '@/lib/gnet-exchange-log'
@@ -50,6 +58,8 @@ const DEFAULT_LOCATION_URL = 'https://location.grdd.net/api/GGPS.svc'
 const REQUEST_TIMEOUT_MS = 3_000
 /** The whole send, the token and a sign-in included. */
 const SEND_DEADLINE_MS = 8_000
+/** A position older than this is not worth the first request. */
+const MAX_WAIT_MS = 4_000
 const SLOT_KEY = 'prestigo:gnet:position:slot'
 /** How long one position holds the account's slot. */
 const SLOT_MS = 1_000
@@ -70,16 +80,22 @@ export interface PositionSendInput {
   renewAllowed: boolean
 }
 
-/** Lower-case letters, digits and underscore, at most 40 characters: the database column refuses anything else. */
+/**
+ * Every code of a send that did not deliver. Lower-case letters, digits and underscore, at most 40 characters: the
+ * database column refuses anything else.
+ */
 export type PositionFailureCode =
-  | 'http_401' // GNet refused the token
-  | 'bad_answer'
-  | 'config'
+  | `http_${number}` // a 4xx status: GNet refused this position (http_401 a refused token)
+  | 'http_5xx' // GNet's service failed
+  | 'network' // the request got no answer
+  | 'timeout' // the 3 second cut-off of a request, or the 8 second deadline
+  | 'bad_answer' // any other answer that is not a delivery
+  | 'config' // the address of the location service is not https
   | 'token' // the sign-in this call made failed
   | 'token_wait' // no cached token and no permission to sign in now
-  | 'timeout'
   | 'slot_busy' // another position holds the account's slot of this second
   | 'slot_unavailable' // the slot could not be read: nothing is sent
+  | 'late' // the position waited more than 4 seconds before its first request
 
 interface PositionSendFacts {
   /** When this send started. */
@@ -181,8 +197,15 @@ async function takeSignInGuard(state: SendState): Promise<boolean> {
   return (await setIfAbsent(LOGIN_GUARD_KEY, ['EX', LOGIN_GUARD_SECONDS], LOGIN_GUARD_TIMEOUT_MS)) === 'taken'
 }
 
+/** The code of an answer that is not a delivery. */
+function codeFor(status: number): PositionFailureCode {
+  if (status >= 400 && status < 500) return `http_${status}`
+  return status >= 500 && status < 600 ? 'http_5xx' : 'bad_answer'
+}
+
 /** One POST, no retry. Never throws. */
 async function post(state: SendState, url: string, token: string, body: PositionWireBody): Promise<PositionSendResult> {
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   let status: number
   let text: string
   try {
@@ -191,18 +214,18 @@ async function post(state: SendState, url: string, token: string, body: Position
       headers: { token, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       cache: 'no-store',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal,
     })
     status = res.status
     text = await res.text().catch(() => '')
   } catch {
-    return failed(state, 'timeout')
+    return failed(state, signal.aborted ? 'timeout' : 'network')
   }
   const answerText = text === '' ? null : withoutToken(text, token).slice(0, ANSWER_MAX_CHARS)
   if (status === 200 && saysOk(text)) {
     return { delivered: true, httpStatus: status, startedAt: state.startedAt, renewed: state.renewed, answerText }
   }
-  return failed(state, status === 401 ? 'http_401' : 'bad_answer', status, answerText)
+  return failed(state, codeFor(status), status, answerText)
 }
 
 /**
@@ -241,6 +264,7 @@ async function deliver(state: SendState, input: PositionSendInput): Promise<Posi
     state.renewed = true
   }
   if (state.expired) return failed(state, 'timeout')
+  if (Date.now() - input.receivedAt.getTime() > MAX_WAIT_MS) return failed(state, 'late')
   const body = buildPositionWireBody(input)
   const first = await post(state, url, token, body)
   if (first.delivered || first.code !== 'http_401') return first
