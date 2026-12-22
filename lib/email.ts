@@ -1041,6 +1041,8 @@ export type GnetPartnerChangeAlert = {
       driverName: string | null
       /** The accepted driver was sent the change notice (D-12). */
       driverNotified: boolean
+      /** A notice for the driver was held back: a test reservation and not a test driver (Phase 100, D-09). */
+      driverHeldAsTest?: boolean
       assignmentRemoved: boolean
       priceCheck: boolean
       pickupMovedInsideHour: boolean
@@ -1130,15 +1132,23 @@ function partnerAlertMessage(data: GnetPartnerChangeAlert, reference: string): {
       driverLine(data.driverName),
       ...(data.driverName && !data.assignmentRemoved
         ? [
-            data.driverNotified
-              ? 'Driver told about the change: yes'
-              : 'Driver told about the change: no (nothing he sees changed, or he has not accepted the trip)',
+            data.driverHeldAsTest
+              ? 'Driver told about the change: no (this is a test reservation and he is not a test driver)'
+              : data.driverNotified
+                ? 'Driver told about the change: yes'
+                : 'Driver told about the change: no (nothing he sees changed, or he has not accepted the trip)',
           ]
         : []),
       ...(data.assignmentRemoved
         ? [
             'The driver and vehicle were removed: the assigned vehicle no longer fits the class. Assign the trip again.',
-            ...(data.driverName ? ['The removed driver is told that the trip was taken off his list.'] : []),
+            ...(data.driverName
+              ? [
+                  data.driverHeldAsTest
+                    ? 'The removed driver is not told: this is a test reservation and he is not a test driver.'
+                    : 'The removed driver is told that the trip was taken off his list.',
+                ]
+              : []),
           ]
         : []),
       ...(data.priceCheck

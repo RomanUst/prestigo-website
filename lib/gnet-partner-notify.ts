@@ -396,18 +396,27 @@ export async function notifyPartnerUpdate(input: {
           return (await notifyReleasedDrivers([release], null, options)).complete
         })
       }
-      const officeTold = await attempt('office alert', id, async () =>
-        alertOffice(bookingId, `partner_changed:${outcome.eventId}`, {
+      const officeTold = await attempt('office alert', id, async () => {
+        const driverId = outcome.assignment?.driverId ?? release?.driverId
+        // The office is not told that a driver heard what the rule held back from him.
+        const owed = outcome.driverNotice || release !== null
+        const held =
+          isTest &&
+          owed &&
+          !!driverId &&
+          !(await mayNotifyDriver(createSupabaseServiceClient(), { bookingId, driverId, bookingIsTest: isTest }))
+        return alertOffice(bookingId, `partner_changed:${outcome.eventId}`, {
           kind: 'updated',
           bookingReference: outcome.reference,
           changes: outcome.changes.map(officeChange),
-          driverName: await driverNameForOffice(bookingId, outcome.assignment?.driverId ?? release?.driverId),
-          driverNotified: outcome.driverNotice,
+          driverName: await driverNameForOffice(bookingId, driverId),
+          driverNotified: outcome.driverNotice && !held,
+          driverHeldAsTest: held || undefined,
           assignmentRemoved: release !== null,
           priceCheck: outcome.priceCheck,
           pickupMovedInsideHour: outcome.pickupMovedInsideHour,
-        }, isTest),
-      )
+        }, isTest)
+      })
       complete = driverTold && releaseTold && officeTold
     }
     if (complete && tellsSomeone) {
