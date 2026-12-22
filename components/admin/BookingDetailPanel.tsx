@@ -396,6 +396,19 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             />
           </div>
         )}
+        {/* Phase 99 (UWR-04): null means the partner events could not be read, which is not "nothing from the partner". */}
+        {booking.booking_source === 'gnet' && booking.gnet?.partner_changes === null && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField
+              label="Partner changes"
+              value={
+                <span style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' }}>
+                  Partner changes unavailable.
+                </span>
+              }
+            />
+          </div>
+        )}
         {booking.booking_source === 'gnet' && booking.amount_eur === null && booking.amount_czk === 0 && (
           <div style={{ gridColumn: '1 / -1' }}>
             <DetailField label="Price" value={<GnetPriceMarker booking={booking} withHelper />} />

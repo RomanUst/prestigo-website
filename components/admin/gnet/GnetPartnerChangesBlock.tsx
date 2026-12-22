@@ -5,8 +5,8 @@ import { formatPushTime } from './pushTime'
 import {
   PARTNER_CHANGE_MARKER_LABELS,
   PARTNER_REFUSAL_REASON_LABELS,
-  formatReferenceAmount,
   officeFieldLabel,
+  referenceFigureText,
   type GnetPartnerChangeSummary,
 } from '@/lib/gnet-partner-change'
 
@@ -98,7 +98,6 @@ export function GnetPartnerChangesBlock({ booking, onPatched, onReviewed }: Gnet
   if (!booking.gnet || !changes || !hasPartnerChangeContent(changes)) return null
   const gnet = booking.gnet
   const listed = listedEvents(changes.unreviewed)
-  const reference = changes.priceCheck?.referenceAmountEur ?? null
 
   // `current` is the summary the button was drawn from: the press confirms those events and no later one (D-05).
   async function markReviewed(current: GnetPartnerChangeSummary) {
@@ -148,7 +147,7 @@ export function GnetPartnerChangesBlock({ booking, onPatched, onReviewed }: Gnet
       {changes.driverNotSeenAt && <div data-testid={`gnet-partner-driver-not-seen-${id}`}>{DRIVER_NOT_SEEN_LINE}</div>}
       {changes.priceCheck && (
         <div data-testid={`gnet-partner-price-check-${id}`}>
-          {`${PRICE_CHECK_LINE}${reference === null ? 'being calculated' : formatReferenceAmount(reference)}`}
+          {`${PRICE_CHECK_LINE}${referenceFigureText(changes.priceCheck, Date.now())}`}
         </div>
       )}
       {listed.length > 0 && (
