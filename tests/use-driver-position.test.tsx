@@ -409,12 +409,174 @@ describe('useDriverPosition: the pace and the fresh fix', () => {
     ['a latitude that is not a number', Number.NaN, LNG, 12],
     ['an accuracy without end', LAT, LNG, Number.POSITIVE_INFINITY],
   ])('never sends %s', async (_name, latitude, longitude, accuracy) => {
-    mount()
+    const hook = mount()
     await fix(latitude, longitude, accuracy)
+    await advance(59_999)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(hook.result.current).toEqual({ state: 'starting' })
+
+    // No position body, only the report that the phone has no position it could send.
+    await advance(1)
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'unavailable' }])
+  })
+})
+
+describe('useDriverPosition: a phone that gives no fix the route would take', () => {
+  /** An approximate position: iOS with Precise Location off, or a network-only location mode. */
+  const coarse = () => fix(LAT, LNG, 1500)
+  const coarseFreshFix = () =>
+    getCurrentPosition.mockImplementation((success: PositionCallback) => success(coords(LAT, LNG, 1500)))
+  const coarseFor = async (minutes: number) => {
+    for (let half = 0; half < minutes * 2; half += 1) {
+      await advance(30_000)
+      await coarse()
+    }
+  }
+  const reports = () => bodies().filter((body) => 'state' in body)
+
+  it('gives up after 60 seconds of coarse fixes from the start and reports it once', async () => {
+    const hook = mount()
+    await coarse()
+    await advance(30_000)
+    await coarse()
+    await advance(29_999)
+    expect(hook.result.current).toEqual({ state: 'starting' })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    await advance(1)
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'unavailable' }])
+
+    await coarseFor(10)
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'unavailable' }])
+  })
+
+  it('sends the first usable fix at once after it gave up', async () => {
+    const hook = mount()
+    await coarse()
     await advance(60_000)
 
-    expect(fetchMock).not.toHaveBeenCalled()
+    await fix()
+
+    expect(bodies()[1]).toEqual({ lat: LAT, lng: LNG, accuracy: 12, ageMs: 0 })
+    expect(hook.result.current).toEqual({ state: 'sharing' })
   })
+
+  it('gives up when only coarse fixes follow a good one and the held fix has grown too old', async () => {
+    const hook = mount()
+    await fix()
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    coarseFreshFix()
+
+    await advance(30_000)
+    expect(bodies()[1].ageMs).toBe(30_000)
+    await coarse()
+    await advance(30_000)
+    expect(bodies()[2].ageMs).toBe(60_000)
+    await advance(29_999)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+
+    await advance(1)
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies().slice(3)).toEqual([{ state: 'unavailable' }])
+
+    await coarseFor(10)
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([
+    ['still sends', 60_000, 'sharing'],
+    ['gives up on', 60_001, 'unavailable'],
+  ])('%s a held fix that is %s ms old', async (_name, age, state) => {
+    const hook = mount()
+    await fix()
+    coarseFreshFix()
+    hide()
+    await advance(age)
+
+    await show()
+
+    expect(bodies()[1]).toEqual(
+      state === 'sharing' ? { lat: LAT, lng: LNG, accuracy: 12, ageMs: age } : { state: 'unavailable' },
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    if (state === 'unavailable') expect(hook.result.current).toEqual({ state })
+  })
+
+  it('does not fire the start timer once a usable fix arrived', async () => {
+    const hook = mount()
+    await advance(10_000)
+    await fix()
+
+    await advance(120_000)
+
+    expect(reports()).toEqual([])
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it('keeps a refusal of Location as denied past the 60 seconds', async () => {
+    const hook = mount()
+    await advance(20_000)
+    await watchError(1)
+
+    await advance(120_000)
+
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(bodies()).toEqual([{ state: 'denied' }])
+  })
+
+  it('decides nothing while the page is hidden and gives up 60 seconds later', async () => {
+    const hook = mount()
+    await advance(30_000)
+    hide()
+    await advance(40_000)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    await show()
+    await advance(49_999)
+    expect(hook.result.current).not.toEqual({ state: 'unavailable' })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    await advance(1)
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'unavailable' }])
+  })
+
+  it('sends no second report for two watch errors after it gave up through the start timer', async () => {
+    const hook = mount()
+    await advance(60_000)
+
+    await watchError(2)
+    await watchError(2)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'unavailable' }])
+  })
+
+  it.each(['status leaves the window', 'route says closed', 'component unmounts'])(
+    'leaves no timer behind when the %s before any usable fix',
+    async (how) => {
+      if (how === 'route says closed') fetchMock.mockImplementation(word('closed'))
+      const hook = mount()
+      await advance(10_000)
+
+      if (how === 'status leaves the window') hook.rerender(props('on_board'))
+      else if (how === 'component unmounts') hook.unmount()
+      else {
+        await watchError(2)
+        await watchError(2)
+      }
+      const sent = fetchMock.mock.calls.length
+      expect(vi.getTimerCount()).toBe(0)
+      await advance(120_000)
+
+      expect(fetchMock).toHaveBeenCalledTimes(sent)
+    },
+  )
 })
 
 describe('useDriverPosition: hidden, back to the foreground, back online', () => {
