@@ -18,7 +18,7 @@ The steps themselves are in the run procedure, `docs/gnet/GNET-ПРОЦЕДУР�
 - Production holds two partner records with all GNet reservations (23 and 4). None is marked as test.
 - No robot run has been made since the baseline report of 2026-12-14 with the code of Phases 97 to 101.
 - The record files are empty: `102-DEPLOY-GATE.md` (GATE CLOSED), `102-ROBOT-RUNS.md`, `102-FI8-SECOND-SENDER.md`, `102-PILOT-TRIP.md`, `102-SIGNOFF.md`.
-- The owner page `102-OWNER-ACTIONS.md` is not written yet (plan 102-07).
+- The owner page `102-OWNER-ACTIONS.md` is written. No question on it is answered and no choice on it is confirmed.
 
 ## Readiness by part of the procedure
 
@@ -68,7 +68,7 @@ The steps themselves are in the run procedure, `docs/gnet/GNET-ПРОЦЕДУР�
 ## What can be done today, before deploy day
 
 - Read the run procedure.
-- Answer the owner page when plan 102-07 has written it.
+- Answer the questions of the owner page `102-OWNER-ACTIONS.md` and confirm or change its choices.
 - Send the e-mail to GNet with the questions.
 - Name two test drivers and two vehicles on paper.
 - Ask GNet again about the second test sender and the pilot.
