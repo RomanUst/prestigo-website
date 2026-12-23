@@ -145,11 +145,15 @@ const route = () => import('@/app/api/driver/trip/[token]/position/route')
 async function post(body: unknown, options: { token?: string; headers?: Record<string, string> } = {}) {
   const token = options.token ?? TRIP_TOKEN
   const { POST } = await route()
-  const request = new Request(`http://localhost/api/driver/trip/${token}/position`, {
+  // No content-length is added: as built here, a request declares none unless the case passes one.
+  const init = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options.headers },
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  })
+    body: typeof body === 'string' || body instanceof ReadableStream ? body : JSON.stringify(body),
+    // A body that is a stream needs this; it changes nothing for a text body.
+    duplex: 'half',
+  }
+  const request = new Request(`http://localhost/api/driver/trip/${token}/position`, init as RequestInit)
   return POST(request, { params: Promise.resolve({ token }) })
 }
 
@@ -386,6 +390,149 @@ describe('the guards in front of the gate (D-15, D-16, D-17, D-25)', () => {
   ])('answers Invalid payload to %s', async (_name, body) => {
     expect(await send(body)).toEqual({ status: 400, body: { error: 'Invalid payload' } })
     nothingWasAsked()
+  })
+})
+
+/** A body that hands out its pieces only when asked, and keeps what happened to it. */
+function chunked(pieces: string[], { end = true } = {}) {
+  const seen = { pulled: 0, cancelled: false }
+  const queue = [...pieces]
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const next = queue.shift()
+        if (next !== undefined) {
+          const bytes = new TextEncoder().encode(next)
+          seen.pulled += bytes.byteLength
+          controller.enqueue(bytes)
+        } else if (end) controller.close()
+        else return new Promise<void>(() => {}) // stays open and says nothing more
+      },
+      cancel() {
+        seen.cancelled = true
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  return { stream, seen }
+}
+
+/** 40 000 bytes in pieces of 400: far above the cap, and finite, so that an uncapped read would end too. */
+const oversized = () => chunked(Array.from({ length: 100 }, () => 'x'.repeat(400)))
+
+/** A position body of exactly `bytes` bytes, with one key the schema does not know. */
+const padded = (bytes: number) => {
+  const empty = JSON.stringify({ ...position(), pad: '' }).length
+  return JSON.stringify({ ...position(), pad: 'x'.repeat(bytes - empty) })
+}
+
+describe('the body is counted while it is read (S-WR-01, D-16, D-17, A-08)', () => {
+  beforeEach(captureConsole)
+
+  const TOO_LARGE = { status: 413, body: { error: 'Payload too large' } }
+
+  // The platform may not hand the phone's content-length on: a request without it must not be refused for that.
+  it('accepts a small valid body that declares no length', async () => {
+    expect(await send(position())).toEqual({ status: 200, body: { status: 'accepted' } })
+    expect(gateCalls()).toHaveLength(1)
+  })
+
+  it.each(['', 'abc', '-1', '1e3', '12.5', '1 2'])(
+    'a declared length of "%s" refuses nothing by itself: the counted body decides',
+    async (declared) => {
+      const headers = { 'content-length': declared }
+
+      expect(await send(position(), { headers })).toEqual({ status: 200, body: { status: 'accepted' } })
+      expect(await send(oversized().stream, { headers })).toEqual(TOO_LARGE)
+      expect(gateCalls()).toHaveLength(1)
+    },
+  )
+
+  it.each<[string, Record<string, string>]>([
+    ['no declared length', {}],
+    ['a declared length of 500', { 'content-length': '500' }],
+  ])('stops at the piece that passes 1000 bytes, with %s: 413 and the read cancelled', async (_name, headers) => {
+    const { stream, seen } = oversized()
+
+    expect(await send(stream, { headers })).toEqual(TOO_LARGE)
+    expect(seen).toEqual({ pulled: 1200, cancelled: true })
+    nothingWasAsked()
+  })
+
+  it.each<[string, Record<string, string>]>([
+    ['no declared length', {}],
+    ['a declared length of 100', { 'content-length': '100' }],
+  ])('gives a body that never ends 2 seconds, not less, with %s: 408', async (_name, headers) => {
+    vi.useFakeTimers()
+    const { stream, seen } = chunked(['{"lat":'], { end: false })
+    await route()
+
+    let answered = false
+    const pending = post(stream, { headers }).then((response) => {
+      answered = true
+      return response
+    })
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(answered).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answered).toBe(true)
+
+    const response = await pending
+    expect(response.status).toBe(408)
+    const text = await response.text()
+    expect(JSON.parse(text)).toEqual({ error: 'Request timeout' })
+    expectNoValues(text, TRIP_TOKEN)
+    expect(seen.cancelled).toBe(true)
+    nothingWasAsked()
+  })
+
+  it('puts a body that arrives in three pieces together', async () => {
+    const text = JSON.stringify(position())
+    const { stream } = chunked([text.slice(0, 9), text.slice(9, 23), text.slice(23)])
+
+    expect(await send(stream)).toEqual({ status: 200, body: { status: 'accepted' } })
+    expect(JSON.parse(String(locationCalls()[0].init.body))).toMatchObject({ latitude: LAT, longitude: LNG })
+  })
+
+  it('reads a body of exactly 1000 bytes in full, and not one of 1001', async () => {
+    expect(padded(1000)).toHaveLength(1000)
+
+    expect(await send(padded(1000))).toEqual({ status: 400, body: { error: 'Invalid payload' } })
+    expect(await send(padded(1001))).toEqual(TOO_LARGE)
+    nothingWasAsked()
+  })
+
+  it('answers Invalid JSON to a request with no body', async () => {
+    const answer = await send(undefined, { headers: { 'content-length': '0' } })
+
+    expect(answer).toEqual({ status: 400, body: { error: 'Invalid JSON' } })
+    nothingWasAsked()
+  })
+
+  it('answers Invalid JSON to a body whose read breaks off', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error(`connection lost at ${LAT}`))
+      },
+    })
+
+    expect(await send(stream)).toEqual({ status: 400, body: { error: 'Invalid JSON' } })
+    nothingWasAsked()
+  })
+
+  it('reads nothing of the body while the switch is off', async () => {
+    vi.stubEnv('GNET_POSITION_SHARING', 'off')
+    const { stream, seen } = oversized()
+
+    expect(await send(stream)).toEqual({ status: 200, body: { status: 'unavailable' } })
+    expect(seen.pulled).toBe(0)
+    nothingWasAsked()
+  })
+
+  it('the route has no unbounded read of the request', () => {
+    expect(source('app/api/driver/trip/[token]/position/route.ts')).not.toMatch(
+      /request\s*\.\s*(json|text|formData|arrayBuffer|blob)\s*\(/,
+    )
   })
 })
 
