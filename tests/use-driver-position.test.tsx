@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import { useDriverPosition } from '@/app/(internal)/driver/trip/[token]/useDriverPosition'
 import { positionBodySchema } from '@/lib/gnet-position-rules'
@@ -122,6 +124,17 @@ function stubWakeLock(mode: 'ok' | 'rejects' = 'ok') {
   Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true })
   return { request, sentinels }
 }
+
+async function watchError(code: number) {
+  await act(async () => {
+    watchers.at(-1)!.error({ code, message: 'x' } as GeolocationPositionError)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+}
+const failingFreshFix = (code: number) =>
+  getCurrentPosition.mockImplementation((_success: PositionCallback, failure: PositionErrorCallback) =>
+    failure({ code, message: 'x' } as GeolocationPositionError),
+  )
 
 const bodies = () => fetchMock.mock.calls.map((call) => JSON.parse((call[1] as RequestInit).body as string))
 
@@ -383,8 +396,10 @@ describe('useDriverPosition: the pace and the fresh fix', () => {
     expect(bodies()[1]).toEqual({ lat: LAT, lng: LNG, accuracy: 12, ageMs: 42_000 })
 
     await advance(120_000)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(bodies().filter((body) => 'lat' in body)).toHaveLength(2)
     expect(getCurrentPosition.mock.calls.length).toBeGreaterThan(1)
+    // Two silent fresh fixes in a row are reported like two timeouts.
+    expect(bodies().slice(2)).toEqual([{ state: 'unavailable' }])
   })
 
   it.each([
@@ -541,5 +556,374 @@ describe('useDriverPosition: the screen wake lock', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
     hook.unmount()
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('useDriverPosition: Location refused', () => {
+  it('says denied, reports it once without coordinates and sends no position', async () => {
+    const hook = mount()
+    await fix()
+
+    await watchError(1)
+    await watchError(1)
+
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(bodies().slice(1)).toEqual([{ state: 'denied' }])
+    await backOnline()
+    await advance(300_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(getCurrentPosition).not.toHaveBeenCalled()
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+  })
+
+  it('registers the watch once more on each return and reports a later refusal again', async () => {
+    const hook = mount()
+    await watchError(1)
+    hide()
+    await show()
+
+    expect(clearWatch).toHaveBeenCalledWith(watchers[0].id)
+    expect(watchPosition).toHaveBeenCalledTimes(2)
+    await watchError(1)
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(bodies()).toEqual([{ state: 'denied' }])
+
+    hide()
+    await show()
+    expect(watchPosition).toHaveBeenCalledTimes(3)
+    await advance(300_000)
+    expect(watchPosition).toHaveBeenCalledTimes(3)
+    expect(getCurrentPosition).not.toHaveBeenCalled()
+
+    await fix()
+    expect(bodies()[1]).toEqual({ lat: LAT, lng: LNG, accuracy: 12, ageMs: 0 })
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+
+    await watchError(1)
+    await watchError(1)
+    expect(bodies().slice(2)).toEqual([{ state: 'denied' }])
+  })
+
+  it('stays denied when the position already on its way is accepted', async () => {
+    const answer = openRequest()
+    const hook = mount()
+    await fix()
+
+    await watchError(1)
+    await answer()
+
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(bodies()[1]).toEqual({ state: 'denied' })
+    await advance(120_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('useDriverPosition: no position from the phone', () => {
+  it.each([2, 3])('says unavailable after two errors %s in a row and reports it once', async (code) => {
+    const hook = mount()
+    await watchError(code)
+    expect(hook.result.current).toEqual({ state: 'starting' })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    await watchError(code)
+    await watchError(code)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'unavailable' }])
+    await fix()
+    expect(bodies()[1]).toEqual({ lat: LAT, lng: LNG, accuracy: 12, ageMs: 0 })
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it('counts again from zero after a fix', async () => {
+    const hook = mount()
+    await watchError(2)
+    await fix()
+    await watchError(3)
+
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not send the fix it held when the phone gave up', async () => {
+    const hook = mount()
+    await fix()
+    failingFreshFix(2)
+
+    await watchError(2)
+    await watchError(2)
+    await backOnline()
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies().slice(1)).toEqual([{ state: 'unavailable' }])
+  })
+
+  it('counts a failed fresh fix like a watch error of its code', async () => {
+    failingFreshFix(2)
+    const hook = mount()
+    await fix()
+
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    expect(bodies()[1].ageMs).toBe(30_000)
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies().slice(2)).toEqual([{ state: 'unavailable' }])
+
+    getCurrentPosition.mockImplementation((success: PositionCallback) => success(coords()))
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it('reads a fresh fix refused with code 1 as denied', async () => {
+    failingFreshFix(1)
+    const hook = mount()
+    await fix()
+
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(bodies().slice(1)).toEqual([{ state: 'denied' }])
+    await advance(120_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['no geolocation', 'a watch that throws'])('says unavailable and reports it with %s', async (mode) => {
+    if (mode === 'no geolocation') {
+      Object.defineProperty(navigator, 'geolocation', { value: undefined, configurable: true })
+    } else {
+      watchPosition.mockImplementation(() => {
+        throw new Error('blocked')
+      })
+    }
+
+    const hook = mount()
+    await flush()
+    hide()
+    await show()
+    await advance(120_000)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'unavailable' }])
+  })
+})
+
+describe('useDriverPosition: what the route and the network answer', () => {
+  it.each<[string, () => Promise<Response>]>([
+    ['the request fails', () => Promise.reject(new TypeError('offline'))],
+    ['the server answers 500', () => json(500, { error: 'update_failed' })],
+    ['the server answers 502 with a page', () => json(502, null)],
+    ['a 200 carries no word', () => json(200, {})],
+  ])('says offline when %s, goes on and reports nothing', async (_name, answer) => {
+    fetchMock.mockImplementationOnce(answer)
+    const hook = mount()
+    await fix()
+    expect(hook.result.current).toEqual({ state: 'offline' })
+
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    expect(bodies().filter((body) => 'state' in body)).toEqual([])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('says offline when a request is given up after 10 seconds', async () => {
+    openRequest()
+    const hook = mount()
+    await fix()
+
+    await advance(10_000)
+
+    expect(hook.result.current).toEqual({ state: 'offline' })
+  })
+
+  it.each([
+    [429, 'Too many requests'],
+    [400, 'Invalid payload'],
+  ])('skips one send on %s %s and keeps the state', async (status, error) => {
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementationOnce(() => json(status, { error }))
+
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(30_000)
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it('tries again after 5 seconds while the route says wait, six times, then at the normal pace', async () => {
+    fetchMock.mockImplementation(word('wait'))
+    const hook = mount()
+    await fix()
+
+    for (let retry = 1; retry <= 6; retry += 1) {
+      await advance(4_999)
+      expect(fetchMock).toHaveBeenCalledTimes(retry)
+      await advance(1)
+      expect(fetchMock).toHaveBeenCalledTimes(retry + 1)
+    }
+    await advance(29_999)
+    expect(fetchMock).toHaveBeenCalledTimes(7)
+    await advance(1)
+    expect(fetchMock).toHaveBeenCalledTimes(8)
+    expect(hook.result.current).toEqual({ state: 'starting' })
+  })
+
+  it('goes back to the normal pace after an accepted position', async () => {
+    fetchMock.mockImplementationOnce(word('wait'))
+    const hook = mount()
+    await fix()
+    await advance(5_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+
+    fetchMock.mockImplementation(word('wait'))
+    await advance(30_000)
+    await advance(29_999)
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it.each([
+    ['sharing', 'accepted'],
+    ['starting', 'wait'],
+  ])('turns paused into %s on wait when the first answer was %s', async (expected, first) => {
+    fetchMock.mockImplementationOnce(word(first))
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementation(word('wait'))
+    hide()
+
+    await show()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(hook.result.current).toEqual({ state: expected })
+  })
+
+  it.each([
+    ['sharing', 'accepted'],
+    ['starting', 'wait'],
+  ])('turns offline into %s on wait when the first answer was %s', async (expected, first) => {
+    fetchMock.mockImplementationOnce(word(first))
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError('offline')))
+    await backOnline()
+    expect(hook.result.current).toEqual({ state: 'offline' })
+    fetchMock.mockImplementation(word('wait'))
+
+    await backOnline()
+
+    expect(hook.result.current).toEqual({ state: expected })
+  })
+
+  it('stops for the life of the component on unavailable', async () => {
+    fetchMock.mockImplementation(word('unavailable'))
+    const hook = mount()
+    await fix()
+
+    expect(hook.result.current).toEqual({ state: 'off' })
+    expect(clearWatch).toHaveBeenCalledWith(watchers[0].id)
+    hook.rerender(props('on_board'))
+    hook.rerender(props('en_route'))
+    await advance(120_000)
+    expect(hook.result.current).toEqual({ state: 'off' })
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops for good and refreshes the screen once on invalid_token', async () => {
+    expectedRefreshes = 1
+    fetchMock.mockImplementation(() => json(400, { error: 'invalid_token' }))
+    const hook = mount()
+    await fix()
+
+    expect(hook.result.current).toEqual({ state: 'off' })
+    hook.rerender(props('on_board'))
+    hook.rerender(props('en_route'))
+    await backOnline()
+    await advance(120_000)
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useDriverPosition: the answer to a state report', () => {
+  it.each([
+    ['denied', 1],
+    ['unavailable', 2],
+  ] as const)('leaves the state %s when the report is answered accepted', async (state, code) => {
+    const hook = mount()
+    await watchError(code)
+    await watchError(code)
+
+    expect(bodies()).toEqual([{ state }])
+    expect(hook.result.current).toEqual({ state })
+  })
+
+  it('changes nothing on wait and starts no short retry', async () => {
+    fetchMock.mockImplementation(word('wait'))
+    const hook = mount()
+    await watchError(1)
+    await advance(120_000)
+
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['closed', 0, () => json(200, { status: 'closed' })],
+    ['unavailable', 0, () => json(200, { status: 'unavailable' })],
+    ['invalid_token', 1, () => json(400, { error: 'invalid_token' })],
+  ])('stops on %s', async (_name, refreshes, answer) => {
+    expectedRefreshes = refreshes
+    fetchMock.mockImplementation(answer)
+    const hook = mount()
+    await watchError(1)
+
+    expect(hook.result.current).toEqual({ state: 'off' })
+    expect(clearWatch).toHaveBeenCalledWith(watchers[0].id)
+    hide()
+    await show()
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends a report that found no connection once more when the connection returns', async () => {
+    fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError('offline')))
+    const hook = mount()
+    await watchError(1)
+    await advance(120_000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(hook.result.current).toEqual({ state: 'denied' })
+
+    await backOnline()
+    await backOnline()
+
+    expect(bodies()).toEqual([{ state: 'denied' }, { state: 'denied' }])
+  })
+})
+
+describe('useDriverPosition: what it gives out and what it imports', () => {
+  it('returns the state and nothing else', async () => {
+    const hook = mount()
+    await fix()
+
+    expect(Object.keys(hook.result.current)).toEqual(['state'])
+  })
+
+  it('imports react, the router and the pure rules module only', () => {
+    const source = readFileSync(
+      path.join(process.cwd(), 'app/(internal)/driver/trip/[token]/useDriverPosition.ts'),
+      'utf8',
+    )
+    const specifiers = [...source.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
+
+    expect(source.startsWith("'use client'")).toBe(true)
+    expect(specifiers.sort()).toEqual(['@/lib/gnet-position-rules', 'next/navigation', 'react'])
+    expect(source).not.toMatch(/console\./)
   })
 })
