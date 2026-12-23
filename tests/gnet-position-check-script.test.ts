@@ -327,6 +327,12 @@ describe('the save answers', () => {
     ['no answer', { exit: 7 }, [/^SAVE_FAILED\b/, /no answer/]],
     ['a 200 without status OK', { body: { status: 'ERROR' } }, [/^SAVE_FAILED HTTP 200\b/, /"status":"ERROR"/]],
     ['a 200 that is not JSON', { raw: 'OK' }, [/^SAVE_FAILED HTTP 200\b/]],
+    // Plan 101-22: what the server does not count as delivered is not SAVE_OK here either.
+    ['a 200 with an array that holds status OK', { body: [{ status: 'OK' }] }, [/^SAVE_FAILED HTTP 200\b/]],
+    ['a 200 with the bare text "OK"', { body: 'OK' }, [/^SAVE_FAILED HTTP 200\b/]],
+    ['a 200 with null', { body: null }, [/^SAVE_FAILED HTTP 200\b/]],
+    ['a 200 whose status is true', { body: { status: true } }, [/^SAVE_FAILED HTTP 200\b/]],
+    ['a 200 with another status', { body: { status: 'OKAY' } }, [/^SAVE_FAILED HTTP 200\b/]],
   ])('says what %s means and does not read back', (_name, answer, lines) => {
     canned('save', answer)
     const r = run()
@@ -335,6 +341,18 @@ describe('the save answers', () => {
     expect(said).toHaveLength(1)
     for (const line of lines) expect(said[0]).toMatch(line)
     expect(calls().map((c) => c.url)).toEqual([LOGIN_URL, SAVE_URL])
+  })
+
+  // Plan 101-22 (review S-IN-06): the server counts status OK in any letter case (saysOk in lib/gnet-position.ts).
+  it.each(['Ok', 'ok', 'oK'])('counts status %s as accepted, like the server', (status) => {
+    canned('save', { body: { status } })
+    const r = run()
+    expect(r.code).toBe(0)
+    expect(verdicts(r.out)).toEqual([
+      'SAVE_OK GNet accepted the test position (HTTP 200, status OK).',
+      'READBACK_OK GNet holds a position for this reservation and gave it back.',
+    ])
+    expect(calls().map((c) => c.url)).toEqual([LOGIN_URL, SAVE_URL, READ_URL])
   })
 })
 
@@ -426,6 +444,56 @@ describe('secrets', () => {
     const r = run()
     expect(r.code).toBe(1)
     expect(r.out).toContain('[hidden]')
+  })
+
+  // Plan 101-22 (review S-IN-06, T-101-99): the check of run() looks for the secrets as they were typed, so these
+  // cases look without regard to the letter case.
+  function noneInAnyCase(out: string, secrets = [USER, PASSWORD, TOKEN]) {
+    for (const secret of secrets) expect(out.toLowerCase()).not.toContain(secret.toLowerCase())
+  }
+
+  const SHOUTED = `bad token ${TOKEN.toUpperCase()} of ${USER.toUpperCase()} with ${PASSWORD.toUpperCase()}`
+
+  it.each<[string, Answer, string]>([
+    ['a 400', { status: 400, body: { error: SHOUTED } }, 'SAVE_REFUSED 400: GNet refused the position: '],
+    ['a 200 without status OK', { body: { status: 'ERROR', error: SHOUTED } }, 'SAVE_FAILED HTTP 200 but GNet did not answer status OK: '],
+    ['a 500', { status: 500, raw: SHOUTED }, 'SAVE_FAILED HTTP 500: '],
+  ])('are hidden when GNet repeats them in another letter case on %s', (_name, answer, start) => {
+    canned('save', answer)
+    const r = run()
+    expect(r.code).toBe(1)
+    noneInAnyCase(r.out)
+    expect(verdicts(r.out)).toEqual([`${start}bad token [hidden] of [hidden] with [hidden]`])
+  })
+
+  it('are matched character for character, so a dot of the username is no wildcard', () => {
+    const other = USER.replace('.', 'X')
+    canned('save', { status: 400, body: { error: `user ${other}` } })
+    expect(verdicts(run().out)).toEqual([`SAVE_REFUSED 400: GNet refused the position: user ${other}`])
+  })
+
+  it('are hidden in the JSON form too, when the whole answer is printed', () => {
+    canned('save', { status: 500, body: { message: `login ${USER.toUpperCase()} ${PASSWORD}` } })
+    const r = run()
+    noneInAnyCase(r.out, [USER, PASSWORD, JSON.stringify(PASSWORD).slice(1, -1)])
+    expect(verdicts(r.out)).toEqual(['SAVE_FAILED HTTP 500: {"message":"login [hidden] [hidden]"}'])
+  })
+
+  it('are hidden whole when the username stands inside the password', () => {
+    canned('save', { status: 400, body: { error: 'refused Fake-Login!2026 for FAKE-LOGIN' } })
+    const r = run([TX], 'test\nfake-login\nFake-Login!2026\n')
+    expect(r.out).not.toContain('!2026')
+    expect(verdicts(r.out)).toEqual(['SAVE_REFUSED 400: GNet refused the position: refused [hidden] for [hidden]'])
+  })
+
+  // No run of the script can reach the reason program with an empty secret, so the program is run by itself.
+  it.each([
+    ['three empty secrets', '\n\n\nplain words', 'plain words'],
+    ['one secret between two empty ones', '\nsomebody\n\nabout SomeBody', 'about [hidden]'],
+  ])('blank nothing for an empty one, with %s', (_name, input, said) => {
+    const program = /^READ_REASON='\n([\s\S]*?)\n'$/m.exec(text)?.[1] ?? ''
+    expect(program).not.toBe('')
+    expect(execFileSync(process.execPath, ['-e', program], { input, encoding: 'utf8' })).toBe(said)
   })
 })
 
