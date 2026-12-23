@@ -176,14 +176,26 @@ describe('GNet status push — STATUS-01..04 + guards (asserted at the pushGnetF
     expect(mockPushGnetForTransition).toHaveBeenCalledWith(expect.objectContaining(pushArgs('completed')))
   })
 
+  // F-37: this case used to cancel a PENDING partner booking, which pinned the defect (GNet was told CANCEL for a
+  // reservation the office never took). The mapping is now shown on a confirmed booking.
   it('STATUS-04 mapping: cancelled is handed to the push helper as cancelled', async () => {
-    buildSupabaseMock({ bookingData: { ...bookingRow, status: 'pending' } })
+    buildSupabaseMock({ bookingData: { ...bookingRow, status: 'confirmed' } })
     mockPushGnetForTransition.mockResolvedValueOnce(undefined)
 
     await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'cancelled' }))
     await flushAfterCallbacks()
 
     expect(mockPushGnetForTransition).toHaveBeenCalledWith(expect.objectContaining(pushArgs('cancelled')))
+  })
+
+  it('F-37: a pending partner booking is not cancelled through PATCH: 422 and nothing is pushed', async () => {
+    buildSupabaseMock({ bookingData: { ...bookingRow, status: 'pending' } })
+
+    const res = await PATCH(makePatchRequest({ id: BOOKING_UUID, status: 'cancelled' }))
+    await flushAfterCallbacks()
+
+    expect(res.status).toBe(422)
+    expect(mockPushGnetForTransition).not.toHaveBeenCalled()
   })
 
   it('D-03 guard: non-GNet booking does NOT call pushGnetForTransition', async () => {
