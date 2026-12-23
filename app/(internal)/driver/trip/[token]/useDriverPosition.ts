@@ -119,6 +119,8 @@ export function useDriverPosition({
     let waitRetries = 0
 
     const hidden = () => document.visibilityState === 'hidden'
+    /** What a hidden page gets says nothing about the phone; a refusal of Location is true whenever it comes. */
+    const tellsAboutPhone = (code: number) => code === PERMISSION_DENIED || !hidden()
 
     const clearTimer = () => {
       if (timer !== null) clearTimeout(timer)
@@ -227,7 +229,13 @@ export function useDriverPosition({
       errorsInRow = 0
       try {
         if (!navigator.geolocation) return phoneGaveUp('unavailable')
-        watchId = navigator.geolocation.watchPosition(onFix, (error) => phoneError(error.code), WATCH_OPTIONS)
+        watchId = navigator.geolocation.watchPosition(
+          onFix,
+          (error) => {
+            if (tellsAboutPhone(error.code)) phoneError(error.code)
+          },
+          WATCH_OPTIONS,
+        )
       } catch {
         phoneGaveUp('unavailable')
       }
@@ -263,7 +271,7 @@ export function useDriverPosition({
               if (!settled) keep(position)
               done()
             },
-            (error) => done(error.code),
+            (error) => done(tellsAboutPhone(error.code) ? error.code : undefined),
             FRESH_FIX_OPTIONS,
           )
         } catch {
@@ -376,12 +384,14 @@ export function useDriverPosition({
     const onVisibility = () => {
       if (hidden()) return
       askLock()
+      errorsInRow = 0
       if (denied) {
         // The driver may be back from the phone settings. The only moment the watch is registered again: a timer
         // would show the permission prompt over and over on a phone set to ask every time.
         startWatch()
       } else {
-        setState((now) => (now === 'denied' || now === 'unavailable' ? now : 'paused'))
+        // Only what was being shared can have been paused.
+        setState((now) => (now === 'sharing' || now === 'offline' ? 'paused' : now))
       }
       void run(true)
     }
