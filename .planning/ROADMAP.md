@@ -561,7 +561,26 @@ Plans:
   4. A real pilot trip with a partner on another platform is received, dispatched, status-pushed and closed with charge lines, and GNet grades it (LV-1 Pass).
   5. GNet's sign-off of the Farm In direction is received and recorded in the repo; only then may the existing `gnettest` robot bookings be removed with the Phase 100 purge command.
 
-**Plans**: TBD
+**Plans**: 13 plans (7 autonomous, documents and one read-only test, one executor at a time in number order; 6 live plans 102-08 to 102-13, not autonomous, written now and left open until each step really happens - no summary before that). No product code. Every owner choice is provisional (assumptions mode).
+
+Plans:
+**Waves 1 to 7** *(autonomous, one plan at a time; plans 102-01, 102-03, 102-04, 102-05 and 102-06 write the same document)*
+- [ ] 102-01-PLAN.md — Run procedure in Russian (docs/gnet), part 1: its frame, the table of all robot checks, the tracer case "Past pickup", what is known about the robot, the order of the live steps, deploy day as a pointer, the test set-up; the consistency test against the source; the empty record of the robot runs
+- [ ] 102-02-PLAN.md — Empty records of the live steps: the gate before the first run, the FI-8 record, the pilot record, the sign-off record with the English draft of the sign-off request
+- [ ] 102-03-PLAN.md — Run procedure, the case "Full lifecycle": the eight robot steps with FI-1, FI-2, FI-9 to FI-16, what the reservation holds (FI-3 to FI-7) and the driver's position (FI-17, both cases)
+- [ ] 102-04-PLAN.md — Run procedure, the rest of the robot run: partner update and cancel (FI-19, FI-20, FI-22 to FI-24), the second rejection case (FI-27), the checks without a case (FI-18, FI-30, CX-1, CX-3), evidence for GNet, grading the report and what to do with an item that is not cleared
+- [ ] 102-05-PLAN.md — Run procedure, the parts that wait for GNet: second test sender (FI-8), the "newly connected partner" scenario, the pilot trip (LV-1), the sign-off, the removal of the test reservations
+- [ ] 102-06-PLAN.md — Finish the procedure ("when something goes wrong", final test case) and the readiness list: what exists and what is open on 2026-12-23 for every part, and every gap as a finding for the owner
+- [ ] 102-07-PLAN.md — Owner page: the provisional choices, fourteen questions only the owner can answer, the assumptions about the robot, the findings, his steps in order, five more questions for GNet
+
+**Waves 8 to 13** *(live, not autonomous, in this order; each starts only when the record of the step before it allows it)*
+- [ ] 102-08-PLAN.md — [BLOCKING, not autonomous] Gate before the first robot run: the owner's answers, deploy day through the hold plans 99-11, 100-26 and 101-11 (116, 117, 121, 122, 123, then the code with position sharing off), the check lists, the test set-up, the gate line
+- [ ] 102-09-PLAN.md — [not autonomous] Robot run after deploy day, graded check by check into the record; items that are not cleared sorted (our behaviour, evidence, GNet's reading); repeated until nothing is ours to fix
+- [ ] 102-10-PLAN.md — [not autonomous, waits for GNet] FI-8 with the second test sender: the second partner record marked as test, the account-number scenario, the grade
+- [ ] 102-11-PLAN.md — [not autonomous, waits for GNet] Pilot trip with a real partner: checks before the day, the trip to its closing charge lines, GNet's grade of LV-1; no trip data in the repo
+- [ ] 102-12-PLAN.md — [not autonomous] Sign-off: the owner sends the request, GNet's sentence is recorded word for word, CERT-03 is ticked
+- [ ] 102-13-PLAN.md — [BLOCKING, not autonomous] After the recorded sign-off: the evidence hold of the test senders released by the owner's decision, the purge listing read by the owner, the delete run by the owner
+
 **Owner decisions before planning**: Who asks GNet for the sign-off and how it is evidenced; whether to run the robot after each earlier phase as a progress check (cheap, shows the baseline moving).
 **Planning notes**: The request for the second test sender and the pilot was emailed to support@grdd.net on 2026-12-14; if GNet has not answered by the time Phase 101 ends, Phase 102 starts with the parts that need nothing from GNet (procedure, robot re-run) and finishes when FI-8 and LV-1 become gradable.
 
