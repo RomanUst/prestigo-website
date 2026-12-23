@@ -11,7 +11,20 @@ vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: vi.fn(() => ({ from: fromMock })),
 }))
 
+import { BOOKING_STATUSES } from '@/lib/booking-status'
 import { attachGnetInfo } from '@/lib/gnet-booking-info'
+import {
+  loadPositionSummaries,
+  POSITION_EARLY_CODES,
+  POSITION_SILENT_AFTER_MS,
+  positionWindow,
+  summarizeGnetPosition,
+  type PositionFacts,
+  type PositionLedgerRow,
+  type PositionWindow,
+} from '@/lib/gnet-position-info'
+import { isPositionWindowStatus } from '@/lib/gnet-position-rules'
+import { latestFunctionBody, loadMigration } from './helpers/latest-migration'
 
 const NOW = Date.parse('2026-12-23T10:00:00.000Z')
 /** ISO text of a moment `seconds` before the test clock. */
@@ -209,5 +222,299 @@ describe('attachGnetInfo: the position of a partner trip on its way', () => {
     const [row] = await attachGnetInfo([trip('g1')])
 
     expect(row.gnet?.position).toMatchObject({ lastDeliveredAt: ago(40), deliveredCount: 4 })
+  })
+})
+
+// == Task 2: every state, from facts and a fixed clock ================================================================
+
+const step = (code: string, extra: Partial<PositionLedgerRow> = {}): PositionLedgerRow => ({
+  code,
+  kind: 'status',
+  state: 'delivered',
+  delivered_at: ago(3600),
+  ...extra,
+})
+
+const EMPTY = {
+  waitingFor: null,
+  lastDeliveredAt: null,
+  deliveredCount: 0,
+  silentMinutes: null,
+  phoneState: null,
+  errorCode: null,
+}
+
+describe('positionWindow: the database gate, read from what the list holds', () => {
+  const onTheWay = [step('CONFIRMED'), step('ASSIGNED'), step('EN_ROUTE', { delivered_at: ago(300) })]
+  const read = (status: string | null, extra: Partial<Parameters<typeof positionWindow>[0]> = {}) =>
+    positionWindow({ status, exchangeClosed: false, ledger: onTheWay, ...extra })
+
+  it.each(['unpaid', 'pending', 'confirmed', 'assigned'])('%s has not started', (status) => {
+    expect(read(status)).toEqual({ state: 'not_started' })
+  })
+
+  it.each(['on_board', 'completed', 'cancelled', 'no_show'])('%s has ended', (status) => {
+    expect(read(status)).toEqual({ state: 'ended' })
+  })
+
+  it.each([null, '', 'arrived', 'something_new'])('a status it does not know (%s) is unknown', (status) => {
+    expect(read(status)).toEqual({ state: 'unknown' })
+  })
+
+  describe.each(['en_route', 'on_location'])('%s', (status) => {
+    it('is open from the moment EN_ROUTE reached GNet', () => {
+      expect(read(status)).toEqual({ state: 'open', enRouteAt: ago(300) })
+    })
+
+    it('has ended when the exchange is closed, also with the ledger unread', () => {
+      expect(read(status, { exchangeClosed: true })).toEqual({ state: 'ended' })
+      expect(read(status, { exchangeClosed: true, ledger: null })).toEqual({ state: 'ended' })
+    })
+
+    it.each(['PASSENGER_ON_BOARD', 'COMPLETE', 'CLOSE', 'CANCEL', 'REJECT', 'NO_SHOW'])(
+      'has ended once %s was planned, in whatever state the row is',
+      (code) => {
+        for (const state of ['pending', 'sending', 'failed', 'exhausted', 'refused', 'delivered', 'superseded']) {
+          expect(read(status, { ledger: [...onTheWay, step(code, { state, delivered_at: null })] })).toEqual({
+            state: 'ended',
+          })
+        }
+      },
+    )
+
+    it('is not ended by a later code of another kind than status', () => {
+      const ledger = [...onTheWay, step('CLOSE', { kind: 'update' })]
+      expect(read(status, { ledger })).toEqual({ state: 'open', enRouteAt: ago(300) })
+    })
+
+    it('is unknown when the ledger could not be read', () => {
+      expect(read(status, { ledger: null })).toEqual({ state: 'unknown' })
+    })
+
+    it.each([
+      ['no row at all', []],
+      ['only earlier codes', [step('CONFIRMED'), step('ASSIGNED')]],
+      ['EN_ROUTE not delivered yet', [step('EN_ROUTE', { state: 'failed', delivered_at: null })]],
+      ['an EN_ROUTE update only', [step('EN_ROUTE', { kind: 'update' })]],
+    ])('waits for EN_ROUTE with %s', (_name, ledger) => {
+      expect(read(status, { ledger })).toEqual({ state: 'waiting' })
+    })
+  })
+})
+
+describe('summarizeGnetPosition: the clock', () => {
+  const open = (enRouteSecondsAgo: number): PositionWindow => ({ state: 'open', enRouteAt: ago(enRouteSecondsAgo) })
+  const facts = (extra: Partial<PositionFacts> = {}): PositionFacts => ({
+    gps_last_delivered_at: null,
+    gps_delivered_count: 0,
+    gps_last_error: null,
+    gps_last_error_at: null,
+    gps_phone_state: null,
+    gps_phone_state_at: null,
+    ...extra,
+  })
+  const delivered = (secondsAgo: number) => facts({ gps_last_delivered_at: ago(secondsAgo), gps_delivered_count: 7 })
+  const summarize = (window: PositionWindow, f: PositionFacts | null | 'unreadable') =>
+    summarizeGnetPosition({ window, facts: f, nowMs: NOW })
+
+  it('keeps the limit of silence at 120 seconds', () => {
+    expect(POSITION_SILENT_AFTER_MS).toBe(120_000)
+  })
+
+  it.each([0, 119, 120])('a delivery %i seconds ago is arriving', (seconds) => {
+    expect(summarize(open(3600), delivered(seconds))).toEqual({
+      ...EMPTY,
+      state: 'arriving',
+      lastDeliveredAt: ago(seconds),
+      deliveredCount: 7,
+    })
+  })
+
+  it.each([
+    [121, 2],
+    [299, 4],
+    [600, 10],
+  ])('a delivery %i seconds ago is none for %i whole minutes', (seconds, minutes) => {
+    expect(summarize(open(2400), delivered(seconds))).toEqual({
+      ...EMPTY,
+      state: 'none',
+      lastDeliveredAt: ago(seconds),
+      deliveredCount: 7,
+      silentMinutes: minutes,
+    })
+  })
+
+  it('gives the phone its first two minutes after EN_ROUTE before it says none', () => {
+    for (const seconds of [60, 120]) {
+      expect(summarize(open(seconds), facts())).toEqual({ ...EMPTY, state: 'waiting', waitingFor: 'first_position' })
+    }
+    expect(summarize(open(300), facts())).toEqual({ ...EMPTY, state: 'none', silentMinutes: 5 })
+  })
+
+  it('counts the silence from the later of the last delivery and EN_ROUTE', () => {
+    expect(summarize(open(180), delivered(600))).toMatchObject({ state: 'none', silentMinutes: 3 })
+    expect(summarize(open(60), delivered(600))).toMatchObject({ state: 'waiting', waitingFor: 'first_position' })
+  })
+
+  it('claims nothing when there is no time to count from', () => {
+    expect(summarize({ state: 'open', enRouteAt: null }, facts())).toEqual({ ...EMPTY, state: 'unknown' })
+  })
+
+  it('uses the server clock when none is passed', () => {
+    expect(summarizeGnetPosition({ window: open(3600), facts: delivered(121) }).state).toBe('none')
+  })
+
+  describe('a refused permission or no position on the phone', () => {
+    const phone = (state: string, secondsAgo: number | null, extra: Partial<PositionFacts> = {}) =>
+      facts({ gps_phone_state: state, gps_phone_state_at: secondsAgo === null ? null : ago(secondsAgo), ...extra })
+
+    it.each(['denied', 'unavailable'])('%s later than the last delivery is not_shared, however short the silence', (state) => {
+      const f = phone(state, 5, { gps_last_delivered_at: ago(30), gps_delivered_count: 3 })
+      expect(summarize(open(3600), f)).toEqual({
+        ...EMPTY,
+        state: 'not_shared',
+        phoneState: state,
+        lastDeliveredAt: ago(30),
+        deliveredCount: 3,
+      })
+    })
+
+    it.each(['denied', 'unavailable'])('%s with no delivery at all is not_shared, in the first two minutes too', (state) => {
+      expect(summarize(open(10), phone(state, 5))).toMatchObject({ state: 'not_shared', phoneState: state })
+      expect(summarize(open(900), phone(state, 600))).toMatchObject({ state: 'not_shared', silentMinutes: null })
+    })
+
+    it('is ignored when a position reached GNet after it', () => {
+      const f = phone('denied', 60, { gps_last_delivered_at: ago(30), gps_delivered_count: 3 })
+      expect(summarize(open(3600), f)).toMatchObject({ state: 'arriving', phoneState: null })
+    })
+
+    it('says nothing of its own while the phone is sharing', () => {
+      expect(summarize(open(900), phone('sharing', 1))).toMatchObject({ state: 'none', phoneState: null })
+    })
+  })
+
+  describe('the last error', () => {
+    const failed = (errorSecondsAgo: number, extra: Partial<PositionFacts> = {}) =>
+      facts({ gps_last_error: 'http_403', gps_last_error_at: ago(errorSecondsAgo), ...extra })
+
+    it('is told while it is later than the last delivery', () => {
+      expect(summarize(open(900), failed(10, { gps_last_delivered_at: ago(600) })).errorCode).toBe('http_403')
+      expect(summarize(open(900), failed(10)).errorCode).toBe('http_403')
+      expect(summarize(open(60), failed(10))).toMatchObject({ state: 'waiting', errorCode: 'http_403' })
+    })
+
+    it('is not told once a position reached GNet after it, or in the same write', () => {
+      expect(summarize(open(900), failed(60, { gps_last_delivered_at: ago(30) })).errorCode).toBeNull()
+      expect(summarize(open(900), failed(30, { gps_last_delivered_at: ago(30) })).errorCode).toBeNull()
+    })
+  })
+
+  it.each([
+    ['not_started', null],
+    ['ended', null],
+    ['unknown', null],
+    ['waiting', 'en_route'],
+  ] as const)('a window that is %s gives that state with the facts empty', (state, waitingFor) => {
+    const full = facts({
+      gps_last_delivered_at: ago(10),
+      gps_delivered_count: 5,
+      gps_last_error: 'timeout',
+      gps_last_error_at: ago(1),
+      gps_phone_state: 'denied',
+      gps_phone_state_at: ago(1),
+    })
+    expect(summarize({ state }, full)).toEqual({ ...EMPTY, state, waitingFor })
+  })
+
+  it('facts that could not be read give unknown for an open window', () => {
+    expect(summarize(open(900), 'unreadable')).toEqual({ ...EMPTY, state: 'unknown' })
+  })
+
+  it('no current assignment row means nothing delivered yet, not unknown', () => {
+    expect(summarize(open(60), null)).toMatchObject({ state: 'waiting', waitingFor: 'first_position' })
+    expect(summarize(open(300), null)).toMatchObject({ state: 'none', silentMinutes: 5 })
+  })
+
+  it.each([undefined, null, -3, Number.NaN, Infinity, 'many', {}])('a delivered count of %s reads 0', (value) => {
+    const f = { ...delivered(10), gps_delivered_count: value } as unknown as PositionFacts
+    expect(summarize(open(900), f).deliveredCount).toBe(0)
+  })
+
+  it('a delivered count is a whole number', () => {
+    const f = { ...delivered(10), gps_delivered_count: 2.9 }
+    expect(summarize(open(900), f).deliveredCount).toBe(2)
+  })
+
+  it('a time that cannot be parsed reads as absent', () => {
+    const f = facts({ gps_last_delivered_at: 'soon', gps_delivered_count: 2 })
+    expect(summarize(open(300), f)).toMatchObject({ state: 'none', lastDeliveredAt: null, silentMinutes: 5 })
+    expect(summarize({ state: 'open', enRouteAt: 'soon' }, delivered(600))).toMatchObject({ silentMinutes: 10 })
+  })
+
+  it('carries states, times, counts and codes only', () => {
+    const summary = summarize(open(900), delivered(10))
+    expect(Object.keys(summary).sort()).toEqual(
+      ['deliveredCount', 'errorCode', 'lastDeliveredAt', 'phoneState', 'silentMinutes', 'state', 'waitingFor'],
+    )
+  })
+})
+
+describe('a booking with two GNet records (A-10)', () => {
+  it.each(['en_route', 'on_location'])('is unknown while %s, and its assignment is not read', async (status) => {
+    wire({
+      gnet_bookings: ok([gnetRecord('g1'), gnetRecord('g1')]),
+      gnet_status_pushes: ok([ledgerRow('g1', 'EN_ROUTE')]),
+      driver_assignments: ok([assignment('g1', { gps_last_delivered_at: ago(30) })]),
+    })
+
+    const [row] = await attachGnetInfo([trip('g1', status)])
+
+    expect(row.gnet?.position).toEqual({ ...EMPTY, state: 'unknown' })
+    expect(assignmentReads()).toBe(0)
+  })
+})
+
+describe('parity with the database gate and the rules of a position', () => {
+  const gate = latestFunctionBody('driver_position_report')
+  const quoted = (list: string) => [...list.matchAll(/'([A-Za-z_]+)'/g)].map((m) => m[1])
+
+  it('knows the same four early codes as the later-code check', () => {
+    const codes = /s\.code NOT IN \(([^)]*)\)/.exec(gate)
+    expect(codes).not.toBeNull()
+    expect([...POSITION_EARLY_CODES]).toEqual(quoted(codes![1]))
+    expect(POSITION_EARLY_CODES).toHaveLength(4)
+  })
+
+  it('opens the window in the two statuses of the rules module and of the gate', () => {
+    const open = BOOKING_STATUSES.filter(
+      (status) => positionWindow({ status, exchangeClosed: false, ledger: [step('EN_ROUTE')] }).state === 'open',
+    )
+    expect(open).toEqual(BOOKING_STATUSES.filter((status) => isPositionWindowStatus(status)))
+    const statuses = /v_status NOT IN \(([^)]*)\)/.exec(gate)
+    expect([...open].sort()).toEqual(quoted(statuses![1]).sort())
+  })
+
+  it('reads only gps_ columns that migration 123 adds', async () => {
+    wire({})
+    await loadPositionSummaries(
+      [
+        {
+          bookingId: 'g1',
+          status: 'en_route',
+          driverId: 'd1',
+          exchangeClosed: false,
+          gnetRows: 1,
+          ledger: [step('EN_ROUTE')],
+        },
+      ],
+      { from: fromMock },
+    )
+    const added = [...loadMigration('123_driver_position.sql').matchAll(/ADD COLUMN IF NOT EXISTS (gps_\w+)/g)].map(
+      (m) => m[1],
+    )
+    const read = selects[0].columns.match(/gps_\w+/g) ?? []
+    expect(read.length).toBeGreaterThan(0)
+    for (const column of read) expect(added).toContain(column)
   })
 })
