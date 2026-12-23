@@ -11,6 +11,14 @@ vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: vi.fn(() => ({ from: fromMock })),
 }))
 
+// The real module behind a spy, so one case can make the summary itself throw.
+vi.mock('@/lib/gnet-position-info', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/gnet-position-info')>()
+  return { ...actual, loadPositionSummaries: vi.fn(actual.loadPositionSummaries) }
+})
+
+import { readdirSync, readFileSync } from 'fs'
+import { join, relative } from 'path'
 import { BOOKING_STATUSES } from '@/lib/booking-status'
 import { attachGnetInfo } from '@/lib/gnet-booking-info'
 import {
@@ -516,5 +524,151 @@ describe('parity with the database gate and the rules of a position', () => {
     const read = selects[0].columns.match(/gps_\w+/g) ?? []
     expect(read.length).toBeGreaterThan(0)
     for (const column of read) expect(added).toContain(column)
+  })
+})
+
+// == Task 3: tolerance before the apply, and the one place that may name a gps_ column ================================
+
+describe('when the delivery facts cannot be read', () => {
+  const rows = () => [trip('g-secret-1'), trip('g2', 'on_location'), trip('g3', 'assigned'), trip('g4', 'completed')]
+  const answers = (assignments: Answer | (() => Promise<Answer>)) => ({
+    gnet_bookings: ok([gnetRecord('g-secret-1'), gnetRecord('g2'), gnetRecord('g3'), gnetRecord('g4')]),
+    gnet_status_pushes: ok([ledgerRow('g-secret-1', 'EN_ROUTE'), ledgerRow('g2', 'EN_ROUTE')]),
+    driver_assignments: assignments,
+  })
+  const MISSING_COLUMN: Answer = {
+    data: null,
+    error: { code: '42703', message: 'column driver_assignments.gps_last_delivered_at does not exist (secret detail)' },
+  }
+
+  /** The rows as the list shows them with the switch off: the earlier fields, which a failed read must not touch. */
+  async function switchedOff() {
+    delete process.env.GNET_POSITION_SHARING
+    wire(answers(MISSING_COLUMN))
+    const out = await attachGnetInfo(rows())
+    process.env.GNET_POSITION_SHARING = 'on'
+    return out
+  }
+
+  const withoutPosition = (out: Awaited<ReturnType<typeof attachGnetInfo>>) =>
+    out.map((row) => {
+      if (!row.gnet) return row
+      const { position: _position, ...gnet } = row.gnet
+      return { ...row, gnet }
+    })
+
+  const logged = () => vi.mocked(console.error).mock.calls
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.mocked(console.error).mockRestore()
+  })
+
+  it.each([
+    ['the column does not exist yet', () => MISSING_COLUMN, '42703'],
+    ['an error without a code', () => ({ data: null, error: { message: 'secret detail' } }), 'unknown'],
+    ['a rejected read', () => () => Promise.reject(new Error('secret detail g-secret-1')), 'exception'],
+  ] as const)('%s: every earlier field stays, inside the window the state is unknown', async (_name, answer, code) => {
+    const before = await switchedOff()
+    wire(answers(answer()))
+
+    const out = await attachGnetInfo(rows())
+
+    expect(withoutPosition(out)).toEqual(before)
+    expect(out.map((r) => r.gnet?.position?.state)).toEqual(['unknown', 'unknown', 'not_started', 'ended'])
+    expect(logged()).toEqual([[`[gnet-position-info] read failed code=${code}`]])
+  })
+
+  it('a summary that throws leaves the rows with gnet intact and without position, and logs one code', async () => {
+    const before = await switchedOff()
+    wire(answers(ok([])))
+    vi.mocked(loadPositionSummaries).mockRejectedValueOnce(new Error('secret detail g-secret-1 d1'))
+
+    const out = await attachGnetInfo(rows())
+
+    expect(out).toEqual(before)
+    expect(out.every((r) => r.gnet && !('position' in r.gnet))).toBe(true)
+    expect(logged()).toEqual([['[gnet-booking-info] position summary failed code=exception']])
+  })
+
+  it('a failed ledger read gives unknown to the rows on their way, and their assignments are not asked', async () => {
+    wire({
+      ...answers(ok([])),
+      gnet_status_pushes: { data: null, error: { code: '57014', message: 'secret detail' } },
+    })
+
+    const out = await attachGnetInfo(rows())
+
+    expect(out.map((r) => r.gnet?.position?.state)).toEqual(['unknown', 'unknown', 'not_started', 'ended'])
+    expect(assignmentReads()).toBe(0)
+    expect(logged()).toEqual([['[gnet-booking-info] push ledger read failed code=57014']])
+  })
+
+  it('asks once, for the three bookings inside the window out of fifty', async () => {
+    const all = Array.from({ length: 50 }, (_, i) => `g${i}`)
+    const inside = ['g7', 'g23', 'g41']
+    // The rest: not started, ended, on the way with EN_ROUTE pending, or on the way with the exchange closed.
+    const statusOf = (id: string, i: number) =>
+      inside.includes(id) ? 'en_route' : (['assigned', 'completed', 'en_route', 'on_location'] as const)[i % 4]
+    wire({
+      gnet_bookings: ok(all.map((id, i) => gnetRecord(id, i % 4 === 3 && !inside.includes(id) ? { exchange_closed_at: ago(5) } : {}))),
+      gnet_status_pushes: ok(inside.map((id) => ledgerRow(id, 'EN_ROUTE'))),
+    })
+
+    const out = await attachGnetInfo(all.map((id, i) => trip(id, statusOf(id, i))))
+
+    expect(assignmentReads()).toBe(1)
+    expect(filters.filter((f) => f.table === 'driver_assignments')).toEqual([
+      { table: 'driver_assignments', column: 'booking_id', values: inside },
+    ])
+    expect(out.every((r) => r.gnet?.position !== undefined)).toBe(true)
+  })
+})
+
+describe('source scan: where the delivery-fact columns may be named', () => {
+  const ROOT = process.cwd()
+  const OWN = 'lib/gnet-position-info.ts'
+
+  function sources(dir: string): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) return entry.name === 'node_modules' || entry.name === '__tests__' ? [] : sources(path)
+      return /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(entry.name) && !/\.(test|spec)\./.test(entry.name) ? [path] : []
+    })
+  }
+  const read = (file: string) => readFileSync(join(ROOT, file), 'utf8')
+
+  it('names a gps_ column in one application file only', () => {
+    const naming = ['app', 'lib', 'components']
+      .flatMap((dir) => sources(join(ROOT, dir)))
+      .filter((path) => readFileSync(path, 'utf8').includes('gps_'))
+      .map((path) => relative(ROOT, path))
+
+    expect(
+      naming,
+      `only ${OWN} may name a gps_ column: the columns exist only after migration 123, and a select that names a ` +
+        `missing column fails as a whole. Files naming one: ${naming.join(', ')}`,
+    ).toEqual([OWN])
+  })
+
+  it.each([
+    ['lib/gnet-booking-info.ts', 'GNET_INFO_SELECT'],
+    ['lib/fleet-vehicle.ts', 'ASSIGNMENT_SELECT'],
+    ['app/(internal)/driver/trip/[token]/TripScreenForToken.tsx', 'TRIP_SELECT'],
+  ])('%s keeps %s free of them', (file, constant) => {
+    const source = read(file)
+    const start = source.indexOf(`const ${constant} =`)
+    expect(start).toBeGreaterThan(-1)
+    expect(source.slice(start, source.indexOf('\n\n', start))).not.toContain('gps_')
+  })
+
+  it('reads the facts without the relay, the exchange log or a coordinate of the stop marks', () => {
+    const source = read(OWN)
+    const imports = [...source.matchAll(/from '([^']+)'/g)].map((m) => m[1])
+
+    expect(imports).not.toContain('@/lib/gnet-position')
+    expect(imports.filter((name) => /gnet-exchange/.test(name))).toEqual([])
+    expect(source).not.toMatch(/(arrived|left)_(lat|lng|accuracy)|booking_stop_marks|latitude|longitude/)
   })
 })
