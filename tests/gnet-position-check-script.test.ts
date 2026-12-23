@@ -222,3 +222,161 @@ describe('one full run', () => {
     expect(calls()[2].stdin).toContain(`header = "token: ${TOKEN}"`)
   })
 })
+
+describe('refusals before anything is asked or sent', () => {
+  it.each<[string, string[]]>([
+    ['no argument', []],
+    ['a short transaction id', ['abc1234']],
+    ['a long transaction id', ['a'.repeat(65)]],
+    ['an id with an underscore', ['fake_tx_101_10']],
+    ['the flag without an id', ['--read-only']],
+    ['the flag before the id', ['--read-only', TX]],
+    ['a second argument that is not the flag', [TX, '--force']],
+    ['an empty second argument', [TX, '']],
+    ['a third argument', [TX, '--read-only', 'more']],
+  ])('refuses %s', (_name, args) => {
+    const r = run(args, CONFIRMED)
+    expect(r.code).toBe(1)
+    expect(r.out).toMatch(/Usage|Refusing/)
+    expect(r.out).not.toContain('Type the word test')
+    expect(calls()).toHaveLength(0)
+  })
+
+  it.each([
+    ['an empty username', `test\n\n${PASSWORD}\n`],
+    ['an empty password', `test\n${USER}\n\n`],
+    ['the end of the input after the word', 'test\n'],
+  ])('sends nothing with %s', (_name, input) => {
+    const r = run([TX], input)
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('Nothing was sent')
+    expect(calls()).toHaveLength(0)
+  })
+})
+
+describe('the typed confirmation', () => {
+  it.each([
+    ['an empty line', `\n${USER}\n${PASSWORD}\n`],
+    ['Test', `Test\n${USER}\n${PASSWORD}\n`],
+    ['yes', `yes\n${USER}\n${PASSWORD}\n`],
+    ['the word with a space', `test \n${USER}\n${PASSWORD}\n`],
+    ['the end of the input', ''],
+  ])('sends nothing and costs no sign-in after %s', (_name, input) => {
+    const r = run([TX], input)
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('Nothing was sent')
+    expect(calls()).toHaveLength(0)
+    expect(r.out).not.toMatch(/GNet username|GNet password/)
+  })
+
+  it('is not asked with --read-only, where the first input line is the username', () => {
+    const r = run([TX, '--read-only'])
+    expect(r.out).not.toContain('Type the word test')
+    expect(JSON.parse(calls()[0].stdin)).toEqual({ uid: USER, pw: PASSWORD })
+  })
+})
+
+describe('the login answers', () => {
+  it.each<[string, Answer, RegExp]>([
+    ['429', { status: 429, body: { success: false } }, /429.*GNet refuses more sign-ins.*[Ww]ait 15 minutes/],
+    ['an e-mail code prompt', { body: { success: true, mfaRequired: true } }, /e-mail verification.*GATEWAY role/],
+    ['a refused password', { status: 401, body: { success: false, message: 'no' } }, /401/],
+    ['a server error', { status: 500, raw: '<html>\n<body>down</body>' }, /500/],
+    ['a 200 that is not JSON', { raw: 'hello' }, /not readable/],
+    ['a 200 without success', { body: { success: false, legacy: TOKEN } }, /did not report success/],
+    ['a 200 without a legacy token', { body: { success: true, token: 'x' } }, /no legacy token/],
+    ['an empty legacy token', { body: { success: true, legacy: '' } }, /no legacy token/],
+    ['no answer', { exit: 28 }, /no answer/],
+  ])('prints one plain line on %s and stops after the one call', (_name, answer, line) => {
+    canned('login', answer)
+    const r = run()
+    expect(r.code).toBe(1)
+    const said = verdicts(r.out)
+    expect(said).toHaveLength(1)
+    expect(said[0]).toMatch(/^LOGIN_FAILED\b/)
+    expect(said[0]).toMatch(line)
+    expect(said[0]).toContain('No position was sent.')
+    expect(calls().map((c) => c.url)).toEqual([LOGIN_URL])
+  })
+})
+
+describe('the save answers', () => {
+  it.each<[string, Answer, RegExp[]]>([
+    ['401', { status: 401, body: { error: 'Unauthorized, missing user token' } }, [
+      /^SAVE_REFUSED 401\b/, /does not accept this login's token/, /question for GNet/, /not a fault of the phone/, /switched off/,
+    ]],
+    ['403', { status: 403, body: { error: 'Forbidden' } }, [
+      /^SAVE_REFUSED 403\b/, /may not report a position for this reservation/, /switched off/,
+    ]],
+    ['404', { status: 404, body: { error: 'Trip not found' } }, [/^SAVE_REFUSED 404\b/, /does not know this transaction id/]],
+    ['400', { status: 400, body: { error: 'latitude is required' } }, [/^SAVE_REFUSED 400\b/, /latitude is required/]],
+    ['500', { status: 500, body: { error: 'Internal server error' } }, [/^SAVE_FAILED HTTP 500\b/, /Internal server error/]],
+    ['429', { status: 429, raw: 'slow down' }, [/^SAVE_FAILED HTTP 429\b/, /slow down/]],
+    ['no answer', { exit: 7 }, [/^SAVE_FAILED\b/, /no answer/]],
+    ['a 200 without status OK', { body: { status: 'ERROR' } }, [/^SAVE_FAILED HTTP 200\b/, /"status":"ERROR"/]],
+    ['a 200 that is not JSON', { raw: 'OK' }, [/^SAVE_FAILED HTTP 200\b/]],
+  ])('says what %s means and does not read back', (_name, answer, lines) => {
+    canned('save', answer)
+    const r = run()
+    expect(r.code).toBe(1)
+    const said = verdicts(r.out)
+    expect(said).toHaveLength(1)
+    for (const line of lines) expect(said[0]).toMatch(line)
+    expect(calls().map((c) => c.url)).toEqual([LOGIN_URL, SAVE_URL])
+  })
+})
+
+describe('the read-back', () => {
+  it('reads again after an empty first answer', () => {
+    canned('read', { status: 201, body: NOT_FOUND }, 1)
+    const r = run()
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('location-not-found')
+    expect(r.out).toMatch(/^READBACK_OK\b/m)
+    expect(sequence()).toEqual(['login', 'save', 'sleep 4', 'read', 'sleep 4', 'read'])
+  })
+
+  it.each<[string, Answer]>([
+    ['location-not-found', { status: 201, body: NOT_FOUND }],
+    ['a 200 with zero coordinates', { body: NOT_FOUND }],
+    ['a 200 without a location', { body: { code: 'EN_ROUTE' } }],
+    ['a 201 with coordinates', { status: 201, body: FOUND }],
+    ['a server error', { status: 500, raw: 'down' }],
+    ['no answer', { exit: 28 }],
+  ])('gives up after three reads of %s', (_name, answer) => {
+    canned('read', answer)
+    const r = run()
+    expect(r.code).toBe(1)
+    expect(r.out).toMatch(/^SAVE_OK\b/m)
+    expect(r.out).toMatch(/^READBACK_EMPTY\b.*GNet keeps a position for about two minutes/m)
+    expect(r.out).not.toMatch(/^READBACK_OK\b/m)
+    expect(calls().map((c) => c.url)).toEqual([LOGIN_URL, SAVE_URL, READ_URL, READ_URL, READ_URL])
+  })
+
+  it.each([401, 403])('stops at once on %i', (status) => {
+    canned('read', { status, body: { error: 'no' } })
+    const r = run()
+    expect(r.code).toBe(1)
+    expect(r.out).toMatch(new RegExp(`^READBACK_REFUSED ${status}\\b`, 'm'))
+    expect(calls().map((c) => c.url)).toEqual([LOGIN_URL, SAVE_URL, READ_URL])
+  })
+})
+
+describe('--read-only', () => {
+  it('sends nothing and only reads, without a wait before the first read', () => {
+    const r = run([TX, '--read-only'])
+    expect(r.code).toBe(0)
+    expect(r.out).toMatch(/^READBACK_OK\b/m)
+    expect(r.out).not.toContain('SAVE_')
+    expect(sequence()).toEqual(['login', 'read'])
+    expect(calls().map((c) => c.url)).toEqual([LOGIN_URL, READ_URL])
+  })
+
+  it('exits 1 when GNet holds no position', () => {
+    canned('read', { status: 201, body: NOT_FOUND })
+    const r = run([TX, '--read-only'])
+    expect(r.code).toBe(1)
+    expect(r.out).toMatch(/^READBACK_EMPTY\b/m)
+    expect(sequence()).toEqual(['login', 'read', 'sleep 4', 'read', 'sleep 4', 'read'])
+  })
+})
