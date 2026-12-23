@@ -28,9 +28,10 @@ import {
  *
  * The hook gives up, and tells dispatch why without a place, on a refusal of Location, on two errors in a row, after a
  * minute without a usable fix (from the start, and again from every time the watch is registered anew) and when the
- * held fix has grown too old to send. Errors a hidden page gets are not counted. A report is repeated at the pace of
- * the send loop until the route answers `accepted`, the phone has a usable fix again, or the hook stops; a repeat reads
- * nothing from the phone.
+ * held fix has grown too old to send. After a refusal that minute ends in `unavailable` only if the new watch gave a
+ * fix, however coarse; a silent one leaves `denied`. Errors a hidden page gets are not counted. A report is repeated at
+ * the pace of the send loop until the route answers `accepted`, the phone has a usable fix again, or the hook stops; a
+ * repeat reads nothing from the phone.
  *
  * What the state says. `off`: not enabled, outside the window, or stopped. `starting`: no position accepted yet and
  * nothing known to be wrong. `sharing`: the server accepts the positions. `waiting`: the phone has a position and the
@@ -131,6 +132,8 @@ export function useDriverPosition({
     let timer: ReturnType<typeof setTimeout> | null = null
     /** Runs after the watch is registered, until a usable fix or a refusal of Location. */
     let startTimer: ReturnType<typeof setTimeout> | null = null
+    /** The watch registered last has delivered a fix, usable or not. */
+    let watchGaveFix = false
     let abortRequest: (() => void) | null = null
     let endFreshFix: (() => void) | null = null
     let errorsInRow = 0
@@ -266,10 +269,14 @@ export function useDriverPosition({
     const startWatch = () => {
       stopWatch()
       errorsInRow = 0
+      watchGaveFix = false
       try {
         if (!navigator.geolocation) return phoneGaveUp('unavailable')
         watchId = navigator.geolocation.watchPosition(
-          onFix,
+          (position) => {
+            watchGaveFix = true
+            onFix(position)
+          },
           (error) => {
             if (tellsAboutPhone(error.code)) phoneError(error.code)
           },
@@ -286,7 +293,9 @@ export function useDriverPosition({
       startTimer = setTimeout(() => {
         startTimer = null
         if (hidden()) awaitFirstFix()
-        else phoneGaveUp('unavailable')
+        // After a refusal a silent watch proves nothing, the permission question may still be open: only a fix, however
+        // coarse, shows that Location is allowed again and that the refusal is no longer the reason.
+        else if (!denied || watchGaveFix) phoneGaveUp('unavailable')
       }, FIRST_FIX_LIMIT_MS)
     }
 
