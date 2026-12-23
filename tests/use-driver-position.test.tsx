@@ -919,16 +919,13 @@ describe('useDriverPosition: Location allowed again on a phone that gives no usa
     await show()
   }
 
-  it.each([
-    ['only coarse fixes', coarse],
-    ['nothing at all', () => flush()],
-  ])('gives up a minute after the watch is registered again when it gives %s', async (_name, gives) => {
+  it('gives up a minute after the watch is registered again when it gives only coarse fixes', async () => {
     const hook = mount()
     await advance(20_000)
     await watchError(1)
     await back()
     expect(watchPosition).toHaveBeenCalledTimes(2)
-    await gives()
+    await coarse()
 
     await advance(59_999)
     expect(hook.result.current).toEqual({ state: 'denied' })
@@ -939,12 +936,54 @@ describe('useDriverPosition: Location allowed again on a phone that gives no usa
     expect(bodies()).toEqual([{ state: 'denied' }, { state: 'unavailable' }])
   })
 
+  // Only a delivered fix proves that Location is now allowed: a phone set to "ask every time" may still be asking.
+  it('stays denied and reports nothing new when the watch registered again gives nothing at all', async () => {
+    const hook = mount()
+    await watchError(1)
+    await back()
+
+    await advance(300_000)
+
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(bodies()).toEqual([{ state: 'denied' }])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([
+    [
+      'before the refusal',
+      async () => {
+        await coarse()
+        await watchError(1)
+        await back()
+      },
+    ],
+    [
+      'by the watch of an earlier return',
+      async () => {
+        await watchError(1)
+        await back()
+        await coarse()
+        await back()
+      },
+    ],
+  ])('does not count a coarse fix given %s', async (_name, happens) => {
+    const hook = mount()
+    await happens()
+
+    await advance(120_000)
+
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(bodies()).toEqual([{ state: 'denied' }])
+  })
+
   it('keeps one timer over several returns: the minute counts from the last one', async () => {
     const hook = mount()
     await watchError(1)
     await back()
     await advance(30_000)
     await back()
+    await coarse()
 
     await advance(59_999)
     expect(hook.result.current).toEqual({ state: 'denied' })
