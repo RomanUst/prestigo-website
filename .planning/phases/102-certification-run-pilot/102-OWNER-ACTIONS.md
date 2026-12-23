@@ -3,6 +3,9 @@
 Everything Phase 102 (certification run and pilot) needs from you, on one page. You asked for the preparation and were
 not consulted, so **every choice on this page is provisional**. Nothing on it is confirmed, sent, answered or done.
 
+Sections: 1 where things stand, 2 choices, 3 your questions, 4 assumptions about the robot, 5 gaps found, 6 your steps,
+7 questions for GNet, 8 what the assistant does, 9 what is open.
+
 ## 1. Where things stand
 
 **State on 2026-12-23.**
@@ -395,6 +398,50 @@ it. Where no question or choice decides it, the recommended way of the readiness
 - **F-36** Restoring a wrongly marked partner can be blocked. Recommended: assign nobody on such a booking. If it
   happened, the driver declines if he still can, else call the assistant. No database change is planned for this.
 
+## 6. Your steps, in order
+
+The order is binding (D-05): a step starts only after the one before it. The steps that need nothing from GNet come
+first; the second sender and the pilot wait for GNet, and the phase stays open until they can be graded (D-07). The
+assistant writes the record files from what you report; you write nothing into them yourself.
+
+**Where an older page differs from the run procedure, the PROCEDURE wins.** Three cases are known:
+
+- step 5 of section 2 of `98-OWNER-ACTIONS.md` says to press "Correct close" during a robot pass: do not press it in the
+  graded case;
+- section 3 of `99-OWNER-ACTIONS.md` quotes the list words "Changed by partner" and "Cancelled by partner": the list now
+  shows "Partner change" and "Partner cancelled";
+- step A of the Phase 101 position check says to press "On my way": when that button is still locked, the office sets
+  "En Route".
+
+1. **Deploy day of Phases 97 to 101.** Say yes on that day to the migrations and to the release, run the timing check and
+   go through the check lists with position sharing off.
+   - Procedure: S3. Live plan: 102-08. Record: `102-DEPLOY-GATE.md`.
+2. **Mark the robot's sender as test and set up the test.** Switch "Test sender" on for the robot's partner records, mark
+   two test drivers, have two vehicles ready and run the purge listing, which removes nothing. This is done before any new
+   robot run.
+   - Procedure: S4, items 1 to 4. Live plan: 102-08. Record: `102-DEPLOY-GATE.md`, which then says the gate is open.
+3. **Check the position and switch sharing on.** This is step 0 of the robot run, after the gate is open and before any
+   graded case: one test position from your terminal, the Upstash reading, then the switch in Vercel, set by you.
+   - Procedure: S4, items 5 and 6. Live plan: 102-09. Record: `102-ROBOT-RUNS.md`.
+4. **Run the robot and grade the run.** Start the five cases one at a time, collect the evidence, ask for the report and
+   read the verdicts to the assistant.
+   - Procedure: S5 to S8. Live plan: 102-09. Record: `102-ROBOT-RUNS.md`.
+5. **Clear what is left.** For each item that is not "Pass": a fix planned on its own, redone evidence, or a question
+   that you send to GNet. Run the robot again only after something changed.
+   - Procedure: S8. Live plan: 102-09. Record: `102-ROBOT-RUNS.md`.
+6. **FI-8 with the second test sender**, when GNet has set it up. Give it its own partner record marked as test, start
+   the scenario as GNet tells you and read FI-8 in the report.
+   - Procedure: S9 and S10. Live plan: 102-10. Record: `102-FI8-SECOND-SENDER.md`.
+7. **The pilot trip**, when GNet opens it. A real trip with a real partner: nothing is marked as test and nothing is
+   removed.
+   - Procedure: S11. Live plan: 102-11. Record: `102-PILOT-TRIP.md`.
+8. **Ask for the sign-off.** Send the request to support@grdd.net yourself and give the assistant GNet's one sentence
+   word for word.
+   - Procedure: S12. Live plan: 102-12. Record: `102-SIGNOFF.md`.
+9. **Remove the test reservations**, only after the recorded sign-off, or decide to keep them. Release the hold the way
+   you chose in Q-05, read the list, then run the removal yourself.
+   - Procedure: S13. Live plan: 102-13. Record: `102-SIGNOFF.md`, section "After the sign-off".
+
 ## 7. Five more questions for GNet
 
 Add them to the e-mail of section 1 of `99-OWNER-ACTIONS.md` when you send it. If that e-mail has already gone, send
@@ -438,3 +485,18 @@ production release); fill the record files from what you report.
 Each is shown to you first, with one plain sentence of what it changes and for which senders by name, and each is run
 only on your yes of that moment. Until Q-05 is answered neither exists. The rule at the top of the procedure, that the
 assistant may change the database after your yes, means these changes and the migrations, nothing else.
+
+## 9. Open until the live days
+
+Each live plan stays open, without a summary, until its step really happened.
+
+- [ ] Your answers to Q-01 to Q-14 (section 3)
+- [ ] Your confirmation of the provisional choices (section 2)
+- [ ] The ten-question e-mail and the five more questions sent to GNet
+- [ ] GNet's answers
+- [ ] 102-08: deploy day and the test set-up (`102-DEPLOY-GATE.md`)
+- [ ] 102-09: step 0, the robot run, its grading and any re-run (`102-ROBOT-RUNS.md`)
+- [ ] 102-10: FI-8 with the second test sender (`102-FI8-SECOND-SENDER.md`)
+- [ ] 102-11: the pilot trip and LV-1 (`102-PILOT-TRIP.md`)
+- [ ] 102-12: the sign-off and CERT-03 (`102-SIGNOFF.md`)
+- [ ] 102-13: the removal of the test reservations, or your decision to keep them (`102-SIGNOFF.md`)
