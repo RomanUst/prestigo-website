@@ -62,6 +62,8 @@ export interface PositionFacts {
   gps_last_error: string | null
   gps_last_error_at: string | null
   gps_phone_state: string | null
+  /** When the assignment the facts belong to started: that driver got the trip then. */
+  created_at: string | null
 }
 
 export type PositionWindow =
@@ -181,8 +183,11 @@ export function summarizeGnetPosition(input: {
     return { ...summary, state: 'arriving' }
   }
 
-  // The silence counts from the later of the last delivery and EN_ROUTE, so the phone has its first two minutes.
-  const since = [deliveredMs, instant(window.enRouteAt)].filter((ms): ms is number => ms !== null)
+  // The silence counts from the latest of the last delivery, EN_ROUTE and the start of the current assignment, so a
+  // phone has its first two minutes: also the phone of a driver put on a trip that is already on its way.
+  const since = [deliveredMs, instant(window.enRouteAt), instant(facts?.created_at)].filter(
+    (ms): ms is number => ms !== null,
+  )
   if (since.length === 0) return summary
   const silentMs = nowMs - Math.max(...since)
   if (silentMs <= POSITION_SILENT_AFTER_MS) return { ...summary, state: 'waiting', waitingFor: 'first_position' }
