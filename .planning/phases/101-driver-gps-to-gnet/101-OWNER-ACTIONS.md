@@ -18,19 +18,21 @@ day, 7 Upstash and Vercel, 8 phone checks, 9 legal check, 10 the robot run.
   `/Users/romanustyugov/Desktop/Prestigo-wt-phase97`. The main folder does not have this code yet.
 - **Position sharing is switched off** until you turn it on. With it off nothing of this phase is visible to a driver
   or to the office.
-- **What you can do today:** read sections 2 and 3 and change what you want; send the e-mail to GNet (section 5); read
-  the Upstash plan and usage (section 7); do the legal check (section 9); copy the FI-17 wording (section 10). The rest
-  waits for the apply and the deploy.
+- **What you can do today:** read sections 2 and 3 and change what you want, and answer the one new question (item 39);
+  send the e-mail to GNet (section 5); read the Upstash plan and usage (section 7); do the legal check (section 9); copy
+  the FI-17 wording (section 10). The rest waits for the apply and the deploy.
 - **Not proven yet:** no SQL of 123 has run on a database. No request was ever sent to GNet's position service. Nothing
   was opened in a browser or on a phone. The robot check FI-17 has not been run.
 
-This page describes the code at commit `f1b3b727`. A code review of the phase ran at the same time; what it finds is in
-the `101-REVIEW` files and is not reflected here.
+This page describes the code after the fixes of the code review (plans 101-15 to 101-22), at commit `f07e092f`. What
+the review found is either fixed or listed in section 2E as a limit that was accepted. Migration 123 was changed in its
+file, because it was never applied: it now adds ten facts to the driver's assignment, not nine.
 
 ## 2. Owner choices awaiting confirmation (recommended option applied)
 
 You have not confirmed any of these. You told the orchestrator to go on with the recommended options, so each one is
 **provisional**: the recommended option was built and you can change it. Reply with the item numbers you want changed.
+An item whose last line says it was changed after the review is not what an earlier copy of this page said.
 
 **[SQL]** means the choice lives in migration 123. While 123 is not applied, a change goes into that file. After the
 apply it needs a new migration.
@@ -62,7 +64,8 @@ apply it needs a new migration.
    - Choice taken (recommended, provisional): until the passenger is on board.
    - Alternative: until the drop-off, as GNet's documentation asks.
    - Cost of changing later: low (the database function, the trip screen and the booking view rule).
-   - Code today: as recommended. Nothing is accepted once "Passenger on board" was planned for GNet.
+   - Code today: as recommended. Nothing is accepted once "Passenger on board" was planned for GNet. A position taken
+     just before that can still reach GNet a few seconds later (note a in 2E).
 
 5. **Who turns it on, and when?** (D-25)
    - Choice taken (recommended, provisional): it ships switched off. You run one test position first (section 4) and
@@ -94,18 +97,18 @@ apply it needs a new migration.
 
 ### 2B. Decisions taken after the research
 
-9. **[SQL] How is status delivery protected?** (A-01 and A-15) Positions use the same GNet login and token as the
-   status updates, and GNet refuses a user after 10 sign-ins in 15 minutes.
+9. **[SQL] How is status delivery protected?** (A-01 and A-15) Positions use the same GNet login and token as the status
+   updates, and GNet refuses a user after 10 sign-ins in 15 minutes.
    - Choice taken (recommended, provisional): a refused or a missing token makes the position path sign in to GNet at
-     most **once in 15 minutes for the whole account**. For one trip, after a refused token there is no new sign-in for
-     15 minutes, and each further refusal starts the 15 minutes again, so while GNet keeps refusing and positions keep
-     coming, that trip signs in only once. A position that needs a sign-in while none is allowed is **dropped**. While
-     Upstash cannot be read, every position is dropped. The status push is never affected. Positions never clear the
-     token it uses; they replace it only after a sign-in that succeeded.
+     most **once in 15 minutes for the whole account**. For one trip, a refused token starts a fixed pause of 15 minutes
+     with no new sign-in. A further refusal inside the pause does not make it longer. When it is over, the trip may sign
+     in again. A position that needs a sign-in while none is allowed is **dropped**. While Upstash cannot be read, every
+     position is dropped. The status push is never affected. Positions never clear the token it uses; they replace it
+     only after a sign-in that succeeded.
    - Alternative: a separate GNet user and a separate token for positions. This is the right design if Check A shows
      that the location service wants another kind of user.
    - Cost of changing later: medium (a second user from GNet, two Vercel settings, a second token cache).
-   - Code today: as recommended.
+   - Code today: as recommended, with the fixed pause of item 23; changed after the code review.
 
 10. **Which positions are refused?** (A-02 and A-03)
     - Choice taken (recommended, provisional): a position with a zero coordinate, coarser than one kilometre or older
@@ -119,16 +122,19 @@ apply it needs a new migration.
     - Choice taken (recommended, provisional): our server's time of arrival, at most 60 seconds after the fix.
     - Alternative: the time on the phone's clock.
     - Cost of changing later: low.
-    - Code today: as recommended.
+    - Code today: as recommended. The age the phone states for a fix can be up to about 10 seconds too young (note c in
+      2E).
 
 12. **One call per second for the whole account** (A-05)
-    - Choice taken (recommended, provisional): GNet allows one request per second and does not say for whom, so we
-      count it for the whole account. A position that finds the slot taken is dropped. When Upstash cannot be read, or
-      is not configured, nothing is sent to GNet at all.
-    - Alternative: no shared slot, if GNet answers that the limit is per reservation (question 7); or send anyway when
+    - Choice taken (recommended, provisional): GNet allows one request per second and does not say for whom, so we count
+      it for the whole account. We take our turn immediately before each request to GNet, also before the one repeat
+      after a refused token. A position that finds the turn taken is dropped, although everything else was ready. When
+      Upstash cannot be read, or is not configured, nothing is sent to GNet at all.
+    - Alternative: no shared turn, if GNet answers that the limit is per reservation (question 7); or send anyway when
       Upstash cannot be read.
     - Cost of changing later: low.
-    - Code today: as recommended.
+    - Code today: as recommended. One limit remains: the second starts when Upstash notes the turn, not when the request
+      leaves, so two requests can be slightly closer together than one second; changed after the code review.
 
 13. **A standing car** (A-06)
     - Choice taken (recommended, provisional): the phone takes a fresh position when the last one is older than 20
@@ -198,20 +204,29 @@ apply it needs a new migration.
     - Cost of changing later: low.
     - Code today: as recommended.
 
-23. **[SQL] A refused token stays on record for 15 minutes** (plan 101-02)
-    - Choice taken (recommended, provisional): while a stored `http_401` is younger than 15 minutes no other code
-      replaces it, and each further 401 moves the pause forward.
-    - Alternative: the newest failure always replaces it, and the pause runs a fixed 15 minutes from the first refusal.
+23. **[SQL] The pause after a refused token, and which error code is kept** (plans 101-02 and 101-15)
+    - Choice taken (recommended, provisional): the newest failure always replaces the stored code. The pause runs a
+      fixed 15 minutes from the refused token that started it, and a further refusal inside those 15 minutes does not
+      extend it.
+    - Alternative: what was built before the review: a stored `http_401` younger than 15 minutes is not replaced by
+      another code, and each further 401 moves the pause forward.
     - Cost of changing later: low.
-    - Code today: as recommended. So the booking view can show `http_401` for up to 15 minutes after a newer failure.
+    - Code today: as the choice says. The booking view shows the newest failure code. The end of the pause is the tenth
+      fact the migration adds to the driver's assignment; changed after the code review.
 
-24. **A delivery that needed a new sign-in** (plan 101-14)
-    - Choice taken (recommended, provisional): when GNet refused the token, the site signed in again and the repeat
-      succeeded, it is recorded as delivered with the code `http_401`, so the pause of item 23 starts.
-    - Alternative: record a plain delivery.
+24. **A position whose token GNet refused** (plans 101-14 and 101-16)
+    - Choice taken (recommended, provisional): the site gets a new token when it is allowed to (items 9 and 23), but it
+      sends the same position a second time **only when a turn is free** (item 12), in practice only when the refusal and
+      the new token together took more than a second. So plainly: when GNet's token expires, one position is usually
+      lost. It is recorded as failed with `http_401`, the pause of item 23 starts, and the next position, about 30
+      seconds later, uses the new token. When the repeat does go out after a new sign-in and succeeds, it is recorded as
+      delivered with the code `http_401`, so the pause starts too.
+    - Alternative: wait a second for the next turn and then repeat, so that the position is not lost; and record a
+      repeat that succeeded as a plain delivery.
     - Cost of changing later: low.
     - Code today: as recommended. The booking view shows an error code only in the "none for N min" sentence and only
-      when it is newer than the last delivery, so this code is not shown next to that delivery.
+      when it is newer than the last delivery, so a code stored next to a delivery is not shown;
+      changed after the code review.
 
 25. **What counts as delivered** (plan 101-03)
     - Choice taken (recommended, provisional): an HTTP 200 answer without status OK is **not** delivered.
@@ -225,21 +240,24 @@ apply it needs a new migration.
     - Cost of changing later: low to medium.
     - Code today: as recommended.
 
-27. **What is dropped and never repeated** (plans 101-03 and 101-13)
-    - Choice taken (recommended, provisional): a position that waited more than 4 seconds for a slot or a token is
-      dropped. A failed send is not repeated (the next position replaces it); the only repeat is after a refused token,
-      and not when the new token equals the refused one. Other refusals are stored as `http_` plus the status.
+27. **What is dropped and never repeated** (plans 101-03, 101-13 and 101-16)
+    - Choice taken (recommended, provisional): a position that waited more than 4 seconds for a sign-in or for its turn
+      is dropped. A failed send is not repeated (the next position replaces it). The only repeat is after a refused
+      token, only when a turn is free, and not when the new token equals the refused one. A redirect from GNet's
+      location service is never followed and has its own code, `redirect` (item 46). Other refusals are stored as
+      `http_` plus the status.
     - Alternative: send late positions anyway, or retry a failed send.
     - Cost of changing later: low.
-    - Code today: as recommended.
+    - Code today: as recommended; changed after the code review.
 
-28. **Time limits on the server** (plans 101-03 and 101-05)
+28. **Time limits on the server** (plans 101-03, 101-05 and 101-17)
     - Choice taken (recommended, provisional): 30 requests a minute per IP address; the rate limiter gets 1.5 seconds,
-      then the request passes; the database gets 2 seconds, then the phone is told to wait; each GNet request gets 3
-      seconds, the whole send 8, the sign-in guard 1; the route may run 20 seconds.
+      then the request passes; the body of a request gets 2 seconds and at most 1000 bytes, also when the request does
+      not declare its length (item 44); the database gets 2 seconds, then the phone is told to wait; each GNet request
+      gets 3 seconds, the whole send 8, the sign-in guard 1; the route may run 20 seconds.
     - Alternative: other numbers.
     - Cost of changing later: low.
-    - Code today: as listed.
+    - Code today: as listed; changed after the code review.
 
 29. **A lost record is not repeated** (plan 101-14)
     - Choice taken (recommended, provisional): when the outcome cannot be written, that one position is missing from
@@ -258,14 +276,17 @@ apply it needs a new migration.
     - Code today: as recommended. A place written without a decimal point or comma would not be masked; GNet's
       documented error texts hold no position.
 
-31. **How the phone reacts** (plan 101-06)
-    - Choice taken (recommended, provisional): a refused body skips one send, sharing goes on; the position watch is
-      registered again only when the driver returns to the screen; a server error reads as "no connection"; while the
-      server says wait, up to six retries 5 seconds apart before the first accepted position; 12 silent seconds count
-      as a timeout; a lost "I cannot share" report is sent once more.
+31. **How the phone reacts** (plans 101-06, 101-18, 101-19 and 101-21)
+    - Choice taken (recommended, provisional): one refused send is skipped and sharing goes on; two in a row leave
+      "Sharing" (item 41). The position watch is registered again only when the driver returns to the screen after a
+      refusal. A server error reads as "no connection". While the server says wait, up to six retries 5 seconds apart
+      before the first accepted position, then the line says the position is not shared yet (item 40). 12 silent seconds
+      count as a timeout. A phone without a usable position for a minute says so (item 39). Errors a hidden page gets
+      are not counted (item 43). A "cannot share" report is repeated until the site takes it (item 42). The first usable
+      position after the phone had none is sent at once.
     - Alternative: stop on a refused body, register the watch again on a timer, other numbers.
     - Cost of changing later: low.
-    - Code today: as listed.
+    - Code today: as listed; changed after the code review.
 
 32. **The screen stays awake even when Location is refused** (plans 101-06 and 101-07)
     - Choice taken (recommended, provisional): awake for the whole window.
@@ -273,13 +294,16 @@ apply it needs a new migration.
     - Cost of changing later: low.
     - Code today: as recommended.
 
-33. **The driver's status line** (plan 101-07)
-    - Choice taken (recommended, provisional): a sixth, passing sentence "Getting your position…"; the line sits under
-      the address list; sharing starts and stops on the answer to a step, not at the next refresh; starting, sharing
-      and paused are muted text, the three problems are amber.
-    - Alternative: five sentences only, another place or other colours.
+33. **The driver's status line** (plans 101-07, 101-19 and 101-21)
+    - Choice taken (recommended, provisional): seven sentences (section 3), among them the passing "Getting your
+      position…"; the line sits under the address list; sharing starts and stops on the answer to a step, not at the
+      next refresh; starting, sharing and paused are muted text, the four problems are amber. On every partner trip with
+      the switch on, the place of the line is on the screen also before the first sentence and after
+      "Passenger on board", empty and taking no room, so that a screen reader can announce what appears there.
+    - Alternative: fewer sentences, another place or other colours; or a line that exists only while it has something to
+      say.
     - Cost of changing later: low.
-    - Code today: as recommended.
+    - Code today: as recommended; changed after the code review.
 
 34. **Where the office data comes from** (plan 101-08)
     - Choice taken (recommended, provisional): it rides in the GNet data the bookings list already loads, and is absent
@@ -288,14 +312,18 @@ apply it needs a new migration.
     - Cost of changing later: low.
     - Code today: as recommended.
 
-35. **What the booking view says when it does not know** (plans 101-08 and 101-09)
-    - Choice taken (recommended, provisional): "could not be read" is its own state, never "no position". While
-      EN_ROUTE has not reached GNet it says "waiting", also when the phone already refused Location. "Ended" shows no
-      counts. A trip on its way without a driver assignment counts as nothing delivered yet. The error code appears
-      only in the "none" sentence.
-    - Alternative: show "not shared" at once; show counts after the end.
+35. **What the booking view says when it does not know, and how long it waits** (plans 101-08, 101-09 and 101-20)
+    - Choice taken (recommended, provisional): "could not be read" is its own state, never "no position". While EN_ROUTE
+      has not reached GNet it says "waiting", also when the phone already refused Location. "Ended" shows no counts. A
+      trip on its way without a driver assignment counts as nothing delivered yet. The error code appears only in the
+      "none" sentence. A refusal (or "no position") the phone reported is shown until a position is accepted again, even
+      if one more position reached GNet in those same seconds. A driver put on a trip that is already on its way gets
+      two minutes before "none for N min" and the chip, counted from when he is put on it (not from when he accepts or
+      opens it); until then the line reads "waiting for the first position".
+    - Alternative: show "not shared" at once; show counts after the end; show a refusal only when it is newer than the
+      last delivery; count the two minutes only from EN_ROUTE, or from when the driver accepts.
     - Cost of changing later: low.
-    - Code today: as recommended.
+    - Code today: as recommended; changed after the code review.
 
 36. **When the board shows the chip** (plan 101-09)
     - Choice taken (recommended, provisional): only for "none" and "not shared". A state that could not be read raises
@@ -320,6 +348,153 @@ apply it needs a new migration.
     - Code today: as listed. The site itself accepts longer and other ids, so widen the pattern if a real test
       reservation has one.
 
+### 2D. Decisions taken after the code review
+
+Item 39 is a question to you. The others are choices made for you. All are provisional.
+
+39. **Question for you: a sentence of its own about Precise Location?** (plans 101-18 and 101-20)
+    - Choice taken (provisional): no new sentence. Some phones give only an approximate position (iPhone with
+      Precise Location off, Android with approximate location only), which the site cannot use. After about a minute
+      without a usable position the driver reads the existing sentence "Your phone has no position right now. Sharing
+      starts again by itself when it has one. Your trip steps work as usual." and the booking view says "Driver
+      position: not shared. The driver's phone has no position."
+    - Alternative: a sentence of its own that tells the driver what to change. The review gave this example, which is
+      not built: "Your phone gives only an approximate position. Turn on Precise Location …".
+    - Cost of changing later: low (one sentence and one rule on the phone; no database change).
+    - Code today: the existing sentence; nothing on screen names Precise Location. **Please answer: keep it so, or add a
+      sentence?**
+
+40. **A new sentence while the office does not pass positions on yet** (plan 101-19)
+    - Choice taken (recommended, provisional): the driver reads "Your phone has a position, but it is not shared with
+      the partner yet. There is nothing to change on your phone. Sharing starts by itself." It is amber. It appears when
+      the office still says wait after the six short retries (about 30 seconds), and after two "wait" answers in a row
+      later in the trip.
+    - Alternative: keep "Getting your position…" or "Sharing your position with the partner" until a position is
+      accepted.
+    - Cost of changing later: low.
+    - Code today: as described. Two limits: after the phone lost its position and found it again, on a screen that had
+      shared before, the first "wait" still reads "Sharing"; and if the first send after the phone recovered is refused,
+      the old problem sentence stays for about 30 seconds.
+
+41. **Two refused sends in a row read as "no connection"** (plan 101-19)
+    - Choice taken (recommended, provisional): one send that our site refuses (for example "too many requests") changes
+      nothing. The second in a row shows "No connection to the office, so your position is not shared right now. It
+      starts again by itself." The line does not go back to "Sharing" until a position is accepted again.
+    - Alternative: keep "Sharing" after refused sends; or a sentence of its own for a refusal.
+    - Cost of changing later: low.
+    - Code today: as described.
+
+42. **A "cannot share" report is repeated until the site takes it** (plan 101-18)
+    - Choice taken (recommended, provisional): when the phone's report that Location is refused, or that it has no
+      position, is not taken, the phone sends it again every 30 seconds while the screen is shown. A repeat reads
+      nothing from the phone.
+    - Alternative: send it once more only, as before the review.
+    - Cost of changing later: low.
+    - Code today: as described. A report the site refuses for good is also repeated for the whole window.
+
+43. **A hidden page is not held against the phone, and "paused" only after sharing** (plan 101-18)
+    - Choice taken (recommended, provisional): position errors the phone reports while another app is in front are not
+      counted (a refusal of Location is). "Sharing was paused while this screen was off or another app was open.
+      Starting again…" is shown only after sharing, or after "no connection".
+    - Alternative: count those errors; show "paused" after every return.
+    - Cost of changing later: low.
+    - Code today: as described. On a return after more than a minute, if the one fresh position is only approximate or
+      does not come, the phone gives up at once: the driver reads "no position" and the office is told so until the next
+      accepted position.
+
+44. **A request that does not declare its length is read, not refused** (plan 101-17)
+    - Choice taken (recommended, provisional): the site reads it and counts while it reads: it stops past 1000 bytes and
+      after 2 seconds. A request that declares more than 1000 bytes is refused unread.
+    - Alternative: refuse every request without a declared length. It cannot be proven here that the hosting hands the
+      length on; if it does not, every position would be refused.
+    - Cost of changing later: low.
+    - Code today: as described.
+
+45. **An "accepted" answer that names no trip stops sharing** (plan 101-17)
+    - Choice taken (recommended, provisional): if the database ever answers "accepted" without saying for which trip,
+      nothing is sent to GNet, one log line is written and sharing stops until the trip screen is loaded again. The
+      driver's line goes empty.
+    - Alternative: answer "wait" and try again with the next position.
+    - Cost of changing later: low.
+    - Code today: as described. It can happen only if the database part does not match the code.
+
+46. **A redirect from GNet's location service is never followed** (plan 101-16)
+    - Choice taken (recommended, provisional): an answer "moved elsewhere" is stored as the code `redirect`, and the
+      booking view can show "Last error: redirect." It means the address setting is wrong or the service moved.
+    - Alternative: follow it, which would send our token, and for some redirects the driver's coordinates, to another
+      host.
+    - Cost of changing later: low.
+    - Code today: as described.
+
+47. **[SQL] Every recorded refused token starts the pause** (plan 101-15)
+    - Choice taken (recommended, provisional): the pause of item 23 starts also when no sign-in was made for that
+      refusal (for example when the one sign-in of those 15 minutes was already used).
+    - Alternative: start the pause only when a sign-in was really made for this trip.
+    - Cost of changing later: low (the database function and the server).
+    - Code today: as described.
+
+48. **A phone that stays silent after a refusal keeps "Location is off"** (plan 101-21)
+    - Choice taken (recommended, provisional): when a driver who refused Location returns to the screen, the minute for
+      a usable position runs again. If the phone then gives something but nothing usable, the line changes to "no
+      position". If it gives nothing at all, the line stays "Location is off" and the office keeps "refused".
+    - Alternative: say "no position" after that minute in both cases.
+    - Cost of changing later: low.
+    - Code today: as described. Two limits: when the permission question is answered after more than a minute and the
+      phone then gives only approximate positions, it stays on "Location is off" until the next return to the screen;
+      and two position errors in a row still turn "Location is off" into "no position".
+
+49. **Your script judges GNet's answer like the site** (plan 101-22)
+    - Choice taken (recommended, provisional): status OK in any letter case counts as accepted; the token, user name and
+      password are hidden in GNet's text in any letter case; with `--read-only` no word `test` is asked for, and the
+      transaction id goes to GNet as part of the address of the read request.
+    - Alternative: count only the exact `OK`; ask for a typed word also with `--read-only`.
+    - Cost of changing later: low.
+    - Code today: as described. A rarely used way of writing a password inside an answer is still not matched, so read
+      the output before you forward it.
+
+### 2E. Known limits left as they are
+
+The code review raised these six and they were left as they are. The orchestrator decided this on 2026-12-23
+(101-REVIEW-DISPOSITION.md); you have not confirmed it. You can overrule each one by its letter (a to f).
+
+**a. A position can reach GNet just after "Passenger on board"**
+- What it means for you: a position taken just before can arrive a few seconds (about 11 at most) after GNet got
+  "Passenger on board".
+- Why it was left: it is rare, and closing it would double the database cost of every position.
+- Changing it would cost: a second database question before every send.
+
+**b. The one log row of a first delivery or first refusal can be lost**
+- What it means for you: when the database is slow to answer, the exchange log may lack that row. The booking view still
+  shows the delivery.
+- Why it was left: it is rare.
+- Changing it would cost: low to medium (the database function and the server would have to remember that a row is still
+  owed).
+
+**c. The stated age of a position is approximate**
+- What it means for you: the age the phone states can be up to about 10 seconds too young, and one position can be sent
+  up to three times.
+- Why it was left: it is within what GNet tolerates.
+- Changing it would cost: low on the phone; sending every position only once means a fresh reading before each send
+  (more battery).
+
+**d. The phone may keep reading its position while the page is hidden (privacy note)**
+- What it means for you: a desktop browser does this. Nothing leaves the device and nothing is sent.
+- Why it was left: stopping the reading would mean a slow start on every return to the screen.
+- Changing it would cost: low to build; the price is that slower start.
+
+**e. "Sharing your position with the partner" is our server's word, not GNet's**
+- What it means for you: when GNet refuses the position the driver still reads this sentence; only the office line shows
+  the refusal (as "Last error", after two minutes with no delivered position). Possible other wording: "Sending your
+  position to the office for the partner".
+- Why it was left: the wording is your decision.
+- Changing it would cost: low (one sentence). Telling the driver what GNet answered is the larger change of item 26.
+
+**f. The board chip has one label**
+- What it means for you: "No position" stands for silence and for a phone that cannot share. The reason is only in the
+  title, which a touch screen does not show.
+- Why it was left: the booking view line says the reason.
+- Changing it would cost: low (a second label).
+
 owner_choices=provisional
 
 ## 3. Sentences on screen (provisional copy)
@@ -336,6 +511,9 @@ All of them appear only with the switch on. Word for word as built.
 | no position from the phone | Your phone has no position right now. Sharing starts again by itself when it has one. Your trip steps work as usual. |
 | paused | Sharing was paused while this screen was off or another app was open. Starting again… |
 | no connection | No connection to the office, so your position is not shared right now. It starts again by itself. |
+| waiting for the office | Your phone has a position, but it is not shared with the partner yet. There is nothing to change on your phone. Sharing starts by itself. |
+
+The place of this line is on the screen, empty, before its first sentence, so that a screen reader announces it.
 
 ### "On my way" dialog
 
@@ -357,6 +535,9 @@ All of them appear only with the switch on. Word for word as built.
 | not started | Driver position: not started. |
 | ended | Driver position: ended. |
 | could not be read | Driver position: could not be read. |
+
+The code after "Last error:" can now also be `redirect`: GNet's location service answered "moved elsewhere", the site
+did not follow it, and the address setting needs checking.
 
 A fallback that the current rules do not produce: "Driver position: arriving. {n} sent so far."
 
