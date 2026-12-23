@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-19-PLAN.md
-last_updated: "2026-12-23T01:57:31.025Z"
+stopped_at: Completed 101-20-PLAN.md
+last_updated: "2026-12-23T02:03:03.198Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: dda9ec3011bc861a91f4eb108b555c8039d26eec
+state_head: 3c876655c8b86fe150c05e1c8ab8c91c740a622c
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 163
-  completed_plans: 156
+  completed_plans: 157
   percent: 13
 ---
 
@@ -405,6 +405,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-18: a state report is repeated at the send pace until the route answers accepted; a usable fix or a later failure drops an out-of-date one
 - [Phase 101]: 101-19: new phone state waiting; two refused sends in a row leave sharing, and a wait after them reads waiting, not sharing (decision 3 conflicted with must-have 3)
 - [Phase 101]: 101-19: the first-fix minute runs again when the watch is registered again after a refusal (ordered addition); the permanent stop is kept per trip token
+- [Phase 101]: 101-20: not_shared follows gps_phone_state alone; the time of the phone state is no longer read by the office
+- [Phase 101]: 101-20: 'none for N min' counts from the latest of the last delivery, EN_ROUTE and the current assignment's start (provisional)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -596,8 +598,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T01:57:30.766Z
-Stopped at: Completed 101-19-PLAN.md
+Last session: 2026-12-23T02:03:02.968Z
+Stopped at: Completed 101-20-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -826,6 +828,7 @@ Resume file: None
 | Phase 101 P17 | 3min | 2 tasks | 2 files |
 | Phase 101 P18 | 5min | 3 tasks | 2 files |
 | Phase 101 P19 | 9 min | 4 tasks | 4 files |
+| Phase 101 P20 | 4min | 3 tasks | 6 files |
 
 ## Operator Next Steps
 
