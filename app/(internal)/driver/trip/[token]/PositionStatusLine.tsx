@@ -32,6 +32,21 @@ const problemStyle: CSSProperties = {
   color: 'var(--status-amber-fg)',
 }
 
+/**
+ * The region with nothing to say: out of the flow, so the sheet's gap does not count it, and clipped to nothing. It is
+ * not hidden (no `display: none`): a region that is not rendered would be announced as new when it appears.
+ */
+const emptyStyle: CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clipPath: 'inset(50%)',
+  whiteSpace: 'nowrap',
+  padding: 0,
+  borderWidth: 0,
+}
+
 /** The icon and the sentence of one state. */
 function sentence(state: ShownState, Icon: typeof Navigation) {
   return (
@@ -74,7 +89,7 @@ export default function PositionStatusLine({ enabled, state }: { enabled: boolea
       data-state={state}
       style={
         shown === null
-          ? undefined
+          ? emptyStyle
           : { display: 'flex', alignItems: 'flex-start', gap: 8, ...(problem ? problemStyle : calmStyle) }
       }
     >
