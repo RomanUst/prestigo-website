@@ -9,14 +9,19 @@
  * fix). GNet's optional fields (status, chauffeur name, phone, ids of the other kind) are deliberately not sent (D-21).
  *
  * The account slot (D-24, A-05). GNet allows one call per second and does not say whether it counts per reservation,
- * per login or per company, so ONE slot for the whole account is taken before anything else: a single plain command
- * (SET NX PX 1000), not the rate limiter, whose script is billed as several. It fails CLOSED towards GNet: a taken slot
- * is slot_busy; an error, an answer that is not ok or not a clear OK, an answer slower than one second or no Upstash at
- * all is slot_unavailable. In both cases the token is not read and nothing goes to GNet, and the position is dropped,
- * not delayed. An Upstash outage therefore pauses positions; the driver was answered before the send started and the
- * status push takes another route.
+ * per login or per company, so there is ONE slot for the whole account: a single plain command (SET NX PX 1000), not
+ * the rate limiter, whose script is billed as several. It is taken as the LAST step before EACH request to the location
+ * service, with the token already in hand, so it spaces the requests that reach GNet and not the moments a send began:
+ * a slow cache read or a sign-in cannot bring two requests of our account closer than a second. It fails CLOSED towards
+ * GNet: a taken slot is slot_busy; an error, an answer that is not ok or not a clear OK, an answer slower than one
+ * second or no Upstash at all is slot_unavailable. In both cases nothing goes to the location service and the position
+ * is dropped, not delayed, although its token was read (or signed in for) already. An Upstash outage therefore pauses
+ * positions; the driver was answered before the send started and the status push takes another route. Without Upstash
+ * configured a send ends as token_wait when no token is in memory (there is no sign-in guard either) and as
+ * slot_unavailable when one is: nothing is requested anywhere.
  *
- * Upstash cost of one relayed position: one limiter check in the route, one slot, one cache read.
+ * Upstash cost of one relayed position: one limiter check in the route, one cache read, one slot. A repeat after a 401
+ * adds one cache read and one slot.
  *
  * The token (A-15). GNet's login refuses after 10 sign-ins in 15 minutes, counts successful ones, and the status push
  * depends on the same login and the same cached token. So this file reads the shared token from the cache only, and it
@@ -32,20 +37,24 @@
  * sender does not know the assignment) and the account's (the guard). The cache is read again first, because the status
  * push may have renewed the token a moment ago: a different token is used for the one repeat and nobody signs in. GNet
  * gives the same legacy token back to a user who already has one, so a renewal that returns the refused token is not
- * followed by a repeat. At most one repeat and one sign-in per call. Whatever happens after a 401 - a failed renewal,
- * a failed repeat, the deadline - the result is http_401: the refusal is known and it is what the database must store.
+ * followed by a repeat. At most one repeat and one sign-in per call. The repeat is a request of its own and takes a
+ * slot of its own: with the slot held or unreadable it is not waited for and not sent. The first request holds the slot
+ * for a second, so a repeat goes out only when the renewal took longer than that; otherwise the renewed token is in the
+ * cache and the next position uses it. Whatever happens after a 401 - a failed renewal, no slot, a failed repeat, the
+ * deadline - the result is http_401: the refusal is known and it is what the database must store.
  *
- * The order of a send: the address (https only, no request), the account slot, the cached token, (no token: guard,
- * sign-in), one POST, and after a 401 with permission: the cache again, (same or no token: guard, forced sign-in), one
- * repeat.
+ * The order of a send: the address (https only, no request); the cached token (no token: guard, sign-in); the 4-second
+ * check; the account slot; the 4-second check again; one POST. After a 401 with permission: the cache again (same or no
+ * token: guard, forced sign-in); a slot of its own; one repeat.
  *
  * The whole send ends within 8 seconds and starts no request of its own after that. A request already inside the token
  * module cannot be recalled, which is why the guard is taken first.
  *
  * Freshness (Pitfall 15). The first request to the location service is not started when more than 4 seconds have
- * passed since the position arrived (a slow slot, a slow cache or a sign-in took them): the send ends as late and the
- * next position replaces it. So a first request ends at most about 7 seconds after the position arrived. The rule does
- * not apply to the one repeat after a 401: it starts before the 8 second deadline and has its own 3 second cut-off.
+ * passed since the position arrived (a slow cache, a sign-in or a slow slot took them): the send ends as late and the
+ * next position replaces it. The rule is checked before the slot is asked for, so a late position takes no slot, and
+ * again after it. So a first request ends at most about 7 seconds after the position arrived. The rule does not apply
+ * to the one repeat after a 401: it starts before the 8 second deadline and has its own 3 second cut-off.
  *
  * Nothing is retried (D-19): a 4xx is http_ plus the status, a 5xx is http_5xx, a request with no answer is network or
  * timeout. Only the 4xx codes are refusals by GNet. sendPosition writes no log line.
@@ -228,6 +237,16 @@ async function takeSignInGuard(state: SendState): Promise<boolean> {
   return (await setIfAbsent(LOGIN_GUARD_KEY, ['EX', LOGIN_GUARD_SECONDS], LOGIN_GUARD_TIMEOUT_MS)) === 'taken'
 }
 
+/** The account's slot for the one request to the location service that follows at once. */
+function takeSlot(): ReturnType<typeof setIfAbsent> {
+  return setIfAbsent(SLOT_KEY, ['PX', SLOT_MS], SLOT_TIMEOUT_MS)
+}
+
+/** True when the position has waited too long to be worth its first request. */
+function isLate(input: PositionSendInput): boolean {
+  return Date.now() - input.receivedAt.getTime() > MAX_WAIT_MS
+}
+
 /** The code of an answer that is not a delivery. */
 function codeFor(status: number): PositionFailureCode {
   if (status >= 400 && status < 500) return `http_${status}`
@@ -280,8 +299,6 @@ async function tokenForRepeat(state: SendState, refusedToken: string): Promise<s
 async function deliver(state: SendState, input: PositionSendInput): Promise<PositionSendResult> {
   const url = saveUrl()
   if (!url) return failed(state, 'config')
-  const slot = await setIfAbsent(SLOT_KEY, ['PX', SLOT_MS], SLOT_TIMEOUT_MS)
-  if (slot !== 'taken') return failed(state, slot === 'held' ? 'slot_busy' : 'slot_unavailable')
   let token = await readCachedGnetToken()
   if (!token) {
     if (!(await takeSignInGuard(state))) return failed(state, 'token_wait')
@@ -295,7 +312,13 @@ async function deliver(state: SendState, input: PositionSendInput): Promise<Posi
     state.renewed = true
   }
   if (state.expired) return failed(state, 'timeout')
-  if (Date.now() - input.receivedAt.getTime() > MAX_WAIT_MS) return failed(state, 'late')
+  // A late position takes no slot: the second of another trip is not spent on it.
+  if (isLate(input)) return failed(state, 'late')
+  // Nothing but the two checks below may stand between the slot and the request it spaces.
+  const slot = await takeSlot()
+  if (slot !== 'taken') return failed(state, slot === 'held' ? 'slot_busy' : 'slot_unavailable')
+  if (state.expired) return failed(state, 'timeout')
+  if (isLate(input)) return failed(state, 'late')
   const body = buildPositionWireBody(input)
   const first = await post(state, url, token, body)
   if (first.delivered || first.code !== 'http_401') return first
@@ -304,6 +327,8 @@ async function deliver(state: SendState, input: PositionSendInput): Promise<Posi
   if (!input.renewAllowed) return refused(state)
   const other = await tokenForRepeat(state, token)
   if (!other || state.expired) return refused(state)
+  // Not waited for: with the slot of this second held, the next position uses the new token.
+  if ((await takeSlot()) !== 'taken' || state.expired) return refused(state)
   const second = await post(state, url, other, body)
   return second.delivered ? second : refused(state)
 }
