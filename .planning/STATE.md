@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 102-05-PLAN.md
-last_updated: "2026-12-23T18:26:08.023Z"
+stopped_at: Completed 102-06-PLAN.md
+last_updated: "2026-12-23T18:35:13.310Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: d691909e5390a84611961d85527369c72c1488fa
+state_head: 5dc52dff3c30ca461019313c9e50a4677745fd39
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 176
-  completed_plans: 165
+  completed_plans: 166
   percent: 13
 ---
 
@@ -424,6 +424,8 @@ Recent decisions affecting current work:
 - [Phase 102]: 102-04: Phase 97 decline and step-skip checks run on separate robot reservations after the graded report; evidence for FI-13 (ASSIGNED block) and FI-17 (position line) exists only at that moment
 - [Phase 102]: 102-05: FI-8 proof is a second-sender row whose account number differs from every robot row; the robot already has two records
 - [Phase 102]: 102-05: a purge of more than 500 removable reservations is blocked as a whole, so the procedure says stop, not rerun; plan 102-13 step 6 is wrong
+- [Phase 102]: [102-06] The run procedure is complete (S0-S14); findings for the owner are F-01 to F-36, nothing built for any
+- [Phase 102]: [102-06] A real partner marked as test by mistake: stop and confirm the record first, then switch off and restore (S14); a restore blocked by an assigned test driver is F-36
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -615,8 +617,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T18:26:07.741Z
-Stopped at: Completed 102-05-PLAN.md
+Last session: 2026-12-23T18:35:12.933Z
+Stopped at: Completed 102-06-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -854,6 +856,7 @@ Resume file: None
 | Phase 102 P03 | 7min | 2 tasks | 1 files |
 | Phase 102 P04 | 6 min | 3 tasks | 1 files |
 | Phase 102 P05 | 7min | 3 tasks | 1 files |
+| Phase 102 P06 | 8 min | 3 tasks | 5 files |
 
 ## Operator Next Steps
 
