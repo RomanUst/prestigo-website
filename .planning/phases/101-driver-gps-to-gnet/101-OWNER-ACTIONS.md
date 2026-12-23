@@ -24,9 +24,10 @@ day, 7 Upstash and Vercel, 8 phone checks, 9 legal check, 10 the robot run.
 - **Not proven yet:** no SQL of 123 has run on a database. No request was ever sent to GNet's position service. Nothing
   was opened in a browser or on a phone. The robot check FI-17 has not been run.
 
-This page describes the code after the fixes of the code review (plans 101-15 to 101-22), at commit `f07e092f`. What
-the review found is either fixed or listed in section 2E as a limit that was accepted. Migration 123 was changed in its
-file, because it was never applied: it now adds ten facts to the driver's assignment, not nine.
+This page describes the code after the fixes of the code review (plans 101-15 to 101-22) and of its re-review
+(101-REVIEW-FIXES-FOLLOWUP.md), at commit `be13efac`. What the reviews found is either fixed or listed as an accepted
+limit (section 2E, and one more in item 40). Migration 123 was changed in its file, because it was never applied: it now
+adds ten facts to the driver's assignment, not nine.
 
 ## 2. Owner choices awaiting confirmation (recommended option applied)
 
@@ -281,12 +282,13 @@ apply it needs a new migration.
       "Sharing" (item 41). The position watch is registered again only when the driver returns to the screen after a
       refusal. A server error reads as "no connection". While the server says wait, up to six retries 5 seconds apart
       before the first accepted position, then the line says the position is not shared yet (item 40). 12 silent seconds
-      count as a timeout. A phone without a usable position for a minute says so (item 39). Errors a hidden page gets
-      are not counted (item 43). A "cannot share" report is repeated until the site takes it (item 42). The first usable
-      position after the phone had none is sent at once.
+      count as a timeout, except during the minute that follows a return to the screen. A phone without a usable
+      position for a minute with the screen shown says so (item 39); every return starts a new minute. Errors a hidden
+      page gets are not counted (item 43). A "cannot share" report is repeated until the site takes it (item 42). The
+      first usable position after the phone had none is sent at once.
     - Alternative: stop on a refused body, register the watch again on a timer, other numbers.
     - Cost of changing later: low.
-    - Code today: as listed; changed after the code review.
+    - Code today: as listed; changed after the code review and again after its re-review.
 
 32. **The screen stays awake even when Location is refused** (plans 101-06 and 101-07)
     - Choice taken (recommended, provisional): awake for the whole window.
@@ -355,7 +357,7 @@ Item 39 is a question to you. The others are choices made for you. All are provi
 39. **Question for you: a sentence of its own about Precise Location?** (plans 101-18 and 101-20)
     - Choice taken (provisional): no new sentence. Some phones give only an approximate position (iPhone with
       Precise Location off, Android with approximate location only), which the site cannot use. After about a minute
-      without a usable position the driver reads the existing sentence "Your phone has no position right now. Sharing
+      with the trip screen shown and without a usable position the driver reads the existing sentence "Your phone has no position right now. Sharing
       starts again by itself when it has one. Your trip steps work as usual." and the booking view says "Driver
       position: not shared. The driver's phone has no position."
     - Alternative: a sentence of its own that tells the driver what to change. The review gave this example, which is
@@ -398,9 +400,12 @@ Item 39 is a question to you. The others are choices made for you. All are provi
       Starting again…" is shown only after sharing, or after "no connection".
     - Alternative: count those errors; show "paused" after every return.
     - Cost of changing later: low.
-    - Code today: as described. On a return after more than a minute, if the one fresh position is only approximate or
-      does not come, the phone gives up at once: the driver reads "no position" and the office is told so until the next
-      accepted position.
+    - Code today: as described. Time spent in another app or with the screen off never counts against the phone. On a
+      return after more than a minute the old position is dropped, the line says paused, and the phone gets a whole new
+      minute. The driver reads "no position", and the office is told so, only after that minute without a usable
+      position, or sooner if the phone reports two position errors in a row. One limit: a phone that is never shown for
+      a whole minute at a time does not say "no position"; the office then reads "none for N min". Changed after the
+      re-review.
 
 44. **A request that does not declare its length is read, not refused** (plan 101-17)
     - Choice taken (recommended, provisional): the site reads it and counts while it reads: it stops past 1000 bytes and
@@ -454,8 +459,9 @@ Item 39 is a question to you. The others are choices made for you. All are provi
 
 ### 2E. Known limits left as they are
 
-The code review raised these six and they were left as they are. The orchestrator decided this on 2026-12-23
-(101-REVIEW-DISPOSITION.md); you have not confirmed it. You can overrule each one by its letter (a to f).
+The code review raised the first six, its re-review the seventh, and all were left as they are. The orchestrator
+decided this on 2026-12-23 (101-REVIEW-DISPOSITION.md, 101-REVIEW-FIXES-FOLLOWUP.md); you have not confirmed it. You
+can overrule each one by its letter (a to g).
 
 **a. A position can reach GNet just after "Passenger on board"**
 - What it means for you: a position taken just before can arrive a few seconds (about 11 at most) after GNet got
@@ -494,6 +500,13 @@ The code review raised these six and they were left as they are. The orchestrato
   title, which a touch screen does not show.
 - Why it was left: the booking view line says the reason.
 - Changing it would cost: low (a second label).
+
+**g. A refused token that was cured at once still counts as the first refusal**
+- What it means for you: when GNet refuses our token (for example because it expired) and the new one is ready within a
+  second, that position ends as failed with `http_401` and uses up the one "first refused" row the exchange log keeps
+  for the driver's assignment. A later real refusal of the same assignment (for example 403) then gets no row.
+- Why it was left: nothing is wrong on screen or in delivery; the row is evidence only.
+- Changing it would cost: low (the database function or the server would not count such a refusal for that row).
 
 owner_choices=provisional
 
@@ -726,12 +739,12 @@ them.
 | 8 | The trip screen of a site booking never asks for Location for this feature (the stop marks of a booking with stops still ask, as before) | Only partner trips are shared | | | |
 | 9 | With the car standing still for some minutes, the line stays at sharing | A phone may report nothing new for a standing car | | | |
 | 10 | The long "Location is off" sentence reads well on a narrow screen and can be seen without scrolling | The layout was never looked at | | | |
-| 13 | Allow only an approximate position (iPhone: Precise Location off for the browser or the installed app; Android: approximate location only). After about a minute the line says the phone has no position and the booking view says "not shared". Switch precise location on and return: sharing starts | What a real phone reports in this mode is unknown | | | |
+| 13 | Allow only an approximate position (iPhone: Precise Location off for the browser or the installed app; Android: approximate location only). After about a minute with the trip screen left open the line says the phone has no position and the booking view says "not shared". Switch precise location on and return: sharing starts | What a real phone reports in this mode is unknown | | | |
 | 14 | With the screen reader on (VoiceOver, TalkBack), it speaks the first sentence of the line after "On my way", also when that sentence is "Location is off ..." | No screen reader was tried | | | |
 | 15 | On a narrow screen (360 px), before "On my way", the empty line adds no gap to the trip screen | The line's place is now always on the screen | | | |
 | 16 | Refuse Location, return to the screen without allowing it and wait over a minute: it still says "Location is off" | A silent phone must not turn into "no position" | | | |
 | 17 | Open the navigation app before the first position was sent and return: the line shows "Getting your position…", not "Sharing was paused ..." | "Paused" is only for something that was shared | | | |
-| 18 | Come back from another app after more than a minute: sharing starts again. Note whether the line says "no position" first | One approximate or missing fresh reading makes the phone give up at once | | | |
+| 18 | Come back from another app after more than a minute: the line says paused, then sharing. It must not say "no position" at the moment you return; note whether it says so during the following minute | Time in another app must not count against the phone | | | |
 | 19 | Only when it happens: while "On my way" has not reached GNet for more than half a minute, the amber line "Your phone has a position, but ..." reads well on a narrow screen | It is three or four lines long | | | |
 
 Screens to look at in a browser after the deploy:
