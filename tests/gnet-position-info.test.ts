@@ -19,6 +19,7 @@ vi.mock('@/lib/gnet-position-info', async (importOriginal) => {
 
 import { readdirSync, readFileSync } from 'fs'
 import { join, relative } from 'path'
+import { positionNeedsMarker } from '@/components/admin/gnet/GnetPositionLine'
 import { BOOKING_STATUSES } from '@/lib/booking-status'
 import { attachGnetInfo } from '@/lib/gnet-booking-info'
 import {
@@ -218,6 +219,35 @@ describe('attachGnetInfo: the position of a partner trip on its way', () => {
     expect(row.gnet?.position).toMatchObject({ state: 'not_shared', phoneState: 'denied', deliveredCount: 4 })
   })
 
+  // Plan 101-20 (review C-WR-04): EN_ROUTE and the delivery belong to the trip and to the earlier driver, not to him.
+  it('gives a driver put on the trip inside the window his own two minutes', async () => {
+    wire({
+      ...answers(),
+      gnet_status_pushes: ok([ledgerRow('g1', 'EN_ROUTE', { delivered_at: ago(1200) })]),
+      driver_assignments: ok([
+        assignment('g1', { driver_id: 'd0', released_at: ago(35), gps_last_delivered_at: ago(30), gps_delivered_count: 40 }),
+        assignment('g1', { created_at: ago(35) }),
+      ]),
+    })
+
+    const [row] = await attachGnetInfo([trip('g1')])
+
+    expect(row.gnet?.position).toEqual({ ...EMPTY, state: 'waiting', waitingFor: 'first_position' })
+    expect(positionNeedsMarker(row.gnet?.position)).toBe(false)
+  })
+
+  it('does not take the start of an assignment that is not of the booking driver', async () => {
+    wire({
+      ...answers(),
+      gnet_status_pushes: ok([ledgerRow('g1', 'EN_ROUTE', { delivered_at: ago(1200) })]),
+      driver_assignments: ok([assignment('g1', { driver_id: 'other', created_at: ago(5) })]),
+    })
+
+    const [row] = await attachGnetInfo([trip('g1')])
+
+    expect(row.gnet?.position).toMatchObject({ state: 'none', silentMinutes: 20, deliveredCount: 0 })
+  })
+
   it('returns site and manual rows untouched', async () => {
     wire(answers())
     const site = { id: 's1', booking_source: 'online', status: 'en_route', driver_id: 'd1', amount_eur: 50 }
@@ -332,6 +362,7 @@ describe('summarizeGnetPosition: the clock', () => {
     gps_last_error: null,
     gps_last_error_at: null,
     gps_phone_state: null,
+    created_at: null,
     ...extra,
   })
   const delivered = (secondsAgo: number) => facts({ gps_last_delivered_at: ago(secondsAgo), gps_delivered_count: 7 })
@@ -375,6 +406,34 @@ describe('summarizeGnetPosition: the clock', () => {
   it('counts the silence from the later of the last delivery and EN_ROUTE', () => {
     expect(summarize(open(180), delivered(600))).toMatchObject({ state: 'none', silentMinutes: 3 })
     expect(summarize(open(60), delivered(600))).toMatchObject({ state: 'waiting', waitingFor: 'first_position' })
+  })
+
+  describe('a driver put on the trip that is already on its way', () => {
+    const started = (secondsAgo: number) => facts({ created_at: ago(secondsAgo) })
+
+    it('is waited for, however long ago EN_ROUTE reached GNet', () => {
+      for (const seconds of [5, 120]) {
+        expect(summarize(open(1200), started(seconds))).toEqual({
+          ...EMPTY,
+          state: 'waiting',
+          waitingFor: 'first_position',
+        })
+      }
+    })
+
+    it('reads none only two minutes after he got the trip, counted from that moment', () => {
+      expect(summarize(open(1200), started(121))).toEqual({ ...EMPTY, state: 'none', silentMinutes: 2 })
+    })
+
+    it('changes nothing for an assignment that started before EN_ROUTE', () => {
+      expect(summarize(open(300), started(7200))).toMatchObject({ state: 'none', silentMinutes: 5 })
+      expect(summarize(open(180), { ...delivered(600), created_at: ago(7200) })).toMatchObject({ silentMinutes: 3 })
+      expect(summarize(open(3600), { ...delivered(600), created_at: ago(7200) })).toMatchObject({ silentMinutes: 10 })
+    })
+
+    it.each([null, 'soon'])('ignores a start of %s', (createdAt) => {
+      expect(summarize(open(300), facts({ created_at: createdAt }))).toMatchObject({ state: 'none', silentMinutes: 5 })
+    })
   })
 
   it('claims nothing when there is no time to count from', () => {
@@ -496,6 +555,33 @@ describe('summarizeGnetPosition: the clock', () => {
     expect(Object.keys(summary).sort()).toEqual(
       ['deliveredCount', 'errorCode', 'lastDeliveredAt', 'phoneState', 'silentMinutes', 'state', 'waitingFor'],
     )
+  })
+})
+
+// == Plan 101-20: the office side of plan 101-15, which stores the newest failure code ==================================
+
+describe('the newest failure code, as the database stores it since plan 101-15', () => {
+  const window: PositionWindow = { state: 'open', enRouteAt: ago(3600) }
+  const summarize = (deliveredSecondsAgo: number, code: string, codeSecondsAgo: number) =>
+    summarizeGnetPosition({
+      window,
+      nowMs: NOW,
+      facts: {
+        gps_last_delivered_at: ago(deliveredSecondsAgo),
+        gps_delivered_count: 7,
+        gps_last_error: code,
+        gps_last_error_at: ago(codeSecondsAgo),
+        gps_phone_state: 'sharing',
+        created_at: ago(7200),
+      },
+    })
+
+  it('shows no code for a delivery stored together with its http_401', () => {
+    expect(summarize(600, 'http_401', 600)).toMatchObject({ state: 'none', errorCode: null })
+  })
+
+  it('shows a later http_403 as http_403 once the silence is longer than two minutes', () => {
+    expect(summarize(180, 'http_403', 150)).toMatchObject({ state: 'none', silentMinutes: 3, errorCode: 'http_403' })
   })
 })
 
