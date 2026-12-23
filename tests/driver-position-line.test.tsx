@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, cleanup } from '@testing-library/react'
 import TripScreen, { type TripScreenProps } from '@/app/(internal)/driver/trip/[token]/TripScreen'
+import PositionStatusLine, { POSITION_LINE_TEXT } from '@/app/(internal)/driver/trip/[token]/PositionStatusLine'
 import { createFakeReservationDb } from './helpers/fake-reservation-db'
 
 // Phase 101 plan 101-07 (STAT-08, D-07, D-09): the driver's side on screen. The loader decides with one optional prop,
@@ -334,5 +335,79 @@ describe('the status line on the trip sheet (tracer)', () => {
     expect(node.compareDocumentPosition(before) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     const bar = screen.getByTestId('driver-step-bar')
     expect(node.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+// The sentences of the plan, word for word. Compared as literals, not against the component's own map.
+const SENTENCES = [
+  ['starting', 'Getting your position…'],
+  ['sharing', 'Sharing your position with the partner'],
+  [
+    'denied',
+    'Location is off for this app, so your position is not shared with the partner. To turn it on, open your phone settings, find this app or your browser, and allow Location. Your trip steps work as usual.',
+  ],
+  [
+    'unavailable',
+    'Your phone has no position right now. Sharing starts again by itself when it has one. Your trip steps work as usual.',
+  ],
+  ['paused', 'Sharing was paused while this screen was off or another app was open. Starting again…'],
+  ['offline', 'No connection to the office, so your position is not shared right now. It starts again by itself.'],
+] as const
+
+const CALM = ['starting', 'sharing', 'paused'] as const
+const PROBLEM = ['denied', 'unavailable', 'offline'] as const
+
+/** Every inline style of the line, as written on the elements. */
+const styles = (root: HTMLElement) =>
+  [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))].map((el) => el.getAttribute('style') ?? '').join(' ')
+
+describe('the status line: one sentence per state (D-07)', () => {
+  it.each(SENTENCES)('%s reads its sentence in one polite live region', (state, sentence) => {
+    render(<PositionStatusLine state={state} />)
+
+    const regions = screen.getAllByRole('status')
+    expect(regions).toHaveLength(1)
+    expect(regions[0]).toBe(line())
+    expect(regions[0]).toHaveAttribute('data-state', state)
+    expect(regions[0].textContent).toBe(sentence)
+    const icons = regions[0].querySelectorAll('svg')
+    expect(icons).toHaveLength(1)
+    expect(icons[0]).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('off renders nothing', () => {
+    const { container } = render(<PositionStatusLine state="off" />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('exports the six sentences as one map keyed by the state', () => {
+    expect(Object.keys(POSITION_LINE_TEXT).sort()).toEqual(SENTENCES.map(([state]) => state).sort())
+  })
+
+  it.each(CALM)('%s is calm: muted text, no background', (state) => {
+    render(<PositionStatusLine state={state} />)
+    const css = styles(line()!)
+    expect(css).toContain('var(--admin-text-muted)')
+    expect(css).not.toContain('background')
+    expect(css).not.toContain('--status-')
+  })
+
+  it.each(PROBLEM)('%s is a problem: the amber tokens of the step bar banner', (state) => {
+    render(<PositionStatusLine state={state} />)
+    const css = styles(line()!)
+    expect(css).toContain('background: var(--status-amber-bg)')
+    expect(css).toContain('color: var(--status-amber-fg)')
+    expect(css).toContain('border-radius: var(--admin-radius-md)')
+    expect(css).toContain('padding: 8px 16px')
+    expect(css).not.toContain('--admin-text-muted')
+  })
+
+  it.each(SENTENCES)('%s uses the driver body size, wraps, and has no colour of its own and no decimal number', (state) => {
+    render(<PositionStatusLine state={state} />)
+    const css = styles(line()!)
+    expect(css).toContain('font-size: var(--driver-fs-body)')
+    expect(css).toContain('overflow-wrap: anywhere')
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3}|rgb|hsl|\b(white|black|red|green|blue|gr[ae]y|orange|yellow|purple)\b/)
+    expect(line()!.textContent).not.toMatch(/\d\.\d/)
   })
 })
