@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-16-PLAN.md
-last_updated: "2026-12-23T01:35:18.310Z"
+stopped_at: Completed 101-17-PLAN.md
+last_updated: "2026-12-23T01:40:08.752Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 1b84543fd7203e1b2beef4b821bf2d64ccfac16a
+state_head: 427a45937329f5aa68a995458ad846b44e13577d
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 163
-  completed_plans: 153
+  completed_plans: 154
   percent: 13
 ---
 
@@ -399,6 +399,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-15: gps_last_error always takes the newest code; migration 123 changed in place, ten gps_ columns, smoke has 37 steps
 - [Phase 101]: 101-16: the account slot is taken right before every request to the location service; a repeat after a 401 needs a slot of its own, else the send ends as http_401
 - [Phase 101]: 101-16: no redirect of the location service is followed; a 3xx is the failure code redirect, no refusal
+- [Phase 101]: 101-17: the position route refuses no request for a missing content-length (no 411); the body is counted while read, 413 past 1000 bytes, 408 after 2 seconds
+- [Phase 101]: 101-17: an accepted position without the gate's three ids is answered unavailable and relays nothing
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -590,8 +592,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T01:35:18.064Z
-Stopped at: Completed 101-16-PLAN.md
+Last session: 2026-12-23T01:40:08.495Z
+Stopped at: Completed 101-17-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -817,6 +819,7 @@ Resume file: None
 | Phase 101 P12 | 5min | 3 tasks | 2 files |
 | Phase 101 P15 | 5min | 2 tasks | 3 files |
 | Phase 101 P16 | 5 min | 2 tasks | 2 files |
+| Phase 101 P17 | 3min | 2 tasks | 2 files |
 
 ## Operator Next Steps
 

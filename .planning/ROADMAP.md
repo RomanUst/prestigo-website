@@ -503,7 +503,7 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: 15/23 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15). Gap closure after the code review of 2026-12-23 (101-REVIEW-DISPOSITION.md): nine plans, 101-15 to 101-23, one executor at a time in number order; migration 123 is changed in its file because it was never applied; 101-23 (documents) runs last.
+**Plans**: 16/23 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15). Gap closure after the code review of 2026-12-23 (101-REVIEW-DISPOSITION.md): nine plans, 101-15 to 101-23, one executor at a time in number order; migration 123 is changed in its file because it was never applied; 101-23 (documents) runs last.
 
 Plans:
 **Wave 1**
@@ -537,7 +537,7 @@ Plans:
 **Gap closure after the code review** *(waves 8 to 16: one plan at a time, in number order; findings and decisions in 101-REVIEW-DISPOSITION.md)*
 - [x] 101-15-PLAN.md — [gap] Migration 123 changed in place: a tenth column for the renewal pause (fixed 15 minutes, not extended), the newest failure code always stored, the smoke with 37 steps and an asserted on_board (S-WR-03, S-WR-04, C-IN-06, S-IN-04)
 - [x] 101-16-PLAN.md — [gap] Sender: the account slot right before every request to GNet, a repeat after a refused token only with a slot of its own, no redirect followed and the code redirect (S-WR-02, S-WR-05)
-- [ ] 101-17-PLAN.md — [gap] Position route: a request without a declared length is refused, the body is counted while it is read and has 2 seconds, the gate's ids are checked before a relay (S-WR-01, S-IN-03)
+- [x] 101-17-PLAN.md — [gap] Position route: a request without a declared length is refused, the body is counted while it is read and has 2 seconds, the gate's ids are checked before a relay (S-WR-01, S-IN-03)
 - [ ] 101-18-PLAN.md — [gap] Phone hook, part 1: a phone without a usable fix gives up as "no position" after a minute and reports it, a hidden page is not counted against the phone, "paused" only after sharing, a report is repeated until it is taken (C-CR-01, C-WR-06, C-IN-01, C-WR-01)
 - [ ] 101-19-PLAN.md — [gap] Phone hook, part 2: the state waiting with its sentence, a run of refused sends leaves "Sharing", a recovered phone loses its problem sentence, the stop belongs to its token, token change and strict mode pinned (C-WR-03, C-WR-02, C-IN-02, C-IN-09)
 - [ ] 101-20-PLAN.md — [gap] Dispatch data: "not shared" by the phone's last word, silence counted from the assignment's start too, the push block's prop type names the booking source (C-WR-05, C-WR-04, C-IN-05)
@@ -682,7 +682,7 @@ Plans:
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
-| 101. Driver GPS to GNet | v6.0 | 15/23 | In Progress|  |
+| 101. Driver GPS to GNet | v6.0 | 16/23 | In Progress|  |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
 ## Backlog
