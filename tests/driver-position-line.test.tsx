@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, act, cleanup, fireEvent } from '@testing-library/react'
 import TripScreen, { type TripScreenProps } from '@/app/(internal)/driver/trip/[token]/TripScreen'
@@ -449,9 +451,68 @@ describe('the status line: one sentence per state (D-07)', () => {
     expect(icons[0]).toHaveAttribute('aria-hidden', 'true')
   })
 
-  it('off renders nothing', () => {
-    const { container } = render(<PositionStatusLine enabled={false} state="off" />)
+  it.each(['off', 'denied'] as const)('renders nothing for %s while sharing is not possible', (state) => {
+    const { container } = render(<PositionStatusLine enabled={false} state={state} />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('at off is one empty region, out of the flow and with none of the looks of the line', () => {
+    const { container } = render(<PositionStatusLine enabled state="off" />)
+
+    expect(container.children).toHaveLength(1)
+    expect(screen.getAllByRole('status')).toEqual([line()])
+    expectEmptyLine()
+    expect(line()!.textContent).toBe('')
+    // The sheet spaces its children with a gap: only a child taken out of the flow adds none.
+    const { style } = line()!
+    expect(style.position).toBe('absolute')
+    expect(style.width).toBe('1px')
+    expect(style.height).toBe('1px')
+    expect(style.overflow).toBe('hidden')
+    expect(style.clipPath).toBe('inset(50%)')
+    expect(style.padding).toBe('0px')
+    expect(style.borderWidth).toBe('0px')
+    expect(styles(line()!)).not.toMatch(/background|gap|--status-|--admin-/)
+  })
+
+  it('at off stays in the accessibility tree: a region that is not rendered is announced as new', () => {
+    render(<PositionStatusLine enabled state="off" />)
+
+    expect(line()).not.toHaveAttribute('hidden')
+    expect(line()).not.toHaveAttribute('aria-hidden')
+    expect(line()!.style.display).not.toBe('none')
+    expect(line()!.style.visibility).not.toBe('hidden')
+  })
+
+  it.each(SENTENCES)('%s stands in the flow of the sheet', (state) => {
+    render(<PositionStatusLine enabled state={state} />)
+
+    const { style } = line()!
+    expect(style.display).toBe('flex')
+    for (const property of ['position', 'width', 'height', 'overflow', 'clipPath'] as const) {
+      expect(style[property]).toBe('')
+    }
+  })
+
+  it.each(SENTENCES)('keeps the same node from off to %s and back', (state, sentence) => {
+    const { rerender } = render(<PositionStatusLine enabled state="off" />)
+    const region = line()!
+
+    rerender(<PositionStatusLine enabled state={state} />)
+    expect(line()).toBe(region)
+    expect(region.textContent).toBe(sentence)
+    expect(region.style.position).toBe('')
+
+    rerender(<PositionStatusLine enabled state="off" />)
+    expect(line()).toBe(region)
+    expectEmptyLine()
+    expect(region.style.position).toBe('absolute')
+  })
+
+  it('has no colour literal in its source', () => {
+    const source = readFileSync(resolve(process.cwd(), 'app/(internal)/driver/trip/[token]/PositionStatusLine.tsx'), 'utf8')
+    expect(source).not.toMatch(/#[0-9a-fA-F]{3}|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|color-mix)\(/)
+    expect(source).not.toMatch(/(?:color|background)\s*:\s*['"`]?\s*(?:white|black|red|green|blue|gr[ae]y|orange|yellow|purple)\b/)
   })
 
   it('exports the seven sentences as one map keyed by the state', () => {
