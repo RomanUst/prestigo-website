@@ -27,11 +27,13 @@ import {
  * It makes its own requests to the position path only and shares nothing with the trip's steps.
  *
  * The hook gives up, and tells dispatch why without a place, on a refusal of Location, on two errors in a row, after a
- * minute without a usable fix (from the start, and again from every time the watch is registered anew) and when the
- * held fix has grown too old to send. After a refusal that minute ends in `unavailable` only if the new watch gave a
- * fix, however coarse; a silent one leaves `denied`. Errors a hidden page gets are not counted. A report is repeated at
- * the pace of the send loop until the route answers `accepted`, the phone has a usable fix again, or the hook stops; a
- * repeat reads nothing from the phone.
+ * minute without a usable fix (from the start, and again from every return to the screen) and when the held fix has
+ * grown too old to send. After a refusal that minute ends in `unavailable` only if the new watch gave a fix, however
+ * coarse; a silent one leaves `denied`. Only shown time counts against the phone: errors a hidden page gets are not
+ * counted, the minute does not run while the page is hidden, a fix too old to send on a return is dropped without
+ * giving up, and while the minute runs neither the age of the held fix nor the cap on a fresh read gives up. A report
+ * is repeated at the pace of the send loop until the route answers `accepted`, the phone has a usable fix again, or the
+ * hook stops; a repeat reads nothing from the phone.
  *
  * What the state says. `off`: not enabled, outside the window, or stopped. `starting`: no position accepted yet and
  * nothing known to be wrong. `sharing`: the server accepts the positions. `waiting`: the phone has a position and the
@@ -260,11 +262,12 @@ export function useDriverPosition({
     }
 
     const onFix = (position: GeolocationPosition) => {
-      // Read before `keep`, which clears it.
-      const recovered = noPosition
-      if (!keep(position) || (looping && !recovered)) return
+      // Read before `keep`, which changes both. With nothing held (a give-up, or a fix too old to use after a pause) the
+      // first usable fix is due at once.
+      const due = noPosition || sampleRef.current === null
+      if (!keep(position) || (looping && !due)) return
       looping = true
-      sendNow = recovered
+      sendNow = due
       void run(true)
     }
 
@@ -289,15 +292,16 @@ export function useDriverPosition({
       }
     }
 
-    // A phone that only ever gives approximate positions raises no error: time is what tells it apart.
+    // A phone that only ever gives approximate positions raises no error: time is what tells it apart. Only shown time
+    // counts: no minute runs while the page is hidden, and every return starts a whole one.
     const awaitFirstFix = () => {
       clearStartTimer()
+      if (hidden()) return
       startTimer = setTimeout(() => {
         startTimer = null
-        if (hidden()) awaitFirstFix()
         // After a refusal a silent watch proves nothing, the permission question may still be open: only a fix, however
         // coarse, shows that Location is allowed again and that the refusal is no longer the reason.
-        else if (!denied || watchGaveFix) phoneGaveUp('unavailable')
+        if (!hidden() && (!denied || watchGaveFix)) phoneGaveUp('unavailable')
       }, FIRST_FIX_LIMIT_MS)
     }
 
@@ -313,8 +317,9 @@ export function useDriverPosition({
           if (errorCode !== undefined) phoneError(errorCode)
           resolve()
         }
-        // Silence while the page is hidden says nothing about the phone: no position is given to a hidden page.
-        const cap = setTimeout(() => done(hidden() ? undefined : TIMEOUT), FRESH_FIX_CAP_MS)
+        // Silence while the page is hidden says nothing about the phone: no position is given to a hidden page. And while
+        // the minute runs, the minute decides: the cap only ends this read.
+        const cap = setTimeout(() => done(hidden() || startTimer !== null ? undefined : TIMEOUT), FRESH_FIX_CAP_MS)
         endFreshFix = () => done()
         try {
           navigator.geolocation.getCurrentPosition(
@@ -373,8 +378,13 @@ export function useDriverPosition({
       if (stopped || !looping || hidden() || !sample) return
       const { lat, lng, accuracy, at } = sample
       const ageMs = Math.max(0, Date.now() - at)
-      // The phone answers but has given nothing the route would take for too long: it has no position.
-      if (ageMs > POSITION_MAX_FIX_AGE_MS) return void phoneGaveUp('unavailable')
+      // The phone answers but has given nothing the route would take for too long: it has no position. While the minute
+      // runs, part of that age is time the page was hidden: the fix is only dropped and the minute decides.
+      if (ageMs > POSITION_MAX_FIX_AGE_MS) {
+        if (startTimer === null) phoneGaveUp('unavailable')
+        else sampleRef.current = null
+        return
+      }
 
       const gaveUpBefore = gaveUp
       // The newest fix goes now, also one that arrived while the fresh one was awaited.
@@ -455,7 +465,8 @@ export function useDriverPosition({
     }
 
     const onVisibility = () => {
-      if (hidden()) return
+      // Hidden time is not the phone's: the minute stops and starts again on the return.
+      if (hidden()) return clearStartTimer()
       askLock()
       errorsInRow = 0
       if (denied) {
@@ -465,6 +476,11 @@ export function useDriverPosition({
         awaitFirstFix()
         startWatch()
       } else {
+        // A fix from before the pause that is too old to send is dropped; it says nothing about the phone now.
+        const held = sampleRef.current
+        if (held && Date.now() - held.at > POSITION_MAX_FIX_AGE_MS) sampleRef.current = null
+        // A phone that has not given up gets a whole shown minute, also for a held fix that grows too old within it.
+        if (!noPosition) awaitFirstFix()
         // Only what was being shared can have been paused.
         setState((now) => (now === 'sharing' || now === 'offline' ? 'paused' : now))
       }
