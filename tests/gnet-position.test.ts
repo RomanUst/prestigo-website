@@ -301,8 +301,8 @@ describe('sendPosition with the shared token in the cache (D-19, D-20)', () => {
     expect(request.init.signal).toBeInstanceOf(AbortSignal)
     expect(timeout).toHaveBeenCalledWith(3000)
     expect(world.loginCalls()).toHaveLength(0)
-    // The slot, one cache read and nothing else written.
-    expect(world.commands()).toEqual([SLOT_COMMAND, ['GET', SHARED_TOKEN_KEY]])
+    // One cache read, the slot and nothing else written.
+    expect(world.commands()).toEqual([['GET', SHARED_TOKEN_KEY], SLOT_COMMAND])
   })
 
   it.each(['ok', 'Ok'])('takes the status %j as a delivery', async (status) => {
@@ -431,14 +431,14 @@ describe('sendPosition with no cached token (A-15)', () => {
     expect(world.gnetCalls()).toHaveLength(0)
   })
 
-  it('neither signs in nor sends when Upstash is not configured: there is no slot', async () => {
+  it('neither signs in nor sends when Upstash is not configured: there is no guard', async () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
     const { sendPosition } = await sender()
 
     const result = await sendPosition(INPUT)
 
-    expect(result).toMatchObject({ delivered: false, code: 'slot_unavailable', httpStatus: null, renewed: false })
+    expect(result).toMatchObject({ delivered: false, code: 'token_wait', httpStatus: null, renewed: false })
     expect(world.calls).toHaveLength(0)
   })
 
@@ -576,7 +576,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     const result = await sendPosition(INPUT)
 
     expect(result).toMatchObject({ delivered: false, code: 'http_401', httpStatus: 401, renewed: false })
-    expect(world.commands()).toEqual([SLOT_COMMAND, ['GET', SHARED_TOKEN_KEY]])
+    expect(world.commands()).toEqual([['GET', SHARED_TOKEN_KEY], SLOT_COMMAND])
     expect(world.loginCalls()).toHaveLength(0)
     expect(world.locationCalls()).toHaveLength(1)
   })
@@ -855,22 +855,24 @@ describe('the account slot (D-24, A-05)', () => {
     world.upstash = (command, init) => (command[1] === SLOT_KEY ? answer(init) : undefined)
   }
 
-  /** The slot command was all that happened: no cache read, no guard, nothing at GNet. */
-  function expectOnlyTheSlot() {
-    expect(world.commands()).toEqual([SLOT_COMMAND])
+  /** The cache read and the slot command were all that happened: no guard, no sign-in, nothing at GNet. */
+  function expectNothingBeyondTheSlot() {
+    expect(world.commands()).toEqual([['GET', SHARED_TOKEN_KEY], SLOT_COMMAND])
     expect(world.gnetCalls()).toHaveLength(0)
   }
 
-  it('is the first command of a send, one SET NX PX 1000, and an OK lets the position go', async () => {
+  it('is the command directly before the request, one SET NX PX 1000, and an OK lets the position go', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout')
     const { sendPosition } = await sender()
 
     const result = await sendPosition(INPUT)
 
     expect(result.delivered).toBe(true)
-    expect(world.calls[0].url).toBe(UPSTASH)
-    expect(world.commands()[0]).toEqual(SLOT_COMMAND)
-    expect(world.calls[0].init.signal).toBeInstanceOf(AbortSignal)
+    const request = world.calls.findIndex((c) => c.url === LOCATION)
+    const before = world.calls[request - 1]
+    expect(before.url).toBe(UPSTASH)
+    expect(JSON.parse(String(before.init.body))).toEqual(SLOT_COMMAND)
+    expect(before.init.signal).toBeInstanceOf(AbortSignal)
     expect(timeout).toHaveBeenCalledWith(1000)
   })
 
@@ -881,7 +883,7 @@ describe('the account slot (D-24, A-05)', () => {
     const result = await sendPosition(INPUT)
 
     expect(result).toEqual(expect.objectContaining(notSent('slot_busy')))
-    expectOnlyTheSlot()
+    expectNothingBeyondTheSlot()
   })
 
   it.each([
@@ -898,18 +900,33 @@ describe('the account slot (D-24, A-05)', () => {
     const result = await sendPosition(renewing())
 
     expect(result).toEqual(expect.objectContaining(notSent('slot_unavailable')))
-    expectOnlyTheSlot()
+    expectNothingBeyondTheSlot()
   })
 
-  it('ends as slot_unavailable without any request when Upstash is not configured', async () => {
+  it('ends as token_wait without any request when Upstash is not configured and no token is in memory', async () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
     const { sendPosition } = await sender()
 
     const result = await sendPosition(renewing())
 
-    expect(result).toEqual(expect.objectContaining(notSent('slot_unavailable')))
+    expect(result).toEqual(expect.objectContaining(notSent('token_wait')))
     expect(world.calls).toHaveLength(0)
+  })
+
+  it('ends as slot_unavailable without any request when Upstash is not configured and a token is in memory', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', undefined)
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', undefined)
+    const { getGnetToken } = await import('@/lib/gnet-token')
+    await getGnetToken()
+    const before = world.calls.length
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toEqual(expect.objectContaining(notSent('slot_unavailable')))
+    expect(world.calls).toHaveLength(before)
   })
 
   it('lets one of two positions of the same second through, and the next one after 1001 ms', async () => {
@@ -927,20 +944,171 @@ describe('the account slot (D-24, A-05)', () => {
     expect(world.locationCalls()).toHaveLength(2)
   })
 
-  it('is asked for once per call, also when a 401 leads to a repeat', async () => {
+  /** A first answer of 401 while somebody else's renewal reaches the cache. */
+  const refusedWhileRenewedElsewhere: Answer = () => {
+    world.put(SHARED_TOKEN_KEY, NEW_TOKEN)
+    return unauthorized()
+  }
+
+  it('is asked for once per request: twice when a 401 leads to a repeat, each time right before it', async () => {
+    locationAnswers(refusedWhileRenewedElsewhere, () => json({ status: 'OK' }))
+    const { sendPosition } = await sender()
+
+    expect(await sendPosition(renewing())).toMatchObject({ delivered: true })
+
+    const steps = world.calls.map((c) => {
+      if (c.url === LOCATION) return 'request'
+      return c.url === UPSTASH && (JSON.parse(String(c.init.body)) as string[])[1] === SLOT_KEY ? 'slot' : 'other'
+    })
+    expect(steps).toEqual(['other', 'slot', 'request', 'other', 'slot', 'request'])
+    expect(world.commands().filter((c) => c[1] === SLOT_KEY)).toEqual([SLOT_COMMAND, SLOT_COMMAND])
+  })
+
+  // ── 101-16: the slot spaces the requests, not the starts of sends (review S-WR-02) ──
+
+  /** What the key store answered to each slot command: 'OK' taken, null held. */
+  function slotAnswers(): unknown[] {
+    const answers: unknown[] = []
+    const real = world.fetch
+    world.fetch = async (input, init = {}) => {
+      const response = await real(input, init)
+      if (String(input) === UPSTASH && (JSON.parse(String(init.body)) as unknown[])[1] === SLOT_KEY) {
+        answers.push(((await response.clone().json()) as { result?: unknown }).result)
+      }
+      return response
+    }
+    return answers
+  }
+
+  /** One request reached the location service and the send ended with the refusal of that request. */
+  const oneRequestRefused = { delivered: false, code: 'http_401', httpStatus: 401, unauthorized: true }
+
+  it('never lets two trips post closer than a second, also when a cache read is slow', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    world.slotFree = false
+    let reads = 0
+    // Trip A's cache read takes 950 ms, every later one answers at once.
+    world.upstash = (command) => {
+      if (command[0] !== 'GET' || reads++ > 0) return undefined
+      return new Promise<Response>((resolve) => setTimeout(() => resolve(json({ result: TOKEN })), 950))
+    }
+    const { sendPosition } = await sender()
+    const start = Date.now()
+
+    const first = sendPosition(position())
+    await vi.advanceTimersByTimeAsync(950)
+    await expect(first).resolves.toMatchObject({ delivered: true })
+    await vi.advanceTimersByTimeAsync(70)
+    expect(Date.now() - start).toBe(1_020)
+
+    const second = await sendPosition({ ...position(), transactionId: 'TX-9002' })
+
+    expect(second).toMatchObject({ delivered: false, code: 'slot_busy' })
+    expect(world.locationCalls()).toHaveLength(1)
+  })
+
+  it('a held slot with no cached token: one sign-in behind the guard, then slot_busy, and the token stays', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    world.kv.delete(SHARED_TOKEN_KEY)
+    world.put(SLOT_KEY, '1')
+    world.slotFree = false
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toMatchObject({ delivered: false, code: 'slot_busy', httpStatus: null, renewed: true })
+    expect(guardCommands()).toHaveLength(1)
+    expect(world.coreCalls()).toHaveLength(1)
+    expect(world.locationCalls()).toHaveLength(0)
+    expect(world.read(SHARED_TOKEN_KEY)).toBe(TOKEN)
+  })
+
+  it('no repeat without a slot of its own: the slot of the first request is still held', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    world.slotFree = false
+    const answers = slotAnswers()
+    locationAnswers(refusedWhileRenewedElsewhere, () => json({ status: 'OK' }))
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition({ ...position(), renewAllowed: true })
+
+    expect(result).toMatchObject({ ...oneRequestRefused, renewed: false })
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(answers).toEqual(['OK', null])
+  })
+
+  it('no repeat without a slot, also after a forced sign-in: the new token stays for the next position', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['Date'] })
+    world.slotFree = false
+    const answers = slotAnswers()
+    world.core = () => json({ success: true, legacy: NEW_TOKEN })
+    locationAnswers(unauthorized, () => json({ status: 'OK' }))
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition({ ...position(), renewAllowed: true })
+
+    expect(result).toMatchObject({ ...oneRequestRefused, renewed: true })
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(world.read(SHARED_TOKEN_KEY)).toBe(NEW_TOKEN)
+    expect(answers).toEqual(['OK', null])
+  })
+
+  it('no repeat when the slot for it cannot be read', async () => {
+    let asked = 0
+    world.upstash = (command) => {
+      if (command[1] !== SLOT_KEY) return undefined
+      return asked++ === 0 ? undefined : json({ error: 'ERR max requests limit exceeded' })
+    }
+    locationAnswers(refusedWhileRenewedElsewhere, () => json({ status: 'OK' }))
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toMatchObject({ ...oneRequestRefused, renewed: false })
+    expect(world.locationCalls()).toHaveLength(1)
+    expect(asked).toBe(2)
+  })
+
+  it('repeats when the renewal took longer than the slot lasts', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    world.slotFree = false
     locationAnswers(
-      () => {
-        world.put(SHARED_TOKEN_KEY, NEW_TOKEN)
-        return unauthorized()
+      (init) => {
+        vi.setSystemTime(Date.now() + 1001)
+        return refusedWhileRenewedElsewhere(init)
       },
       () => json({ status: 'OK' }),
     )
     const { sendPosition } = await sender()
 
-    expect(await sendPosition(renewing())).toMatchObject({ delivered: true })
+    const result = await sendPosition({ ...position(), renewAllowed: true })
 
+    expect(result).toMatchObject({ delivered: true, renewed: false, unauthorized: true })
     expect(world.locationCalls()).toHaveLength(2)
-    expect(world.commands().filter((c) => c[1] === SLOT_KEY)).toEqual([SLOT_COMMAND])
+  })
+
+  it.each([
+    ['the first request', 1, { delivered: false, code: 'timeout', httpStatus: null }, 0],
+    ['the repeat', 2, { delivered: false, code: 'http_401', httpStatus: 401 }, 1],
+  ] as const)('sends nothing when the slot of %s answers after the deadline', async (_name, nth, expected, requests) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    let asked = 0
+    let answerSlot!: (response: Response) => void
+    world.upstash = (command) => {
+      if (command[1] !== SLOT_KEY || ++asked !== nth) return undefined
+      return new Promise<Response>((resolve) => { answerSlot = resolve })
+    }
+    locationAnswers(refusedWhileRenewedElsewhere, () => json({ status: 'OK' }))
+    const { sendPosition } = await sender()
+
+    const pending = sendPosition({ ...position(), renewAllowed: true })
+    await vi.advanceTimersByTimeAsync(8_000)
+    await expect(pending).resolves.toMatchObject(expected)
+
+    answerSlot(json({ result: 'OK' }))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(world.locationCalls()).toHaveLength(requests)
   })
 })
 
@@ -1075,6 +1243,21 @@ describe('a position that waited more than 4 seconds is not sent (Pitfall 15)', 
     expect(world.locationCalls()).toHaveLength(0)
   })
 
+  // 101-16: the rule is checked before the slot, so a late position takes none, and again after it.
+  it.each([
+    ['cache read', 0],
+    ['sign-in', 0],
+    ['slot', 1],
+  ] as const)('at 4001 ms after the %s, the slot was asked for %i time(s) and nothing was sent', async (step, asked) => {
+    slowMs = 4_001
+    SLOW[step]()
+    const { sendPosition } = await sender()
+
+    expect(await sendPosition(INPUT)).toMatchObject({ delivered: false, code: 'late' })
+    expect(world.commands().filter((c) => c[1] === SLOT_KEY)).toHaveLength(asked)
+    expect(world.locationCalls()).toHaveLength(0)
+  })
+
   it('does not apply to the one repeat after a 401', async () => {
     locationAnswers(
       () => {
@@ -1108,7 +1291,7 @@ describe('sendPosition never rejects', () => {
   it('when every fetch throws synchronously', async () => {
     throwingFetch(() => true)
     const { sendPosition } = await sender()
-    await expect(sendPosition(renewing())).resolves.toMatchObject(notSent('slot_unavailable'))
+    await expect(sendPosition(renewing())).resolves.toMatchObject(notSent('token_wait'))
   })
 
   it('when the request to the location service throws synchronously', async () => {
@@ -1192,14 +1375,14 @@ describe('what a failing send leaves behind (T-101-71)', () => {
 })
 
 describe('the order of a send (101-13)', () => {
-  it('is the slot, the cache read, then the request to the location service', async () => {
+  it('is the cache read, the slot, then the request to the location service', async () => {
     world.put(SHARED_TOKEN_KEY, TOKEN)
     const { sendPosition } = await sender()
 
     await sendPosition(INPUT)
 
-    expect(world.calls.map((c) => c.url)).toEqual([UPSTASH, `${UPSTASH}/get/${encodeURIComponent(SHARED_TOKEN_KEY)}`, LOCATION])
-    expect(world.commands()).toEqual([SLOT_COMMAND, ['GET', SHARED_TOKEN_KEY]])
+    expect(world.calls.map((c) => c.url)).toEqual([`${UPSTASH}/get/${encodeURIComponent(SHARED_TOKEN_KEY)}`, UPSTASH, LOCATION])
+    expect(world.commands()).toEqual([['GET', SHARED_TOKEN_KEY], SLOT_COMMAND])
   })
 })
 
