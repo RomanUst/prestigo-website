@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-10-PLAN.md
-last_updated: "2026-12-23T00:30:01.839Z"
+stopped_at: Completed 101-12-PLAN.md
+last_updated: "2026-12-23T00:37:56.225Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 212f065f2cbb0b9ab019fd2ef1b60510046e2db5
+state_head: 5a92cc8aaae6a5c32a3ddb033513e1f1ac9a4e2e
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 154
-  completed_plans: 150
+  completed_plans: 151
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 101 (Driver GPS to GNet) — EXECUTING
-Plan: 13 of 14
+Plan: 14 of 14
 Status: Ready to execute
 Last activity: 2026-12-23 — Phase 101 execution started
 
@@ -393,6 +393,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-09: the booking view shows one Driver position line and the board a No position chip (none and not_shared only, after the push chips); without gnet.position nothing is rendered; all sentences are provisional owner copy
 - [Phase 101]: 101-10: owner position check (scripts/gnet-position-check.sh) signs in once, sends one fixed public point for a test reservation after the typed word test, and reads it back; only run against a fake curl
 - [Phase 101]: 101-10: the script accepts ids of 8 to 64 letters, digits and hyphens starting with a letter or digit; it shows the read-back code and time only in their expected form
+- [Phase 101]: 101-12: the owner page is written; all Phase 101 choices stay provisional (owner_choices=provisional, support_email=later), the owner was not asked
+- [Phase 101]: 101-12: six GNet questions (5 to 10) added to the unsent support e-mail in 99-OWNER-ACTIONS.md, FI-17 in its subject
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -584,8 +586,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T00:30:01.600Z
-Stopped at: Completed 101-10-PLAN.md
+Last session: 2026-12-23T00:37:55.988Z
+Stopped at: Completed 101-12-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -808,6 +810,7 @@ Resume file: None
 | Phase 101 P08 | 6 min | 3 tasks | 3 files |
 | Phase 101 P09 | 4min | 3 tasks | 4 files |
 | Phase 101 P10 | 8 min | 3 tasks | 2 files |
+| Phase 101 P12 | 5min | 3 tasks | 2 files |
 
 ## Operator Next Steps
 

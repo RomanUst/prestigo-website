@@ -503,7 +503,7 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: 12/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
+**Plans**: 13/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
 
 Plans:
 **Wave 1**
@@ -532,7 +532,7 @@ Plans:
 
 **Wave 7** *(blocked on Wave 6 completion; the two plans do not depend on each other)*
 - [ ] 101-11-PLAN.md — [BLOCKING, not autonomous] Live apply of 123 after 116, 117, 121, 122: decision checkpoint (expected today: hold, and the plan then stays open without a summary), numbering and catalogue pre-checks, apply under a lock timeout, schema cache reload, grants, smoke 123 and smoke 122 re-run, deploy order with position sharing switched off
-- [ ] 101-12-PLAN.md — [not autonomous] Owner actions: every provisional choice and sentence, the position check (Check A, B, C), six questions added to the GNet support e-mail, deploy-day order, phone checks, Upstash and legal checks, note for Phase 102
+- [x] 101-12-PLAN.md — [not autonomous] Owner actions: every provisional choice and sentence, the position check (Check A, B, C), six questions added to the GNet support e-mail, deploy-day order, phone checks, Upstash and legal checks, note for Phase 102
 
 **Security-relevant**: yes — commit with `security:` prefix. A new authenticated write path from the driver's phone that forwards to a partner; it must be bound to the driver's own assignment, rate-limited and unusable outside the EN_ROUTE-to-on-board window.
 **Cut rule**: The only check graded as a warning (FI-17) and the largest single item. If it is cut, no other phase changes and Phase 102 accepts FI-17 as a known warning.
@@ -671,7 +671,7 @@ Plans:
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
-| 101. Driver GPS to GNet | v6.0 | 12/14 | In Progress|  |
+| 101. Driver GPS to GNet | v6.0 | 13/14 | In Progress|  |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
 ## Backlog
