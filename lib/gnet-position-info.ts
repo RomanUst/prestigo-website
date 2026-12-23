@@ -186,6 +186,28 @@ export function summarizeGnetPosition(input: {
 }
 
 /**
+ * The one read of the facts, with its own try. Null when it could not be made (before migration 123 the database
+ * answers 42703): the caller then says "unknown" instead of pretending that nothing arrived. A log line holds the tag
+ * and a database code, never a message, a row or an id.
+ */
+async function readFacts(supabase: ServiceClient, bookingIds: string[]): Promise<PositionFactsRow[] | null> {
+  let code: string
+  try {
+    const { data, error } = await supabase
+      .from('driver_assignments')
+      .select(POSITION_FACTS_SELECT)
+      .in('booking_id', bookingIds)
+    if (!error) return (data as PositionFactsRow[] | null) ?? []
+    const raw = (error as { code?: unknown }).code
+    code = typeof raw === 'string' && raw !== '' ? raw : 'unknown'
+  } catch {
+    code = 'exception'
+  }
+  console.error(`[gnet-position-info] read failed code=${code}`)
+  return null
+}
+
+/**
  * The summaries of the GNet bookings of one page, by booking id. At most ONE read, and only when at least one booking
  * is inside the window.
  */
@@ -205,19 +227,18 @@ export async function loadPositionSummaries(
   }
   if (open.length === 0) return summaries
 
-  const { data } = await supabase
-    .from('driver_assignments')
-    .select(POSITION_FACTS_SELECT)
-    .in(
-      'booking_id',
-      open.map(({ row }) => row.bookingId),
-    )
-  const rowsOfFacts = (data as PositionFactsRow[] | null) ?? []
+  const rowsOfFacts = await readFacts(
+    supabase,
+    open.map(({ row }) => row.bookingId),
+  )
 
   for (const { row, window } of open) {
-    // The select carries no assignment id; pickCurrentAssignment uses one only to break a tie of two equal instants.
-    const own = rowsOfFacts.filter((f) => f.booking_id === row.bookingId).map((f) => ({ ...f, id: '' }))
-    const facts = pickCurrentAssignment(own, row.driverId)
+    let facts: PositionFacts | null | 'unreadable' = 'unreadable'
+    if (rowsOfFacts !== null) {
+      // The select carries no assignment id; pickCurrentAssignment uses one only to break a tie of two equal instants.
+      const own = rowsOfFacts.filter((f) => f.booking_id === row.bookingId).map((f) => ({ ...f, id: '' }))
+      facts = pickCurrentAssignment(own, row.driverId)
+    }
     summaries.set(row.bookingId, summarizeGnetPosition({ window, facts, nowMs }))
   }
   return summaries
