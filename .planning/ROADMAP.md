@@ -575,7 +575,7 @@ Plans:
 
 **Waves 8 to 13** *(live, not autonomous, in this order; each starts only when the record of the step before it allows it)*
 - [ ] 102-08-PLAN.md — [BLOCKING, not autonomous] Gate before the first robot run: the owner's answers, deploy day through the hold plans 99-11, 100-26 and 101-11 (116, 117, 121, 122, 123, then the code with position sharing off), the check lists, the test set-up, the gate line
-- [ ] 102-09-PLAN.md — [not autonomous] Robot run after deploy day, graded check by check into the record; items that are not cleared sorted (our behaviour, evidence, GNet's reading); repeated until nothing is ours to fix
+- [ ] 102-09-PLAN.md — [not autonomous] Step 0 (the position check on a test reservation that is on its way, the Upstash reading, the position switch), then the robot run after deploy day, graded check by check into the record; items that are not cleared sorted (our behaviour, evidence, GNet's reading); repeated until nothing is ours to fix
 - [ ] 102-10-PLAN.md — [not autonomous, waits for GNet] FI-8 with the second test sender: the second partner record marked as test, the account-number scenario, the grade
 - [ ] 102-11-PLAN.md — [not autonomous, waits for GNet] Pilot trip with a real partner: checks before the day, the trip to its closing charge lines, GNet's grade of LV-1; no trip data in the repo
 - [ ] 102-12-PLAN.md — [not autonomous] Sign-off: the owner sends the request, GNet's sentence is recorded word for word, CERT-03 is ticked
