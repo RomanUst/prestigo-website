@@ -34,8 +34,8 @@ import { isGnetPositionEnabled, positionBodySchema, type PositionAnswer } from '
  * fails closed towards the location service is invisible to him.
  */
 
-// Worst path: 1.5 s limiter, 2 s body and 2 s gate, then after the answer 1 s slot, 8 s send, 2 s outcome and 2 s log
-// row.
+// Worst path, 17.5 s: 1.5 s limiter, 2 s body and 2 s gate, then after the answer 8 s send (its slots included), 2 s
+// outcome and 2 s log row.
 export const maxDuration = 20
 
 const MAX_BODY_BYTES = 1_000
