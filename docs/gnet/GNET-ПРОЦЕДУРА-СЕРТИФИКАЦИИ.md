@@ -315,8 +315,6 @@
 
 ### S6.1. Кейс "Full lifecycle": полный цикл поездки
 
-<!-- UNWRITTEN S6.1 plan 102-03 -->
-
 Самый длинный кейс: вы ведёте одну поездку робота от прихода заявки до закрытия. Ожидается, что он оценит шестнадцать проверок (предположение RB-01 — подтвердить). Перед запуском выполните S5.
 
 #### Прежде чем запускать кейс
@@ -333,10 +331,10 @@
 
 | Шаг робота | Что делаете вы в это время |
 |---|---|
-| "confirm" | цена партнёра и статус «`Confirmed`» |
+| "confirm" | сведения «`GNet evidence`», цена партнёра и статус «`Confirmed`» |
 | "assign vehicle" | «`Assign driver`»: машина и водитель выбираются в одном окне |
 | "assign driver" | то же окно уже отправило обоих; ждёте 30 секунд и берёте ссылку поездки |
-| "en route" | «`On my way`» или «`En Route`», затем смена машины и водителя |
+| "en route" | «`On my way`» или «`En Route`», смена машины и водителя, экран водителя открыт |
 | "on location" | «`I have arrived`» |
 | "passenger on board" | «`Passenger on board`» |
 | "passenger dropped off" | «`Complete trip`» |
@@ -364,6 +362,46 @@
    - **Что должно быть видно:** в течение минуты появился заказ с метками «`GNet`» и «`TEST`» и статусом «`Pending`» (рядом может стоять «`New partner`»). Робот засчитывает, что мы ответили и дали ему свой номер заказа.
    - **Если этого нет:** не запускайте кейс второй раз; сообщите помощнику. Список упорядочен не по времени прихода: ищите по метке «`TEST`» и дате подачи, которую показывает робот.
 
+#### Что лежит в заказе (FI-3 – FI-7)
+
+Делается сразу, пока робот ждёт подтверждения. Здесь вы только смотрите и ничего не меняете. Что копировать для GNet и в каком виде, описано в S7. Если на чтение уходит больше двух минут, сначала подтвердите заказ (следующий блок, шаг 1), потом дочитайте: эти сведения от смены статуса не пропадают.
+
+1. Откройте сведения для GNet.
+   - **Что сделать:** откройте новый заказ и внизу нажмите «`GNet evidence`». Рядом держите то, что показывает робот об отправленной им заявке (в каком виде он это показывает: предположение RB-18 — подтвердить).
+   - **Где:** «`Bookings`», карточка заказа.
+   - **Что должно быть видно:** пункты с номерами проверок в заголовках, сверху вниз.
+   - **Если этого нет:** пункты 1–5 берутся из самого заказа: если в одном написано, что прочитать не удалось, обновите страницу со списком заказов и откройте снова. Кнопка «`Reload evidence`» перечитывает только нижние пункты (изменения, отмену и обмен); при «`Could not load the partner requests and the exchange.`» нажмите «`Try again`». Не помогло: скажите помощнику.
+
+2. **[FI-3]** Дата и время подачи.
+   - **Что сделать:** сравните с тем, что прислал робот.
+   - **Где:** пункт «`Pickup date and time`».
+   - **Что должно быть видно:** те же дата и время, а под ними «`Stored exactly as the partner sent it: local time at the pickup place, not converted.`» (время хранится как прислано, без перевода в пражское).
+   - **Если этого нет:** дата или время другие: не подтверждайте догадкой, сообщите помощнику обе пары значений.
+
+3. **[FI-4]** Маршрут.
+   - **Что сделать:** сравните адреса и остановки; раскройте «`Address parts`» под адресом.
+   - **Где:** пункт «`Route`»: «`Pickup`», остановки, «`Drop-off`».
+   - **Что должно быть видно:** адреса по частям, для аэропорта строка «`Airport`». Если робот остановок не присылал: «`No stops in this reservation.`».
+   - **Если этого нет:** «`Address not stored.`»: сообщите помощнику. «`Could not read the structured address parts of the pickup and drop-off. Reload the bookings list.`»: обновите страницу.
+
+4. **[FI-5]** Пассажиры.
+   - **Что сделать:** сравните число и имена.
+   - **Где:** пункт «`Passengers`».
+   - **Что должно быть видно:** пассажиры, как их прислал робот. «`No passenger list stored.`» значит: списка нет, есть только число и старшее имя; это верно, если робот списка и не присылал.
+   - **Если этого нет:** «`Could not read this part. Reload the bookings list.`»: обновите страницу. Число не сходится: сообщите помощнику.
+
+5. **[FI-6]** Класс машины.
+   - **Что сделать:** посмотрите, что просили и что мы даём.
+   - **Где:** пункт «`Vehicle`».
+   - **Что должно быть видно:** «`Requested:`» с типом робота и «`Dispatched:`» с нашим классом; если они различаются, метка «`Substitution`». До назначения ниже стоит «`Assigned vehicle:`» и «`not chosen.`»: это нормально.
+   - **Если этого нет:** «`The requested type was not recorded for this reservation.`»: сообщите помощнику. «`Could not read the partner's vehicle request. Reload the bookings list.`»: обновите страницу.
+
+6. **[FI-7]** Заметки и кто их видит.
+   - **Что сделать:** прочитайте каждую заметку и пометку под ней. Переключатели не трогайте.
+   - **Где:** пункт «`Notes`».
+   - **Что должно быть видно:** у каждой заметки «`Shown to the driver`» или «`Hidden from the driver`», у служебной партнёрской «`Office only`» и «`Never shown to the driver.`». Робот может прислать не все виды заметок, поэтому «`The partner sent no notes.`» бывает честным ответом.
+   - **Если этого нет:** робот показывает заметку, а у нас её нет: сообщите помощнику, какую.
+
 #### Подтверждение и назначение
 
 1. **[FI-12]** Впишите цену партнёра и подтвердите заказ.
@@ -383,6 +421,42 @@
    - **Где:** карточка заказа и телефон.
    - **Что должно быть видно:** на кнопке «`Copied!`», на телефоне экран поездки с меткой «`TEST`». Первый шаг обычно заперт: «`Too early to start`», потому что подача у робота далеко. Это нормально.
    - **Если этого нет:** вместо поездки телефон пишет, что ссылка не действует: скопируйте ссылку заново из этой же карточки.
+
+#### Где водитель (FI-17)
+
+Что говорит код сайта. Экран поездки заказа робота открывается сразу после назначения, как бы далеко ни была подача: заперт только первый ползунок. Когда офис ставит «`En Route`», открытый экран сам начинает передавать позицию примерно за полминуты, и кнопка «`On my way`» для этого не нужна. Только прогон покажет, примет ли GNet позицию по этому заказу, спросит ли телефон разрешение и хватит ли времени робота.
+
+Если передача позиции включена (S4, пункт 6), делайте шаги 1–4. Если выключена или проверка позиции не прошла, делайте только шаг 5.
+
+1. **[FI-17]** Держите экран поездки открытым.
+   - **Что сделать:** до того как переводить поездку "в пути", откройте на телефоне экран поездки того водителя, на котором сейчас заказ (ссылка из «`Copy Trip Link`»), и не блокируйте телефон.
+   - **Где:** телефон водителя.
+   - **Что должно быть видно:** экран поездки с меткой «`TEST`».
+   - **Если этого нет:** скопируйте ссылку заново из карточки заказа.
+
+2. **[FI-17]** Разрешите геопозицию и проверьте, что она уходит.
+   - **Что сделать:** сразу после перевода "в пути" (раздел "Поездка", шаг 1) если телефон спросит о местоположении, разрешите.
+   - **Где:** телефон; карточка заказа, блок «`GNet status delivery`».
+   - **Что должно быть видно:** на телефоне сначала «`Getting your position…`», затем «`Sharing your position with the partner`». В карточке «`Driver position: arriving.`», а число перед «`sent so far.`» растёт (страница обновляется примерно раз в полминуты). На доске нет метки «`No position`».
+   - **Если этого нет:** на телефоне «`Location is off for this app, so your position is not shared with the partner.`»: разрешите местоположение в настройках телефона и вернитесь на экран. На телефоне «`Your phone has a position, but it is not shared with the partner yet.`»: подождите. «`Your phone has no position right now.`»: выйдите туда, где телефон ловит местоположение. Через минуту после перевода строки о передаче на телефоне нет вовсе: обновите страницу; всё ещё нет: переключатель выключен (S4, пункт 6). В карточке «`Driver position: waiting. EN_ROUTE has not reached GNet yet.`»: статус не дошёл, общий шаг 1. «`Driver position: none for`» или «`Driver position: not shared. Location is refused on the driver's phone.`»: сначала посмотрите на телефон.
+
+3. **[FI-17]** Не закрывайте экран до посадки клиента.
+   - **Что сделать:** оставайтесь "в пути" столько, сколько позволяет окно робота, и только потом нажимайте «`I have arrived`»; для FI-17 нужно около пяти минут в пути (предположения RB-08 и RB-20 — подтвердить). Смену машины и водителя сделайте в начале этого окна. После смены водителя открывайте новую ссылку: передаёт позицию только экран второго водителя. Его ссылку можно открыть и на вашем телефоне, входа она не требует.
+   - **Где:** телефон.
+   - **Что должно быть видно:** строка о передаче остаётся и после «`I have arrived`»; после «`Passenger on board`» в карточке «`Driver position: ended.`». После смены водителя счёт отправок начинается заново.
+   - **Если этого нет:** ничего не помогает: доведите кейс до конца, помощник отметит, что FI-17 в этом прогоне не снят.
+
+4. **[FI-17]** По желанию: проверьте из терминала, что GNet держит позицию.
+   - **Что сделать:** выполните `bash scripts/gnet-position-check.sh <transactionId> --read-only` два раза с разницей около минуты. Id возьмите из колонки «`Transaction ID`» в «`Exchange log`». Эта команда позицию не отправляет, только читает; имя и пароль GNet она спросит сама (ввод скрыт, в чат их не копируйте).
+   - **Где:** окно терминала, пока экран водителя открыт.
+   - **Что должно быть видно:** строка чтения кончается на «`position present.`», затем «`READBACK_OK GNet holds a position for this reservation and gave it back.`»; значение после слова `timestamp` во втором запуске другое.
+   - **Если этого нет:** «`READBACK_EMPTY no position in three reads.`»: проверьте, открыт ли экран водителя. «`READBACK_REFUSED`» или «`LOGIN_FAILED`»: передайте помощнику строку и много раз подряд не запускайте.
+
+5. **[FI-17]** Если передача выключена: запишите решение.
+   - **Что сделать:** на телефоне ради этой проверки ничего не делайте. Скажите помощнику, почему передача выключена, и что вы решили.
+   - **Где:** чат с помощником.
+   - **Что должно быть видно:** помощник записал ваше решение и причину в строку FI-17 в `102-ROBOT-RUNS.md`. Ожидается, что в отчёте FI-17 останется предупреждением; мешает ли оно подписи, спрашиваем у GNet (S12).
+   - **Если этого нет:** попросите записать: без этого предупреждение выглядит как недоделка.
 
 #### Поездка
 
@@ -406,7 +480,7 @@
 
 4. **[FI-9]** **[FI-10]** Водитель приехал к клиенту.
    - **Что сделать:** на телефоне сдвиньте «`I have arrived`» и нажмите «`Yes, I have arrived`».
-   - **Где:** экран поездки второго водителя.
+   - **Где:** экран поездки того водителя, на котором сейчас заказ.
    - **Что должно быть видно:** в блоке доставки код ON_LOCATION, в заказе статус «`On Location`».
    - **Если этого нет:** сделайте этот же шаг в админке: «`Change from`», «`On Location`». Не выбирайте «`Completed`» и «`Cancelled`».
 
@@ -608,7 +682,7 @@
 - Почему так думаем: для такого отправителя сайт заводит новую партнёрскую запись.
 - Как подтвердить: дополнительный вопрос в GNet.
 
-**RB-18.** Какими словами и цветами экран робота показывает пройденный, отклонённый и просроченный по времени шаг.
+**RB-18.** Какими словами и цветами экран робота показывает пройденный, отклонённый и просроченный по времени шаг и в каком виде он показывает то, что сам прислал.
 - Почему так думаем: записана только заключительная фраза полного прогона (`95-UAT.md`).
 - Как подтвердить: вы, по экрану робота при первом прогоне.
 
@@ -763,5 +837,50 @@
 | `Set it in Pricing to charge waiting.` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
 | `Could not close the trip` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
 | `Correct close` | `components/admin/gnet/GnetPushBlock.tsx` |
+| `GNet evidence` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Reload evidence` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Could not load the partner requests and the exchange.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Try again` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Pickup date and time` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Stored exactly as the partner sent it: local time at the pickup place, not converted.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Address parts` | `components/admin/gnet/GnetBookingBits.tsx` |
+| `Route` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Pickup` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Drop-off` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Airport` | `components/admin/gnet/GnetBookingBits.tsx` |
+| `No stops in this reservation.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Address not stored.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Could not read the structured address parts of the pickup and drop-off. Reload the bookings list.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Passengers` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `No passenger list stored.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Could not read this part. Reload the bookings list.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Requested:` | `components/admin/gnet/GnetBookingBits.tsx` |
+| `Dispatched:` | `components/admin/gnet/GnetBookingBits.tsx` |
+| `Substitution` | `components/admin/gnet/GnetBookingBits.tsx` |
+| `Assigned vehicle:` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `not chosen.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `The requested type was not recorded for this reservation.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Could not read the partner's vehicle request. Reload the bookings list.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Notes` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Shown to the driver` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Hidden from the driver` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Office only` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Never shown to the driver.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `The partner sent no notes.` | `components/admin/gnet/GnetEvidenceSection.tsx` |
+| `Getting your position…` | `app/(internal)/driver/trip/[token]/PositionStatusLine.tsx` |
+| `Location is off for this app, so your position is not shared with the partner.` | `app/(internal)/driver/trip/[token]/PositionStatusLine.tsx` |
+| `Your phone has a position, but it is not shared with the partner yet.` | `app/(internal)/driver/trip/[token]/PositionStatusLine.tsx` |
+| `Driver position: arriving.` | `components/admin/gnet/GnetPositionLine.tsx` |
+| `sent so far.` | `components/admin/gnet/GnetPositionLine.tsx` |
+| `Driver position: waiting. EN_ROUTE has not reached GNet yet.` | `components/admin/gnet/GnetPositionLine.tsx` |
+| `Driver position: none for` | `components/admin/gnet/GnetPositionLine.tsx` |
+| `Driver position: not shared. Location is refused on the driver's phone.` | `components/admin/gnet/GnetPositionLine.tsx` |
+| `Driver position: ended.` | `components/admin/gnet/GnetPositionLine.tsx` |
+| `No position` | `components/admin/gnet/GnetPositionLine.tsx` |
+| `position present.` | `scripts/gnet-position-check.sh` |
+| `READBACK_EMPTY no position in three reads.` | `scripts/gnet-position-check.sh` |
+| `READBACK_REFUSED` | `scripts/gnet-position-check.sh` |
+| `LOGIN_FAILED` | `scripts/gnet-position-check.sh` |
+| `Your phone has no position right now.` | `app/(internal)/driver/trip/[token]/PositionStatusLine.tsx` |
 
 <!-- labels:end -->
