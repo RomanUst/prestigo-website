@@ -1671,6 +1671,48 @@ describe('useDriverPosition: a report the route has not taken', () => {
   })
 })
 
+describe('useDriverPosition: a position whose answer is lost', () => {
+  // The server may have taken it, and then it no longer holds what was reported before.
+  it.each<[string, () => Promise<Response>]>([
+    ['the request fails', () => Promise.reject(new TypeError('offline'))],
+    ['the server answers 500', () => json(500, { error: 'update_failed' })],
+  ])('reports the same refusal again when %s', async (_name, answer) => {
+    const hook = mount()
+    await watchError(1)
+    hide()
+    await show()
+    fetchMock.mockImplementationOnce(answer)
+    await fix()
+    expect(hook.result.current).toEqual({ state: 'offline' })
+
+    await watchError(1)
+
+    expect(bodies()).toEqual([
+      { state: 'denied' },
+      { lat: LAT, lng: LNG, accuracy: 12, ageMs: 0 },
+      { state: 'denied' },
+    ])
+  })
+
+  it('reports the same "no position" again', async () => {
+    const hook = mount()
+    await watchError(2)
+    await watchError(2)
+    fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError('offline')))
+    await fix()
+    expect(hook.result.current).toEqual({ state: 'offline' })
+
+    await watchError(2)
+    await watchError(2)
+
+    expect(bodies()).toEqual([
+      { state: 'unavailable' },
+      { lat: LAT, lng: LNG, accuracy: 12, ageMs: 0 },
+      { state: 'unavailable' },
+    ])
+  })
+})
+
 describe('useDriverPosition: a position our server does not pass on yet', () => {
   const reports = () => bodies().filter((body) => 'state' in body)
   const gaveUp = async (code = 2) => {
