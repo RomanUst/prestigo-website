@@ -21,17 +21,25 @@ import { isGnetPositionEnabled, positionBodySchema, type PositionAnswer } from '
  * No position, id or token appears in an answer or a log line: an answer is one word, a log line a tag and a code. The
  * gate's reason and a database message are never passed on.
  *
- * The order: body cap, switch, limiter, token, body, gate, answer. With the switch off the answer is `unavailable`
- * before anything that costs (D-25, A-08). The same answer is given while the database does not have the function yet.
+ * The order: declared length, switch, limiter, token, body, gate, answer. With the switch off the answer is
+ * `unavailable` before anything that costs (D-25, A-08). The same answer is given while the database does not have the
+ * function yet.
+ *
+ * The body is capped twice (D-16). A declared length above the cap is refused unread. Whatever was declared, or with no
+ * declaration at all, the body is then counted while it is read: the read stops at the piece that passes the cap (413)
+ * and after 2 seconds (408). A missing content-length is not refused, because the platform may not hand it on.
  *
  * Towards the DRIVER everything fails open (D-17, A-08): a limiter that fails or is slow lets the request through (the
  * 10 second floor in SQL is the control), a slow or locked database answers `wait`. That the relay behind the answer
  * fails closed towards the location service is invisible to him.
  */
 
-// Worst path: 1.5 s limiter and 2 s gate, then after the answer 1 s slot, 8 s send, 2 s outcome and 2 s log row.
+// Worst path: 1.5 s limiter, 2 s body and 2 s gate, then after the answer 1 s slot, 8 s send, 2 s outcome and 2 s log
+// row.
 export const maxDuration = 20
 
+const MAX_BODY_BYTES = 1_000
+const BODY_BUDGET_MS = 2_000
 const LIMITER_BUDGET_MS = 1_500
 const DB_BUDGET_MS = 2_000
 
@@ -61,6 +69,36 @@ async function isAllowed(ip: string): Promise<boolean> {
   } catch {
     return true
   }
+}
+
+type BodyRead = { text: string } | 'too_big' | 'late' | 'broken'
+
+/** The body as text, counted while it is read: at most MAX_BODY_BYTES and BODY_BUDGET_MS. Never rejects. */
+async function readCapped(request: Request): Promise<BodyRead> {
+  const reader = request.body?.getReader()
+  if (!reader) return { text: '' }
+  // Not awaited: a cancel that does not settle must not hold the answer.
+  const cancel = () => void reader.cancel().catch(() => {})
+
+  const read = async (): Promise<BodyRead> => {
+    const decoder = new TextDecoder()
+    let text = ''
+    let size = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return { text: text + decoder.decode() }
+      size += value.byteLength
+      if (size > MAX_BODY_BYTES) {
+        cancel()
+        return 'too_big'
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+  }
+
+  const outcome = await within<BodyRead>(BODY_BUDGET_MS, read().catch((): BodyRead => 'broken'), 'late')
+  if (outcome === 'late') cancel()
+  return outcome
 }
 
 type Report = { data: unknown } | { failure: string }
@@ -123,7 +161,7 @@ export async function POST(
 ) {
   const receivedAt = new Date()
 
-  const tooBig = enforceMaxBody(request, 1000)
+  const tooBig = enforceMaxBody(request, MAX_BODY_BYTES)
   if (tooBig) return tooBig
 
   if (!isGnetPositionEnabled()) return say('unavailable')
@@ -134,9 +172,14 @@ export async function POST(
   const parsedToken = z.string().uuid().safeParse(token)
   if (!parsedToken.success) return refuse('invalid_token', 400)
 
+  const read = await readCapped(request)
+  if (read === 'too_big') return refuse('Payload too large', 413)
+  if (read === 'late') return refuse('Request timeout', 408)
+  if (read === 'broken') return refuse('Invalid JSON', 400)
+
   let raw: unknown
   try {
-    raw = await request.json()
+    raw = JSON.parse(read.text)
   } catch {
     return refuse('Invalid JSON', 400)
   }
