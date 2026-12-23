@@ -10,12 +10,12 @@ live**. Only the email in section 1 can be sent today.
 
 Send from the business mailbox to **support@grdd.net**.
 
-**Subject:** FI-20 / FI-23 and the reply to a refused UPDATE
+**Subject:** FI-17, FI-20 / FI-23 and the reply to a refused UPDATE
 
 > Hello,
 >
 > We are preparing the Farm In certification for Prestigo (baseline robot report
-> 0494892c-43b5-469e-a06a-87c3073e9e72) and have four questions.
+> 0494892c-43b5-469e-a06a-87c3073e9e72) and have ten questions.
 >
 > 1. In that report FI-20 "UPDATE applied" and FI-23 "Cancel answer matches dispatch" show "Needs review". What exactly
 >    do these two checks look at, and what turns "Needs review" into Pass?
@@ -24,6 +24,12 @@ Send from the business mailbox to **support@grdd.net**.
 >    this the reply you expect?
 > 3. At which trip stage, and how far ahead of the pickup, does the Integration Robot send UPDATE and CANCEL?
 > 4. What turns "Needs review" into Pass for FI-3, FI-4, FI-5, FI-6, FI-7, FI-20 and FI-23, and does the reviewer want the request, answer and callback JSON, screenshots, or both?
+> 5. What does the robot check FI-17 "GPS during the trip" read, in which statuses and how often, does the position have to change, and what turns the warning into Pass?
+> 6. We plan to report the chauffeur's position from EN_ROUTE until PASSENGER_ON_BOARD. Does FI-17, or do requesters, expect positions until the drop-off?
+> 7. Is the limit of one saveGPScache call per second counted per reservation, per login or per company, and what does the service answer when it is exceeded?
+> 8. Our server signs in with the Core login and sends the legacy token. Is that token accepted by saveGPScache for our reservations when the user does not have the GATEWAY role?
+> 9. Does the optional status field of saveGPScache change the reservation's status or create a status event, or is it only stored with the position?
+> 10. What does saveGPScache answer for a reservation that is not EN_ROUTE yet, is cancelled or is closed?
 >
 > Thank you,
 > Prestigo

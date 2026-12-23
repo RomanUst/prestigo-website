@@ -1,0 +1,556 @@
+# Phase 101 — owner actions
+
+Everything Phase 101 (the driver's position to GNet) still needs from you, on one page: the choices made for you, the
+sentences on screen, your one command, the order of deploy day, the checks that need a phone, and the questions for
+GNet.
+
+Sections: 1 where things stand, 2 choices, 3 sentences on screen, 4 the position check, 5 questions for GNet, 6 deploy
+day, 7 Upstash and Vercel, 8 phone checks, 9 legal check, 10 the robot run.
+
+## 1. Where things stand
+
+**State on 2026-12-23.**
+
+- **Applied:** nothing of this phase. Migration `123_driver_position.sql` is **not** applied (decision=hold, see
+  `101-11-LIVE-APPLY.md`). 116 and 117 (Phase 99) and 121 and 122 (Phase 100) are not applied either, and 123 goes on
+  top of them.
+- **Deployed:** nothing of Phases 97 to 101. The branch `docs/97-context` is not pushed. It is checked out in
+  `/Users/romanustyugov/Desktop/Prestigo-wt-phase97`. The main folder does not have this code yet.
+- **Position sharing is switched off** until you turn it on. With it off nothing of this phase is visible to a driver
+  or to the office.
+- **What you can do today:** read sections 2 and 3 and change what you want; send the e-mail to GNet (section 5); read
+  the Upstash plan and usage (section 7); do the legal check (section 9); copy the FI-17 wording (section 10). The rest
+  waits for the apply and the deploy.
+- **Not proven yet:** no SQL of 123 has run on a database. No request was ever sent to GNet's position service. Nothing
+  was opened in a browser or on a phone. The robot check FI-17 has not been run.
+
+This page describes the code at commit `f1b3b727`. A code review of the phase ran at the same time; what it finds is in
+the `101-REVIEW` files and is not reflected here.
+
+## 2. Owner choices awaiting confirmation (recommended option applied)
+
+You have not confirmed any of these. You told the orchestrator to go on with the recommended options, so each one is
+**provisional**: the recommended option was built and you can change it. Reply with the item numbers you want changed.
+
+**[SQL]** means the choice lives in migration 123. While 123 is not applied, a change goes into that file. After the
+apply it needs a new migration.
+
+### 2A. The eight choices made before planning
+
+1. **Build a minimal version, or cut the phase?** (D-01)
+   - Choice taken (recommended, provisional): the minimal version. Positions come only from the open trip screen, are
+     passed straight to GNet, and only delivery facts are stored.
+   - Alternative: cut the phase. Phase 102 then accepts FI-17 as a known warning.
+   - Cost of changing later: none. A cut now means leaving the switch off; the code and the migration stay unused.
+   - Code today: the minimal version is built and switched off.
+
+2. **Only while the trip screen is open, or also in the background?** (D-03)
+   - Choice taken (recommended, provisional): only while the screen is open and visible. The display is kept awake
+     where the phone allows it.
+   - Alternative: a native driver app with background location.
+   - Cost of changing later: high (a new app, store accounts, releases). The server side can be reused.
+   - Code today: as recommended. When the driver switches to Waze or Google Maps, positions stop until he returns.
+
+3. **How is the driver asked?** (D-09)
+   - Choice taken (recommended, provisional): he is told in the "On my way" dialog and on the screen. The phone's own
+     Location permission is his yes or no. Refusing changes nothing for the trip.
+   - Alternative: a per-driver setting that must be on before any position is read, with the date of his consent.
+   - Cost of changing later: low to medium (one column and migration, one switch, one server check).
+   - Code today: as recommended. No in-app switch and no consent record.
+
+4. **[SQL] Until when are positions sent?** (D-12)
+   - Choice taken (recommended, provisional): until the passenger is on board.
+   - Alternative: until the drop-off, as GNet's documentation asks.
+   - Cost of changing later: low (the database function, the trip screen and the booking view rule).
+   - Code today: as recommended. Nothing is accepted once "Passenger on board" was planned for GNet.
+
+5. **Who turns it on, and when?** (D-25)
+   - Choice taken (recommended, provisional): it ships switched off. You run one test position first (section 4) and
+     the switch is turned on only if GNet answers OK.
+   - Alternative: ship it switched on and watch the first robot run.
+   - Cost of changing later: none.
+   - Code today: on only when the Vercel setting `GNET_POSITION_SHARING` is exactly `on`. This phase set it nowhere.
+
+6. **[SQL] Is the position kept on our side?** (D-26)
+   - Choice taken (recommended, provisional): no. We keep times, a counter, failure codes and what the phone last said
+     about itself.
+   - Alternative: keep the last position per trip for a map (with a keeping time and erasure), or the whole route.
+   - Cost of changing later: medium (new columns or a table, erasure, the purge lists, an admin view).
+   - Code today: no coordinate is stored, logged, e-mailed or shown.
+
+7. **Do positions appear in the GNet exchange log?** (D-29)
+   - Choice taken (recommended, provisional): at most two rows per driver assignment, the first position GNet accepted
+     and the first one it refused, with the coordinates masked.
+   - Alternative: nothing in the exchange log; the booking view line is the only record.
+   - Cost of changing later: low.
+   - Code today: as recommended. A row is written only when GNet answered and the outcome was recorded.
+
+8. **What does dispatch get beyond the line in the booking view?** (D-31)
+   - Choice taken (recommended, provisional): a small chip on the dispatch board. No e-mail, no push, no map.
+   - Alternative: no chip; or also an e-mail to the office when positions stop.
+   - Cost of changing later: low for the chip. An e-mail alert also needs a frequent scheduled check, which the project
+     does not have.
+   - Code today: the chip `No position`, after more than two minutes of silence or when the phone cannot share.
+
+### 2B. Decisions taken after the research
+
+9. **[SQL] How is status delivery protected?** (A-01 and A-15) Positions use the same GNet login and token as the
+   status updates, and GNet refuses a user after 10 sign-ins in 15 minutes.
+   - Choice taken (recommended, provisional): a refused or a missing token makes the position path sign in to GNet at
+     most **once in 15 minutes for the whole account**. For one trip, after a refused token there is no new sign-in for
+     15 minutes, and each further refusal starts the 15 minutes again, so while GNet keeps refusing and positions keep
+     coming, that trip signs in only once. A position that needs a sign-in while none is allowed is **dropped**. While
+     Upstash cannot be read, every position is dropped. The status push is never affected. Positions never clear the
+     token it uses; they replace it only after a sign-in that succeeded.
+   - Alternative: a separate GNet user and a separate token for positions. This is the right design if Check A shows
+     that the location service wants another kind of user.
+   - Cost of changing later: medium (a second user from GNet, two Vercel settings, a second token cache).
+   - Code today: as recommended.
+
+10. **Which positions are refused?** (A-02 and A-03)
+    - Choice taken (recommended, provisional): a position with a zero coordinate, coarser than one kilometre or older
+      than 60 seconds is refused. The phone sends the age of the fix, not a clock time, so a wrong phone clock does no
+      harm.
+    - Alternative: refuse only the point where both coordinates are zero, or accept older and coarser fixes.
+    - Cost of changing later: low.
+    - Code today: as recommended, on the phone and again on the server.
+
+11. **Which time does GNet get?** (A-04)
+    - Choice taken (recommended, provisional): our server's time of arrival, at most 60 seconds after the fix.
+    - Alternative: the time on the phone's clock.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+12. **One call per second for the whole account** (A-05)
+    - Choice taken (recommended, provisional): GNet allows one request per second and does not say for whom, so we
+      count it for the whole account. A position that finds the slot taken is dropped. When Upstash cannot be read, or
+      is not configured, nothing is sent to GNet at all.
+    - Alternative: no shared slot, if GNet answers that the limit is per reservation (question 7); or send anyway when
+      Upstash cannot be read.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+13. **A standing car** (A-06)
+    - Choice taken (recommended, provisional): the phone takes a fresh position when the last one is older than 20
+      seconds, so a standing car does not go silent.
+    - Alternative: send only what the phone reports by itself.
+    - Cost of changing later: low.
+    - Code today: as recommended. One position about every 30 seconds.
+
+14. **[SQL] One more stored fact: the time of the first refusal** (A-07)
+    - Choice taken (recommended, provisional): stored, so the "first refused" log row is written once per assignment.
+    - Alternative: no such fact, and a refused row each time or never.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+15. **An Upstash outage pauses positions** (A-08)
+    - Choice taken (recommended, provisional): the driver's steps and status delivery are not affected; only positions
+      stop. You read the Upstash plan and usage before switching on (section 7).
+    - Alternative: keep sending without the one-per-second slot during an outage.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+16. **Safe before the migration, and one Vercel setting as the switch** (A-09 and A-11)
+    - Choice taken (recommended, provisional): the position code does not break when it is deployed before migration
+      123. The switch is the Vercel setting `GNET_POSITION_SHARING`, on only for the value `on`.
+    - Alternative: a switch in the database, changed from the admin (one extra read per position).
+    - Cost of changing later: low to medium.
+    - Code today: as recommended. The new columns are in no existing query. With the switch on before 123, the route
+      answers "unavailable" and the bookings list logs one line per load. The deploy order still applies the migrations
+      first.
+
+17. **[SQL] A booking with no GNet record, or with two** (A-10)
+    - Choice taken (recommended, provisional): it never gets a position.
+    - Alternative: use the newest of the records.
+    - Cost of changing later: low.
+    - Code today: as recommended. With two records, the booking view of a trip on its way reads "could not be read".
+
+18. **Who makes the first real call to GNet's location service?** (A-12)
+    - Choice taken (recommended, provisional): you, with the script of section 4.
+    - Alternative: the site makes it on the first robot run with the switch on.
+    - Cost of changing later: none.
+    - Code today: the script is written and was run only against a fake, never against GNet.
+
+19. **No separate design contract for the screens** (A-13)
+    - Choice taken (recommended, provisional): the sentences were written in the plans and are listed in section 3.
+    - Alternative: a design and wording review before the deploy.
+    - Cost of changing later: low (wording).
+    - Code today: the sentences of section 3.
+
+20. **Questions to GNet** (A-14)
+    - Choice taken (recommended, provisional): six questions were added to the support e-mail you have not sent yet.
+    - Alternative: a second e-mail later, or none.
+    - Cost of changing later: none until it is sent.
+    - Code today: no code; see section 5.
+
+### 2C. Smaller decisions taken while planning and building
+
+21. **[SQL] The window closes for good** (plan 101-01)
+    - Choice taken (recommended, provisional): once "Passenger on board" or a later status was planned for GNet, no
+      position is accepted again, also when that planned update was later replaced by another one (superseded).
+    - Alternative: only an update that was really sent, or still waits to be sent, closes the window.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+22. **[SQL] At least 10 seconds between two accepted positions of one trip** (plan 101-01)
+    - Choice taken (recommended, provisional): 10 seconds. The phone sends about every 30.
+    - Alternative: another number.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+23. **[SQL] A refused token stays on record for 15 minutes** (plan 101-02)
+    - Choice taken (recommended, provisional): while a stored `http_401` is younger than 15 minutes no other code
+      replaces it, and each further 401 moves the pause forward.
+    - Alternative: the newest failure always replaces it, and the pause runs a fixed 15 minutes from the first refusal.
+    - Cost of changing later: low.
+    - Code today: as recommended. So the booking view can show `http_401` for up to 15 minutes after a newer failure.
+
+24. **A delivery that needed a new sign-in** (plan 101-14)
+    - Choice taken (recommended, provisional): when GNet refused the token, the site signed in again and the repeat
+      succeeded, it is recorded as delivered with the code `http_401`, so the pause of item 23 starts.
+    - Alternative: record a plain delivery.
+    - Cost of changing later: low.
+    - Code today: as recommended. The booking view shows an error code only in the "none for N min" sentence and only
+      when it is newer than the last delivery, so this code is not shown next to that delivery.
+
+25. **What counts as delivered** (plan 101-03)
+    - Choice taken (recommended, provisional): an HTTP 200 answer without status OK is **not** delivered.
+    - Alternative: count every 200.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+26. **The phone is answered before GNet is called** (plan 101-05)
+    - Choice taken (recommended, provisional): "accepted" means our server took the position, not that GNet has it.
+    - Alternative: wait for GNet and tell the phone whether it arrived.
+    - Cost of changing later: low to medium.
+    - Code today: as recommended.
+
+27. **What is dropped and never repeated** (plans 101-03 and 101-13)
+    - Choice taken (recommended, provisional): a position that waited more than 4 seconds for a slot or a token is
+      dropped. A failed send is not repeated (the next position replaces it); the only repeat is after a refused token,
+      and not when the new token equals the refused one. Other refusals are stored as `http_` plus the status.
+    - Alternative: send late positions anyway, or retry a failed send.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+28. **Time limits on the server** (plans 101-03 and 101-05)
+    - Choice taken (recommended, provisional): 30 requests a minute per IP address; the rate limiter gets 1.5 seconds,
+      then the request passes; the database gets 2 seconds, then the phone is told to wait; each GNet request gets 3
+      seconds, the whole send 8, the sign-in guard 1; the route may run 20 seconds.
+    - Alternative: other numbers.
+    - Cost of changing later: low.
+    - Code today: as listed.
+
+29. **A lost record is not repeated** (plan 101-14)
+    - Choice taken (recommended, provisional): when the outcome cannot be written, that one position is missing from
+      the count and one log line with the booking id is written.
+    - Alternative: try the write once more.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+30. **What a position row of the exchange log keeps** (plan 101-04)
+    - Choice taken (recommended, provisional): of GNet's answer only a status word and a short error text. Every
+      decimal number in that text is masked, also one that is not a coordinate, and unknown fields lose name and value.
+      The row is written without first checking whether the booking was erased, so it keeps the transaction id and
+      GNet's reason.
+    - Alternative: keep GNet's answer in full; check for erasure as other log rows do.
+    - Cost of changing later: low.
+    - Code today: as recommended. A place written without a decimal point or comma would not be masked; GNet's
+      documented error texts hold no position.
+
+31. **How the phone reacts** (plan 101-06)
+    - Choice taken (recommended, provisional): a refused body skips one send, sharing goes on; the position watch is
+      registered again only when the driver returns to the screen; a server error reads as "no connection"; while the
+      server says wait, up to six retries 5 seconds apart before the first accepted position; 12 silent seconds count
+      as a timeout; a lost "I cannot share" report is sent once more.
+    - Alternative: stop on a refused body, register the watch again on a timer, other numbers.
+    - Cost of changing later: low.
+    - Code today: as listed.
+
+32. **The screen stays awake even when Location is refused** (plans 101-06 and 101-07)
+    - Choice taken (recommended, provisional): awake for the whole window.
+    - Alternative: let the screen sleep when the driver refused Location.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+33. **The driver's status line** (plan 101-07)
+    - Choice taken (recommended, provisional): a sixth, passing sentence "Getting your position…"; the line sits under
+      the address list; sharing starts and stops on the answer to a step, not at the next refresh; starting, sharing
+      and paused are muted text, the three problems are amber.
+    - Alternative: five sentences only, another place or other colours.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+34. **Where the office data comes from** (plan 101-08)
+    - Choice taken (recommended, provisional): it rides in the GNet data the bookings list already loads, and is absent
+      while the feature is off, so the office sees nothing.
+    - Alternative: a separate read, or a "switched off" line.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+35. **What the booking view says when it does not know** (plans 101-08 and 101-09)
+    - Choice taken (recommended, provisional): "could not be read" is its own state, never "no position". While
+      EN_ROUTE has not reached GNet it says "waiting", also when the phone already refused Location. "Ended" shows no
+      counts. A trip on its way without a driver assignment counts as nothing delivered yet. The error code appears
+      only in the "none" sentence.
+    - Alternative: show "not shared" at once; show counts after the end.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+36. **When the board shows the chip** (plan 101-09)
+    - Choice taken (recommended, provisional): only for "none" and "not shared". A state that could not be read raises
+      no chip. The chip sits after the GNet update chips.
+    - Alternative: a chip also when the state could not be read.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+37. **How your script takes its input** (plan 101-10)
+    - Choice taken (recommended, provisional): it accepts input from a pipe as well as from the keyboard, and asks for
+      the typed word `test` before it sends.
+    - Alternative: refuse to run without a keyboard.
+    - Cost of changing later: low.
+    - Code today: as recommended.
+
+38. **Other rules of the script** (plan 101-10)
+    - Choice taken (recommended, provisional): a transaction id of 8 to 64 letters, digits and hyphens; no read-back
+      after a failed save; a failed sign-in has its own word, `LOGIN_FAILED`; `READBACK_EMPTY` also covers three reads
+      that ended in another status or no answer; each request is cut off after 20 seconds; the wording of section 4.
+    - Alternative: a wider id pattern, other wording.
+    - Cost of changing later: low.
+    - Code today: as listed. The site itself accepts longer and other ids, so widen the pattern if a real test
+      reservation has one.
+
+owner_choices=provisional
+
+## 3. Sentences on screen (provisional copy)
+
+All of them appear only with the switch on. Word for word as built.
+
+### Driver trip screen (status line, partner trips on their way only)
+
+| When | Sentence |
+|------|----------|
+| starting | Getting your position… |
+| sharing | Sharing your position with the partner |
+| Location refused | Location is off for this app, so your position is not shared with the partner. To turn it on, open your phone settings, find this app or your browser, and allow Location. Your trip steps work as usual. |
+| no position from the phone | Your phone has no position right now. Sharing starts again by itself when it has one. Your trip steps work as usual. |
+| paused | Sharing was paused while this screen was off or another app was open. Starting again… |
+| no connection | No connection to the office, so your position is not shared right now. It starts again by itself. |
+
+### "On my way" dialog
+
+- From now until the passenger is on board, your position is shared with the partner, only while this screen is open.
+
+### Booking view (the GNet status delivery block)
+
+`{time}` is Prague time as in that block, `{n}` and `{N}` are whole numbers, `{code}` is one of our error codes.
+
+| State | Sentence |
+|-------|----------|
+| arriving | Driver position: arriving. Last sent to GNet {time}, {n} sent so far. |
+| none | Driver position: none for {N} min. |
+| none, with an error code | Driver position: none for {N} min. Last error: {code}. |
+| not shared, refused | Driver position: not shared. Location is refused on the driver's phone. |
+| not shared, no position | Driver position: not shared. The driver's phone has no position. |
+| waiting for EN_ROUTE | Driver position: waiting. EN_ROUTE has not reached GNet yet. |
+| waiting for the first position | Driver position: waiting for the first position from the driver's phone. |
+| not started | Driver position: not started. |
+| ended | Driver position: ended. |
+| could not be read | Driver position: could not be read. |
+
+A fallback that the current rules do not produce: "Driver position: arriving. {n} sent so far."
+
+### Dispatch board
+
+Chip: **No position**
+
+| When | Chip title |
+|------|------------|
+| none | No driver position at GNet for {N} min |
+| Location refused | Driver position is not shared: Location is refused on the driver's phone |
+| no position | Driver position is not shared: the driver's phone has no position |
+
+### Exchange log (Admin > GNet > Exchange log)
+
+- Label of the new kind: `Driver position`
+- Messages: `POSITION OK`, `POSITION Failed`, `POSITION No answer`
+
+## 4. The position check (your command)
+
+This is the first real call to GNet's location service. Only you run it.
+
+```bash
+bash scripts/gnet-position-check.sh <transactionId> [--read-only]
+```
+
+Run it in the Terminal panel from the checkout that has the script. Until the branch is merged that is only this one:
+
+```bash
+cd /Users/romanustyugov/Desktop/Prestigo-wt-phase97
+bash scripts/gnet-position-check.sh <transactionId>
+bash scripts/gnet-position-check.sh <transactionId> --read-only
+```
+
+- The first form first asks you to type the word `test`, because it **sends a test position**. Use a gnettest
+  reservation only, never a real trip: the partner would see the test point for about two minutes (about twelve if the
+  reservation is ON_LOCATION). The point is a fixed public place in the centre of Prague, not anybody's position.
+- It then asks for the GNet username and password. What you type is hidden and not stored.
+- It signs in once per run, at the login the live status push also uses. GNet refuses a user after 10 sign-ins in 15
+  minutes, so do not run it more than a few times in a row.
+- One run makes at most five requests (one sign-in, one save, three reads). With `--read-only` it sends no position and
+  makes at most four. It needs `curl` and `node`.
+
+### Check A (required, before the switch)
+
+1. Do deploy step 1 of section 6 (apply and deploy, position sharing off).
+2. Do steps 1 and 2 of section 4 of the Phase 100 page (`100-OWNER-ACTIONS.md`): Test sender on for the gnettest
+   partners, and your driver marked Test driver.
+3. Take a gnettest reservation, confirm it, assign the test driver and accept the trip.
+4. As the test driver, press "On my way". The trip screen shares nothing while the switch is off.
+5. Wait until the booking view shows EN_ROUTE delivered.
+6. Find the reservation's transaction id (not our booking reference): Admin > GNet > Exchange log, column Transaction
+   ID, or the robot report in the GNet dashboard.
+7. Run the command with that id, without `--read-only`.
+8. Success is `SAVE_OK`, then `READBACK_OK`, then `Both steps succeeded`. Write the result below.
+
+A **401 or 403** is a question for GNet, not a fault of the phone or of the site. The feature then stays **off**, and
+Phase 102 treats FI-17 by the roadmap's cut rule.
+
+### What each verdict line means
+
+Only the two success lines end with exit status 0.
+
+| Line, exact wording | Exit | What it means for you |
+|---------------------|------|-----------------------|
+| `READBACK_OK GNet holds a position for this reservation and gave it back.` | 0 | GNet has a position for this reservation. |
+| followed, without `--read-only`, by `Both steps succeeded: GNet takes a position from this login. Position sharing may be switched on.` | 0 | Check A passed. |
+| `SAVE_OK GNet accepted the test position (HTTP 200, status OK).` (the read-back still follows) | by the read-back | The save worked; wait for the read-back line. |
+| `SAVE_REFUSED 400: GNet refused the position: <GNet's text>` | 1 | GNet did not like the content. Send the line to the orchestrator. |
+| `SAVE_REFUSED 401: the location service does not accept this login's token: a question for GNet, not a fault of the phone. Keep position sharing switched off.` | 1 | Leave the switch off; ask GNet (question 8). |
+| `SAVE_REFUSED 403: this user may not report a position for this reservation. Ask GNet which user may. Keep position sharing switched off.` | 1 | Leave the switch off; ask GNet (question 8). |
+| `SAVE_REFUSED 404: GNet does not know this transaction id. Check the id of the test reservation.` | 1 | Wrong id. Check it and run again. |
+| `SAVE_FAILED no answer from GNet's location service (network error or timeout). Keep position sharing switched off.` | 1 | Try again later. |
+| `SAVE_FAILED HTTP 200 but GNet did not answer status OK: <GNet's text>` | 1 | Not accepted. Leave the switch off and send the line to GNet. |
+| `SAVE_FAILED HTTP <status>: <GNet's text>` | 1 | Not accepted. Try later; if it stays, send the line to GNet. |
+| `READBACK_EMPTY no position in three reads. GNet keeps a position for about two minutes.` | 1 | Nothing to read. After a save this is a question for GNet; with `--read-only` no recent position arrived. |
+| `READBACK_REFUSED <401 or 403>: this login may not read the position back. Ask GNet before you switch position sharing on.` | 1 | Ask GNet before switching on. |
+| `LOGIN_FAILED 429: GNet refuses more sign-ins for this user for now. Wait 15 minutes before the next run. No position was sent.` | 1 | Wait 15 minutes. |
+| `LOGIN_FAILED GNet asks for an e-mail code. Switch e-mail verification off for this user or give it the GATEWAY role. No position was sent.` | 1 | Change the user at GNet, or ask GNet support. |
+| `LOGIN_FAILED <status>: GNet refused the sign-in. Check the username and the password. No position was sent.` | 1 | Check what you typed. |
+| `LOGIN_FAILED no answer from GNet's login (network error or timeout). No position was sent.` | 1 | Try again later. |
+| `LOGIN_FAILED GNet's login answer was not readable (HTTP <status>). No position was sent.` | 1 | Try again later; if it stays, ask GNet. |
+| `LOGIN_FAILED GNet's login answered HTTP <status> but did not report success. No position was sent.` | 1 | Try again later; if it stays, ask GNet. |
+| `LOGIN_FAILED GNet's login answer holds no legacy token. No position was sent.` | 1 | A question for GNet. Leave the switch off. |
+
+Each read also prints `Read <1-3> of 3: HTTP <status>, code <code>, timestamp <time>, position present.` (or
+`no position.`). A code or a time of an unexpected form shows as `not shown`.
+
+Before any request the script can stop with one of these (exit 1): its usage line
+`Usage: bash scripts/gnet-position-check.sh <transactionId> [--read-only]`;
+`Refusing: the transaction id must be 8 to 64 letters, digits and hyphens, starting with a letter or digit.`;
+`curl and node are required. Nothing was sent.`; `Nothing was sent: the word test was not typed.`;
+`Both the username and the password are required. Nothing was sent.`
+
+If a real test reservation's id does not fit the `Refusing` rule, tell the orchestrator: the pattern needs widening.
+
+### Check B (during the first robot run with the switch on)
+
+With the trip open on the test driver's phone, run the script with `--read-only` twice, a minute apart. The
+`timestamp` in the `Read` lines must move. This proves the chain from the phone to GNet. Each run signs in once.
+
+### Check C (optional, your decision)
+
+One run, without `--read-only`, against a gnettest reservation that is already closed, to learn what GNet answers
+outside the trip. It sends one position after the end of a test reservation on purpose, which the site never does.
+
+position_check=
+
+## 5. Questions added to the GNet support e-mail (A-14)
+
+The e-mail to **support@grdd.net** drafted in `99-OWNER-ACTIONS.md` section 1 had not been sent, so six questions were
+added to it as numbers 5 to 10: what the robot check FI-17 reads and what turns it into Pass; positions until the
+drop-off; whom the one-call-per-second limit counts; whether our login's token is accepted by the location service;
+what the optional `status` field does; what GNet answers outside the trip. Its subject line now names FI-17. There is no
+second e-mail.
+
+The e-mail carries no credential, no price and no passenger data. Send it from the business mailbox; it can go today.
+
+gnet_questions=added
+
+## 6. Deploy day, in this order
+
+1. **Apply and deploy, with position sharing off.** The orchestrator applies 116, 117, 121, 122 and 123, reloads the
+   schema cache and deploys the code the same day (`101-11-LIVE-APPLY.md`, "Deploy order"). Nothing is merged before
+   the migrations are applied.
+   - You see: nothing new about positions. No status line on the driver's screen, no sentence in the dialog, no
+     "Driver position" line in a booking, no chip.
+2. **Check A** (section 4).
+   - You see: the verdict lines. Stop here if it did not succeed.
+3. **Upstash and Vercel check** (section 7).
+4. **Switch on.** In Vercel, project `prestigo-site`, Production, set `GNET_POSITION_SHARING` to `on` and redeploy.
+   - You see: on a partner trip on its way, the driver's status line; in the "On my way" dialog, the new sentence; in
+     the booking view, the "Driver position" line. The function log should hold no line starting
+     `[gnet-position-info]`; such a line means migration 123 is missing or a read failed.
+
+position_switch=
+
+5. **Phone checks** (section 8).
+6. **Check B** during the first robot run (section 4).
+
+**To switch off again:** remove the setting, or give it any other value, and redeploy. No code change is needed.
+
+## 7. Before switching on: Upstash and Vercel
+
+- One position costs about 7 billed Upstash commands. One partner trip of about an hour is about 120 positions, so
+  about **840 commands per trip**. At five partner trips a day that is about 126,000 a month. (An estimate, not a
+  measurement. Upstash's Free plan listed 500K commands a month when the research read it.)
+- Some routes refuse when Upstash cannot answer: the admin login, the site's account login, the driver sign-in codes
+  and the Chatwoot side panel. They **stop working when the monthly quota is used up**.
+- Read the plan and this month's usage in the Upstash console, and the plan in the Vercel dashboard.
+
+upstash_check=
+
+## 8. Phone checks
+
+All need the switch on. Use a test partner trip and the test driver, except check 8. Results are blank until you run
+them.
+
+| # | Check | Why | iOS Safari | Installed iOS app | Android Chrome |
+|---|-------|-----|------------|-------------------|----------------|
+| 1 | Right after "On my way" the phone asks for Location | No browser or phone was available to us | | | |
+| 2 | Opening a trip that is already on its way also asks | A prompt without a tap can behave differently | | | |
+| 3 | Refuse once: the line says Location is off and the steps still work. Then allow it in the phone settings and return: sharing starts | This is the way back the sentence promises | | | |
+| 4 | With the trip screen open, the screen stays awake for five minutes | Positions stop when the screen sleeps | | | |
+| 5 | Open the navigation app for two minutes and return: the line says paused, then sharing | Real behaviour of a hidden page is unknown | | | |
+| 6 | The installed iOS app on your iOS version keeps the screen awake | Keeping the screen awake there needs iOS 18.4 | | | |
+| 7 | Battery after a 30-minute approach is acceptable | High-accuracy position uses power | | | |
+| 8 | The trip screen of a site booking never asks for Location for this feature (the stop marks of a booking with stops still ask, as before) | Only partner trips are shared | | | |
+| 9 | With the car standing still for some minutes, the line stays at sharing | A phone may report nothing new for a standing car | | | |
+| 10 | The long "Location is off" sentence reads well on a narrow screen and can be seen without scrolling | The layout was never looked at | | | |
+
+Screens to look at in a browser after the deploy:
+
+| # | Check | Result |
+|---|-------|--------|
+| 11 | The "Driver position" line at the end of "GNet status delivery": wrapping, spacing and amber text, desktop and phone width | |
+| 12 | The chip "No position" in a narrow board column. A card with three flags before it puts it into the "+N" chip, whose title names it. A touch screen does not show chip titles; the booking view line says the reason | |
+
+## 9. Legal check (yours, not engineering)
+
+A driver's position is personal data of a worker. It is passed to a company outside: GNet, and through it the partner.
+The screen tells him. Whether his contract or the company's privacy notice for drivers must say so is your check. If
+the answer asks for a recorded consent, that is a small follow-up (not built).
+
+legal_check=
+
+## 10. For Phase 102 (the robot run)
+
+- The robot's FI-17 check needs a device with the test driver's trip screen open and Location allowed while the
+  reservation is EN_ROUTE and ON_LOCATION. Keep it open for at least five minutes of EN_ROUTE.
+- The screen starts sharing right after "On my way". If the status is changed in the admin, the screen notices within
+  about 30 seconds.
+- The switch must be on and Check A passed before the run.
+- Before the run, copy the wording of the FI-17 row of the baseline report
+  (`0494892c-43b5-469e-a06a-87c3073e9e72`, GNet dashboard, Integration robot, Certification) here:
+
+fi17_wording=
