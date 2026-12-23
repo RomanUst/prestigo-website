@@ -580,6 +580,9 @@ bash scripts/gnet-position-check.sh <transactionId> --read-only
   minutes, so do not run it more than a few times in a row.
 - One run makes at most five requests (one sign-in, one save, three reads). With `--read-only` it sends no position and
   makes at most four. It needs `curl` and `node`.
+- The script counts GNet's `OK` in any letter case, as the site does.
+- The transaction id you pass becomes part of the address of the read request, also with `--read-only`, where no word
+  is asked for. Pass nothing but the transaction id as the first argument.
 
 ### Check A (required, before the switch)
 
@@ -684,6 +687,9 @@ None received yet.
    - You see: on a partner trip on its way, the driver's status line; in the "On my way" dialog, the new sentence; in
      the booking view, the "Driver position" line. The function log should hold no line starting
      `[gnet-position-info]`; such a line means migration 123 is missing or a read failed.
+   - You see also: the first position of the test trip is answered 200, not 408 or 413. Look in the hosting's request
+     log for the position address of the trip (it ends in `/position`). 408 means the position did not arrive within 2
+     seconds, 413 that it was larger than expected: switch off again and tell the orchestrator which one you saw.
 
 position_switch=
 
@@ -720,6 +726,13 @@ them.
 | 8 | The trip screen of a site booking never asks for Location for this feature (the stop marks of a booking with stops still ask, as before) | Only partner trips are shared | | | |
 | 9 | With the car standing still for some minutes, the line stays at sharing | A phone may report nothing new for a standing car | | | |
 | 10 | The long "Location is off" sentence reads well on a narrow screen and can be seen without scrolling | The layout was never looked at | | | |
+| 13 | Allow only an approximate position (iPhone: Precise Location off for the browser or the installed app; Android: approximate location only). After about a minute the line says the phone has no position and the booking view says "not shared". Switch precise location on and return: sharing starts | What a real phone reports in this mode is unknown | | | |
+| 14 | With the screen reader on (VoiceOver, TalkBack), it speaks the first sentence of the line after "On my way", also when that sentence is "Location is off ..." | No screen reader was tried | | | |
+| 15 | On a narrow screen (360 px), before "On my way", the empty line adds no gap to the trip screen | The line's place is now always on the screen | | | |
+| 16 | Refuse Location, return to the screen without allowing it and wait over a minute: it still says "Location is off" | A silent phone must not turn into "no position" | | | |
+| 17 | Open the navigation app before the first position was sent and return: the line shows "Getting your position…", not "Sharing was paused ..." | "Paused" is only for something that was shared | | | |
+| 18 | Come back from another app after more than a minute: sharing starts again. Note whether the line says "no position" first | One approximate or missing fresh reading makes the phone give up at once | | | |
+| 19 | Only when it happens: while "On my way" has not reached GNet for more than half a minute, the amber line "Your phone has a position, but ..." reads well on a narrow screen | It is three or four lines long | | | |
 
 Screens to look at in a browser after the deploy:
 
@@ -755,8 +768,9 @@ phase, except a refusal by GNet itself (a question for GNet). While 123 is not a
 file; after the apply it goes into a new migration.
 
 - [ ] Live apply of 123 after 116, 117, 121 and 122, the smoke of 123 (`SMOKE_OK_123`) and the purge smoke of 122 run
-      again. On hold, see `101-11-LIVE-APPLY.md`. Plans 101-11, 101-01, 101-02; truth: the delivery facts and the
-      window decision work on the real database, and nothing is left behind
+      again. The smoke of 123 has 37 steps and the migration adds ten columns. On hold, see `101-11-LIVE-APPLY.md`.
+      Plans 101-11, 101-01, 101-02, 101-15; truth: the delivery facts and the window decision work on the real database,
+      and nothing is left behind
 - [ ] Check A: GNet accepts one position from our login and gives it back (section 4). Plans 101-10, 101-03; truth: the
       location service takes our token and our wire format
 - [ ] Upstash plan and usage, and the Vercel plan, read before the switch (section 7). Plans 101-05, 101-13; truth: the
@@ -790,3 +804,16 @@ file; after the apply it goes into a new migration.
       covered
 - [ ] GNet support answers the e-mail (first send it: `support_email=later`)
 - [ ] Optional: Check C, one run against a closed gnettest reservation (section 4)
+- [ ] The first position of the test trip is answered 200, not 408 or 413 (section 6, step 4). Plan 101-17; truth: a
+      real phone's position arrives within the limits of the position address
+- [ ] A phone with approximate location only ends in "no position" on the screen and "not shared" in the office
+      (check 13). Plans 101-18, 101-20; truth: a phone that cannot share says so
+- [ ] A screen reader speaks the first sentence of the driver's line (check 14). Plan 101-21; truth: the sentence is
+      announced
+- [ ] A driver put on a trip that is already on its way reads "waiting for the first position" in the booking view for
+      two minutes before "none" (item 35). Plan 101-20; truth: a new driver is not reported silent at once
+- [ ] After a token GNet refused, the booking view shows the newest failure code and the trip signs in again after 15
+      minutes at the earliest (items 23 and 24). Plans 101-15, 101-16; truth: one refusal neither hides later failures
+      nor stops the trip for good
+- [ ] The other phone checks that came with the review fixes (checks 15 to 19). Plans 101-18, 101-19, 101-21; truth: the
+      line says what is true after a return, a refusal and a wait
