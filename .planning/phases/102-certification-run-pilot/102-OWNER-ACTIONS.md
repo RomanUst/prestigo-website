@@ -403,10 +403,12 @@ it. Where no question or choice decides it, the recommended way of the readiness
   accepted there is no way out in the admin, and under the current rules the assistant may not change the database for
   it. It is your decision: leave the booking marked as test; or allow one named database change on your yes (a new
   allowed write that you would have to grant explicitly); or have a small admin action built first.
-- **F-37** The server lets a pending GNet booking be cancelled from the phone list cards or the board, and GNet is sent
-  CANCEL instead of your refusal with a reason (read from the code, never tried). In a run and in the pilot work from the
-  booking card: refuse with "Decline reservation" there, and never use the status buttons on the list cards or "Move to"
-  on a pending GNet booking. It is closed only by a product change. Recommended: plan it on its own, before the pilot.
+- **F-37** FIXED IN CODE on 2026-12-23 (commit `f0eece44`, not released): a pending GNet booking can no longer be
+  cancelled from the list cards, the board or the booking card, and the server refuses the request; it is refused only
+  with "Decline reservation", which sends GNet your refusal with a reason. Proven by tests, not seen in a browser. The
+  fix ships with deploy day and cannot be released on its own: the live site today has no "Decline reservation"
+  button at all (it arrives with the same release), so until deploy day refusing a partner's reservation there still
+  reaches GNet as a cancel, as it always has. Nothing for you to decide here.
 
 ## 6. Your steps, in order
 

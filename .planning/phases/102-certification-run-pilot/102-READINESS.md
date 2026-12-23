@@ -378,7 +378,12 @@ The server lets this wrong move through: a pending GNet booking is cancelled and
 - **Why it matters:** S5, S6 and S11. In a robot run one slip spoils the case. In the pilot it is a real cancel sent to a real partner.
 - **Options:** (a) hide "Cancelled" for a pending GNet booking on the list cards and the board, as the booking card does (screens only; a tab opened earlier can still send it); (b) the server refuses "cancelled" for a pending partner booking in both admin routes and points to "Decline reservation"; (c) change nothing and work from the booking card only.
 - **Recommended (provisional):** (c) until something is built: in a run and in the pilot refuse only with "Decline reservation" on the booking card, and never use the status buttons on the list cards or "Move to" on a pending GNet booking. What closes the finding is (a) together with (b), with tests: a small product change planned on its own, before the pilot.
-- **Built in this phase: no**
+- **Built in this phase: yes, on the owner's word of 2026-12-23 ("fix the bug"), as commit `f0eece44` on `docs/97-context`: options (a) and (b) together.**
+  - The status service refuses pending to cancelled for a partner booking before the write and any side effect, so `PATCH /api/admin/bookings` and the cancel route both answer 422; the cancel service refuses it before it reads or writes anything.
+  - `planMove` rejects the move on every surface, and the booking card, the list cards and the board card read one helper (`uiTransitionsFor` in `lib/booking-transitions.ts`), so "Cancelled" is not offered for a pending partner booking anywhere.
+  - The decline route and the partner's own cancel are unchanged (they use their own database functions).
+  - Proven by tests only (`tests/booking-status-service.test.ts`, `tests/payments-cancel.test.ts`, `tests/booking-moves.test.ts`); not looked at in a browser (the admin sign-in does not work on localhost) and NOT released: it ships with the code of deploy day.
+  - **The live site today works the old way, and this fix cannot be released on its own:** on `origin/main` the booking card, the list cards and the board card all offer "Cancelled" for a pending GNet booking, the server has no partner check, and there is no "Decline reservation" button at all (it arrives with the code of Phase 97, which is not released). Until deploy day, refusing a partner's reservation on the live site still reaches GNet as CANCEL. Nothing about that changed in this phase; it ends on deploy day, when the decline button and this refusal ship together.
 
 ### Gaps of the plan summaries that have no number of their own
 
