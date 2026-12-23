@@ -566,3 +566,46 @@ legal_check=
   (`0494892c-43b5-469e-a06a-87c3073e9e72`, GNet dashboard, Integration robot, Certification) here:
 
 fi17_wording=
+
+## Deferred to deploy day
+
+Nothing below is passed. Each item is open until a person has run it. A failure in any of them is a defect of this
+phase, except a refusal by GNet itself (a question for GNet). While 123 is not applied, a SQL defect is fixed in that
+file; after the apply it goes into a new migration.
+
+- [ ] Live apply of 123 after 116, 117, 121 and 122, the smoke of 123 (`SMOKE_OK_123`) and the purge smoke of 122 run
+      again. On hold, see `101-11-LIVE-APPLY.md`. Plans 101-11, 101-01, 101-02; truth: the delivery facts and the
+      window decision work on the real database, and nothing is left behind
+- [ ] Check A: GNet accepts one position from our login and gives it back (section 4). Plans 101-10, 101-03; truth: the
+      location service takes our token and our wire format
+- [ ] Upstash plan and usage, and the Vercel plan, read before the switch (section 7). Plans 101-05, 101-13; truth: the
+      quota leaves room for about 840 commands per partner trip
+- [ ] The switch on: `GNET_POSITION_SHARING` set to `on` in Vercel Production and redeployed (section 6). Plan 101-11
+      for the order; truth: nothing is switched on before the apply and Check A
+- [ ] The permission prompt after "On my way" and on opening a trip already on its way, on iOS Safari, the installed
+      iOS app and Android Chrome (checks 1, 2). Plans 101-06, 101-07; truth: the driver is asked when the window opens
+- [ ] A refused permission shows the help sentence, the steps still work, and allowing it again restarts sharing
+      (check 3). Plan 101-07; truth: the driver has a clear prompt and the trip is never blocked
+- [ ] The screen stays awake while sharing; sharing pauses with another app in front and resumes on return (checks 4,
+      5, 6). Plan 101-06; truth: positions flow while the driver has the trip open
+- [ ] A standing car stays at sharing, battery use is acceptable, the long sentence reads well on a narrow screen
+      (checks 7, 9, 10). Plans 101-06, 101-07; truth: the feature is usable on a real phone
+- [ ] Positions reach GNet during a trip with gaps under two minutes: Check B, and a growing count in the booking view.
+      Plans 101-05, 101-06, 101-08, 101-09; truth: success criterion 1, and dispatch sees whether positions arrive
+- [ ] Nothing is sent after "Passenger on board": the count stops and a `--read-only` run shows no newer timestamp (or
+      no position after two minutes). Plans 101-01, 101-05; truth: success criterion 2
+- [ ] The driver's line, the booking view line and the board chip look right (checks 10, 11, 12). Plans 101-07, 101-09;
+      truth: success criterion 3 on real screens
+- [ ] At most two exchange log rows for a trip, with latitude and longitude masked. Plans 101-04, 101-14; truth: the
+      evidence of the call holds no position
+- [ ] The function log of a trip holds no coordinate (lines starting `[driver/position]`, `[gnet/position]`,
+      `[gnet-position-info]`, `[gnet/exchange-log]`). Plans 101-05, 101-14; truth: no coordinate is logged
+- [ ] Status delivery keeps working during a trip that shares positions, and positions cause no more than one GNet
+      sign-in in 15 minutes. Plans 101-03, 101-13; truth: the status push is never affected
+- [ ] The trip screen of a site booking never asks for Location for this feature (check 8). Plan 101-07; truth: only
+      partner trips are shared
+- [ ] Robot check FI-17 (Phase 102, section 10); truth: GNet's own check of STAT-08
+- [ ] Legal check of the drivers' contract or privacy notice (section 9); truth: passing a driver's position to GNet is
+      covered
+- [ ] GNet support answers the e-mail (first send it: `support_email=later`)
+- [ ] Optional: Check C, one run against a closed gnettest reservation (section 4)
