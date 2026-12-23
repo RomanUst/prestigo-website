@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-06-PLAN.md
-last_updated: "2026-12-23T00:03:30.894Z"
+stopped_at: Completed 101-07-PLAN.md
+last_updated: "2026-12-23T00:10:00.313Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: ec290ab3f545ac7a1a42d9d076304bc3697ef1fd
+state_head: 08a89cba61a432f6c99f34ee4cd81a4fd042f9ed
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 154
-  completed_plans: 146
+  completed_plans: 147
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 101 (Driver GPS to GNet) — EXECUTING
-Plan: 9 of 14
+Plan: 10 of 14
 Status: Ready to execute
 Last activity: 2026-12-23 — Phase 101 execution started
 
@@ -385,6 +385,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-05: towards the driver the route fails open (limiter 1.5 s, database 2 s answers wait); with the switch off it answers unavailable before any limiter or database call
 - [Phase 101]: 101-06: a fresh fix silent for 12 s counts as a timeout unless the page is hidden; after two errors in a row the held fix is dropped
 - [Phase 101]: 101-06: a state report lost to no connection is sent once more; an accepted position sent before the phone gave up does not set sharing
+- [Phase 101]: 101-07: sharing follows the answer to a step until the view moves off the old status, also after the 8 s settle timeout
+- [Phase 101]: 101-07: the position status line sits under the address list with no margin of its own; seven new sentences are provisional owner copy
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -576,8 +578,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T00:03:30.666Z
-Stopped at: Completed 101-06-PLAN.md
+Last session: 2026-12-23T00:10:00.077Z
+Stopped at: Completed 101-07-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -796,6 +798,7 @@ Resume file: None
 | Phase 101 P14 | 5min | 2 tasks | 2 files |
 | Phase 101 P05 | 8 min | 2 tasks | 4 files |
 | Phase 101 P06 | 10 min | 3 tasks | 2 files |
+| Phase 101 P07 | 6 min | 3 tasks | 5 files |
 
 ## Operator Next Steps
 

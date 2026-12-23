@@ -503,7 +503,7 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: 8/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
+**Plans**: 9/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
 
 Plans:
 **Wave 1**
@@ -528,7 +528,7 @@ Plans:
 - [x] 101-06-PLAN.md — Client hook useDriverPosition: one watch, fresh fix after 20 s, send every 30 s, foreground only with a wake lock, error states and reports, clean stop
 
 **Wave 6** *(blocked on Wave 5 completion)*
-- [ ] 101-07-PLAN.md — Trip screen: hook mounted for partner trips while the switch is on, status line with its sentences, the notice in the "On my way" dialog; steps never wait for a position
+- [x] 101-07-PLAN.md — Trip screen: hook mounted for partner trips while the switch is on, status line with its sentences, the notice in the "On my way" dialog; steps never wait for a position
 
 **Wave 7** *(blocked on Wave 6 completion; the two plans do not depend on each other)*
 - [ ] 101-11-PLAN.md — [BLOCKING, not autonomous] Live apply of 123 after 116, 117, 121, 122: decision checkpoint (expected today: hold, and the plan then stays open without a summary), numbering and catalogue pre-checks, apply under a lock timeout, schema cache reload, grants, smoke 123 and smoke 122 re-run, deploy order with position sharing switched off
@@ -671,7 +671,7 @@ Plans:
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
-| 101. Driver GPS to GNet | v6.0 | 8/14 | In Progress|  |
+| 101. Driver GPS to GNet | v6.0 | 9/14 | In Progress|  |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
 ## Backlog
