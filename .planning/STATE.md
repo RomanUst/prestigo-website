@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-08-PLAN.md
-last_updated: "2026-12-23T00:16:29.425Z"
+stopped_at: Completed 101-09-PLAN.md
+last_updated: "2026-12-23T00:21:59.118Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 74c459e6d79e8b6572b96125e86049de9d6e83db
+state_head: 8f12f78c970b9d7cd8fc937ecffae2cad37917df
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 154
-  completed_plans: 148
+  completed_plans: 149
   percent: 13
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 101 (Driver GPS to GNet) — EXECUTING
-Plan: 11 of 14
+Plan: 12 of 14
 Status: Ready to execute
 Last activity: 2026-12-23 — Phase 101 execution started
 
@@ -390,6 +390,7 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-08: the position summary rides in attachGnetInfo; no list route changed
 - [Phase 101]: 101-08: a failed read of the delivery facts or of the ledger reads unknown, never none
 - [Phase 101]: 101-08: a booking with two GNet records is unknown only in en_route and on_location
+- [Phase 101]: 101-09: the booking view shows one Driver position line and the board a No position chip (none and not_shared only, after the push chips); without gnet.position nothing is rendered; all sentences are provisional owner copy
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -581,8 +582,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T00:16:29.177Z
-Stopped at: Completed 101-08-PLAN.md
+Last session: 2026-12-23T00:21:58.878Z
+Stopped at: Completed 101-09-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -803,6 +804,7 @@ Resume file: None
 | Phase 101 P06 | 10 min | 3 tasks | 2 files |
 | Phase 101 P07 | 6 min | 3 tasks | 5 files |
 | Phase 101 P08 | 6 min | 3 tasks | 3 files |
+| Phase 101 P09 | 4min | 3 tasks | 4 files |
 
 ## Operator Next Steps
 

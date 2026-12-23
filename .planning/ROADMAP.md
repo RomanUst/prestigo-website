@@ -503,7 +503,7 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: 10/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
+**Plans**: 11/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
 
 Plans:
 **Wave 1**
@@ -522,7 +522,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [x] 101-05-PLAN.md — Route POST /api/driver/trip/[token]/position: guards, one SQL decision, one-word answers, relay scheduled after the answer; own limiter key; static scan of the driver closure rewritten in the same task
-- [ ] 101-09-PLAN.md — Dispatch screen: the line "Driver position" in the booking view and the chip "No position" on the board card
+- [x] 101-09-PLAN.md — Dispatch screen: the line "Driver position" in the booking view and the chip "No position" on the board card
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [x] 101-06-PLAN.md — Client hook useDriverPosition: one watch, fresh fix after 20 s, send every 30 s, foreground only with a wake lock, error states and reports, clean stop
@@ -671,7 +671,7 @@ Plans:
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
-| 101. Driver GPS to GNet | v6.0 | 10/14 | In Progress|  |
+| 101. Driver GPS to GNet | v6.0 | 11/14 | In Progress|  |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
 ## Backlog
