@@ -391,7 +391,11 @@ export function useDriverPosition({
       sendNow = false
       const answer = await post({ lat, lng, accuracy, ageMs })
       if (stopped || stopOn(answer) || gaveUp !== gaveUpBefore) return
-      if (answer === 'lost') setState('offline')
+      // The server may have taken this position: what it holds is unknown, so the same failure later is reported again.
+      if (answer === 'lost') {
+        reported = null
+        setState('offline')
+      }
       // One refused send is skipped; a run of them means the office is not taking positions.
       if (answer === 'skipped') {
         refused += 1
