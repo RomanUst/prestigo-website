@@ -1,4 +1,4 @@
--- Rolled-back smoke of migration 123 (Phase 101, plan 101-02).
+-- Rolled-back smoke of migration 123 (Phase 101, plans 101-02 and 101-15).
 -- Run by plan 101-11 on the live database, AFTER migrations 116, 117, 121, 122 and 123 are applied.
 -- Leaves nothing behind: the block ends in RAISE EXCEPTION, which rolls back every row it wrote (partners, bookings,
 -- gnet_bookings, ledger rows, drivers, driver_assignments, status log, outbox rows) and every queued pg_net call,
@@ -11,7 +11,7 @@
 -- It changes a throwaway assignment's status and release stamp, which wakes the calendar trigger for throwaway rows only.
 -- One transaction: now() is constant, so nothing here waits and no check compares two times.
 -- What it proves (one token per rule):
---   columns_present        the nine gps_ columns with their types and the three named constraints
+--   columns_present        the ten gps_ columns with their types and the three named constraints
 --   bad_kind               a kind outside the three, and NULL, are refused bad_kind
 --   unknown_token          a random trip token is refused not_driver
 --   declined_refused       a declined assignment is refused not_driver
@@ -43,16 +43,19 @@
 --   result_refused_once    the next 4xx is stored and is not first
 --   slot_busy_not_refused  a slot collision is no refusal
 --   bad_error_code         a free text and a missing code are stored as unknown
---   renew_cooldown         after http_401 three other failures do not erase it; renew_allowed is false
---   renew_after_pause      a 401 16 minutes old allows a renewal and is replaced
+--   renew_cooldown         a 401 starts a pause of 15 minutes; later codes are stored in turn and leave the pause as it
+--                          is; renew_allowed is false
+--   pause_not_extended     a further 401 inside a running pause is stored and does not move its end
+--   renew_after_pause      after the end of the pause a renewal is allowed, and the next 401 starts a new pause
 --   result_delivered_with_401
---                          a delivery that needed a sign-in is counted and starts the same pause
+--                          a delivery that needed a sign-in is counted and starts the same pause; a 403 inside it is
+--                          stored as the last error
 --   result_unknown_assignment
 --                          an unknown assignment answers not_found; a NULL outcome writes nothing
 --   test_trip_accepted     a test reservation with a test driver is accepted like a real one (D-32)
 --   later_planned_closed   PASSENGER_ON_BOARD planned closes the window
 --   status_moved_back_still_closed
---                          on_board and back to en_route: still closed (D-11)
+--                          the booking reaches on_board (asserted) and moves back to en_route: still closed (D-11)
 --   superseded_later_still_closed
 --                          the later row superseded: still closed
 --   no_trigger_on_gps      no trigger of driver_assignments watches a gps_ column, so a position wakes nothing
@@ -157,14 +160,15 @@ BEGIN
        ('gps_last_error_at', 'timestamp with time zone'),
        ('gps_first_refused_at', 'timestamp with time zone'),
        ('gps_phone_state', 'text'),
-       ('gps_phone_state_at', 'timestamp with time zone')
+       ('gps_phone_state_at', 'timestamp with time zone'),
+       ('gps_renew_paused_until', 'timestamp with time zone')
      );
   SELECT count(*) INTO n2 FROM pg_constraint k
    WHERE k.conrelid = 'public.driver_assignments'::regclass AND k.contype = 'c'
      AND k.conname IN ('driver_assignments_gps_delivered_count_check',
                        'driver_assignments_gps_last_error_check',
                        'driver_assignments_gps_phone_state_check');
-  IF n <> 9 OR n2 <> 3 THEN
+  IF n <> 10 OR n2 <> 3 THEN
     RAISE EXCEPTION 'SMOKE_FAIL_123 columns_present columns=% constraints=%', n, n2;
   END IF;
   r := r || 'columns_present ';
@@ -433,7 +437,7 @@ BEGIN
   END IF;
   r := r || 'slot_busy_not_refused ';
 
-  -- Step: bad_error_code. It stands before renew_cooldown: a young http_401 would keep the old code.
+  -- Step: bad_error_code.
   j := public.driver_position_result(asgA, false, 'GNet says: NO, sorry!');
   SELECT * INTO m FROM public.driver_assignments a WHERE a.id = asgA;
   IF (j ->> 'first_refused')::boolean IS DISTINCT FROM false OR m.gps_last_error IS DISTINCT FROM 'unknown' THEN
@@ -447,27 +451,23 @@ BEGIN
   END IF;
   r := r || 'bad_error_code ';
 
-  -- Step: renew_cooldown (A-01). After a 401 no later failure of another kind erases it.
+  -- Step: renew_cooldown (A-01). A 401 starts the pause; later codes move the last error on and leave the pause alone.
   j := public.driver_position_result(asgA, false, 'http_401');
-  SELECT a.gps_last_error INTO s FROM public.driver_assignments a WHERE a.id = asgA;
-  IF s IS DISTINCT FROM 'http_401' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_123 renew_cooldown 401 not stored %', s;
+  SELECT * INTO m FROM public.driver_assignments a WHERE a.id = asgA;
+  IF m.gps_last_error IS DISTINCT FROM 'http_401'
+     OR m.gps_renew_paused_until IS DISTINCT FROM now() + interval '15 minutes' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_123 renew_cooldown 401 error=% paused_until=%',
+      m.gps_last_error, m.gps_renew_paused_until;
   END IF;
-  j := public.driver_position_result(asgA, false, 'slot_busy');
-  SELECT a.gps_last_error INTO s FROM public.driver_assignments a WHERE a.id = asgA;
-  IF s IS DISTINCT FROM 'http_401' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_123 renew_cooldown after slot_busy %', s;
-  END IF;
-  j := public.driver_position_result(asgA, false, 'timeout');
-  SELECT a.gps_last_error INTO s FROM public.driver_assignments a WHERE a.id = asgA;
-  IF s IS DISTINCT FROM 'http_401' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_123 renew_cooldown after timeout %', s;
-  END IF;
-  j := public.driver_position_result(asgA, false, 'http_403');
-  SELECT a.gps_last_error INTO s FROM public.driver_assignments a WHERE a.id = asgA;
-  IF s IS DISTINCT FROM 'http_401' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_123 renew_cooldown after http_403 %', s;
-  END IF;
+  FOREACH s IN ARRAY ARRAY['slot_busy', 'timeout', 'http_403'] LOOP
+    j := public.driver_position_result(asgA, false, s);
+    SELECT * INTO m FROM public.driver_assignments a WHERE a.id = asgA;
+    IF m.gps_last_error IS DISTINCT FROM s
+       OR m.gps_renew_paused_until IS DISTINCT FROM now() + interval '15 minutes' THEN
+      RAISE EXCEPTION 'SMOKE_FAIL_123 renew_cooldown after % error=% paused_until=%',
+        s, m.gps_last_error, m.gps_renew_paused_until;
+    END IF;
+  END LOOP;
   UPDATE public.driver_assignments a SET gps_last_received_at = now() - interval '11 seconds' WHERE a.id = asgA;
   j := public.driver_position_report(tokA, 'position');
   IF j ->> 'status' IS DISTINCT FROM 'accepted' OR (j ->> 'renew_allowed')::boolean IS DISTINCT FROM false THEN
@@ -475,36 +475,67 @@ BEGIN
   END IF;
   r := r || 'renew_cooldown ';
 
-  -- Step: renew_after_pause. The 401 is moved 16 minutes back.
+  -- Step: pause_not_extended. The pause now ends in 5 minutes (it began ten minutes ago); a further 401 leaves its end.
+  UPDATE public.driver_assignments a SET gps_renew_paused_until = now() + interval '5 minutes' WHERE a.id = asgA;
+  j := public.driver_position_result(asgA, false, 'http_401');
+  SELECT * INTO m FROM public.driver_assignments a WHERE a.id = asgA;
+  IF m.gps_last_error IS DISTINCT FROM 'http_401'
+     OR m.gps_renew_paused_until IS DISTINCT FROM now() + interval '5 minutes' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_123 pause_not_extended error=% paused_until=%',
+      m.gps_last_error, m.gps_renew_paused_until;
+  END IF;
+  UPDATE public.driver_assignments a SET gps_last_received_at = now() - interval '11 seconds' WHERE a.id = asgA;
+  j := public.driver_position_report(tokA, 'position');
+  IF j ->> 'status' IS DISTINCT FROM 'accepted' OR (j ->> 'renew_allowed')::boolean IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_123 pause_not_extended answer %', j;
+  END IF;
+  r := r || 'pause_not_extended ';
+
+  -- Step: renew_after_pause. The pause ended a second ago; the next 401 starts a new one.
   UPDATE public.driver_assignments a
-     SET gps_last_error_at = now() - interval '16 minutes', gps_last_received_at = now() - interval '11 seconds'
+     SET gps_renew_paused_until = now() - interval '1 second', gps_last_received_at = now() - interval '11 seconds'
    WHERE a.id = asgA;
   j := public.driver_position_report(tokA, 'position');
   IF j ->> 'status' IS DISTINCT FROM 'accepted' OR (j ->> 'renew_allowed')::boolean IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'SMOKE_FAIL_123 renew_after_pause answer %', j;
   END IF;
-  j := public.driver_position_result(asgA, false, 'timeout');
-  SELECT a.gps_last_error INTO s FROM public.driver_assignments a WHERE a.id = asgA;
-  IF s IS DISTINCT FROM 'timeout' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_123 renew_after_pause old 401 kept %', s;
+  j := public.driver_position_result(asgA, false, 'http_401');
+  SELECT * INTO m FROM public.driver_assignments a WHERE a.id = asgA;
+  IF m.gps_renew_paused_until IS DISTINCT FROM now() + interval '15 minutes' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_123 renew_after_pause no new pause paused_until=%', m.gps_renew_paused_until;
+  END IF;
+  UPDATE public.driver_assignments a SET gps_last_received_at = now() - interval '11 seconds' WHERE a.id = asgA;
+  j := public.driver_position_report(tokA, 'position');
+  IF j ->> 'status' IS DISTINCT FROM 'accepted' OR (j ->> 'renew_allowed')::boolean IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_123 renew_after_pause next report %', j;
   END IF;
   r := r || 'renew_after_pause ';
 
-  -- Step: result_delivered_with_401. The repeat after a new sign-in was accepted: counted, and the pause starts.
+  -- Step: result_delivered_with_401. The repeat after a new sign-in was accepted: counted, and the pause starts. A 403
+  -- inside that pause is stored as the last error all the same.
+  UPDATE public.driver_assignments a SET gps_renew_paused_until = NULL WHERE a.id = asgA;
   SELECT a.gps_delivered_count INTO n FROM public.driver_assignments a WHERE a.id = asgA;
   j := public.driver_position_result(asgA, true, 'http_401');
   SELECT * INTO m FROM public.driver_assignments a WHERE a.id = asgA;
   IF j ->> 'status' IS DISTINCT FROM 'recorded'
      OR (j ->> 'first_delivered')::boolean IS DISTINCT FROM false
      OR (j ->> 'first_refused')::boolean IS DISTINCT FROM false
-     OR m.gps_delivered_count IS DISTINCT FROM n + 1 OR m.gps_last_error IS DISTINCT FROM 'http_401' THEN
-    RAISE EXCEPTION 'SMOKE_FAIL_123 result_delivered_with_401 answer % count=% error=%',
-      j, m.gps_delivered_count, m.gps_last_error;
+     OR m.gps_delivered_count IS DISTINCT FROM n + 1 OR m.gps_last_error IS DISTINCT FROM 'http_401'
+     OR m.gps_renew_paused_until IS DISTINCT FROM now() + interval '15 minutes' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_123 result_delivered_with_401 answer % count=% error=% paused_until=%',
+      j, m.gps_delivered_count, m.gps_last_error, m.gps_renew_paused_until;
   END IF;
   UPDATE public.driver_assignments a SET gps_last_received_at = now() - interval '11 seconds' WHERE a.id = asgA;
   j := public.driver_position_report(tokA, 'position');
   IF j ->> 'status' IS DISTINCT FROM 'accepted' OR (j ->> 'renew_allowed')::boolean IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'SMOKE_FAIL_123 result_delivered_with_401 next report %', j;
+  END IF;
+  j := public.driver_position_result(asgA, false, 'http_403');
+  SELECT * INTO m FROM public.driver_assignments a WHERE a.id = asgA;
+  IF m.gps_last_error IS DISTINCT FROM 'http_403'
+     OR m.gps_renew_paused_until IS DISTINCT FROM now() + interval '15 minutes' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_123 result_delivered_with_401 later 403 error=% paused_until=%',
+      m.gps_last_error, m.gps_renew_paused_until;
   END IF;
   r := r || 'result_delivered_with_401 ';
 
@@ -513,11 +544,11 @@ BEGIN
   IF j IS DISTINCT FROM jsonb_build_object('status', 'not_found', 'first_delivered', false, 'first_refused', false) THEN
     RAISE EXCEPTION 'SMOKE_FAIL_123 result_unknown_assignment answer %', j;
   END IF;
-  SELECT a.gps_delivered_count INTO n FROM public.driver_assignments a WHERE a.id = asgA;
+  SELECT a.gps_delivered_count, a.gps_last_error INTO n, s FROM public.driver_assignments a WHERE a.id = asgA;
   j := public.driver_position_result(asgA, NULL, 'http_404');
   SELECT * INTO m FROM public.driver_assignments a WHERE a.id = asgA;
   IF j IS DISTINCT FROM jsonb_build_object('status', 'invalid')
-     OR m.gps_delivered_count IS DISTINCT FROM n OR m.gps_last_error IS DISTINCT FROM 'http_401' THEN
+     OR m.gps_delivered_count IS DISTINCT FROM n OR m.gps_last_error IS DISTINCT FROM s THEN
     RAISE EXCEPTION 'SMOKE_FAIL_123 result_unknown_assignment no outcome % error=%', j, m.gps_last_error;
   END IF;
   r := r || 'result_unknown_assignment ';
@@ -546,6 +577,10 @@ BEGIN
 
   -- Step: status_moved_back_still_closed. The office moves the booking on and back in dispatch.
   PERFORM public.advance_booking_status(bkA, 'en_route', 'on_board', 'admin', actor, 'smoke_test', '{}'::jsonb);
+  SELECT b.status INTO s FROM public.bookings b WHERE b.id = bkA;
+  IF s IS DISTINCT FROM 'on_board' THEN
+    RAISE EXCEPTION 'SMOKE_FAIL_123 status_moved_back_still_closed status=%', s;
+  END IF;
   PERFORM public.advance_booking_status(bkA, 'on_board', 'en_route', 'admin', actor, 'smoke_test', '{}'::jsonb);
   j := public.driver_position_report(tokA, 'position');
   IF (SELECT b.status FROM public.bookings b WHERE b.id = bkA) IS DISTINCT FROM 'en_route'
