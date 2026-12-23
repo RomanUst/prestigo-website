@@ -1164,14 +1164,16 @@ describe('useDriverPosition: the answer to a state report', () => {
     expect(hook.result.current).toEqual({ state })
   })
 
-  it('changes nothing on wait and starts no short retry', async () => {
+  it('changes nothing on wait, starts no short retry and sends the report again at the normal pace', async () => {
     fetchMock.mockImplementation(word('wait'))
     const hook = mount()
     await watchError(1)
-    await advance(120_000)
+    await advance(29_999)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await advance(90_001)
 
     expect(hook.result.current).toEqual({ state: 'denied' })
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(bodies()).toEqual(Array(5).fill({ state: 'denied' }))
   })
 
   it.each([
@@ -1195,12 +1197,13 @@ describe('useDriverPosition: the answer to a state report', () => {
     fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError('offline')))
     const hook = mount()
     await watchError(1)
-    await advance(120_000)
+    await advance(10_000)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(hook.result.current).toEqual({ state: 'denied' })
 
     await backOnline()
     await backOnline()
+    await advance(120_000)
 
     expect(bodies()).toEqual([{ state: 'denied' }, { state: 'denied' }])
   })
@@ -1221,6 +1224,157 @@ describe('useDriverPosition: a report that never arrived', () => {
     await watchError(2)
     await watchError(2)
     expect(bodies().filter((body) => 'state' in body)).toEqual([{ state: 'unavailable' }, { state: 'unavailable' }])
+  })
+})
+
+describe('useDriverPosition: a report the route has not taken', () => {
+  const reports = () => bodies().filter((body) => 'state' in body)
+  const limited = () => json(429, { error: 'Too many requests' })
+
+  it.each<[string, () => Promise<Response>]>([
+    ['the request fails', () => Promise.reject(new TypeError('offline'))],
+    ['the server answers 500', () => json(500, { error: 'update_failed' })],
+    ['the limiter answers 429', limited],
+    ['the body arrived too late (408)', () => json(408, { error: 'Request timeout' })],
+    ['the route answers wait', word('wait')],
+  ])('is sent again every 30 seconds until it is accepted when %s', async (_name, answer) => {
+    fetchMock.mockImplementationOnce(answer).mockImplementationOnce(answer)
+    const hook = mount()
+    await watchError(1)
+
+    await advance(29_999)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await advance(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await advance(29_999)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await advance(1)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await advance(600_000)
+
+    expect(bodies()).toEqual(Array(3).fill({ state: 'denied' }))
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    // A retry asks the phone for nothing, so it can show no permission prompt.
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+    expect(getCurrentPosition).not.toHaveBeenCalled()
+  })
+
+  it('is sent again 30 seconds after it was cut off at 10 seconds', async () => {
+    openRequest()
+    mount()
+    await watchError(1)
+
+    await advance(39_999)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await advance(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await advance(600_000)
+
+    expect(bodies()).toEqual(Array(2).fill({ state: 'denied' }))
+  })
+
+  it('waits for the page to be shown and takes the pace up from there', async () => {
+    fetchMock.mockImplementation(word('wait'))
+    mount()
+    await watchError(1)
+    hide()
+    await advance(295_000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await show()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await advance(29_999)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await advance(1)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('is sent again for a phone without geolocation too', async () => {
+    Object.defineProperty(navigator, 'geolocation', { value: undefined, configurable: true })
+    fetchMock.mockImplementationOnce(limited)
+    mount()
+    await flush()
+
+    await advance(30_000)
+    await advance(600_000)
+
+    expect(bodies()).toEqual(Array(2).fill({ state: 'unavailable' }))
+  })
+
+  it.each([
+    ['closed', 0, () => json(200, { status: 'closed' })],
+    ['unavailable', 0, () => json(200, { status: 'unavailable' })],
+    ['invalid_token', 1, () => json(400, { error: 'invalid_token' })],
+  ])('stops the hook when the retry is answered %s', async (_name, refreshes, answer) => {
+    expectedRefreshes = refreshes
+    fetchMock.mockImplementationOnce(limited).mockImplementation(answer)
+    const hook = mount()
+    await watchError(1)
+
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'off' })
+    expect(clearWatch).toHaveBeenCalledWith(watchers[0].id)
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(120_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['status leaves the window', 'component unmounts'])('leaves no retry behind when the %s', async (how) => {
+    fetchMock.mockImplementation(limited)
+    const hook = mount()
+    await watchError(1)
+
+    if (how === 'component unmounts') hook.unmount()
+    else hook.rerender(props('on_board'))
+
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(120_000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('is dropped when a usable fix overtook it on its way, and the next failure is reported', async () => {
+    const answer = openRequest()
+    const hook = mount()
+    await watchError(2)
+    await watchError(2)
+
+    await fix()
+    await answer(429, { error: 'Too many requests' })
+    await advance(120_000)
+
+    expect(reports()).toHaveLength(1)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await watchError(2)
+    await watchError(2)
+    expect(reports()).toEqual(Array(2).fill({ state: 'unavailable' }))
+  })
+
+  it('is not sent at all when a usable fix overtook it while it waited behind a position', async () => {
+    const answer = openRequest()
+    mount()
+    await fix()
+    await watchError(2)
+    await watchError(2)
+
+    await fix()
+    await answer()
+    await advance(120_000)
+
+    expect(reports()).toEqual([])
+  })
+
+  it('is replaced by a later failure of another kind', async () => {
+    const answer = openRequest()
+    mount()
+    await watchError(2)
+    await watchError(2)
+    await watchError(1)
+
+    await answer(429, { error: 'Too many requests' })
+    await advance(300_000)
+
+    expect(bodies()).toEqual([{ state: 'unavailable' }, { state: 'denied' }])
   })
 })
 
