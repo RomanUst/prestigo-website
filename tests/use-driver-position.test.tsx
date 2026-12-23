@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { StrictMode } from 'react'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import { useDriverPosition } from '@/app/(internal)/driver/trip/[token]/useDriverPosition'
 import { positionBodySchema } from '@/lib/gnet-position-rules'
@@ -13,6 +14,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => router }))
 
 const TOKEN = 'a0000006-0000-4000-8000-000000000006'
 const URL = `/api/driver/trip/${TOKEN}/position`
+const TOKEN2 = 'a0000009-0000-4000-8000-000000000009'
+const URL2 = `/api/driver/trip/${TOKEN2}/position`
 const LAT = 50.1008
 const LNG = 14.2632
 const LAT2 = 50.2301
@@ -30,6 +33,8 @@ let getCurrentPosition: ReturnType<typeof vi.fn>
 let fetchMock: ReturnType<typeof vi.fn>
 let consoleSpies: ReturnType<typeof vi.spyOn>[]
 let expectedRefreshes: number
+/** The addresses a case may request: its own token's position path, unless it names a second one. */
+let allowedUrls: string[]
 let visibility: DocumentVisibilityState
 let random: ReturnType<typeof vi.spyOn>
 
@@ -141,6 +146,7 @@ const bodies = () => fetchMock.mock.calls.map((call) => JSON.parse((call[1] as R
 beforeEach(() => {
   vi.useFakeTimers()
   expectedRefreshes = 0
+  allowedUrls = [URL]
   visibility = 'visible'
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
   random = vi.spyOn(Math, 'random').mockReturnValue(0)
@@ -159,7 +165,7 @@ afterEach(() => {
   // Unmount first, while the stubs are still there.
   cleanup()
   // Over every case: own requests only, to the position path, with a body the route takes.
-  for (const [url] of fetchMock.mock.calls) expect(url).toBe(URL)
+  for (const [url] of fetchMock.mock.calls) expect(allowedUrls).toContain(url)
   for (const body of bodies()) expect(positionBodySchema.safeParse(body).success).toBe(true)
   expect(router.refresh).toHaveBeenCalledTimes(expectedRefreshes)
   expect(router.push).not.toHaveBeenCalled()
@@ -1691,6 +1697,100 @@ describe('useDriverPosition: a run of refused sends', () => {
     await advance(30_000)
 
     expect(hook.result.current).toEqual({ state: 'offline' })
+  })
+})
+
+describe('useDriverPosition: another token and strict mode', () => {
+  const other: Props = { token: TOKEN2, enabled: true, status: 'en_route' }
+  const urls = () => fetchMock.mock.calls.map((call) => call[0])
+
+  it('stops everything of the old token and starts once for the new one', async () => {
+    allowedUrls = [URL, URL2]
+    const { sentinels } = stubWakeLock()
+    const hook = mount()
+    await fix()
+    openRequest()
+    await advance(30_000)
+    const signal = (fetchMock.mock.calls[1][1] as RequestInit).signal as AbortSignal
+    expect(signal.aborted).toBe(false)
+
+    hook.rerender(other)
+    await flush()
+
+    expect(signal.aborted).toBe(true)
+    expect(clearWatch.mock.calls).toEqual([[watchers[0].id]])
+    expect(watchPosition).toHaveBeenCalledTimes(2)
+    expect(sentinels[0].release).toHaveBeenCalledTimes(1)
+    // The start timer of the new token and nothing left of the old one.
+    expect(vi.getTimerCount()).toBe(1)
+
+    await act(async () => {
+      watchers[0].success(coords(LAT2, LNG2))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await fix()
+    await advance(60_000)
+
+    expect(urls().slice(0, 2)).toEqual([URL, URL])
+    expect(urls().slice(2)).toEqual([URL2, URL2, URL2])
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it.each([
+    ['invalid_token', 1, () => json(400, { error: 'invalid_token' })],
+    ['unavailable', 0, () => json(200, { status: 'unavailable' })],
+  ])('keeps the stop on %s to the token it was given for', async (_name, refreshes, answer) => {
+    expectedRefreshes = refreshes
+    allowedUrls = [URL, URL2]
+    fetchMock.mockImplementationOnce(answer)
+    const hook = mount()
+    await fix()
+    expect(hook.result.current).toEqual({ state: 'off' })
+
+    hook.rerender(other)
+    await flush()
+    expect(watchPosition).toHaveBeenCalledTimes(2)
+    await fix()
+    expect(urls()).toEqual([URL, URL2])
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+
+    hook.rerender(props('en_route'))
+    await advance(120_000)
+
+    expect(hook.result.current).toEqual({ state: 'off' })
+    expect(watchPosition).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('leaves one live watch and one held wake lock in strict mode', async () => {
+    const { sentinels } = stubWakeLock()
+    const hook = renderHook((p: Props) => useDriverPosition(p), {
+      initialProps: props('en_route'),
+      wrapper: StrictMode,
+    })
+    await flush()
+
+    expect(watchPosition).toHaveBeenCalledTimes(2)
+    expect(clearWatch.mock.calls).toEqual([[watchers[0].id]])
+    expect(sentinels).toHaveLength(2)
+    expect(sentinels[0].release).toHaveBeenCalledTimes(1)
+    expect(sentinels[1].release).not.toHaveBeenCalled()
+
+    await act(async () => {
+      watchers[0].success(coords(LAT2, LNG2))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    await fix()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+
+    hook.unmount()
+    expect(clearWatch.mock.calls).toEqual([[watchers[0].id], [watchers[1].id]])
+    expect(sentinels[1].release).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
