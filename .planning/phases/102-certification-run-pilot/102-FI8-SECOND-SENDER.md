@@ -29,7 +29,7 @@ second_partner_record=
 second_sender_marked_test=
 (none, or our booking reference of the reservation that must go into the purge)
 first_reservation_before_mark=
-(two partner rows with two account numbers: what the owner saw)
+(what the owner saw: the second sender's record has an account number that differs from every record the robot already has)
 two_records_seen=
 (the date the account-number scenario was run)
 scenario_date=
