@@ -14,7 +14,7 @@ import { BadgeShell } from '../StatusBadge'
 import { PaymentStateBadge } from '../PaymentStateBadge'
 import { FeeCaseBadge, CashChip, hasPendingFeeCase } from '../FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from '../NoShowBanner'
-import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { uiTransitionsFor } from '@/lib/booking-transitions'
 import { vehicleShortLabel } from '@/lib/fleet'
 import { GNET_PUSH_MARKER_LABELS, gnetPushMarkers } from '@/lib/gnet-push-state'
 import { PARTNER_CHANGE_MARKER_LABELS, partnerChangeMarkers } from '@/lib/gnet-partner-change'
@@ -54,7 +54,7 @@ function CardMenu({ booking }: { booking: AdminBooking }) {
   const menuRef = useRef<HTMLDivElement>(null)
 
   // Only the targets UI_TRANSITIONS offers for this status, in its order; terminal statuses get "Open" only.
-  const targets = UI_TRANSITIONS[booking.status] ?? []
+  const targets = uiTransitionsFor(booking)
 
   const close = useCallback((returnFocus: boolean) => {
     setOpen(false)

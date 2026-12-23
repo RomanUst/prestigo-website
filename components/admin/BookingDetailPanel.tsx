@@ -19,7 +19,7 @@ import { TripEditPanel } from './TripEditPanel'
 import { TripRouteSection } from './TripRouteSection'
 import { PaymentLinkSection } from './PaymentLinkSection'
 import { DriverAssignmentSection } from '@/components/admin/DriverAssignmentSection'
-import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { uiTransitionsFor } from '@/lib/booking-transitions'
 import { formatMinor } from '@/lib/payments/money'
 import { TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { vehicleLabel } from '@/lib/fleet'
@@ -139,7 +139,7 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
   const bookingId = booking.id
   // Phase 97 (D-01): a pending partner reservation is declined with a reason, never cancelled, so the select offers no 'cancelled'.
   const isPendingGnet = booking.booking_source === 'gnet' && booking.status === 'pending'
-  const transitions = (UI_TRANSITIONS[booking.status] ?? []).filter((s) => !(isPendingGnet && s === 'cancelled'))
+  const transitions = uiTransitionsFor(booking)
   const [declineOpen, setDeclineOpen] = useState(false)
   const tour = tourDisplay(booking)
   // Phase 96 (D-01): a partner reservation with passenger rows shows every passenger in one full-width block, in place

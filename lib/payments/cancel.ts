@@ -40,7 +40,7 @@ import { getAcceptedDriver, sendDriverCancelledEmail } from '@/lib/email'
 import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 import { logEmail } from '@/lib/email-log'
-import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
+import { VALID_TRANSITIONS, isPendingPartnerReservation } from '@/lib/booking-transitions'
 import { evaluateCancellation, policyFromSnapshot, proposedFeeMinor, tripFactsFromRow } from '@/lib/cancellation-policy'
 import { czkToEur } from '@/lib/currency'
 import { sendPaymentOperatorAlert } from '@/lib/payments/alerts'
@@ -336,6 +336,11 @@ async function runCancel(input: CancelBookingInput, holder: { applied: AppliedCa
     if (previousStatus === 'cancelled') return { kind: 'already_cancelled' }
   }
   if (!statusAllowsCancel(previousStatus, isClient)) return { kind: 'not_cancellable', status: previousStatus }
+  // F-37: a partner reservation that is still pending is declined with a reason (GNet is told REJECT), never
+  // cancelled (CANCEL). Refused here, before anything is read or written; the status service refuses it as well.
+  if (isPendingPartnerReservation({ status: previousStatus, booking_source: partner ? 'gnet' : null })) {
+    return { kind: 'not_cancellable', status: previousStatus }
+  }
 
   // The outcome from the terms the booking was made under (D-18), never today's settings. Cancelled by Prestigo is
   // always free (D-20, T-89-28); an admin cancel for the client after the pickup time counts as late.

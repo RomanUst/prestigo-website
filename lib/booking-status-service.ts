@@ -4,7 +4,7 @@ import { logEmail } from '@/lib/email-log'
 import { sendStatusConfirmedEmail, sendStatusCancelledEmail, sendPostTripEmail } from '@/lib/email'
 import { scheduleQStashReminder } from '@/lib/qstash'
 import { deactivateBookingPaymentLink } from '@/lib/stripe-payment-links'
-import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
+import { PENDING_PARTNER_CANCEL_MESSAGE, VALID_TRANSITIONS, isPendingPartnerReservation } from '@/lib/booking-transitions'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 import { isPartnerBooking } from '@/lib/booking-status'
 import { emitBookingCompleted } from '@/lib/booking-events'
@@ -124,6 +124,18 @@ export async function advanceBookingStatus(
       code: 'invalid_transition',
       message: `Cannot transition from '${previousStatus}' to '${to}'`,
     }
+  }
+
+  // F-37: a partner (GNet) reservation that is still pending is refused with a reason through the decline route, which
+  // tells GNet REJECT. Cancelling it here would tell the partner CANCEL for a trip that was never taken. This is the
+  // single status writer, so the refusal holds for the admin PATCH, the cancel route and every later caller; it runs
+  // before the RPC and any side effect. The decline route and the partner's own cancel use their own database
+  // functions and are not affected.
+  if (
+    to === 'cancelled' &&
+    isPendingPartnerReservation({ status: previousStatus, booking_source: current.booking_source as string | null })
+  ) {
+    return { ok: false, code: 'invalid_transition', message: PENDING_PARTNER_CANCEL_MESSAGE }
   }
 
   // D-16 / FI-12: a partner (GNet) booking never reaches CONFIRMED without a price, because CONFIRMED is

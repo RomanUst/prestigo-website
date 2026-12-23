@@ -796,6 +796,15 @@ describe('partner CANCEL push (97-05: STAT-02, D-01, D-19, T-97-16, T-97-18)', (
     })
   })
 
+  // F-37: a partner reservation that is still pending is declined with a reason (REJECT), never cancelled (CANCEL).
+  it('a pending partner booking is not cancelled by the office: nothing is written and nothing is pushed', async () => {
+    seed({ ...partnerRow, status: 'pending' })
+    expect(await run('admin_client', FREE_NOW)).toEqual({ kind: 'not_cancellable', status: 'pending' })
+    expect(row().status).toBe('pending')
+    await runAfterCallbacks()
+    expect(mockPushGnet).not.toHaveBeenCalled()
+  })
+
   it('a quote-level cancel (client mail suppressed) still tells the partner', async () => {
     seed({ ...partnerRow })
     await run('admin_prestigo', LATE_NOW, { suppressClientEmail: true })

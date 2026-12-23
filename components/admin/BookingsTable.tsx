@@ -19,7 +19,7 @@ import { NoShowChip, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
 import { useBookingPanel, useBookingEvents } from './BookingPanelProvider'
 import { useVisiblePoll } from './useVisiblePoll'
-import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { uiTransitionsFor } from '@/lib/booking-transitions'
 import type { BookingStatus } from '@/lib/booking-status'
 import {
   showsPaymentBadge,
@@ -878,7 +878,8 @@ export default function BookingsTable({
           ) : (
             bookings.map((booking) => {
               const isSelected = selected?.id === booking.id
-              const transitions = UI_TRANSITIONS[booking.status] ?? []
+              // F-37: a pending partner reservation offers no 'cancelled' here either; it is declined in the booking card.
+              const transitions = uiTransitionsFor(booking)
               return (
                 <div
                   key={booking.id}

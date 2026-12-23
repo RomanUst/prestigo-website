@@ -247,6 +247,40 @@ describe('advanceBookingStatus — profile full (admin PATCH parity)', () => {
     expect(mockRpc).not.toHaveBeenCalled()
   })
 
+  // F-37: a partner reservation that is still pending is refused with a reason (the decline route), never cancelled:
+  // a cancel would tell GNet CANCEL in place of the office's REJECT.
+  it.each([['full', 'admin_patch'], ['cancel-route', 'admin_cancel']] as const)(
+    'a pending partner (gnet) booking is not cancelled through profile %s: invalid_transition, no write',
+    async (profile, source) => {
+      buildSupabaseMock({ bookingData: { ...baseRow, status: 'pending', booking_source: 'gnet' } })
+      const result = await advanceBookingStatus({
+        bookingId: BOOKING_ID,
+        to: 'cancelled',
+        actor: adminActor,
+        source,
+        profile,
+      })
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'invalid_transition',
+        message: 'A pending partner reservation is declined with a reason, not cancelled',
+      })
+      expect(mockRpc).not.toHaveBeenCalled()
+    },
+  )
+
+  it('a pending site booking is still cancelled (the partner rule does not reach it)', async () => {
+    buildSupabaseMock({ bookingData: { ...baseRow, status: 'pending', booking_source: 'online' } })
+    const result = await advanceBookingStatus({
+      bookingId: BOOKING_ID,
+      to: 'cancelled',
+      actor: adminActor,
+      source: 'admin_patch',
+      profile: 'full',
+    })
+    expect(result).toMatchObject({ ok: true, current: 'cancelled' })
+  })
+
   it('select error -> not_found', async () => {
     buildSupabaseMock({ selectError: { message: 'boom' } })
     const result = await advanceBookingStatus({
