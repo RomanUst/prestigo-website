@@ -17,7 +17,7 @@ type ServiceClient = { from: (table: string) => any }
 /** The one read of the delivery facts: what pickCurrentAssignment needs, and the facts the summary reads. */
 const POSITION_FACTS_SELECT =
   'booking_id, driver_id, status, released_at, created_at, ' +
-  'gps_last_delivered_at, gps_delivered_count, gps_last_error, gps_last_error_at, gps_phone_state, gps_phone_state_at'
+  'gps_last_delivered_at, gps_delivered_count, gps_last_error, gps_last_error_at, gps_phone_state'
 
 /** A position that reached GNet at most this long ago is "arriving"; silence longer than this is "none" (D-30). */
 export const POSITION_SILENT_AFTER_MS = 120_000
@@ -41,7 +41,7 @@ export interface GnetPositionSummary {
   deliveredCount: number
   /** Whole minutes without a position at GNet; set when state is none, null otherwise. */
   silentMinutes: number | null
-  /** Why the phone is not sharing; set when state is not_shared, null otherwise. */
+  /** Why the phone is not sharing, by its last word; set when state is not_shared, null otherwise. */
   phoneState: 'denied' | 'unavailable' | null
   /** The last failure code, only while no position has reached GNet after it. */
   errorCode: string | null
@@ -62,7 +62,6 @@ export interface PositionFacts {
   gps_last_error: string | null
   gps_last_error_at: string | null
   gps_phone_state: string | null
-  gps_phone_state_at: string | null
 }
 
 export type PositionWindow =
@@ -144,6 +143,11 @@ function wholeCount(value: unknown): number {
  * Pure: what dispatch can read about one booking. `facts` is the row of the current assignment, null when the booking
  * has none (nothing was delivered yet) and 'unreadable' when it could not be read, which is never shown as silence.
  * The clock is the server's.
+ *
+ * "not shared" follows the stored phone state alone. The gate writes 'sharing' with every position it accepts, so
+ * 'denied' or 'unavailable' still standing means no position was accepted after that report. The delivery stamp says
+ * nothing about it: it is written when the relay ends, after the phone got its answer, and can be younger than a report
+ * the phone sent in between.
  */
 export function summarizeGnetPosition(input: {
   window: PositionWindow
@@ -170,7 +174,7 @@ export function summarizeGnetPosition(input: {
   }
 
   const phone = facts?.gps_phone_state
-  if ((phone === 'denied' || phone === 'unavailable') && afterDelivery(facts?.gps_phone_state_at)) {
+  if (phone === 'denied' || phone === 'unavailable') {
     return { ...summary, state: 'not_shared', phoneState: phone }
   }
   if (deliveredMs !== null && nowMs - deliveredMs <= POSITION_SILENT_AFTER_MS) {
