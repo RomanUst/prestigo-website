@@ -585,6 +585,50 @@ describe('what the gate answers, as the phone is told (D-18)', () => {
   })
 })
 
+const BROKEN_IDS = ['assignment_id', 'booking_id', 'transaction_id'].flatMap((id) =>
+  (
+    [
+      ['missing', undefined],
+      ['an empty text', ''],
+      ['null', null],
+      ['a number', 9001],
+    ] as const
+  ).map(([kind, value]) => [id, kind, value] as const),
+)
+
+describe('an accepted answer must name its assignment, booking and reservation (S-IN-03, D-13, D-18, D-27)', () => {
+  beforeEach(captureConsole)
+
+  /** The accepted answer with one id broken; `undefined` takes the key away, as JSON from the database would. */
+  const withBroken = (id: string, value: unknown) => {
+    const data: Record<string, unknown> = { ...(accepted().data as Record<string, unknown>), [id]: value }
+    if (value === undefined) delete data[id]
+    return data
+  }
+
+  it('covers three ids in four broken kinds', () => {
+    expect(BROKEN_IDS).toHaveLength(12)
+  })
+
+  it.each(BROKEN_IDS)('%s %s: a position is answered unavailable and nothing is relayed', async (id, _kind, value) => {
+    gateAnswers(withBroken(id, value))
+
+    expect(await send(position())).toEqual({ status: 200, body: { status: 'unavailable' } })
+    expect(doubles.after).not.toHaveBeenCalled()
+    expect(requests).toEqual([]) // nothing at GNet and nothing at Upstash
+    expect(resultCalls()).toEqual([])
+    expect(logLines).toEqual(['"[driver/position] report failed code=bad_answer"'])
+  })
+
+  it.each(['denied', 'unavailable'])('a state report (%s) needs no id: accepted, as before', async (state) => {
+    gateAnswers({ status: 'accepted' })
+
+    expect(await send({ state })).toEqual({ status: 200, body: { status: 'accepted' } })
+    expect(doubles.after).not.toHaveBeenCalled()
+    expect(logLines).toEqual([])
+  })
+})
+
 describe('a database that fails or is slow (A-09, D-25, A-08)', () => {
   beforeEach(captureConsole)
 
