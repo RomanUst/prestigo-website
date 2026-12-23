@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-20-PLAN.md
-last_updated: "2026-12-23T02:03:03.198Z"
+stopped_at: Completed 101-21-PLAN.md
+last_updated: "2026-12-23T02:09:38.584Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 3c876655c8b86fe150c05e1c8ab8c91c740a622c
+state_head: 53a3538d4ec92f4338d7c3079c8e405d4603f357
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 163
-  completed_plans: 157
+  completed_plans: 158
   percent: 13
 ---
 
@@ -407,6 +407,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-19: the first-fix minute runs again when the watch is registered again after a refusal (ordered addition); the permanent stop is kept per trip token
 - [Phase 101]: 101-20: not_shared follows gps_phone_state alone; the time of the phone state is no longer read by the office
 - [Phase 101]: 101-20: 'none for N min' counts from the latest of the last delivery, EN_ROUTE and the current assignment's start (provisional)
+- [Phase 101]: 101-21: the driver status region is mounted, empty, whenever position sharing is possible for the trip, so its first sentence is announced
+- [Phase 101]: 101-21 (orchestrator addition): after a refusal of Location a silent watch keeps denied; only a delivered fix turns it into unavailable
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -598,8 +600,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T02:03:02.968Z
-Stopped at: Completed 101-20-PLAN.md
+Last session: 2026-12-23T02:09:38.355Z
+Stopped at: Completed 101-21-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -829,6 +831,7 @@ Resume file: None
 | Phase 101 P18 | 5min | 3 tasks | 2 files |
 | Phase 101 P19 | 9 min | 4 tasks | 4 files |
 | Phase 101 P20 | 4min | 3 tasks | 6 files |
+| Phase 101 P21 | 5 min | 3 tasks | 5 files |
 
 ## Operator Next Steps
 
