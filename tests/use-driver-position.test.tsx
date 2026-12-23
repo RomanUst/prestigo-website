@@ -1582,6 +1582,118 @@ describe('useDriverPosition: a position our server does not pass on yet', () => 
   })
 })
 
+describe('useDriverPosition: a run of refused sends', () => {
+  const reports = () => bodies().filter((body) => 'state' in body)
+  const refused = () => json(429, { error: 'Too many requests' })
+  const lost = () => Promise.reject(new TypeError('offline'))
+
+  // The route never answers 411; the row only says that any refusal counts.
+  const REFUSALS = [
+    [429, 'Too many requests'],
+    [403, 'Forbidden'],
+    [413, 'Payload too large'],
+    [411, 'Length required'],
+    [408, 'Request timeout'],
+    [400, 'Invalid payload'],
+  ] as const
+
+  it.each(REFUSALS)('leaves sharing at the second %s %s in a row and keeps the pace', async (status, error) => {
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementation(() => json(status, { error }))
+
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'offline' })
+
+    for (let sends = 4; sends <= 8; sends += 1) {
+      await advance(29_999)
+      expect(fetchMock).toHaveBeenCalledTimes(sends - 1)
+      await advance(1)
+      expect(fetchMock).toHaveBeenCalledTimes(sends)
+      expect(hook.result.current).toEqual({ state: 'offline' })
+    }
+    expect(reports()).toEqual([])
+  })
+
+  it('leaves starting at the second refused send when nothing was ever accepted', async () => {
+    fetchMock.mockImplementation(refused)
+    const hook = mount()
+    await fix()
+    expect(hook.result.current).toEqual({ state: 'starting' })
+
+    // No short retry after a refusal.
+    await advance(29_999)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await advance(1)
+
+    expect(hook.result.current).toEqual({ state: 'offline' })
+  })
+
+  it('says sharing again on accepted and counts the refusals from zero', async () => {
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementation(refused)
+    await advance(90_000)
+    expect(hook.result.current).toEqual({ state: 'offline' })
+
+    fetchMock.mockImplementation(word('accepted'))
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    fetchMock.mockImplementationOnce(refused)
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it('counts two refusals with a wait between them', async () => {
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementationOnce(refused).mockImplementationOnce(word('wait')).mockImplementationOnce(refused)
+
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'offline' })
+  })
+
+  it('does not bring sharing back with a wait after a run of refused sends', async () => {
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementationOnce(refused).mockImplementationOnce(refused).mockImplementationOnce(word('wait'))
+    await advance(60_000)
+    expect(hook.result.current).toEqual({ state: 'offline' })
+
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'waiting' })
+  })
+
+  it('does not reset the refusals on a lost answer', async () => {
+    const hook = mount()
+    await fix()
+    fetchMock
+      .mockImplementationOnce(refused)
+      .mockImplementationOnce(lost)
+      .mockImplementationOnce(word('wait'))
+      .mockImplementationOnce(refused)
+
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'offline' })
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'offline' })
+  })
+})
+
 describe('useDriverPosition: what it gives out and what it imports', () => {
   it('returns the state and nothing else', async () => {
     const hook = mount()
