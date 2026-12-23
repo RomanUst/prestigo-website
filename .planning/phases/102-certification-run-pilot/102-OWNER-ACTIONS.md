@@ -230,8 +230,11 @@ anything on (finding F-09).
 q03=
 
 **Q-04.** Which two drivers become test drivers, and which two vehicles in Fleet fit the class the robot books? Answer
-with the drivers' first names only and the vehicles by make and model - no phone number, no surname, no plate. (Both
-drivers need a phone you can see during the run; the number itself stays in the admin and is never written here.)
+with the drivers' first names only and the vehicles by make and model - no phone number, no surname, no plate.
+
+During the run you need both the phone and the mailbox of each test driver in your own hands: you make his taps and
+read his e-mails yourself. Separate driver records set up for the run are the best. If a test driver has a cabinet, you
+sign in to it on that phone before the case. Phone numbers and addresses stay in the admin and are never written here.
 
 q04=
 
