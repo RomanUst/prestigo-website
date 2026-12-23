@@ -17,6 +17,13 @@
 # and the token of the login answer stays in a shell variable, so none of them is in a command line, a process list,
 # the shell history, a file or the output. No coordinate and nothing about a chauffeur is printed.
 #
+# The transaction id is part of the address of the read-back request, in both modes, because GNet's read call takes
+# it in its path and nowhere else. It is GNet's own id of a reservation and not a secret, but whatever is passed as
+# the first argument and passes the id pattern goes to GNet in that address after the sign-in: pass nothing but the
+# transaction id as the first argument.
+# An argument that does not look like a transaction id is never repeated; an id that passes is shown once, in the
+# question before a save.
+#
 # Verdict lines, one per step:
 #   LOGIN_FAILED      no sign-in (wrong login, 429: wait 15 minutes, e-mail verification asked, no answer)
 #   SAVE_OK           GNet accepted the test position
@@ -55,8 +62,9 @@ refuse() {
   exit 1
 }
 
-# Everything that the arguments decide is decided here, before any question. An argument is never repeated: it
-# could be a password pasted in the wrong place.
+# Everything that the arguments decide is decided here, before any question. An argument that does not look like a
+# transaction id is never repeated: it could be a password pasted in the wrong place. An id that passes the pattern
+# below is shown once, in the question before a save.
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then refuse "$USAGE"; fi
 TX="$1"
 MODE="save"
