@@ -503,7 +503,7 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: 9/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
+**Plans**: 10/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
 
 Plans:
 **Wave 1**
@@ -517,7 +517,7 @@ Plans:
 - [x] 101-13-PLAN.md — Sender, second part (split from 101-03): the one-per-second account slot that fails closed towards GNet, every answer of GNet without a retry, and no send after a 4-second wait
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 101-08-PLAN.md — Dispatch data: position summary computed at read time (arriving, none for N min, not shared, waiting, not started, ended, could not be read) through a separate tolerant read inside attachGnetInfo
+- [x] 101-08-PLAN.md — Dispatch data: position summary computed at read time (arriving, none for N min, not shared, waiting, not started, ended, could not be read) through a separate tolerant read inside attachGnetInfo
 - [x] 101-14-PLAN.md — Relay (split from 101-05): send, record the outcome as a code, at most two masked exchange-log rows per assignment; bounded, never throws, nothing retried
 
 **Wave 4** *(blocked on Wave 3 completion)*
@@ -671,7 +671,7 @@ Plans:
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
-| 101. Driver GPS to GNet | v6.0 | 9/14 | In Progress|  |
+| 101. Driver GPS to GNet | v6.0 | 10/14 | In Progress|  |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
 ## Backlog
