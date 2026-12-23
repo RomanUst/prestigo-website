@@ -44,7 +44,7 @@
 - В списке кейсов Farm In нет кейса для FI-30, потерянного подтверждения новой заявки (`95-UAT.md`).
 - Два кейса с отказом не создали у нас ни одного заказа (`95-UAT.md`).
 
-Всё остальное о роботе в этом документе — догадки. Они помечены и собраны в приложении A: какой кейс какую проверку оценивает (RB-01); ждёт ли робот пять минут на каждом шаге (RB-02); когда он присылает изменение и отмену (RB-03); как снимается "Needs review" (RB-04); что входит в новый отчёт (RB-05); сколько ждать после назначения водителя ради FI-13 (RB-06); что снимает предупреждение FI-16 (RB-07); как читается позиция водителя для FI-17 (RB-08); как оценивается FI-18 (RB-09) и FI-30 (RB-10); нужно ли что-то от нас для CX-1 и CX-3 (RB-11); как запускается сценарий FI-8 (RB-12); какие 14 проверок не запускались (RB-13); как GNet открывает пилотную поездку (RB-14); что GNet делает на ответ 503 (RB-15); как робот переносит паузу и быстрые статусы (RB-16); что значит "новый подключённый партнёр" (RB-17); как выглядит результат на экране робота (RB-18).
+Всё остальное о роботе в этом документе — догадки. Они помечены и собраны в приложении A: какой кейс какую проверку оценивает (RB-01); ждёт ли робот пять минут на каждом шаге (RB-02); когда он присылает изменение и отмену (RB-03); как снимается "Needs review" (RB-04); что входит в новый отчёт (RB-05); сколько ждать после назначения водителя ради FI-13 (RB-06); что снимает предупреждение FI-16 (RB-07); как читается позиция водителя для FI-17 (RB-08); как оценивается FI-18 (RB-09) и FI-30 (RB-10); нужно ли что-то от нас для CX-1 и CX-3 (RB-11); как запускается сценарий FI-8 (RB-12); какие 14 проверок не запускались (RB-13); как GNet открывает пилотную поездку (RB-14); что GNet делает на ответ 503 (RB-15); как робот переносит паузу и быстрые статусы (RB-16); что значит "новый подключённый партнёр" (RB-17); как выглядит результат на экране робота (RB-18); считается ли исправленный CLOSE обновлением после конца поездки (RB-19); сколько робот держит поездку "в пути" (RB-20).
 
 ## S1. Все проверки робота и где они разобраны
 
@@ -316,7 +316,135 @@
 ### S6.1. Кейс "Full lifecycle": полный цикл поездки
 
 <!-- UNWRITTEN S6.1 plan 102-03 -->
-Раздел ещё не написан.
+
+Самый длинный кейс: вы ведёте одну поездку робота от прихода заявки до закрытия. Ожидается, что он оценит шестнадцать проверок (предположение RB-01 — подтвердить). Перед запуском выполните S5.
+
+#### Прежде чем запускать кейс
+
+- Подготовка из S4 сделана: отправитель отмечен «`Test sender`», шаг 0 записан.
+- Есть два тестовых водителя и две действующие машины (S4, пункт 2): без них не сменить водителя и машину для FI-16.
+- В админке открыта страница «`Bookings`» с периодом «`All`» и фильтром «`With test`».
+- Телефон первого тестового водителя у вас под рукой, заряжен и в сети.
+- В этом кейсе после прогона ничего не удаляется.
+
+#### Что в какой шаг робота
+
+Что в какое окно робота делать — это наше прочтение: сколько длится каждый шаг, известно только приблизительно (предположения RB-02 и RB-20 — подтвердить).
+
+| Шаг робота | Что делаете вы в это время |
+|---|---|
+| "confirm" | цена партнёра и статус «`Confirmed`» |
+| "assign vehicle" | «`Assign driver`»: машина и водитель выбираются в одном окне |
+| "assign driver" | то же окно уже отправило обоих; ждёте 30 секунд и берёте ссылку поездки |
+| "en route" | «`On my way`» или «`En Route`», затем смена машины и водителя |
+| "on location" | «`I have arrived`» |
+| "passenger on board" | «`Passenger on board`» |
+| "passenger dropped off" | «`Complete trip`» |
+| "close out" | «`Close trip`» и «`Send CLOSE`» |
+
+#### Если что-то идёт не так (касается всех шагов ниже)
+
+1. Статус не дошёл до GNet.
+   - **Что сделать:** прочитайте блок. Сайт сам повторяет отправку; кнопка «`Send again`» есть, пока что-то не доставлено. Пока идут часы робота, нажмите её сами.
+   - **Где:** карточка заказа, блок «`GNet status delivery`».
+   - **Что должно быть видно:** после успешной отправки строка «`Last code sent:`» с нужным кодом и свежим временем.
+   - **Если этого нет:** в блоке написано, какой код «`did not reach GNet.`», и когда следующая попытка («`Next attempt at`») или что автоматические повторы кончились («`Automatic retries stopped. Use Send again.`»). Передайте помощнику эти строки дословно.
+
+2. Робот остановился по времени.
+   - **Что сделать:** всё равно доведите поездку до конца обычным порядком и запомните, на каком шаге это случилось.
+   - **Где:** админка и телефон водителя.
+   - **Что должно быть видно:** поездка закрыта, помощник записал, какой шаг не уложился.
+   - **Если этого нет:** не запускайте кейс заново, пока не прочитан отчёт (S5, шаг 7).
+
+#### Старт: заявка пришла
+
+1. **[FI-1]** **[FI-2]** Запустите кейс и найдите новый заказ.
+   - **Что сделать:** запустите "Full lifecycle". Затем только смотрите: нажимать для этих двух проверок нечего.
+   - **Где:** экран робота, затем «`Bookings`».
+   - **Что должно быть видно:** в течение минуты появился заказ с метками «`GNet`» и «`TEST`» и статусом «`Pending`» (рядом может стоять «`New partner`»). Робот засчитывает, что мы ответили и дали ему свой номер заказа.
+   - **Если этого нет:** не запускайте кейс второй раз; сообщите помощнику. Список упорядочен не по времени прихода: ищите по метке «`TEST`» и дате подачи, которую показывает робот.
+
+#### Подтверждение и назначение
+
+1. **[FI-12]** Впишите цену партнёра и подтвердите заказ.
+   - **Что сделать:** откройте заказ, впишите согласованную цену в поле «`Partner price (EUR)`», нажмите «`Save Partner Price`», затем в списке «`Change from`» выберите «`Confirmed`». Цену определяете вы; в этом документе и в чате она не нужна.
+   - **Где:** «`Bookings`», карточка заказа.
+   - **Что должно быть видно:** после сохранения — «`Saved. The price goes to GNet with CONFIRMED.`»; после выбора статус «`Confirmed`», а в блоке «`GNet status delivery`» код CONFIRMED.
+   - **Если этого нет:** появилось «`Add the partner price before confirming this booking. Open the booking and enter it under Partner price.`»: цена не сохранена, впишите её и повторите.
+
+2. **[FI-13]** **[FI-14]** Назначьте первого тестового водителя и машину.
+   - **Что сделать:** под заголовком «`Driver and vehicle`» нажмите «`Assign driver`», выберите водителя в списке «`Driver`», машину — его «`default vehicle`» или «`Choose another vehicle`», и нажмите «`Assign driver`» внизу окна.
+   - **Где:** то же окно заказа.
+   - **Что должно быть видно:** под списком написано «`Test booking: only drivers marked Test driver are listed.`». Заказ сразу получает статус «`Assigned`»: водителю принимать поездку для этого не нужно. В блоке доставки — код ASSIGNED. Машину, которую увидит GNet, сайт берёт из карточки в «`Fleet`»; проверите её потом в отчёте робота.
+   - **Если этого нет:** «`No test driver`» и «`No driver is marked Test driver.`»: ссылка «`Open Drivers`», затем S4, пункт 2. «`This is a test booking. Choose a driver marked Test driver.`»: выберите тестового. «`This driver has no phone number. Add it on the driver card before assigning a partner trip.`»: заполните телефон в карточке водителя. «`A partner booking cannot be assigned without a vehicle.`»: выберите машину. Статус остался «`Pending`»: вы не подтвердили заказ.
+
+3. **[FI-13]** Подождите не меньше 30 секунд, не меняя статус.
+   - **Что сделать:** ждите (предположение RB-06 — подтвердить). Тем временем нажмите «`Copy Trip Link`» и откройте ссылку на телефоне водителя; вход по ней не нужен. Кнопку отказа в письме водителю не нажимайте.
+   - **Где:** карточка заказа и телефон.
+   - **Что должно быть видно:** на кнопке «`Copied!`», на телефоне экран поездки с меткой «`TEST`». Первый шаг обычно заперт: «`Too early to start`», потому что подача у робота далеко. Это нормально.
+   - **Если этого нет:** вместо поездки телефон пишет, что ссылка не действует: скопируйте ссылку заново из этой же карточки.
+
+#### Поездка
+
+1. Переведите поездку "в пути".
+   - **Что сделать:** если на телефоне кнопка «`On my way`» открыта, сдвиньте её (подсказка «`Slide to continue`») и нажмите «`Yes, I'm on my way`». Если заперта, в админке в списке «`Change from`» выберите «`En Route`».
+   - **Где:** телефон водителя или карточка заказа.
+   - **Что должно быть видно:** в блоке доставки код EN_ROUTE. Если статус сменили в админке, открытый экран на телефоне догоняет примерно за полминуты, и дальше кнопки водителя работают. Телефон всё равно нужен для FI-17.
+   - **Если этого нет:** экран телефона не изменился: обновите страницу. Код не дошёл: общий шаг 1 выше.
+
+2. **[FI-16]** Смените машину, пока поездка в пути. Делайте это сразу: на смену уходит часть окна "en route".
+   - **Что сделать:** у строки «`Vehicle`» нажмите «`Change vehicle`», в списке «`Select vehicle...`» выберите вторую машину и нажмите «`Save vehicle`».
+   - **Где:** карточка заказа, затем «`GNet`», «`Exchange log`» (снимите там галочку «`Only requests without a booking`»).
+   - **Что должно быть видно:** в журнале новая строка этого заказа: «`To GNet`», «`Details update`», ответ «`OK`». Это и значит, что обновление доставлено (предположение RB-07 — подтвердить, что этого роботу достаточно). В карточке код в «`Last code sent:`» остаётся EN_ROUTE, а время там показано только до минуты.
+   - **Если этого нет:** строки нет: подождите полминуты и нажмите «`Refresh log`»; затем общий шаг 1. Второй подходящей машины в списке нет: пропустите смену и скажите помощнику.
+
+3. **[FI-16]** Смените водителя на второго тестового.
+   - **Что сделать:** нажмите «`Change driver`», выберите второго водителя, на вопрос о машине оставьте «`Keep the current vehicle`» и нажмите «`Change driver`». Затем снова «`Copy Trip Link`» и откройте новую ссылку на телефоне: ссылка первого водителя больше не действует.
+   - **Где:** карточка заказа, телефон и «`Exchange log`».
+   - **Что должно быть видно:** в карточке имя второго водителя, в журнале ещё одна строка «`To GNet`», «`Details update`», «`OK`». С этого момента нужен только экран второго водителя.
+   - **Если этого нет:** «`No test driver`»: второго тестового водителя нет, смену пропустите; предупреждение FI-16 может остаться. Обновление не дошло: общий шаг 1.
+
+4. **[FI-9]** **[FI-10]** Водитель приехал к клиенту.
+   - **Что сделать:** на телефоне сдвиньте «`I have arrived`» и нажмите «`Yes, I have arrived`».
+   - **Где:** экран поездки второго водителя.
+   - **Что должно быть видно:** в блоке доставки код ON_LOCATION, в заказе статус «`On Location`».
+   - **Если этого нет:** сделайте этот же шаг в админке: «`Change from`», «`On Location`». Не выбирайте «`Completed`» и «`Cancelled`».
+
+5. Клиент в машине.
+   - **Что сделать:** сдвиньте «`Passenger on board`» и нажмите «`Yes, passenger on board`».
+   - **Где:** тот же экран.
+   - **Что должно быть видно:** код PASSENGER_ON_BOARD, статус «`On Board`».
+   - **Если этого нет:** в админке «`Change from`», «`On Board`». Сообщение «`This booking was just changed to`»: статус уже сменил водитель, обновите страницу.
+
+6. Поездка окончена.
+   - **Что сделать:** сдвиньте «`Complete trip`» и нажмите «`Yes, complete trip`».
+   - **Где:** тот же экран.
+   - **Что должно быть видно:** код COMPLETE, статус «`Completed`». CLOSE сам не уходит.
+   - **Если этого нет:** в админке «`Change from`», «`Completed`».
+
+7. **[FI-10]** Убедитесь, что шаги ушли по порядку и ни один не откатился.
+   - **Что сделать:** посмотрите коды этого заказа по порядку.
+   - **Где:** «`GNet`», «`Exchange log`».
+   - **Что должно быть видно:** CONFIRMED, ASSIGNED, EN_ROUTE, ON_LOCATION, PASSENGER_ON_BOARD, COMPLETE, по порядку и без пропусков. Если вы перескочили шаг в админке, сайт сам досылает пропущенные коды.
+   - **Если этого нет:** назад статус в списке не вернуть: там только следующие шаги. Если в блоке доставки появилась строка «`Partner has`» (у GNet статус дальше нашего), оставьте как есть и сообщите помощнику.
+
+#### Закрытие
+
+1. **[FI-15]** Закройте поездку.
+   - **Что сделать:** у метки «`Awaiting close`» нажмите «`Close trip`». Проверьте «`Base fare (EUR)`»: там уже стоит согласованная цена. В разделе «`Waiting at pickup`» в поле «`Minutes waited`» впишите минут больше, чем бесплатных (они подписаны «`min free`»). Убедитесь, что «`Total`» под «`Summary`» равен сумме строк, и нажмите «`Send CLOSE`».
+   - **Где:** карточка заказа, блок доставки, окно «`Close trip`».
+   - **Что должно быть видно:** в блоке строка «`Exchange with the partner is closed:`» с кодом CLOSE. Робот проходит шаг "close out" и пишет "Run complete - the full ride lifecycle was received".
+   - **Если этого нет:** поле минут неактивно и написано «`Set it in Pricing to charge waiting.`»: ставка ожидания не задана; отправьте без ожидания и скажите помощнику. Сообщение «`Could not close the trip`»: передайте его с кодом в скобках. CLOSE не дошёл: общий шаг 1.
+
+2. **[FI-11]** После закрытия ничего в этом заказе не меняйте.
+   - **Что сделать:** не меняйте цену, поездку и водителя и не нажимайте «`Correct close`», хотя кнопка есть.
+   - **Где:** карточка заказа.
+   - **Что должно быть видно:** строка «`Exchange with the partner is closed:`» остаётся; нового после CLOSE в журнале нет.
+   - **Если этого нет:** после CLOSE в журнале появилась отправка: сообщите помощнику.
+
+Исправленный CLOSE в этот оцениваемый кейс не входит: сочтёт ли робот второй CLOSE обновлением после конца поездки, неизвестно (предположение RB-19 — подтвердить). Это отдельная проверка дня выпуска (`98-UAT.md`), и делается она на другом тестовом заказе.
+
+После кейса — S5, шаги 6 и 7.
 
 ### S6.2. Кейс "Pickup update after confirm": изменение подачи после подтверждения
 
@@ -484,6 +612,14 @@
 - Почему так думаем: записана только заключительная фраза полного прогона (`95-UAT.md`).
 - Как подтвердить: вы, по экрану робота при первом прогоне.
 
+**RB-19.** Считает ли робот второй, исправленный CLOSE по тому же заказу обновлением после конца поездки (FI-11).
+- Почему так думаем: в письме GNet о плате за ожидание из `98-OWNER-ACTIONS.md` спрошено, можно ли отправить CLOSE ещё раз; ответа в проекте нет.
+- Как подтвердить: ответ GNet на это письмо; в оцениваемом кейсе исправленный CLOSE не отправляем.
+
+**RB-20.** Сколько робот оставляет поездку "в пути", прежде чем ждёт "on location".
+- Почему так думаем: для FI-17 нужно не меньше пяти минут в EN_ROUTE (`101-OWNER-ACTIONS.md`, раздел 10), а на шаг робот даёт около пяти минут: одно с другим может не сойтись.
+- Как подтвердить: вы, по экрану робота во время прогона.
+
 <!-- assumptions:end -->
 
 ## Приложение B. Надписи на экране и где они в коде
@@ -566,5 +702,66 @@
 | `SAVE_REFUSED 403:` | `scripts/gnet-position-check.sh` |
 | `Sharing your position with the partner` | `app/(internal)/driver/trip/[token]/PositionStatusLine.tsx` |
 | `Driver position:` | `components/admin/gnet/GnetPositionLine.tsx` |
+
+| `Send CLOSE` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `Close trip` | `components/admin/gnet/GnetPushBlock.tsx` |
+| `I have arrived` | `lib/booking-status.ts` |
+| `Passenger on board` | `lib/booking-status.ts` |
+| `Complete trip` | `lib/booking-status.ts` |
+| `Send again` | `components/admin/gnet/GnetPushBlock.tsx` |
+| `did not reach GNet.` | `components/admin/gnet/GnetPushBlock.tsx` |
+| `Next attempt at` | `components/admin/gnet/GnetPushBlock.tsx` |
+| `Automatic retries stopped. Use Send again.` | `components/admin/gnet/GnetPushBlock.tsx` |
+| `GNet` | `components/admin/BookingsTable.tsx` |
+| `Pending` | `lib/booking-status.ts` |
+| `New partner` | `components/admin/BookingsTable.tsx` |
+| `Partner price (EUR)` | `components/admin/TripEditPanel.tsx` |
+| `Save Partner Price` | `components/admin/TripEditPanel.tsx` |
+| `Saved. The price goes to GNet with CONFIRMED.` | `components/admin/TripEditPanel.tsx` |
+| `Add the partner price before confirming this booking. Open the booking and enter it under Partner price.` | `components/admin/useBookingMoves.tsx` |
+| `Driver and vehicle` | `components/admin/DriverAssignmentSection.tsx` |
+| `Driver` | `components/admin/AssignDriverDialog.tsx` |
+| `default vehicle` | `components/admin/AssignDriverDialog.tsx` |
+| `Choose another vehicle` | `components/admin/AssignDriverDialog.tsx` |
+| `Assigned` | `lib/booking-status.ts` |
+| `No test driver` | `lib/gnet-test-flag.ts` |
+| `No driver is marked Test driver.` | `lib/gnet-test-flag.ts` |
+| `Open Drivers` | `lib/gnet-test-flag.ts` |
+| `This is a test booking. Choose a driver marked Test driver.` | `lib/gnet-test-flag.ts` |
+| `This driver has no phone number. Add it on the driver card before assigning a partner trip.` | `components/admin/AssignDriverDialog.tsx` |
+| `A partner booking cannot be assigned without a vehicle.` | `components/admin/AssignDriverDialog.tsx` |
+| `Copy Trip Link` | `components/admin/DriverAssignmentSection.tsx` |
+| `Copied!` | `components/admin/DriverAssignmentSection.tsx` |
+| `Too early to start` | `app/(internal)/driver/trip/[token]/TripScreen.tsx` |
+| `Slide to continue` | `app/(internal)/driver/trip/[token]/SlideToAdvance.tsx` |
+| `Vehicle` | `components/admin/DriverAssignmentSection.tsx` |
+| `Change vehicle` | `components/admin/DriverAssignmentSection.tsx` |
+| `Select vehicle...` | `components/admin/AssignDriverDialog.tsx` |
+| `Save vehicle` | `components/admin/AssignDriverDialog.tsx` |
+| `Change driver` | `components/admin/DriverAssignmentSection.tsx` |
+| `Keep the current vehicle` | `components/admin/AssignDriverDialog.tsx` |
+| `To GNet` | `components/admin/gnet/GnetExchangeLogPanel.tsx` |
+| `Details update` | `lib/gnet-exchange-log.ts` |
+| `OK` | `lib/gnet-exchange-log.ts` |
+| `Yes, I have arrived` | `app/(internal)/driver/trip/[token]/ConfirmStepDialog.tsx` |
+| `Yes, passenger on board` | `app/(internal)/driver/trip/[token]/ConfirmStepDialog.tsx` |
+| `Yes, complete trip` | `app/(internal)/driver/trip/[token]/ConfirmStepDialog.tsx` |
+| `On Location` | `lib/booking-status.ts` |
+| `On Board` | `lib/booking-status.ts` |
+| `Completed` | `lib/booking-status.ts` |
+| `Cancelled` | `lib/booking-status.ts` |
+| `This booking was just changed to` | `components/admin/statusConflict.ts` |
+| `Partner has` | `lib/gnet-push-state.ts` |
+| `Awaiting close` | `components/admin/gnet/GnetPushBlock.tsx` |
+| `Base fare (EUR)` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `Waiting at pickup` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `Minutes waited` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `min free` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `Total` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `Summary` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `Exchange with the partner is closed:` | `lib/gnet-push-state.ts` |
+| `Set it in Pricing to charge waiting.` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `Could not close the trip` | `components/admin/gnet/GnetCloseTripDialog.tsx` |
+| `Correct close` | `components/admin/gnet/GnetPushBlock.tsx` |
 
 <!-- labels:end -->
