@@ -30,6 +30,16 @@ import {
  * first minute without a usable fix and when the held fix has grown too old to send. Errors a hidden page gets are not
  * counted. A report is repeated at the pace of the send loop until the route answers `accepted`, the phone has a
  * usable fix again, or the hook stops; a repeat reads nothing from the phone.
+ *
+ * What the state says. `off`: not enabled, outside the window, or stopped. `starting`: no position accepted yet and
+ * nothing known to be wrong. `sharing`: the server accepts the positions. `waiting`: the phone has a position and the
+ * server does not pass it on yet. `denied`, `unavailable`: the phone refused Location, or has no usable position.
+ * `paused`: the screen came back after sharing. `offline`: the server gave no usable answer, or refuses the sends.
+ *
+ * Two counts run since the last accepted position, and only an accepted position resets them: the `wait` answers and
+ * the refused sends (a lost answer changes neither). One refused send leaves the state, the second gives `offline`. A
+ * `wait` sets the state whatever it was: `starting` while a short retry follows, `sharing` for the first one after an
+ * accepted position (the server's pacing), else `waiting`. The first usable fix after a give-up is sent at once.
  */
 
 export type DriverPositionState =
@@ -132,8 +142,9 @@ export function useDriverPosition({
     let sending: PositionOffState | null = null
     let unsent: PositionOffState | null = null
     let accepted = false
-    /** `wait` answers in a row: only an accepted position resets the count. */
+    /** `wait` answers and refused sends since the last accepted position, which alone resets both. */
     let waits = 0
+    let refused = 0
     let waitRetries = 0
     /** The phone gave up and has given no usable fix since. */
     let noPosition = false
@@ -358,9 +369,15 @@ export function useDriverPosition({
       const answer = await post({ lat, lng, accuracy, ageMs })
       if (stopped || stopOn(answer) || gaveUp !== gaveUpBefore) return
       if (answer === 'lost') setState('offline')
+      // One refused send is skipped; a run of them means the office is not taking positions.
+      if (answer === 'skipped') {
+        refused += 1
+        if (refused >= RUN_LIMIT) setState('offline')
+      }
       if (answer === 'accepted') {
         accepted = true
         waits = 0
+        refused = 0
         reported = null
         unsent = null
         setState('sharing')
@@ -369,8 +386,10 @@ export function useDriverPosition({
       if (answer === 'wait') {
         waits += 1
         const retry = !accepted && waitRetries < WAIT_RETRIES
-        // One wait after an accepted position is the server's own pacing: a position passed moments ago.
-        setState(retry ? 'starting' : accepted && waits < RUN_LIMIT ? 'sharing' : 'waiting')
+        // One wait after an accepted position is the server's own pacing: a position passed moments ago. Not so after
+        // a run of refused sends, when nothing has passed for a while.
+        const paced = accepted && waits < RUN_LIMIT && refused < RUN_LIMIT
+        setState(retry ? 'starting' : paced ? 'sharing' : 'waiting')
         if (retry) {
           waitRetries += 1
           return WAIT_RETRY_MS
