@@ -503,7 +503,7 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: 13/14 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15).
+**Plans**: 13/23 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15). Gap closure after the code review of 2026-12-23 (101-REVIEW-DISPOSITION.md): nine plans, 101-15 to 101-23, one executor at a time in number order; migration 123 is changed in its file because it was never applied; 101-23 (documents) runs last.
 
 Plans:
 **Wave 1**
@@ -533,6 +533,17 @@ Plans:
 **Wave 7** *(blocked on Wave 6 completion; the two plans do not depend on each other)*
 - [ ] 101-11-PLAN.md — [BLOCKING, not autonomous] Live apply of 123 after 116, 117, 121, 122: decision checkpoint (expected today: hold, and the plan then stays open without a summary), numbering and catalogue pre-checks, apply under a lock timeout, schema cache reload, grants, smoke 123 and smoke 122 re-run, deploy order with position sharing switched off
 - [x] 101-12-PLAN.md — [not autonomous] Owner actions: every provisional choice and sentence, the position check (Check A, B, C), six questions added to the GNet support e-mail, deploy-day order, phone checks, Upstash and legal checks, note for Phase 102
+
+**Gap closure after the code review** *(waves 8 to 16: one plan at a time, in number order; findings and decisions in 101-REVIEW-DISPOSITION.md)*
+- [ ] 101-15-PLAN.md — [gap] Migration 123 changed in place: a tenth column for the renewal pause (fixed 15 minutes, not extended), the newest failure code always stored, the smoke with 37 steps and an asserted on_board (S-WR-03, S-WR-04, C-IN-06, S-IN-04)
+- [ ] 101-16-PLAN.md — [gap] Sender: the account slot right before every request to GNet, a repeat after a refused token only with a slot of its own, no redirect followed and the code redirect (S-WR-02, S-WR-05)
+- [ ] 101-17-PLAN.md — [gap] Position route: a request without a declared length is refused, the body is counted while it is read and has 2 seconds, the gate's ids are checked before a relay (S-WR-01, S-IN-03)
+- [ ] 101-18-PLAN.md — [gap] Phone hook, part 1: a phone without a usable fix gives up as "no position" after a minute and reports it, a hidden page is not counted against the phone, "paused" only after sharing, a report is repeated until it is taken (C-CR-01, C-WR-06, C-IN-01, C-WR-01)
+- [ ] 101-19-PLAN.md — [gap] Phone hook, part 2: the state waiting with its sentence, a run of refused sends leaves "Sharing", a recovered phone loses its problem sentence, the stop belongs to its token, token change and strict mode pinned (C-WR-03, C-WR-02, C-IN-02, C-IN-09)
+- [ ] 101-20-PLAN.md — [gap] Dispatch data: "not shared" by the phone's last word, silence counted from the assignment's start too, the push block's prop type names the booking source (C-WR-05, C-WR-04, C-IN-05)
+- [ ] 101-21-PLAN.md — [gap] Driver status line: the live region is mounted before its first sentence on partner trips, empty and without a footprint (C-IN-07, live region only)
+- [ ] 101-22-PLAN.md — [gap] Owner script: GNet's save answer judged like the server, secrets blanked in any letter case, the true rule about arguments and the address in its header (S-IN-05, S-IN-06)
+- [ ] 101-23-PLAN.md — [gap, last] Documents: the owner page after the review (changed and new provisional choices, the new sentence, the accepted findings as notes, the question about Precise Location, new deploy-day checks), ten columns and 37 smoke steps in the hold file and in the apply plan 101-11
 
 **Security-relevant**: yes — commit with `security:` prefix. A new authenticated write path from the driver's phone that forwards to a partner; it must be bound to the driver's own assignment, rate-limited and unusable outside the EN_ROUTE-to-on-board window.
 **Cut rule**: The only check graded as a warning (FI-17) and the largest single item. If it is cut, no other phase changes and Phase 102 accepts FI-17 as a known warning.
