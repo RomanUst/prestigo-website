@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { latestFunctionDefinition, loadMigration } from './helpers/latest-migration'
 
 // Phase 101, plan 101-01: comment-stripped text contract of migration 123 (driver position to GNet, STAT-08).
-// The file adds nine delivery-fact columns to the driver's assignment (D-26, A-07: no coordinate is kept anywhere) and
+// The file adds ten delivery-fact columns to the driver's assignment (D-26, A-07: no coordinate is kept anywhere) and
 // the one function that decides whether a position may be sent (D-13): identity, source, window and pacing in one call.
 // Nothing here touches a database; the live proof is the rolled-back smoke of plan 101-02 (run by plan 101-11).
 
@@ -86,6 +86,8 @@ const COLUMNS: Array<[string, string]> = [
   ['gps_first_refused_at', 'timestamptz'],
   ['gps_phone_state', 'text'],
   ['gps_phone_state_at', 'timestamptz'],
+  // plan 101-15: the renewal pause has a column of its own, so that the last error is always the newest code
+  ['gps_renew_paused_until', 'timestamptz'],
 ]
 
 /** Every `ADD COLUMN` of the file: name and the rest of its definition. */
@@ -110,12 +112,12 @@ describe('123: the file and its header', () => {
   })
 })
 
-describe('123: the nine delivery-fact columns (D-26, A-07)', () => {
-  it('adds exactly these nine to driver_assignments in one ALTER TABLE', () => {
+describe('123: the ten delivery-fact columns (D-26, A-07)', () => {
+  it('adds exactly these ten to driver_assignments in one ALTER TABLE', () => {
     expect(addedColumns).toEqual(COLUMNS)
     const statement = /ALTER TABLE public\.driver_assignments ADD COLUMN [^;]+;/.exec(flat)?.[0] ?? ''
-    expect(statement.match(/ADD COLUMN IF NOT EXISTS gps_/g)).toHaveLength(9)
-    expect(flat.match(/\bADD COLUMN\b/g)).toHaveLength(9)
+    expect(statement.match(/ADD COLUMN IF NOT EXISTS gps_/g)).toHaveLength(10)
+    expect(flat.match(/\bADD COLUMN\b/g)).toHaveLength(10)
   })
 
   it.each([
@@ -166,12 +168,18 @@ describe('123: driver_position_report, the spine', () => {
     ])
   })
 
-  it('finds the assignment by its trip token and reads the earlier error with it', () => {
+  it('finds the assignment by its trip token and reads the renewal pause with it, no error column (A-01)', () => {
     expectInOrder(report, [
-      'SELECT a.id, a.booking_id, a.driver_id, a.status, a.released_at, a.gps_last_error, a.gps_last_error_at',
-      'FROM public.driver_assignments a WHERE a.trip_token = p_trip_token;',
+      'SELECT a.id, a.booking_id, a.driver_id, a.status, a.released_at, a.gps_renew_paused_until ' +
+        'INTO v_assignment, v_booking, v_a_driver, v_a_status, v_a_released, v_paused_until ' +
+        'FROM public.driver_assignments a WHERE a.trip_token = p_trip_token;',
       "IF NOT FOUND THEN RETURN jsonb_build_object('status', 'refused', 'reason', 'not_driver');",
     ])
+    expect(report).toContain('v_paused_until timestamptz;')
+    // the two error columns are for dispatch only; the gate never decides on them and never sets the pause
+    expect(report).not.toContain('gps_last_error')
+    expect(report).not.toContain('15 minutes')
+    expect(report).not.toMatch(/gps_renew_paused_until =/)
   })
 
   it('reads the booking without a lock and refuses when there is none', () => {
@@ -205,11 +213,11 @@ describe('123: driver_position_report, the spine', () => {
     expect(report.match(/SET gps_last_received_at/g)).toHaveLength(1)
   })
 
-  it('answers accepted with the ids and the renew flag of the state before this call (A-01)', () => {
+  it('answers accepted with the ids and allows a renewal exactly while no pause runs (A-01)', () => {
     expect(report).toContain(
       "RETURN jsonb_build_object( 'status', 'accepted', 'reason', NULL, 'assignment_id', v_assignment, " +
         "'booking_id', v_booking, 'transaction_id', v_tx, " +
-        "'renew_allowed', NOT COALESCE(v_err = 'http_401' AND v_err_at > now() - interval '15 minutes', false) );",
+        "'renew_allowed', NOT COALESCE(v_paused_until > now(), false) );",
     )
     expect(report).toContain('v_tx text;')
   })
@@ -332,10 +340,10 @@ describe('123: the window of driver_position_report (D-10, D-11, A-10)', () => {
 
 const result = fn('driver_position_result')
 
-/** The pause of A-01: a young stored http_401 is kept against every other code; anything else is replaced. */
-const KEEPS_A_YOUNG_401 =
-  "WHEN v_code <> 'http_401' AND COALESCE(a.gps_last_error = 'http_401' " +
-  "AND a.gps_last_error_at > now() - interval '15 minutes', false) THEN"
+/** The pause of A-01: it starts with a 401 when none is running, and nothing moves its end while it runs. */
+const ANCHORED_PAUSE =
+  "gps_renew_paused_until = CASE WHEN v_code = 'http_401' AND COALESCE(a.gps_renew_paused_until <= now(), true) " +
+  "THEN now() + interval '15 minutes' ELSE a.gps_renew_paused_until END"
 
 describe('123: driver_position_result, one send recorded (D-26, D-29, A-07)', () => {
   it('takes the assignment, the outcome and a code, and runs hardened with a one second lock timeout', () => {
@@ -391,21 +399,18 @@ describe('123: driver_position_result, one send recorded (D-26, D-29, A-07)', ()
     }
   })
 
-  it('stores the code and its time when there is one, also with a delivery (the renewed token of A-01)', () => {
+  it('always stores the newest code and its time, also with a delivery and inside a pause', () => {
+    // one rule for every code: no list of codes, no condition on the outcome or on an earlier code
     expect(result).toContain(
-      `gps_last_error = CASE WHEN v_code IS NULL THEN a.gps_last_error ${KEEPS_A_YOUNG_401} a.gps_last_error ` +
-        'ELSE v_code END',
-    )
-    expect(result).toContain(
-      `gps_last_error_at = CASE WHEN v_code IS NULL THEN a.gps_last_error_at ${KEEPS_A_YOUNG_401} ` +
-        'a.gps_last_error_at ELSE now() END',
+      'gps_last_error = COALESCE(v_code, a.gps_last_error), ' +
+        'gps_last_error_at = CASE WHEN v_code IS NULL THEN a.gps_last_error_at ELSE now() END, ',
     )
   })
 
-  it('does not erase the pause: a young http_401 stands against every other code, an http_401 or an old one do not', () => {
-    // one rule for the code and for its time, with no list of codes and no condition on the outcome
-    expect(result.split(KEEPS_A_YOUNG_401)).toHaveLength(3)
-    expect(result.match(/interval '15 minutes'/g)).toHaveLength(2)
+  it('anchors the pause at its start: 15 minutes from a 401 when none runs, never extended (A-01)', () => {
+    expect(result).toContain(`${ANCHORED_PAUSE} WHERE a.id = p_assignment_id;`)
+    expect(result.match(/interval '15 minutes'/g)).toHaveLength(1)
+    expect(result.match(/gps_renew_paused_until =/g)).toHaveLength(1)
     expect(result.match(/\bUPDATE public\./g)).toHaveLength(1)
   })
 
@@ -428,6 +433,7 @@ describe('123: driver_position_result, one send recorded (D-26, D-29, A-07)', ()
     'token',
     'config',
     'bad_answer',
+    'redirect',
     'http_500',
     'unknown',
   ])('%s is not a refusal', (code) => {
