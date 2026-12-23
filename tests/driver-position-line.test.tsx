@@ -217,6 +217,13 @@ function makeProps(view: View, extra: Partial<TripScreenProps> = {}): TripScreen
 const partner = (view: View, extra: Partial<TripScreenProps> = {}) => makeProps(view, { positionSharing: true, ...extra })
 const line = () => screen.queryByTestId('driver-position-line')
 
+/** The region with nothing to say: on the sheet for a screen reader, with no text, icon or other child. */
+function expectEmptyLine() {
+  expect(line()).toHaveAttribute('role', 'status')
+  expect(line()).toHaveAttribute('data-state', 'off')
+  expect(line()!.childNodes).toHaveLength(0)
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   selects.length = 0
@@ -298,11 +305,11 @@ describe('the status line on the trip sheet (tracer)', () => {
     expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([POSITION_URL])
   })
 
-  it('before "On my way" there is no line and no watch', async () => {
+  it('before "On my way" the line is empty and there is no watch', async () => {
     render(<TripScreen {...partner(VIEW.assigned)} />)
     await advance(60_000)
 
-    expect(line()).toBeNull()
+    expectEmptyLine()
     expect(watchPosition).not.toHaveBeenCalled()
   })
 
@@ -338,6 +345,65 @@ describe('the status line on the trip sheet (tracer)', () => {
   })
 })
 
+// Many screen readers announce only a change inside a region that already exists (review C-IN-07).
+describe('the live region is on the sheet before its first sentence (D-07)', () => {
+  it('is the same node from before "On my way" to after "Passenger on board"', async () => {
+    answers(stepTo('en_route', 'on_site'))
+    const { rerender } = render(<TripScreen {...partner(VIEW.assigned)} />)
+    await flush()
+    const region = line()!
+    expectEmptyLine()
+    expect(watchPosition).not.toHaveBeenCalled()
+
+    await confirmStep("Yes, I'm on my way")
+    expect(line()).toBe(region)
+    expect(region.textContent).toBe('Getting your position…')
+
+    await fix()
+    expect(line()).toBe(region)
+    expect(region.textContent).toBe('Sharing your position with the partner')
+
+    rerender(<TripScreen {...partner(VIEW.on_location)} />)
+    await flush()
+    answers(stepTo('on_board', 'completed'))
+    await confirmStep('Yes, passenger on board')
+
+    expect(line()).toBe(region)
+    expectEmptyLine()
+    const sent = requestsTo(POSITION_URL).length
+    await advance(120_000)
+    expect(requestsTo(POSITION_URL)).toHaveLength(sent)
+  })
+
+  it('takes a first sentence that is a problem into the region mounted with the sheet', async () => {
+    Object.defineProperty(navigator, 'geolocation', { value: undefined, configurable: true })
+    const observer = new MutationObserver(() => {})
+    observer.observe(document.body, { childList: true, subtree: true })
+    render(<TripScreen {...partner(VIEW.en_route)} />)
+    await flush()
+    const records = observer.takeRecords()
+    observer.disconnect()
+
+    expect(line()!.textContent).toBe(
+      'Your phone has no position right now. Sharing starts again by itself when it has one. Your trip steps work as usual.',
+    )
+    // Nodes put into the region itself: it was on the page before its sentence.
+    expect(records.some((record) => record.target === line() && record.addedNodes.length > 0)).toBe(true)
+  })
+
+  it('is the only thing the line adds: without the prop there is one status role less', async () => {
+    const without = render(<TripScreen {...makeProps(VIEW.assigned)} />)
+    await flush()
+    const others = screen.queryAllByRole('status').length
+    expect(line()).toBeNull()
+    without.unmount()
+
+    render(<TripScreen {...partner(VIEW.assigned)} />)
+    await flush()
+    expect(screen.queryAllByRole('status')).toHaveLength(others + 1)
+  })
+})
+
 // The sentences of the plan, word for word. Compared as literals, not against the component's own map.
 const SENTENCES = [
   ['starting', 'Getting your position…'],
@@ -367,7 +433,7 @@ const styles = (root: HTMLElement) =>
 
 describe('the status line: one sentence per state (D-07)', () => {
   it.each(SENTENCES)('%s reads its sentence in one polite live region', (state, sentence) => {
-    render(<PositionStatusLine state={state} />)
+    render(<PositionStatusLine enabled state={state} />)
 
     const regions = screen.getAllByRole('status')
     expect(regions).toHaveLength(1)
@@ -380,7 +446,7 @@ describe('the status line: one sentence per state (D-07)', () => {
   })
 
   it('off renders nothing', () => {
-    const { container } = render(<PositionStatusLine state="off" />)
+    const { container } = render(<PositionStatusLine enabled={false} state="off" />)
     expect(container).toBeEmptyDOMElement()
   })
 
@@ -389,7 +455,7 @@ describe('the status line: one sentence per state (D-07)', () => {
   })
 
   it.each(CALM)('%s is calm: muted text, no background', (state) => {
-    render(<PositionStatusLine state={state} />)
+    render(<PositionStatusLine enabled state={state} />)
     const css = styles(line()!)
     expect(css).toContain('var(--admin-text-muted)')
     expect(css).not.toContain('background')
@@ -397,7 +463,7 @@ describe('the status line: one sentence per state (D-07)', () => {
   })
 
   it.each(PROBLEM)('%s is a problem: the amber tokens of the step bar banner', (state) => {
-    render(<PositionStatusLine state={state} />)
+    render(<PositionStatusLine enabled state={state} />)
     const css = styles(line()!)
     expect(css).toContain('background: var(--status-amber-bg)')
     expect(css).toContain('color: var(--status-amber-fg)')
@@ -407,7 +473,7 @@ describe('the status line: one sentence per state (D-07)', () => {
   })
 
   it.each(SENTENCES)('%s uses the driver body size, wraps, and has no colour of its own and no decimal number', (state) => {
-    render(<PositionStatusLine state={state} />)
+    render(<PositionStatusLine enabled state={state} />)
     const css = styles(line()!)
     expect(css).toContain('font-size: var(--driver-fs-body)')
     expect(css).toContain('overflow-wrap: anywhere')
@@ -537,7 +603,7 @@ describe('sharing follows the answer to a step, not the next refresh (D-05, D-06
     await advance(20_000)
     expect(watchPosition).toHaveBeenCalledTimes(1)
     expect(clearWatch).not.toHaveBeenCalled()
-    expect(line()).not.toBeNull()
+    expect(line()).toHaveAttribute('data-state', 'starting')
   })
 
   it('stops at once when "Passenger on board" is confirmed, and never starts again from the old view', async () => {
@@ -549,13 +615,13 @@ describe('sharing follows the answer to a step, not the next refresh (D-05, D-06
 
     await confirmStep('Yes, passenger on board')
     expect(clearWatch).toHaveBeenCalledTimes(1)
-    expect(line()).toBeNull()
+    expectEmptyLine()
 
     const sent = requestsTo(POSITION_URL).length
     await advance(120_000)
     expect(requestsTo(POSITION_URL)).toHaveLength(sent)
     expect(watchPosition).toHaveBeenCalledTimes(1)
-    expect(line()).toBeNull()
+    expectEmptyLine()
   })
 
   it('follows the view again once it has moved on, so a step the office takes back shares again', async () => {
@@ -566,12 +632,13 @@ describe('sharing follows the answer to a step, not the next refresh (D-05, D-06
 
     rerender(<TripScreen {...partner(VIEW.on_board)} />)
     await flush()
-    expect(line()).toBeNull()
+    expectEmptyLine()
 
     rerender(<TripScreen {...partner(VIEW.on_location)} />)
     await flush()
     expect(watchPosition).toHaveBeenCalledTimes(2)
-    expect(line()).not.toBeNull()
+    expect(line()).toHaveAttribute('data-state', 'starting')
+    expect(line()).toHaveTextContent('Getting your position…')
   })
 
   it('is off once the completed screen shows', async () => {
@@ -583,6 +650,7 @@ describe('sharing follows the answer to a step, not the next refresh (D-05, D-06
     await confirmStep('Yes, passenger on board')
 
     expect(screen.queryByTestId('driver-step-bar')).toBeNull()
+    expect(line()).toBeNull()
     expect(clearWatch).toHaveBeenCalledTimes(1)
     const sent = requestsTo(POSITION_URL).length
     await advance(120_000)
