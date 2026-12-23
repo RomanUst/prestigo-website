@@ -232,8 +232,10 @@ export function useDriverPosition({
     const phoneError = (code: number) => {
       if (stopped) return
       if (code === PERMISSION_DENIED) {
+        // The send loop's timer ends with the loop. With the loop off the only timer is the repeat of a report the route
+        // has not taken: a further refusal reports nothing new, so it must neither end that repeat nor put it off.
+        if (looping) clearTimer()
         looping = false
-        clearTimer()
         clearStartTimer()
         phoneGaveUp('denied')
         return
