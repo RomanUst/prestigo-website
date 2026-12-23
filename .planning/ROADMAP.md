@@ -503,7 +503,7 @@ Plans:
   2. Nothing is sent before EN_ROUTE or after PASSENGER_ON_BOARD, and nothing after cancel, reject or close.
   3. When the phone cannot give a position (permission refused, no signal, screen asleep) the driver sees a clear prompt, the trip steps keep working, and dispatch can see whether positions are arriving.
 
-**Plans**: 20/23 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15). Gap closure after the code review of 2026-12-23 (101-REVIEW-DISPOSITION.md): nine plans, 101-15 to 101-23, one executor at a time in number order; migration 123 is changed in its file because it was never applied; 101-23 (documents) runs last.
+**Plans**: 21/23 plans executed (12 autonomous in 6 waves, one executor at a time; 101-11 live apply and 101-12 owner actions are not autonomous and no plan depends on either - 101-12 depends on the autonomous plans only, so the owner page is written while 101-11 stays open under a hold). Minimal version per D-01; every owner choice is provisional. Revised after the plan check of 2026-12-23: the old 101-03 was split (the slot and the failure paths are 101-13), the old 101-05 was split (the relay is 101-14), and positions can cause at most one GNet sign-in per 15 minutes for the whole account (A-15). Gap closure after the code review of 2026-12-23 (101-REVIEW-DISPOSITION.md): nine plans, 101-15 to 101-23, one executor at a time in number order; migration 123 is changed in its file because it was never applied; 101-23 (documents) runs last.
 
 Plans:
 **Wave 1**
@@ -542,7 +542,7 @@ Plans:
 - [x] 101-19-PLAN.md — [gap] Phone hook, part 2: the state waiting with its sentence, a run of refused sends leaves "Sharing", a recovered phone loses its problem sentence, the stop belongs to its token, token change and strict mode pinned (C-WR-03, C-WR-02, C-IN-02, C-IN-09)
 - [x] 101-20-PLAN.md — [gap] Dispatch data: "not shared" by the phone's last word, silence counted from the assignment's start too, the push block's prop type names the booking source (C-WR-05, C-WR-04, C-IN-05)
 - [x] 101-21-PLAN.md — [gap] Driver status line: the live region is mounted before its first sentence on partner trips, empty and without a footprint (C-IN-07, live region only)
-- [ ] 101-22-PLAN.md — [gap] Owner script: GNet's save answer judged like the server, secrets blanked in any letter case, the true rule about arguments and the address in its header (S-IN-05, S-IN-06)
+- [x] 101-22-PLAN.md — [gap] Owner script: GNet's save answer judged like the server, secrets blanked in any letter case, the true rule about arguments and the address in its header (S-IN-05, S-IN-06)
 - [ ] 101-23-PLAN.md — [gap, last] Documents: the owner page after the review (changed and new provisional choices, the new sentence, the accepted findings as notes, the question about Precise Location, new deploy-day checks), ten columns and 37 smoke steps in the hold file and in the apply plan 101-11
 
 **Security-relevant**: yes — commit with `security:` prefix. A new authenticated write path from the driver's phone that forwards to a partner; it must be bound to the driver's own assignment, rate-limited and unusable outside the EN_ROUTE-to-on-board window.
@@ -682,7 +682,7 @@ Plans:
 | 98. Chauffeur, Vehicle & Closing Charges | v6.0 | 22/22 | In Progress|  |
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
-| 101. Driver GPS to GNet | v6.0 | 20/23 | In Progress|  |
+| 101. Driver GPS to GNet | v6.0 | 21/23 | In Progress|  |
 | 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
 
 ## Backlog

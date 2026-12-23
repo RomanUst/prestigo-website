@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-21-PLAN.md
-last_updated: "2026-12-23T02:09:38.584Z"
+stopped_at: Completed 101-22-PLAN.md
+last_updated: "2026-12-23T02:16:38.692Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 53a3538d4ec92f4338d7c3079c8e405d4603f357
+state_head: 36333c793d9e156162347cd0150c2a7d4b1427fb
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 163
-  completed_plans: 158
+  completed_plans: 159
   percent: 13
 ---
 
@@ -409,6 +409,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-20: 'none for N min' counts from the latest of the last delivery, EN_ROUTE and the current assignment's start (provisional)
 - [Phase 101]: 101-21: the driver status region is mounted, empty, whenever position sharing is possible for the trip, so its first sentence is announced
 - [Phase 101]: 101-21 (orchestrator addition): after a refusal of Location a silent watch keeps denied; only a delivered fix turns it into unavailable
+- [Phase 101]: 101-22: the owner's check counts status OK in any letter case as accepted, like the site; secrets are blanked in any case, also in JSON form, longest first (provisional)
+- [Phase 101]: 101-22: --read-only asks for no typed word; the transaction id goes to GNet in the address of the read request, so only the id may be passed as the first argument (provisional)
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -600,8 +602,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T02:09:38.355Z
-Stopped at: Completed 101-21-PLAN.md
+Last session: 2026-12-23T02:16:38.443Z
+Stopped at: Completed 101-22-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -832,6 +834,7 @@ Resume file: None
 | Phase 101 P19 | 9 min | 4 tasks | 4 files |
 | Phase 101 P20 | 4min | 3 tasks | 6 files |
 | Phase 101 P21 | 5 min | 3 tasks | 5 files |
+| Phase 101 P22 | 6 min | 2 tasks | 2 files |
 
 ## Operator Next Steps
 
