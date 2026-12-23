@@ -298,6 +298,8 @@ describe('sendPosition with the shared token in the cache (D-19, D-20)', () => {
     expect(request.init.headers).toEqual({ token: TOKEN, 'Content-Type': 'application/json' })
     expect(JSON.parse(String(request.init.body))).toEqual(buildPositionWireBody(INPUT))
     expect(request.init.cache).toBe('no-store')
+    // 101-16: the token and the coordinates go to the configured host only.
+    expect(request.init.redirect).toBe('manual')
     expect(request.init.signal).toBeInstanceOf(AbortSignal)
     expect(timeout).toHaveBeenCalledWith(3000)
     expect(world.loginCalls()).toHaveLength(0)
@@ -594,6 +596,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
 
     expect(result).toMatchObject({ delivered: true, httpStatus: 200, renewed: false })
     expect(sentTokens()).toEqual([TOKEN, NEW_TOKEN])
+    expect(world.locationCalls().map((c) => c.init.redirect)).toEqual(['manual', 'manual'])
     expect(cacheReads()).toHaveLength(2)
     expect(guardCommands()).toHaveLength(0)
     expect(world.loginCalls()).toHaveLength(0)
@@ -665,6 +668,7 @@ describe('sendPosition when GNet refuses the token (D-19, A-01, A-15)', () => {
     ['an error', () => json({ error: 'Internal server error' }, 500)],
     ['rejected', () => Promise.reject(new TypeError('fetch failed'))],
     ['a 200 without OK', () => json({})],
+    ['a redirect', () => new Response('', { status: 307, headers: { Location: 'https://other.example/x' } })],
   ] as [string, Answer][])('stays http_401 when the repeat is %s', async (_name, second) => {
     world.core = () => json({ success: true, legacy: NEW_TOKEN })
     locationAnswers(unauthorized, second)
@@ -1126,7 +1130,10 @@ const OTHER_ANSWERS = [
   [502, 'http_5xx'],
   [503, 'http_5xx'],
   [201, 'bad_answer'],
-  [302, 'bad_answer'],
+  [301, 'redirect'],
+  [302, 'redirect'],
+  [307, 'redirect'],
+  [308, 'redirect'],
 ] as [number, string][]
 
 /** The location service answers, but the 3-second cut-off of the request is shortened so a case need not wait. */
@@ -1185,6 +1192,25 @@ describe('every other answer of GNet is one request and one code (D-19, D-13)', 
     expect(result).toMatchObject(notSent('timeout'))
     expect(timeout).toHaveBeenCalledWith(3000)
     expectNothingFurther()
+  })
+
+  // A runtime that follows the fetch standard to the letter hides the redirect answer instead of handing it over.
+  it('an opaque redirect ends as redirect too, with no status and no answer text', async () => {
+    world.location = () => ({ type: 'opaqueredirect', status: 0, text: () => Promise.resolve('') }) as unknown as Response
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(renewing())
+
+    expect(result).toMatchObject(notSent('redirect'))
+    expectNothingFurther()
+  })
+
+  it('redirect is no refusal: the pattern of migration 123 does not match it', () => {
+    const sql = readFileSync(path.resolve(__dirname, '..', 'supabase/migrations/123_driver_position.sql'), 'utf8')
+    const pattern = sql.match(/v_refused := NOT p_delivered AND v_code ~ '([^']+)'/)?.[1]
+    expect(pattern).toBeDefined()
+    expect('http_403').toMatch(new RegExp(pattern!))
+    expect('redirect').not.toMatch(new RegExp(pattern!))
   })
 
   it('every code fits the database column', async () => {
@@ -1338,7 +1364,8 @@ describe('what a failing send leaves behind (T-101-71)', () => {
     json({ error: `bad token ${(init.headers as Record<string, string>).token.toUpperCase()}` }, status)
 
   const FAILURES: [string, () => void][] = [
-    ...OTHER_ANSWERS.filter(([status]) => status !== 302).map(
+    // The redirects have a case of their own below.
+    ...OTHER_ANSWERS.filter(([, code]) => code !== 'redirect').map(
       ([status, code]): [string, () => void] => [code + ' ' + status, () => (world.location = echoing(status))],
     ),
     ['network', () => (world.location = () => Promise.reject(new TypeError(`fetch failed ${TOKEN}`)))],
@@ -1363,6 +1390,19 @@ describe('what a failing send leaves behind (T-101-71)', () => {
     expect(lines).toEqual([])
     expect(lines.join('\n')).not.toContain(String(LAT))
     expect(lines.join('\n')).not.toContain(String(LNG))
+  })
+
+  it.each([301, 302, 307, 308])('a %i that repeats the token: redacted in the result, no line', async (status) => {
+    const logged = captureConsole()
+    world.location = echoing(status)
+    const { sendPosition } = await sender()
+
+    const result = await sendPosition(INPUT)
+
+    expect(result).toMatchObject({ delivered: false, code: 'redirect', httpStatus: status })
+    expect(result.answerText).toContain('[redacted]')
+    expect(JSON.stringify(result).toLowerCase()).not.toContain(TOKEN.toLowerCase())
+    expect(logged()).toEqual([])
   })
 
   it('a delivery writes no line', async () => {
@@ -1677,6 +1717,7 @@ const FAILED_SENDS: [string, number | null, () => void | Partial<ReturnType<type
   ['network', null, () => void (world.location = () => Promise.reject(new TypeError('fetch failed')))],
   ['timeout', null, () => void hangingLocation()],
   ['bad_answer', 201, refusing(201)],
+  ['redirect', 307, refusing(307)],
   ['config', null, () => void vi.stubEnv('GNET_LOCATION_URL', 'http://location.grdd.net/api/GGPS.svc')],
   [
     'token',
@@ -1710,11 +1751,11 @@ function expectCodeOnly(line: string) {
 describe('relayPosition: a send that did not deliver (D-26, D-27, D-29)', () => {
   beforeEach(arrangeRelay)
 
-  it('the table holds the fifteen codes of the sender', () => {
+  it('the table holds the sixteen codes of the sender', () => {
     expect(FAILED_SENDS.map(([code]) => code).sort()).toEqual(
       [
         'http_400', 'http_401', 'http_403', 'http_404', 'http_429', 'http_5xx', 'network', 'timeout', 'bad_answer',
-        'config', 'token', 'token_wait', 'slot_busy', 'slot_unavailable', 'late',
+        'config', 'token', 'token_wait', 'slot_busy', 'slot_unavailable', 'late', 'redirect',
       ].sort(),
     )
   })
