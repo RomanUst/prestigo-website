@@ -870,6 +870,8 @@ describe('useDriverPosition: Location refused', () => {
     hide()
     await show()
     expect(watchPosition).toHaveBeenCalledTimes(3)
+    // A phone that still refuses says so to the new watch.
+    await watchError(1)
     await advance(300_000)
     expect(watchPosition).toHaveBeenCalledTimes(3)
     expect(getCurrentPosition).not.toHaveBeenCalled()
@@ -907,6 +909,73 @@ describe('useDriverPosition: Location refused', () => {
     expect(bodies()[1]).toEqual({ state: 'denied' })
     await advance(120_000)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('useDriverPosition: Location allowed again on a phone that gives no usable fix', () => {
+  const coarse = () => fix(LAT, LNG, 1500)
+  const back = async () => {
+    hide()
+    await show()
+  }
+
+  it.each([
+    ['only coarse fixes', coarse],
+    ['nothing at all', () => flush()],
+  ])('gives up a minute after the watch is registered again when it gives %s', async (_name, gives) => {
+    const hook = mount()
+    await advance(20_000)
+    await watchError(1)
+    await back()
+    expect(watchPosition).toHaveBeenCalledTimes(2)
+    await gives()
+
+    await advance(59_999)
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(bodies()).toEqual([{ state: 'denied' }])
+    await advance(1)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'denied' }, { state: 'unavailable' }])
+  })
+
+  it('keeps one timer over several returns: the minute counts from the last one', async () => {
+    const hook = mount()
+    await watchError(1)
+    await back()
+    await advance(30_000)
+    await back()
+
+    await advance(59_999)
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    await advance(1)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'denied' }, { state: 'unavailable' }])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('is over with a usable fix inside the minute', async () => {
+    const hook = mount()
+    await watchError(1)
+    await back()
+    await advance(30_000)
+    await fix()
+
+    await advance(120_000)
+
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    expect(bodies().filter((body) => 'state' in body)).toEqual([{ state: 'denied' }])
+  })
+
+  it('leaves no timer behind when the status leaves the window inside the minute', async () => {
+    const hook = mount()
+    await watchError(1)
+    await back()
+
+    hook.rerender(props('on_board'))
+
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
