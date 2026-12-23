@@ -56,8 +56,10 @@
  * again after it. So a first request ends at most about 7 seconds after the position arrived. The rule does not apply
  * to the one repeat after a 401: it starts before the 8 second deadline and has its own 3 second cut-off.
  *
- * Nothing is retried (D-19): a 4xx is http_ plus the status, a 5xx is http_5xx, a request with no answer is network or
- * timeout. Only the 4xx codes are refusals by GNet. sendPosition writes no log line.
+ * Nothing is retried (D-19): a 4xx is http_ plus the status, a 5xx is http_5xx, a 3xx is redirect, a request with no
+ * answer is network or timeout, any other answer that is not a delivery is bad_answer. Only the 4xx codes are refusals
+ * by GNet. A redirect is NEVER followed: fetch would keep the token header on the way, and a 307 or 308 the coordinates
+ * too, so both go to the configured host only. sendPosition writes no log line.
  *
  * The relay (D-26, D-29, A-07). After the send, ONE call of public.driver_position_result under a 2 second budget, then
  * a masked exchange-log row only when the database answers that this was the first delivery or the first refusal of the
@@ -65,7 +67,8 @@
  * which code is a refusal. A lost outcome write costs one fact and one log line: nothing is tried again and no sign-in
  * can follow from it, because the account's guard is taken before a sign-in.
  *
- * WHAT THE RELAY RECORDS (A-01). The database starts the assignment's 15 minute renewal pause on a stored http_401.
+ * WHAT THE RELAY RECORDS (A-01). The database starts the assignment's 15 minute renewal pause on a recorded http_401
+ * when none is running; a 401 inside a running pause does not extend it.
  *   (a) not delivered and GNet answered 401: a failure with http_401;
  *   (b) delivered, GNet answered 401 and a sign-in was made: a delivery WITH http_401, so the pause starts although the
  *       repeat succeeded;
@@ -120,6 +123,7 @@ export interface PositionSendInput {
 export type PositionFailureCode =
   | `http_${number}` // a 4xx status: GNet refused this position (http_401 a refused token)
   | 'http_5xx' // GNet's service failed
+  | 'redirect' // a 3xx answer, never followed: the address setting is wrong or the service moved
   | 'network' // the request got no answer
   | 'timeout' // the 3 second cut-off of a request, or the 8 second deadline
   | 'bad_answer' // any other answer that is not a delivery
@@ -249,6 +253,7 @@ function isLate(input: PositionSendInput): boolean {
 
 /** The code of an answer that is not a delivery. */
 function codeFor(status: number): PositionFailureCode {
+  if (status >= 300 && status < 400) return 'redirect'
   if (status >= 400 && status < 500) return `http_${status}`
   return status >= 500 && status < 600 ? 'http_5xx' : 'bad_answer'
 }
@@ -264,8 +269,12 @@ async function post(state: SendState, url: string, token: string, body: Position
       headers: { token, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       cache: 'no-store',
+      // The token and the coordinates go to the configured host only.
+      redirect: 'manual',
       signal,
     })
+    // A runtime that hides the redirect answer says status 0: the same code, with no status to report.
+    if (res.type === 'opaqueredirect') return failed(state, 'redirect')
     status = res.status
     text = await res.text().catch(() => '')
   } catch {
