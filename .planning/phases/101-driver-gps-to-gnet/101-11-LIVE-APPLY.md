@@ -15,6 +15,18 @@ top of them (D-35). This is **provisional**: the owner can lift the hold at any 
 While the hold lasts, 116, 117, 121, 122 and 123 are files only and stay editable. A SQL defect found now is fixed in
 `123_driver_position.sql`, not in a new migration. After the apply it goes into a new migration.
 
+## Changed after the code review (2026-12-23)
+
+Migration 123 was changed in its file by plan 101-15, because it has never been applied.
+
+- It now adds ten `gps_` columns. The tenth, `gps_renew_paused_until`, is the end of an assignment's renewal pause.
+- Its two functions keep their names, arguments, grants and lock timeout.
+- The smoke has one more step (37 steps) and six rewritten ones; a seventh changed only its comment. Plan 101-11 still
+  speaks of thirty-six smoke tokens in one place: the smoke file and `101-15-SUMMARY.md` are right.
+- The pre-checks read ahead of time (below) still stand: nothing has been applied since, so the database has no `gps_`
+  column and neither function yet. They are still to be repeated on apply day.
+- On apply day the column count that plan 101-11 records must be ten.
+
 ## Numbering (re-check on apply day)
 
 Read by the orchestrator on 2026-12-23, read-only.
@@ -47,7 +59,7 @@ NOT the apply-day evidence.
 
 ## What has NOT been proven
 
-- Migration 123 and its smoke `101-02-smoke-123.sql` (36 steps) have never been parsed or run by a database. The text
+- Migration 123 and its smoke `101-02-smoke-123.sql` (37 steps) have never been parsed or run by a database. The text
   test `tests/migration-123.test.ts` checks SQL text only. The same holds for 116, 117, 121, 122 and their smokes.
 - No grants, no constraint validation and no cleanup counts exist. The result lines that plan 101-11 Task 2 names
   (`SMOKE_OK` lines, `apply_lock_timeout`, `schema_reload`, `columns_present`, `anon_execute`) are added here only by the
