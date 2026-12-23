@@ -2,7 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { GnetPositionLine, positionLineText } from '@/components/admin/gnet/GnetPositionLine'
+import {
+  GnetPositionLine,
+  GnetPositionMarker,
+  positionLineText,
+  positionNeedsMarker,
+} from '@/components/admin/gnet/GnetPositionLine'
+import { FlagRow, flagsOf } from '@/components/admin/dispatch/BoardCard'
 import { GnetPushBlock } from '@/components/admin/gnet/GnetPushBlock'
 import { formatPushTime } from '@/components/admin/gnet/pushTime'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
@@ -224,5 +230,159 @@ describe('GnetPositionLine - how each state looks', () => {
     expect(source).not.toMatch(/(?<![\w&])#[0-9a-fA-F]{3,8}(?![\w-])/)
     expect(source).not.toMatch(/\b(?:rgb|rgba|hsl|hsla|oklch|oklab|color-mix)\(/)
     expect(source).not.toMatch(/\b(?:color|background|border)\s*:\s*['"`]?\s*(?:white|black|red|green|blue|gray|grey|orange|yellow|purple)\b/)
+  })
+})
+
+const NO_CHIP_STATES: Array<GnetPositionSummary['state']> = ['arriving', 'waiting', 'not_started', 'ended', 'unknown']
+
+describe('positionNeedsMarker - only silence and a phone that does not share', () => {
+  it.each(['none', 'not_shared'] as const)('is true for %s', (state) => {
+    expect(positionNeedsMarker(summary({ state }))).toBe(true)
+  })
+
+  it.each(NO_CHIP_STATES)('is false for %s', (state) => {
+    expect(positionNeedsMarker(summary({ state }))).toBe(false)
+  })
+
+  it('is false for a missing summary and for null', () => {
+    expect(positionNeedsMarker(undefined)).toBe(false)
+    expect(positionNeedsMarker(null)).toBe(false)
+  })
+})
+
+describe('GnetPositionMarker - the "No position" chip', () => {
+  it.each([
+    ['none for 7 minutes', { state: 'none', silentMinutes: 7 }, 'No driver position at GNet for 7 min'],
+    [
+      'a refused permission',
+      { state: 'not_shared', phoneState: 'denied' },
+      "Driver position is not shared: Location is refused on the driver's phone",
+    ],
+    [
+      'a phone without a position',
+      { state: 'not_shared', phoneState: 'unavailable' },
+      "Driver position is not shared: the driver's phone has no position",
+    ],
+  ] as Array<[string, Partial<GnetPositionSummary>, string]>)('%s: one amber chip with that title', (_label, over, title) => {
+    const { container } = render(<GnetPositionMarker booking={row(summary(over))} />)
+    const marker = screen.getByTestId('gnet-position-marker-b1')
+    expect(container.childElementCount).toBe(1)
+    expect(marker.textContent).toBe('No position')
+    expect(marker.getAttribute('title')).toBe(title)
+    expect(marker.innerHTML).toContain('var(--status-amber-fg)')
+    expect(marker.innerHTML).toContain('var(--status-amber-bg)')
+  })
+
+  it.each([
+    ['a state without a chip', row(summary())],
+    ['a booking without gnet.position', row(undefined)],
+    ['a booking whose source is not gnet', row(summary({ state: 'none', silentMinutes: 7 }), { source: 'online' })],
+  ])('renders nothing for %s', (_label, booking) => {
+    const { container } = render(<GnetPositionMarker booking={booking} />)
+    expect(container.innerHTML).toBe('')
+  })
+})
+
+/** A card of a partner trip on its way; `position` undefined means the field is absent. */
+function card(
+  position: GnetPositionSummary | undefined,
+  over: Partial<AdminBooking> = {},
+  gnet: Partial<NonNullable<AdminBooking['gnet']>> = {},
+): AdminBooking {
+  return {
+    id: 'g1',
+    status: 'en_route',
+    booking_source: 'gnet',
+    vehicle_class: 'business',
+    passengers: 2,
+    reservation: null,
+    gnet: {
+      requested_vehicle_type: null,
+      mapped_vehicle_class: 'business',
+      mapping_exact: true,
+      price_calc_state: 'done',
+      partner: null,
+      ...gnet,
+      ...(position ? { position } : {}),
+    },
+    ...over,
+  } as unknown as AdminBooking
+}
+
+const SILENT = summary({ state: 'none', silentMinutes: 7 })
+const keys = (booking: AdminBooking) => flagsOf(booking).map((f) => f.key)
+
+const failedPush = (): GnetPushSummary => ({
+  ...push(),
+  failed: { code: 'EN_ROUTE', at: null, error: null, nextAttemptAt: null, retriesLeft: 0, exhausted: true },
+})
+
+const partnerChanged = {
+  unreviewed: [],
+  cancelRefusedAt: null,
+  updateRefusedAt: null,
+  changedAt: SENT_AT,
+  driverNotSeenAt: null,
+  cancelledByPartnerAt: null,
+  priceCheck: null,
+}
+
+describe('flagsOf - the No position flag (D-31)', () => {
+  it('follows the GNet chip for a silent feed', () => {
+    expect(keys(card(SILENT))).toEqual(['gnet', 'gnet-no-position'])
+  })
+
+  it('follows the GNet chip for a phone that does not share', () => {
+    expect(keys(card(summary({ state: 'not_shared', phoneState: 'denied' })))).toEqual(['gnet', 'gnet-no-position'])
+  })
+
+  it('comes after a failed-push chip and before partner-change, substitution and over-capacity chips', () => {
+    const booking = card(
+      SILENT,
+      { passengers: 4 },
+      {
+        push: failedPush(),
+        partner_changes: partnerChanged,
+        mapping_exact: false,
+        requested_vehicle_type: 'SUV',
+      },
+    )
+    expect(keys(booking)).toEqual([
+      'gnet',
+      'gnet-push-failed',
+      'gnet-no-position',
+      'gnet-partner-changed',
+      'gnet-substitution',
+      'gnet-over-capacity',
+    ])
+  })
+
+  it.each(['arriving', 'waiting', 'unknown'] as const)('adds nothing for %s', (state) => {
+    expect(keys(card(summary({ state })))).toEqual(keys(card(undefined)))
+    expect(keys(card(summary({ state })))).toEqual(['gnet'])
+  })
+
+  it('adds nothing without position', () => {
+    expect(keys(card(undefined))).toEqual(['gnet'])
+  })
+
+  it('adds nothing to a site booking that carries a position by mistake', () => {
+    expect(keys(card(SILENT, { booking_source: 'online' }))).toEqual([])
+  })
+
+  it('renders the chip on the card with its title', () => {
+    render(<FlagRow flags={flagsOf(card(SILENT))} />)
+    const marker = screen.getByTestId('gnet-position-marker-g1')
+    expect(marker.textContent).toBe('No position')
+    expect(marker.getAttribute('title')).toBe('No driver position at GNet for 7 min')
+  })
+
+  it('is named "No position" in the collapsed +N list', () => {
+    const booking = card(SILENT, { passengers: 4 }, { push: failedPush(), mapping_exact: false, requested_vehicle_type: 'SUV' })
+    const flag = flagsOf(booking).find((f) => f.key === 'gnet-no-position')
+    expect(flag?.label).toBe('No position')
+    const flags = flagsOf(booking)
+    render(<FlagRow flags={[...flags.filter((f) => f !== flag), flag!]} />)
+    expect(screen.getByTestId('board-flag-more').getAttribute('title')).toContain('No position')
   })
 })
