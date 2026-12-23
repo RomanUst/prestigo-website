@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import type { ComponentProps } from 'react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -9,7 +10,7 @@ import {
   positionNeedsMarker,
 } from '@/components/admin/gnet/GnetPositionLine'
 import { FlagRow, flagsOf } from '@/components/admin/dispatch/BoardCard'
-import { GnetPushBlock } from '@/components/admin/gnet/GnetPushBlock'
+import { GnetPushBlock, type GnetPushBlockProps } from '@/components/admin/gnet/GnetPushBlock'
 import { formatPushTime } from '@/components/admin/gnet/pushTime'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { GnetPositionSummary } from '@/lib/gnet-position-info'
@@ -119,6 +120,54 @@ describe('GnetPositionLine - positions arrive (tracer)', () => {
   it('makes no request', () => {
     render(<GnetPositionLine booking={row(summary())} />)
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+})
+
+// Plan 101-20 (review C-IN-05). The objects below are typed without a cast, so the type check really sees them (the
+// fixture `row` casts through unknown and proves nothing about a prop type).
+describe('the booking prop, exactly as it is declared', () => {
+  const gnet: NonNullable<AdminBooking['gnet']> = {
+    requested_vehicle_type: null,
+    mapped_vehicle_class: 'business',
+    mapping_exact: true,
+    price_calc_state: 'done',
+    partner: null,
+    push: push(),
+    position: summary(),
+  }
+  const declared = (source: AdminBooking['booking_source']): GnetPushBlockProps['booking'] => ({
+    id: 'b1',
+    status: 'en_route',
+    booking_source: source,
+    gnet,
+    driver_id: 'd1',
+    trip_vehicle: null,
+    trip_vehicle_unread: false,
+  })
+
+  it('gives the push block of a partner booking its position line, as the last child', () => {
+    render(<GnetPushBlock booking={declared('gnet')} onPatched={vi.fn()} />)
+    const line = screen.getByTestId('gnet-position-line-b1')
+    expect(screen.getByTestId('gnet-push-block-b1').lastElementChild).toBe(line)
+    expect(line.textContent).toBe(ARRIVING)
+  })
+
+  it('gives a site booking no position line', () => {
+    render(<GnetPushBlock booking={declared('online')} onPatched={vi.fn()} />)
+    expect(screen.getByTestId('gnet-push-block-b1')).toBeDefined()
+    expect(screen.queryByTestId('gnet-position-line-b1')).toBeNull()
+  })
+
+  // The assertion is the type check: an unused mark below is a type error.
+  it('cannot leave the booking source out', () => {
+    // @ts-expect-error booking_source is required: without it the block could never show the position line
+    const block: GnetPushBlockProps['booking'] = { id: 'b1', status: 'en_route', gnet, driver_id: 'd1', trip_vehicle: null }
+    // @ts-expect-error booking_source is required: without it the line shows nothing
+    const line: ComponentProps<typeof GnetPositionLine>['booking'] = { id: 'b1', gnet }
+
+    const { container } = render(<GnetPositionLine booking={line} />)
+    expect(container.innerHTML).toBe('')
+    expect('booking_source' in block).toBe(false)
   })
 })
 
