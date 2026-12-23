@@ -396,7 +396,10 @@ it. Where no question or choice decides it, the recommended way of the readiness
 - **F-34** The pilot driver may still be marked as test driver. Decided by: Q-06.
 - **F-35** The office cannot see the position switch before a trip. Recommended: take it from the run record.
 - **F-36** Restoring a wrongly marked partner can be blocked. Recommended: assign nobody on such a booking. If it
-  happened, the driver declines if he still can, else call the assistant. No database change is planned for this.
+  happened and the test driver has not accepted yet, he declines (read from the code, never tried). Once he has
+  accepted there is no way out in the admin, and under the current rules the assistant may not change the database for
+  it. It is your decision: leave the booking marked as test; or allow one named database change on your yes (a new
+  allowed write that you would have to grant explicitly); or have a small admin action built first.
 - **F-37** The server lets a pending GNet booking be cancelled from the phone list cards or the board, and GNet is sent
   CANCEL instead of your refusal with a reason (read from the code, never tried). In a run and in the pilot work from the
   booking card: refuse with "Decline reservation" there, and never use the status buttons on the list cards or "Move to"

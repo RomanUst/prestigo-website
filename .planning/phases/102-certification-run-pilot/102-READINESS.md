@@ -361,8 +361,8 @@ A finding is a step of the procedure for which there is no tool or screen, or a 
 
 - **What is missing:** if a test driver was assigned to a real partner's booking while the partner was marked as test, the restore refuses ("Change the driver first"). The admin offers only test drivers for a TEST booking and has no control that removes an assignment. Found while S14 was written, from migration 121 and the assignment screens; it was not tried on a database.
 - **Why it matters:** S14 cases 8 to 10. The partner's reservations stay marked as test.
-- **Options:** the test driver declines the offer if he has not accepted it yet; the orchestrator clears it with one database change on the owner's yes; a control is built later.
-- **Recommended (provisional):** assign nobody on a wrongly marked partner's booking (S14 case 8). If it happened, the driver declines if he still can, else the owner calls the assistant.
+- **Options:** while the test driver has not accepted, he declines the offer and the restore can be run again (read from the code, never tried). Once he has accepted there is no way out in the admin, and the assistant may not change the database for it under the current rules. The owner then decides between: (a) leave the booking marked as test (it stays out of statistics and the office calendar, real drivers get no notices about it, and with the partner's test switch off the removal does not list it); (b) allow one named database change on his yes, which would be a NEW allowed write that he must grant explicitly; (c) have a small admin action built first, as a plan of its own.
+- **Recommended (provisional):** assign nobody on a wrongly marked partner's booking (S14 case 8). If it happened, the driver declines if he still can; if he has accepted, nothing is changed until the owner has decided.
 - **Built in this phase: no**
 
 ### F-37. A pending GNet booking can be cancelled from the list cards and the board
