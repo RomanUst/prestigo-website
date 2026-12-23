@@ -26,7 +26,7 @@ position_sharing_during_pilot=
 
 ## Statuses
 
-The time is in Prague time. Under "Delivered to GNet": yes or no.
+The time is in Prague time. Under "Delivered to GNet": yes or no. In the row "reservation received" the cell holds our answer to the arriving reservation (the acknowledgement GNet received), not a status push.
 
 | Step | Time (Prague) | Delivered to GNet |
 |---|---|---|

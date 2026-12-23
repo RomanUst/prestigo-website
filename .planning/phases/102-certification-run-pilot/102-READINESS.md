@@ -371,4 +371,4 @@ A finding is a step of the procedure for which there is no tool or screen, or a 
 - S6.1 did not tell the owner to take the two pictures that cannot be taken later: added to the procedure.
 - The corrected close of the Phase 98 page: F-06. FI-30 cannot be shown on demand: F-02.
 - "Reload evidence" re-reads only the lower part of the evidence section: the procedure says to reload the page for the other items.
-- The pilot table's cell "Delivered to GNet" for the row "reservation received": S11 says what it holds.
+- The pilot table's cell "Delivered to GNet" for the row "reservation received": `102-PILOT-TRIP.md` says what it holds.
