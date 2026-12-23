@@ -493,8 +493,22 @@ production release); fill the record files from what you report.
 2. putting that hold back on, if the purge listing then shows anything real or anything blocked.
 
 Each is shown to you first, with one plain sentence of what it changes and for which senders by name, and each is run
-only on your yes of that moment. Until Q-05 is answered neither exists. The rule at the top of the procedure, that the
-assistant may change the database after your yes, means these changes and the migrations, nothing else.
+only on your yes of that moment. Until Q-05 is answered neither exists.
+
+The list under "Правила" at the top of the procedure says what the assistant may do:
+
+> - Помощник может, не спрашивая:
+>   - читать данные боевого сайта, ничего не меняя;
+>   - записывать в файлы проекта то, что вы ему сообщили.
+> - Помощник может в день выпуска и только после вашего "да" в этот день (S3):
+>   - применить подготовленные изменения базы;
+>   - выпустить код сайта. Исправление после прогона (S8.2) делается отдельным планом и выпускается тоже только после
+>     вашего "да".
+> - Помощник может перед удалением тестовых заказов, только если вы выбрали этот путь в вопросе Q-05 на странице
+>   `102-OWNER-ACTIONS.md`, и только после вашего "да" в ту минуту (S13):
+>   - снять защиту доказательств с тестовых отправителей;
+>   - вернуть эту защиту.
+> - Больше ничего в базе и на боевом сайте помощник не меняет.
 
 ## 9. Open until the live days
 
