@@ -22,6 +22,8 @@ export interface ConfirmStepDialogProps {
    * the cash warning block; with mode 'cash-received' it fills the confirm texts. Completion is never blocked by it.
    */
   cash?: { amountLabel: string }
+  /** Phase 101 (D-09): step mode only, the "On my way" step of a partner trip while position sharing is on. */
+  positionNotice?: boolean
   /** Help mode only (87-UAT gap 3): the primary "Chat with the office" button. */
   chat?: { state: 'idle' | 'opening' | 'error'; onOpen: () => void }
   /** Accept / decline modes (94-11): '{day label} at {time}' and the driver's fee label (null = no fee line). */
@@ -63,6 +65,7 @@ const FOCUSABLE = 'button:not([disabled]), a[href]'
  */
 export default function ConfirmStepDialog(props: ConfirmStepDialogProps) {
   const { mode, stepLabel = '', isFinal = false, submitting, error, onConfirm, onCancel, chat, cash, offer } = props
+  const { positionNotice } = props
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
@@ -224,6 +227,21 @@ export default function ConfirmStepDialog(props: ConfirmStepDialogProps) {
               {'?'}
             </p>
           )}
+          {mode === 'step' && positionNotice ? (
+            <p
+              data-testid="driver-position-notice"
+              style={{
+                margin: 0,
+                fontSize: 'var(--driver-fs-body)',
+                fontWeight: 400,
+                lineHeight: 1.5,
+                color: 'var(--admin-text-muted)',
+              }}
+            >
+              From now until the passenger is on board, your position is shared with the partner, only while this screen
+              is open.
+            </p>
+          ) : null}
           {mode === 'step' && isFinal ? (
             <p
               style={{

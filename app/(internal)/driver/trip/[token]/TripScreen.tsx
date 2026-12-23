@@ -262,10 +262,21 @@ export default function TripScreen({
   const [seenState, setSeenState] = useState<'idle' | 'saving' | 'error'>('idle')
   const seenBusyRef = useRef(false)
   // Phase 101 (D-02..D-08): the position of a partner trip. It has its own requests and shares nothing with the steps.
+  // Sharing follows the server's answer to a step (D-05, D-06) until the view moves off the status it was answered
+  // over: `settlingTo` is dropped after 8 s to free the step control, and a late refresh must not read the phone again
+  // after "Passenger on board".
+  const [stepAnswer, setStepAnswer] = useState<{ status: string; over: string } | null>(null)
+  const [settlingSeen, setSettlingSeen] = useState<string | null>(null)
+  if (settlingSeen !== settlingTo) {
+    setSettlingSeen(settlingTo)
+    if (settlingTo !== null) setStepAnswer({ status: settlingTo, over: view.status })
+  } else if (stepAnswer !== null && stepAnswer.over !== view.status) {
+    setStepAnswer(null)
+  }
   const position = useDriverPosition({
     token,
     enabled: positionSharing === true && completedAt === null,
-    status: settlingTo ?? view.status,
+    status: stepAnswer?.over === view.status ? stepAnswer.status : view.status,
   })
 
   const noShowActive = view.status === 'on_location'
@@ -1044,6 +1055,7 @@ export default function TripScreen({
           stepLabel={DRIVER_STEP_LABEL[nextStep]}
           isFinal={nextStep === 'completed'}
           cash={cash && cash.state === 'due' ? { amountLabel: cash.amountLabel } : undefined}
+          positionNotice={positionSharing === true && nextStep === 'en_route'}
           submitting={submitting}
           error={dialogError}
           onConfirm={submit}
