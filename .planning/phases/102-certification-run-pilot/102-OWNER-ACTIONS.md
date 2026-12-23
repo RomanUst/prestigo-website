@@ -224,6 +224,17 @@ q02=
 **Q-03.** Which partner records in Admin > GNet > Partners are the robot's? On 2026-12-22 two records held all GNet
 reservations (23 and 4); the Phase 100 page calls both the robot's.
 
+Read from the production database on 2026-12-23 (read-only, at the owner's request; no passenger data read):
+- `gnettest` (account number `gnettest`): 23 reservations, received 2026-12-14 to 2026-12-18, every GNet reservation
+  number starts with `robot-`. This is the robot's record.
+- `chauffeurservices` (account number `chauffeurservices`): 4 reservations, all received on 2026-12-11 between 21:31
+  and 21:42, plain numeric reservation numbers, vehicle type VAN_MINI_LUXURY, pickups on 2026-12-12 and 2026-12-15, all
+  completed; nothing in them says robot or test. This is NOT the robot. Whether it is a real partner or the owner's own
+  trial through GNet only the owner knows.
+- `GNet - no account` (no account number): 0 reservations.
+So earlier pages that call both records "the robot's" are wrong: only `gnettest` is. The owner still answers Q-03 by
+saying what `chauffeurservices` is and whether it is ever to be marked as test.
+
 The assistant can read both records, read-only, and show you their names and account numbers to confirm before you switch
 anything on (finding F-09).
 
