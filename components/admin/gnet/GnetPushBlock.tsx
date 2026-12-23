@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { BadgeShell, type BadgeFamily } from '../StatusBadge'
 import { VEHICLE_UNREAD_TEXT, type AdminBooking } from '../bookingTypes'
 import { GnetCloseTripDialog } from './GnetCloseTripDialog'
+import { GnetPositionLine } from './GnetPositionLine'
 import { formatPushTime } from './pushTime'
 import { formatCloseAmount } from '@/lib/gnet-close-lines'
 import type { CloseChip, CloseVersionView } from '@/lib/gnet-close-data'
@@ -361,6 +362,8 @@ export function GnetPushBlock({ booking, onPatched }: GnetPushBlockProps) {
           )}
         </>
       )}
+      {/* Phase 101 (D-30): outside the branch above, so a failed read of the push ledger does not hide it. */}
+      <GnetPositionLine booking={booking} />
     </div>
   )
 }
