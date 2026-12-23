@@ -202,6 +202,16 @@ describe(DOC_PATH, () => {
     expect(ids).toEqual(CHECK_IDS)
   })
 
+  it('has no unwritten section: every section of the procedure has its heading', () => {
+    const text = doc()
+    const codes = [
+      ...Array.from({ length: 15 }, (_, i) => `S${i}`),
+      ...Array.from({ length: 6 }, (_, i) => `S6.${i + 1}`),
+    ]
+    expect(text).not.toContain('<!-- UNWRITTEN ')
+    expect(codes.filter((code) => sectionText(text, code) === null)).toEqual([])
+  })
+
   it('handles every check in the section its row names, once that section is written', () => {
     const text = doc()
     const table = between(text, 'checks')
