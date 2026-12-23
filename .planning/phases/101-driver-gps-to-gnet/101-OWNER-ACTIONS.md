@@ -477,6 +477,18 @@ The e-mail carries no credential, no price and no passenger data. Send it from t
 
 gnet_questions=added
 
+support_email=later
+
+**Provisional.** Recorded on 2026-12-23 on the orchestrator's instruction to proceed with recommended options. You have
+not been asked and have not answered: the choices of section 2 and the sentences of section 3 are not confirmed, and the
+e-mail has **not** been sent. When you review this page, reply "confirmed" or "change" with the item numbers, and send
+the e-mail from the business mailbox. Then change `owner_choices=` (section 2), the line above and the one in
+`99-OWNER-ACTIONS.md` to what you decided.
+
+### Changes requested by the owner
+
+None received yet.
+
 ## 6. Deploy day, in this order
 
 1. **Apply and deploy, with position sharing off.** The orchestrator applies 116, 117, 121, 122 and 123, reloads the
