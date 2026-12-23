@@ -288,6 +288,88 @@ describe('the typed confirmation', () => {
   })
 })
 
+// Plan 101-22 (review S-IN-05, T-101-101): the whole output of a refusal is fixed words, so no argument can be in it,
+// whole or in part. The usage line holds the text of the flag as part of its own wording.
+describe('what becomes of the arguments', () => {
+  const USAGE = 'Usage: bash scripts/gnet-position-check.sh <transactionId> [--read-only]\n'
+  const REFUSING = `Refusing: the transaction id must be 8 to 64 letters, digits and hyphens, starting with a letter or digit.\n${USAGE}`
+  const PASTED = 'Summer!Pa$$word2026'
+
+  it.each<[string, string[], string]>([
+    ['a short id', ['abc1234'], REFUSING],
+    ['a long id', ['a'.repeat(65)], REFUSING],
+    ['an id with an underscore', ['fake_tx_101_10'], REFUSING],
+    ['an id with a slash', ['fake/tx/101'], REFUSING],
+    ['an id with a space', ['fake tx 101 10'], REFUSING],
+    ['an id with a quote', ["fake'tx'101"], REFUSING],
+    ['an id with a semicolon', ['fake-tx;id'], REFUSING],
+    ['an id with a line break', ['fake-tx-101\nsecond-line'], REFUSING],
+    ['a pasted password', [PASTED], REFUSING],
+    ['a pasted password with --read-only', [PASTED, '--read-only'], REFUSING],
+    ['the flag without an id', ['--read-only'], REFUSING],
+    ['the flag before the id', ['--read-only', TX], USAGE],
+    ['a second argument that is not the flag', [TX, '--force'], USAGE],
+    ['a pasted password as the second argument', [TX, PASTED], USAGE],
+    ['a third argument', [TX, '--read-only', 'more'], USAGE],
+  ])('prints only fixed words for %s', (_name, args, said) => {
+    const r = run(args, CONFIRMED)
+    expect(r.code).toBe(1)
+    expect(r.out).toBe(said)
+    for (const argument of args) if (argument !== '--read-only') expect(r.out).not.toContain(argument)
+    expect(calls()).toHaveLength(0)
+  })
+
+  it('shows an id that passes exactly once in a save run, in the line that asks for the word test', () => {
+    const r = run()
+    expect(r.code).toBe(0)
+    expect(r.out.split(TX)).toHaveLength(2)
+    expect(r.out.split('\n').find((l) => l.includes(TX))).toContain('Type the word test')
+  })
+
+  it('does not show the id at all with --read-only', () => {
+    const r = run([TX, '--read-only'])
+    expect(r.code).toBe(0)
+    expect(r.out).not.toContain(TX)
+  })
+
+  it.each<[string, string[], boolean[]]>([
+    ['a save run', [TX], [false, false, true]],
+    ['a --read-only run', [TX, '--read-only'], [false, true]],
+  ])('puts the id in the address of the read-back request and of no other in %s', (_name, args, inAddress) => {
+    expect(run(args).code).toBe(0)
+    expect(calls().map((c) => c.url.includes(TX))).toEqual(inAddress)
+  })
+
+  it('hands the id to the save in its body only', () => {
+    run()
+    const [login, save] = calls()
+    expect([...login.args, login.stdin].join('\n')).not.toContain(TX)
+    expect(save.stdin).not.toContain(TX)
+    const body = save.args[save.args.indexOf('--data') + 1]
+    expect(save.args.filter((a) => a.includes(TX))).toEqual([body])
+    expect(JSON.parse(body).transactionId).toBe(TX)
+  })
+
+  const header = text
+    .slice(0, text.indexOf('\nset -euo pipefail'))
+    .split('\n')
+    .map((l) => l.replace(/^#\s?/, ''))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+
+  it.each([
+    'An argument that does not look like a transaction id is never repeated',
+    "The transaction id is part of the address of the read-back request, in both modes, because GNet's read call takes it in its path and nowhere else",
+    'pass nothing but the transaction id as the first argument',
+  ])('says in its header: %s', (sentence) => {
+    expect(header).toContain(sentence)
+  })
+
+  it('no longer claims that no argument is ever repeated', () => {
+    expect(text).not.toContain('An argument is never repeated')
+  })
+})
+
 describe('the login answers', () => {
   it.each<[string, Answer, RegExp]>([
     ['429', { status: 429, body: { success: false } }, /429.*GNet refuses more sign-ins.*[Ww]ait 15 minutes/],
