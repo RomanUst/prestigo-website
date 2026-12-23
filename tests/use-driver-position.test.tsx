@@ -1447,6 +1447,55 @@ describe('useDriverPosition: a report the route has not taken', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  // A refusal that repeats a failure already reported must leave the repeat of that report alone.
+  it.each<[string, () => Promise<Response>]>([
+    ['500', () => json(500, { error: 'update_failed' })],
+    ['429', limited],
+    ['wait', word('wait')],
+  ])('is still repeated after the watch registered again refuses too, when the answers were %s', async (_name, answer) => {
+    fetchMock.mockImplementation(answer)
+    const hook = mount()
+    await watchError(1)
+    await advance(30_000)
+    hide()
+    await show()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    // The question of a phone set to "ask every time" is answered seconds after the return.
+    await advance(4_000)
+    await watchError(1)
+
+    await advance(25_999)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await advance(1)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    await advance(60_000)
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+    fetchMock.mockImplementation(word('accepted'))
+    await advance(30_000)
+    await advance(600_000)
+
+    expect(bodies()).toEqual(Array(7).fill({ state: 'denied' }))
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(watchPosition).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps its pace while the same watch repeats its refusal', async () => {
+    fetchMock.mockImplementation(limited)
+    mount()
+    await watchError(1)
+
+    for (let told = 1; told <= 12; told += 1) {
+      await advance(10_000)
+      await watchError(1)
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+    fetchMock.mockImplementation(word('accepted'))
+    await advance(30_000)
+    await advance(600_000)
+
+    expect(bodies()).toEqual(Array(6).fill({ state: 'denied' }))
+  })
+
   it('is dropped when a usable fix overtook it on its way, and the next failure is reported', async () => {
     const answer = openRequest()
     const hook = mount()
