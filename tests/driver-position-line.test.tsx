@@ -352,10 +352,14 @@ const SENTENCES = [
   ],
   ['paused', 'Sharing was paused while this screen was off or another app was open. Starting again…'],
   ['offline', 'No connection to the office, so your position is not shared right now. It starts again by itself.'],
+  [
+    'waiting',
+    'Your phone has a position, but it is not shared with the partner yet. There is nothing to change on your phone. Sharing starts by itself.',
+  ],
 ] as const
 
 const CALM = ['starting', 'sharing', 'paused'] as const
-const PROBLEM = ['denied', 'unavailable', 'offline'] as const
+const PROBLEM = ['denied', 'unavailable', 'offline', 'waiting'] as const
 
 /** Every inline style of the line, as written on the elements. */
 const styles = (root: HTMLElement) =>
@@ -380,7 +384,7 @@ describe('the status line: one sentence per state (D-07)', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('exports the six sentences as one map keyed by the state', () => {
+  it('exports the seven sentences as one map keyed by the state', () => {
     expect(Object.keys(POSITION_LINE_TEXT).sort()).toEqual(SENTENCES.map(([state]) => state).sort())
   })
 

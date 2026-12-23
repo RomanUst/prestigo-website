@@ -1069,7 +1069,7 @@ describe('useDriverPosition: what the route and the network answer', () => {
     expect(fetchMock).toHaveBeenCalledTimes(7)
     await advance(1)
     expect(fetchMock).toHaveBeenCalledTimes(8)
-    expect(hook.result.current).toEqual({ state: 'starting' })
+    expect(hook.result.current).toEqual({ state: 'waiting' })
   })
 
   it('goes back to the normal pace after an accepted position', async () => {
@@ -1090,7 +1090,7 @@ describe('useDriverPosition: what the route and the network answer', () => {
   it.each([
     ['sharing', 'accepted'],
     ['starting', 'wait'],
-  ])('turns paused into %s on wait when the first answer was %s', async (expected, first) => {
+  ])('reads %s after a return answered wait when the first answer was %s', async (expected, first) => {
     fetchMock.mockImplementationOnce(word(first))
     const hook = mount()
     await fix()
@@ -1375,6 +1375,210 @@ describe('useDriverPosition: a report the route has not taken', () => {
     await advance(300_000)
 
     expect(bodies()).toEqual([{ state: 'unavailable' }, { state: 'denied' }])
+  })
+})
+
+describe('useDriverPosition: a position our server does not pass on yet', () => {
+  const reports = () => bodies().filter((body) => 'state' in body)
+  const gaveUp = async (code = 2) => {
+    await watchError(code)
+    await watchError(code)
+  }
+
+  it('reads starting over the six short retries and waiting from the seventh wait, at the same pace', async () => {
+    fetchMock.mockImplementation(word('wait'))
+    const hook = mount()
+    await fix()
+
+    for (let answered = 1; answered <= 6; answered += 1) {
+      expect(fetchMock).toHaveBeenCalledTimes(answered)
+      expect(hook.result.current).toEqual({ state: 'starting' })
+      await advance(5_000)
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(7)
+    expect(hook.result.current).toEqual({ state: 'waiting' })
+
+    for (let sends = 8; sends <= 12; sends += 1) {
+      await advance(29_999)
+      expect(fetchMock).toHaveBeenCalledTimes(sends - 1)
+      await advance(1)
+      expect(fetchMock).toHaveBeenCalledTimes(sends)
+      expect(hook.result.current).toEqual({ state: 'waiting' })
+    }
+    expect(reports()).toEqual([])
+  })
+
+  it('keeps sharing over one wait, reads waiting from the second in a row and sharing again on accepted', async () => {
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementation(word('wait'))
+
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'waiting' })
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'waiting' })
+
+    fetchMock.mockImplementation(word('accepted'))
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+
+    fetchMock.mockImplementation(word('wait'))
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it('counts a wait on both sides of a lost answer as two in a row', async () => {
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementationOnce(word('wait'))
+    await advance(30_000)
+    fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError('offline')))
+    await advance(30_000)
+    expect(hook.result.current).toEqual({ state: 'offline' })
+    fetchMock.mockImplementationOnce(word('wait'))
+
+    await advance(30_000)
+
+    expect(hook.result.current).toEqual({ state: 'waiting' })
+  })
+
+  it('stays waiting on a return to the screen: nothing was being shared', async () => {
+    const hook = mount()
+    await fix()
+    fetchMock.mockImplementation(word('wait'))
+    await advance(60_000)
+    hide()
+    openRequest()
+
+    await show()
+
+    expect(hook.result.current).toEqual({ state: 'waiting' })
+  })
+
+  it.each([
+    ['nothing was accepted yet', false, 'starting'],
+    ['a position was accepted before', true, 'sharing'],
+  ])('drops an outdated "no position" on wait when %s', async (_name, before, state) => {
+    const hook = mount()
+    if (before) await fix()
+    await gaveUp()
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    fetchMock.mockImplementation(word('wait'))
+
+    await fix()
+
+    expect(hook.result.current).toEqual({ state })
+  })
+
+  it('reads waiting for a recovered phone once the short retries are used up', async () => {
+    fetchMock.mockImplementation(word('wait'))
+    const hook = mount()
+    await fix()
+    await advance(30_000)
+    await gaveUp()
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+
+    await fix()
+
+    expect(hook.result.current).toEqual({ state: 'waiting' })
+  })
+
+  it('drops an outdated "Location is off" when the fix after the return is answered wait', async () => {
+    const hook = mount()
+    await watchError(1)
+    hide()
+    await show()
+    fetchMock.mockImplementation(word('wait'))
+
+    await fix()
+
+    expect(hook.result.current).toEqual({ state: 'starting' })
+  })
+
+  it('sends the fix of a recovered phone at once, not at the next tick', async () => {
+    const hook = mount()
+    await fix()
+    await gaveUp()
+    await advance(5_000)
+
+    await fix(LAT2, LNG2)
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(bodies()[2]).toEqual({ lat: LAT2, lng: LNG2, accuracy: 12, ageMs: 0 })
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    // Only the first fix after the give-up: the next one waits for the tick as ever.
+    await fix()
+    await advance(19_999)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await advance(10_001)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('sends it right after the report of the give-up that is still on its way', async () => {
+    const hook = mount()
+    await fix()
+    const answer = openRequest()
+    await gaveUp()
+    await fix(LAT2, LNG2)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    await answer()
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(bodies()[2]).toEqual({ lat: LAT2, lng: LNG2, accuracy: 12, ageMs: 0 })
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it('sends it right after a position sent before the give-up that is still on its way', async () => {
+    const answer = openRequest()
+    const hook = mount()
+    await fix()
+    await gaveUp()
+    await fix(LAT2, LNG2)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await answer()
+
+    expect(bodies()[1]).toEqual({ lat: LAT2, lng: LNG2, accuracy: 12, ageMs: 0 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it('sends the fix once when it arrives while the tick waits for a fresh one', async () => {
+    let give!: PositionCallback
+    const hook = mount()
+    await fix()
+    await gaveUp()
+    getCurrentPosition.mockImplementation((success: PositionCallback) => {
+      give = success
+    })
+    await advance(30_000)
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1)
+
+    await fix(LAT2, LNG2)
+    await act(async () => {
+      give(coords(LAT2, LNG2))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(bodies().slice(2)).toEqual([{ lat: LAT2, lng: LNG2, accuracy: 12, ageMs: 0 }])
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+  })
+
+  it.each([
+    ['unavailable', 2],
+    ['denied', 1],
+  ] as const)('keeps %s when a position sent before the give-up is answered wait', async (state, code) => {
+    const answer = openRequest()
+    const hook = mount()
+    await fix()
+    await gaveUp(code)
+
+    await answer(200, { status: 'wait' })
+
+    expect(hook.result.current).toEqual({ state })
   })
 })
 
