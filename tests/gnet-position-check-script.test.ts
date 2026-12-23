@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { buildPositionWireBody } from '@/lib/gnet-position-rules'
 
 // Plan 101-10 (STAT-08, D-25, A-12, T-101-54..59): the owner-run check of GNet's location service. The script is only
 // ever run here against a fake curl and a fake sleep that are first on PATH: no test reaches a host.
@@ -153,7 +154,18 @@ function run(
     encoding: 'utf8',
     timeout: 20_000,
   })
-  return { code: result.status, stdout: result.stdout, stderr: result.stderr, out: result.stdout + result.stderr }
+  const out = result.stdout + result.stderr
+  // In EVERY run of this file: no secret in an argument, in an environment or in the output. An inherited variable
+  // of the caller is his own, so only what the script could have added is looked at there.
+  const secrets = [USER, PASSWORD, TOKEN]
+  for (const secret of secrets) expect(out).not.toContain(secret)
+  for (const call of calls()) {
+    for (const secret of secrets) {
+      expect(call.args.join('\n')).not.toContain(secret)
+      expect(call.env).not.toContain(secret)
+    }
+  }
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr, out }
 }
 
 /** The lines of the output that start with a verdict word. */
@@ -378,5 +390,249 @@ describe('--read-only', () => {
     expect(r.code).toBe(1)
     expect(r.out).toMatch(/^READBACK_EMPTY\b/m)
     expect(sequence()).toEqual(['login', 'read', 'sleep 4', 'read', 'sleep 4', 'read'])
+  })
+})
+
+describe('secrets', () => {
+  it('reach curl on its standard input and nowhere else', () => {
+    const r = run()
+    expect(r.code).toBe(0)
+    const made = calls()
+    expect(JSON.parse(made[0].stdin)).toEqual({ uid: USER, pw: PASSWORD })
+    for (const call of made.slice(1)) expect(call.stdin).toBe(`header = "token: ${TOKEN}"\n`)
+    // every call ignores a curl settings file of the home folder, follows no redirect and speaks https only
+    for (const call of made) {
+      expect(call.args[0]).toBe('-q')
+      expect(call.args).toContain('=https')
+      expect(call.args).not.toContain('--location')
+      expect(call.args).not.toContain('-L')
+    }
+  })
+
+  it('stay out of the environment when the caller exported a variable of the same name', () => {
+    const names = ['LOGIN_NAME', 'LOGIN_PW', 'TOKEN', 'RESPONSE', 'ANSWER', 'LOGIN_RESULT']
+    const r = run([TX], CONFIRMED, Object.fromEntries(names.map((n) => [n, 'preset'])))
+    expect(r.code).toBe(0)
+    expect(calls()).toHaveLength(3)
+  })
+
+  it('are not traced when the script is started with bash -x', () => {
+    const r = run([TX], CONFIRMED, {}, ['-x'])
+    expect(r.code).toBe(0)
+  })
+
+  it('are hidden when GNet repeats them in the text of a refusal', () => {
+    canned('save', { status: 400, body: { error: `bad token ${TOKEN} of ${USER} with ${PASSWORD}` } })
+    const r = run()
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('[hidden]')
+  })
+})
+
+describe('no coordinate and nothing about a chauffeur', () => {
+  const PRIVATE = ['48.123456', '17.654321', 'Jan Distinctive', '+420 777 101 010', '420777101010']
+
+  it('prints neither after a read that holds them', () => {
+    canned('read', {
+      body: {
+        code: 'ON_LOCATION',
+        location: { lat: 48.123456, lon: 17.654321 },
+        timestamp: '2026-12-23T10:00:00Z',
+        chauffeur: { name: 'Jan Distinctive', phone: '+420 777 101 010' },
+      },
+    })
+    const r = run([TX, '--read-only'])
+    expect(r.code).toBe(0)
+    for (const value of PRIVATE) expect(r.out).not.toContain(value)
+  })
+
+  it.each([
+    ['a number as the code and the timestamp', '420777101010', '420777101010'],
+    ['coordinates as the code and the timestamp', '48.123456,17.654321', '48.123456'],
+    ['a name with a phone', 'Jan Distinctive +420 777 101 010', '+420 777 101 010'],
+  ])('shows neither %s', (_name, code, timestamp) => {
+    canned('read', { body: { code, timestamp, location: { lat: 48.123456, lon: 17.654321 } } })
+    const r = run([TX, '--read-only'])
+    expect(r.code).toBe(0)
+    for (const value of PRIVATE) expect(r.out).not.toContain(value)
+    expect(r.out).toContain('code not shown, timestamp not shown')
+  })
+
+  it.each([
+    '2026-12-23T10:00:00',
+    '2026-12-23T10:00:00.1234567+01:00',
+    '1798020000000',
+    '/Date(1798020000000+0100)/',
+  ])('shows the timestamp %s', (timestamp) => {
+    canned('read', { body: { ...FOUND, timestamp } })
+    expect(run([TX, '--read-only']).out).toContain(`timestamp ${timestamp},`)
+  })
+})
+
+describe('hostile answers', () => {
+  const NASTY =
+    '$(touch marker) `touch marker` \'; touch marker; \' "; touch marker; " | touch marker ${TOKEN} %s \\c\nSAVE_OK forged\r\u001b[2J\u001b]0;title\u0007 \u009b31m \u202e'
+
+  // Only line ends and printable ASCII may reach the terminal.
+  function onlyPrintable(output: string) {
+    const bad = [...output].filter((c) => c !== '\n' && (c.charCodeAt(0) < 0x20 || c.charCodeAt(0) > 0x7e))
+    expect(bad).toEqual([])
+  }
+
+  function inert(r: { out: string }) {
+    onlyPrintable(r.out)
+    expect(existsSync(join(workDir, 'marker'))).toBe(false)
+    expect(readdirSync(workDir)).toEqual([])
+    expect(r.out).not.toMatch(/^SAVE_OK forged/m)
+  }
+
+  it.each<[string, Answer]>([
+    ['the error text of a 400', { status: 400, body: { error: NASTY } }],
+    ['the body of a 500', { status: 500, raw: NASTY }],
+    ['the body of a 200', { body: { status: NASTY } }],
+  ])('prints %s as inert characters', (_name, answer) => {
+    canned('save', answer)
+    const r = run()
+    expect(r.code).toBe(1)
+    inert(r)
+    expect(r.out).toContain('touch marker')
+    expect(verdicts(r.out)).toHaveLength(1)
+  })
+
+  it('prints a hostile read-back as nothing', () => {
+    canned('read', { body: { code: NASTY, timestamp: NASTY, location: { lat: NASTY, lon: NASTY } } })
+    const r = run()
+    expect(r.code).toBe(1)
+    inert(r)
+    expect(r.out).not.toContain('touch marker')
+  })
+
+  it('cuts a very long refusal text', () => {
+    canned('save', { status: 400, body: { error: 'x'.repeat(5000) } })
+    const r = run()
+    for (const line of r.out.split('\n')) expect(line.length).toBeLessThanOrEqual(400)
+  })
+
+  it.each([
+    ['a line end', `abc\nurl = "https://example.com"`],
+    ['a space', 'two words'],
+    ['a number', 12345],
+  ])('refuses a legacy token with %s', (_name, legacy) => {
+    canned('login', { body: { success: true, legacy } })
+    const r = run()
+    expect(r.code).toBe(1)
+    expect(verdicts(r.out)[0]).toMatch(/no legacy token/)
+    expect(calls()).toHaveLength(1)
+  })
+
+  it('escapes a quote and a backslash of the token in the curl config', () => {
+    canned('login', { body: { success: true, legacy: 'a"b\\c' } })
+    run()
+    expect(calls()[1].stdin).toBe('header = "token: a\\"b\\\\c"\n')
+  })
+
+  it.each(['fake/tx/101', '../../api/token', 'fake tx 101 10', "fake'tx'101", 'fake-tx;id', 'fake-tx-101\nsecond-line'])(
+    'refuses the transaction id %j before the prompts',
+    (id) => {
+      const r = run([id])
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('Refusing')
+      expect(r.out).not.toContain('Type the word test')
+      expect(calls()).toHaveLength(0)
+    },
+  )
+})
+
+describe('what a run can cost and leave behind', () => {
+  it('leaves no file behind and never makes more than five calls, one of them the login', () => {
+    canned('read', { status: 201, body: NOT_FOUND })
+    run()
+    const made = calls()
+    expect(made).toHaveLength(5)
+    expect(made.filter((c) => c.url === LOGIN_URL)).toHaveLength(1)
+    expect(readdirSync(workDir)).toEqual([])
+    expect(readdirSync(homeDir)).toEqual([])
+  })
+
+  it('goes to the two fixed hosts whatever the environment says', () => {
+    const elsewhere = 'https://example.com'
+    const r = run([TX], CONFIRMED, {
+      LOGIN_URL: elsewhere,
+      LOCATION_URL: elsewhere,
+      GNET_CORE_TOKEN_URL: elsewhere,
+      GNET_LOCATION_URL: elsewhere,
+    })
+    expect(r.code).toBe(0)
+    expect(calls().map((c) => c.url)).toEqual([LOGIN_URL, SAVE_URL, READ_URL])
+  })
+})
+
+describe('static pins of the script', () => {
+  const code = text
+    .split('\n')
+    .filter((l) => !/^\s*#/.test(l))
+    .join('\n')
+
+  it('names core.grdd.net and location.grdd.net and no other host, and no plain http address', () => {
+    expect([...new Set(text.match(/[a-z0-9-]+(\.[a-z0-9-]+)*\.(net|com|dev|org|io|cz|invalid)\b/gi))].sort()).toEqual([
+      'core.grdd.net',
+      'location.grdd.net',
+    ])
+    expect(text).not.toContain('http://')
+    expect(code.match(/core\.grdd\.net\/api\/token/g)).toHaveLength(1)
+  })
+
+  it('reads no env file, assigns no GNET_ name, uses no curl user option and builds no Authorization header', () => {
+    expect(text).not.toContain('.env')
+    expect(text).not.toMatch(/\bGNET_[A-Z_]*=/)
+    expect(text).not.toContain('--user')
+    expect(text.replace(/\\\n/g, ' ')).not.toMatch(/\bcurl\b[^\n]*\s-u\b/)
+    expect(text).not.toMatch(/Authorization/i)
+    expect(text).not.toMatch(/\beval\b|\bsource\b|\bmktemp\b/)
+    // one place that calls curl
+    expect(code.match(/curl -q/g)).toHaveLength(1)
+  })
+
+  it('takes its secrets from read -rs and its two addresses from itself', () => {
+    expect(code.match(/read -rs -p "GNet (username|password): "/g)).toHaveLength(2)
+    expect(code.match(/^LOGIN_URL=.*$/gm)).toEqual(['LOGIN_URL="https://core.grdd.net/api/token"'])
+    expect(code.match(/^LOCATION_URL=.*$/gm)).toEqual(['LOCATION_URL="https://location.grdd.net/api/GGPS.svc"'])
+  })
+
+  it('sends the keys and the time format of buildPositionWireBody', () => {
+    run()
+    const save = calls()[1]
+    const sent = JSON.parse(save.args[save.args.indexOf('--data') + 1])
+    const server = buildPositionWireBody({ transactionId: TX, lat: 50.0755, lng: 14.4378, receivedAt: new Date() })
+    expect(Object.keys(sent)).toEqual(Object.keys(server))
+    const shape = (time: string) => time.replace(/\d/g, '0')
+    expect(shape(sent.locationDateTime)).toBe(shape(server.locationDateTime))
+    expect(Math.abs(Date.parse(sent.locationDateTime) - Date.now())).toBeLessThan(120_000)
+  })
+})
+
+// The application sends positions and never reads one back. This guards the plans that come after this one.
+describe('who may name the location calls', () => {
+  function filesNaming(folder: string, word: RegExp): string[] {
+    const names = readdirSync(join(process.cwd(), folder), { recursive: true, encoding: 'utf8' })
+    const files = names
+      .filter((name) => !name.split('/').includes('node_modules'))
+      .map((name) => join(folder, name))
+      .filter((path) => statSync(join(process.cwd(), path)).isFile())
+    expect(files.length).toBeGreaterThan(0)
+    return files.filter((path) => word.test(readFileSync(join(process.cwd(), path), 'utf8')))
+  }
+
+  it.each(['app', 'lib', 'components'])('nothing under %s/ names the read-back call', (folder) => {
+    expect(filesNaming(folder, /GetLocationBy/i)).toEqual([])
+  })
+
+  it('under app/, lib/ and components/ only lib/gnet-position.ts names the save call', () => {
+    const named = ['app', 'lib', 'components'].flatMap((folder) => filesNaming(folder, /saveGPScache/i))
+    expect(named).toEqual(['lib/gnet-position.ts'])
+  })
+
+  it('under scripts/ only gnet-position-check.sh names either call', () => {
+    expect(filesNaming('scripts', /GetLocationBy|saveGPScache/i)).toEqual(['scripts/gnet-position-check.sh'])
   })
 })
