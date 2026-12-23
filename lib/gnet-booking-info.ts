@@ -185,6 +185,9 @@ export async function attachGnetInfo<
   // stay as they are.
   if (isGnetPositionEnabled()) {
     try {
+      // The map above keeps one record per booking; a booking with two must be told apart (A-10).
+      const recordsOf = new Map<string, number>()
+      for (const r of data) recordsOf.set(r.booking_id, (recordsOf.get(r.booking_id) ?? 0) + 1)
       const summaries = await loadPositionSummaries(
         data.map((r) => {
           const own = bookingById.get(r.booking_id)
@@ -193,6 +196,7 @@ export async function attachGnetInfo<
             status: own?.status ?? null,
             driverId: own?.driver_id ?? null,
             exchangeClosed: Boolean(r.exchange_closed_at),
+            gnetRows: recordsOf.get(r.booking_id) ?? 1,
             ledger: ledgerByBooking === null ? null : (ledgerByBooking.get(r.booking_id) ?? []),
           }
         }),
