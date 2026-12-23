@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-15-PLAN.md
-last_updated: "2026-12-23T01:28:24.735Z"
+stopped_at: Completed 101-16-PLAN.md
+last_updated: "2026-12-23T01:35:18.310Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: 1b8522214c7fdc2991b3fd6271bfdd80834a35b8
+state_head: 1b84543fd7203e1b2beef4b821bf2d64ccfac16a
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 163
-  completed_plans: 152
+  completed_plans: 153
   percent: 13
 ---
 
@@ -397,6 +397,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-12: six GNet questions (5 to 10) added to the unsent support e-mail in 99-OWNER-ACTIONS.md, FI-17 in its subject
 - [Phase 101]: 101-15: the token renewal pause is its own column (gps_renew_paused_until), starts on http_401 only when none runs and is never extended (provisional)
 - [Phase 101]: 101-15: gps_last_error always takes the newest code; migration 123 changed in place, ten gps_ columns, smoke has 37 steps
+- [Phase 101]: 101-16: the account slot is taken right before every request to the location service; a repeat after a 401 needs a slot of its own, else the send ends as http_401
+- [Phase 101]: 101-16: no redirect of the location service is followed; a 3xx is the failure code redirect, no refusal
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -588,8 +590,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T01:28:24.512Z
-Stopped at: Completed 101-15-PLAN.md
+Last session: 2026-12-23T01:35:18.064Z
+Stopped at: Completed 101-16-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -814,6 +816,7 @@ Resume file: None
 | Phase 101 P10 | 8 min | 3 tasks | 2 files |
 | Phase 101 P12 | 5min | 3 tasks | 2 files |
 | Phase 101 P15 | 5min | 2 tasks | 3 files |
+| Phase 101 P16 | 5 min | 2 tasks | 2 files |
 
 ## Operator Next Steps
 
