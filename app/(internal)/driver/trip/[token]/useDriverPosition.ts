@@ -25,6 +25,11 @@ import {
  * gets one fresh fix whenever the stored one is older than 20 seconds.
  *
  * It makes its own requests to the position path only and shares nothing with the trip's steps.
+ *
+ * The hook gives up, and tells dispatch why without a place, on a refusal of Location, on two errors in a row, after a
+ * first minute without a usable fix and when the held fix has grown too old to send. Errors a hidden page gets are not
+ * counted. A report is repeated at the pace of the send loop until the route answers `accepted`, the phone has a
+ * usable fix again, or the hook stops; a repeat reads nothing from the phone.
  */
 
 export type DriverPositionState = 'off' | 'starting' | 'sharing' | 'denied' | 'unavailable' | 'paused' | 'offline'
@@ -113,7 +118,8 @@ export function useDriverPosition({
     /** The phone state dispatch already knows about; forgotten once a position is accepted. */
     let reported: PositionOffState | null = null
     let toReport: PositionOffState | null = null
-    /** A report that found no connection: once more on the next send or event. */
+    /** A report on its way, and one the route has not taken: once more after the send interval, or on an event. */
+    let sending: PositionOffState | null = null
     let unsent: PositionOffState | null = null
     let accepted = false
     let waitRetries = 0
@@ -210,11 +216,10 @@ export function useDriverPosition({
       sampleRef.current = { lat, lng, accuracy, at: Date.now() }
       errorsInRow = 0
       denied = false
-      // A report that never arrived is out of date now; dispatch does not know it, so a later failure is new.
-      if (unsent) {
-        if (reported === unsent) reported = null
-        unsent = null
-      }
+      // A report the route has not taken is out of date now; dispatch may not know it, so a later failure is new.
+      if (reported === (toReport ?? unsent ?? sending)) reported = null
+      toReport = null
+      unsent = null
       return true
     }
 
@@ -302,12 +307,16 @@ export function useDriverPosition({
       }
     }
 
-    // The answer to a report never changes the state, except to stop.
+    // The answer to a report never changes the state, except to stop. Only `accepted` takes it: anything else, also
+    // `wait` (the report was not stored), keeps it for the next try.
     const sendReport = async (off: PositionOffState) => {
       toReport = null
+      sending = off
       const answer = await post({ state: off })
-      if (stopped || stopOn(answer)) return
-      if (answer === 'lost') unsent = off
+      sending = null
+      if (stopped || stopOn(answer) || answer === 'accepted') return
+      // Not when the phone has meanwhile recovered or failed in another way.
+      if (reported === off && toReport === null) unsent = off
     }
 
     /** Sends the newest fix. Returns the delay to the next send when it is not the normal one. */
@@ -362,10 +371,12 @@ export function useDriverPosition({
         unsent = null
       }
       let sent = false
+      let reportSent = false
       let delay: number | undefined
       try {
         while (!stopped && !hidden()) {
           if (toReport) {
+            reportSent = true
             await sendReport(toReport)
           } else if (looping && !sent && (positionDue || timer === null)) {
             sent = true
@@ -377,7 +388,8 @@ export function useDriverPosition({
         }
       } finally {
         busy = false
-        if (looping && (sent || timer === null)) schedule(delay)
+        // The next run belongs to the position loop or, while that is off, to a report the route has not taken.
+        if (looping ? sent || timer === null : unsent !== null && (reportSent || timer === null)) schedule(delay)
       }
     }
 
