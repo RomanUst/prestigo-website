@@ -24,7 +24,7 @@ Sections: 1 where things stand, 2 choices, 3 your questions, 4 assumptions about
 - Five empty record files in `.planning/phases/102-certification-run-pilot/`: `102-DEPLOY-GATE.md`,
   `102-ROBOT-RUNS.md`, `102-FI8-SECOND-SENDER.md`, `102-PILOT-TRIP.md`, `102-SIGNOFF.md` (with the draft of the
   sign-off request).
-- The readiness list with 36 findings: `102-READINESS.md`, in the same folder.
+- The readiness list with 37 findings: `102-READINESS.md`, in the same folder.
 
 **What you can do today:** read the procedure; confirm or change section 2; answer what you can in section 3; send the
 e-mail to GNet with the further questions of section 7; ask GNet again about the second test sender and the pilot.
@@ -397,6 +397,10 @@ it. Where no question or choice decides it, the recommended way of the readiness
 - **F-35** The office cannot see the position switch before a trip. Recommended: take it from the run record.
 - **F-36** Restoring a wrongly marked partner can be blocked. Recommended: assign nobody on such a booking. If it
   happened, the driver declines if he still can, else call the assistant. No database change is planned for this.
+- **F-37** The server lets a pending GNet booking be cancelled from the phone list cards or the board, and GNet is sent
+  CANCEL instead of your refusal with a reason (read from the code, never tried). In a run and in the pilot work from the
+  booking card: refuse with "Decline reservation" there, and never use the status buttons on the list cards or "Move to"
+  on a pending GNet booking. It is closed only by a product change. Recommended: plan it on its own, before the pilot.
 
 ## 6. Your steps, in order
 

@@ -39,7 +39,7 @@ The steps themselves are in the run procedure, `docs/gnet/GNET-ПРОЦЕДУР�
 | S4 step 0, after the gate is open | Position check | `scripts/gnet-position-check.sh`; admin > Bookings > status list | Not run; not released; needs a test reservation that is EN_ROUTE; GNet may refuse our login | F-03, F-13 |
 | S4 step 0, after the gate is open | Upstash reading | `101-OWNER-ACTIONS.md` section 7 | Not read | F-03 |
 | S4 step 0, after the gate is open | Position switch | Setting `GNET_POSITION_SHARING`, set by the owner in Vercel | Off; waits for the position check | F-03, F-35 |
-| S5 robot run | General rules and the record | GNet portal (robot); `102-ROBOT-RUNS.md` | Not released; migrations not applied; no run recorded; robot screen known only from old notes | F-14, F-15, F-16 |
+| S5 robot run | General rules and the record | GNet portal (robot); `102-ROBOT-RUNS.md` | Not released; migrations not applied; no run recorded; robot screen known only from old notes | F-14, F-15, F-16, F-37 |
 | S6.1 robot run | Case Full lifecycle | Admin > Bookings (status list, Driver and vehicle, GNet status delivery, GNet evidence, Close trip); admin > GNet > Exchange log; driver trip screen | Not released; migrations not applied; no run | F-04, F-05, F-06, F-18, F-19, F-20, F-21, F-22 |
 | S6.2 robot run | Case Pickup update after confirm | Admin > Bookings (Partner changes, GNet evidence); Exchange log | Not released; migrations not applied; no run; what the robot changes is unknown | F-25, F-26 |
 | S6.3 robot run | Case Cancel after confirm | Admin > Bookings (Partner changes, GNet evidence); Exchange log | Not released; migrations not applied; no run | F-17, F-25 |
@@ -53,7 +53,7 @@ The steps themselves are in the run procedure, `docs/gnet/GNET-ПРОЦЕДУР�
 | S9 second sender | Scenario and FI-8 grade | GNet portal; `102-FI8-SECOND-SENDER.md` | NOT RUN; how the scenario starts is unknown (waits for GNet) | F-08, F-29 |
 | S10 newly connected partner | New partner mark, office e-mail, review | Admin > GNet > Partners; admin > Bookings; office mailbox | Never tried on production (`95-UAT.md`); what GNet means by the words is not recorded (waits for GNet) | F-32 |
 | S11 pilot trip | Before the day | Admin > GNet > Partners and Vehicle types; admin > Drivers, Fleet, Pricing | Waits for GNet to open the pilot; not released | F-34, F-35 |
-| S11 pilot trip | Confirm with price, assign | Admin > Bookings (Partner price, Assign driver) | Waits for GNet; not released; migrations not applied | |
+| S11 pilot trip | Confirm with price, assign | Admin > Bookings (Partner price, Assign driver) | Waits for GNet; not released; migrations not applied | F-37 |
 | S11 pilot trip | Driver steps and positions | Driver trip screen; GNet status delivery | Waits for GNet; not released; migrations not applied; switch off | F-35 |
 | S11 pilot trip | Close with real charges | Admin > Bookings > Close trip | Waits for GNet; not released | |
 | S11 pilot trip | Record and LV-1 grade | `102-PILOT-TRIP.md` | NOT RUN; who grades is unknown (waits for GNet) | F-08, F-33 |
@@ -363,6 +363,21 @@ A finding is a step of the procedure for which there is no tool or screen, or a 
 - **Why it matters:** S14 cases 8 to 10. The partner's reservations stay marked as test.
 - **Options:** the test driver declines the offer if he has not accepted it yet; the orchestrator clears it with one database change on the owner's yes; a control is built later.
 - **Recommended (provisional):** assign nobody on a wrongly marked partner's booking (S14 case 8). If it happened, the driver declines if he still can, else the owner calls the assistant.
+- **Built in this phase: no**
+
+### F-37. A pending GNet booking can be cancelled from the list cards and the board
+
+The server lets this wrong move through: a pending GNet booking is cancelled and GNet is sent CANCEL. Found by the first pass over the procedure review and then read through to the server; it was not tried.
+
+- **What the code does:**
+  - The list cards on a narrow screen (a phone) offer "Cancelled" on a pending GNet booking: their buttons come from the plain transition list (`components/admin/BookingsTable.tsx`, mobile cards). The booking card filters that option out (`components/admin/BookingDetailPanel.tsx`).
+  - One tap sends it, with no dialog: a GNet booking has no money, so the move is direct (`components/admin/bookingMoves.ts`).
+  - `PATCH /api/admin/bookings` refuses "cancelled" only for a booking with a card or a payment. The status service allows pending to cancelled and has no partner check for it (`lib/booking-status-service.ts`); the push plan accepts CANCEL for a cancelled booking (`gnet_push_plan`, migration 112).
+  - The board's "Move to" offers it too. There the cancel dialog opens first and advises "Decline reservation"; if it is confirmed, the cancel route also lets it through and sends CANCEL (`lib/payments/cancel.ts`).
+  - GNet gets CANCEL, not REJECT: no reason travels with it and the booking is not marked "Declined by us". A status cannot be moved back (F-21). What GNet does with a CANCEL for a reservation that was never confirmed is not known.
+- **Why it matters:** S5, S6 and S11. In a robot run one slip spoils the case. In the pilot it is a real cancel sent to a real partner.
+- **Options:** (a) hide "Cancelled" for a pending GNet booking on the list cards and the board, as the booking card does (screens only; a tab opened earlier can still send it); (b) the server refuses "cancelled" for a pending partner booking in both admin routes and points to "Decline reservation"; (c) change nothing and work from the booking card only.
+- **Recommended (provisional):** (c) until something is built: in a run and in the pilot refuse only with "Decline reservation" on the booking card, and never use the status buttons on the list cards or "Move to" on a pending GNet booking. What closes the finding is (a) together with (b), with tests: a small product change planned on its own, before the pilot.
 - **Built in this phase: no**
 
 ### Gaps of the plan summaries that have no number of their own
