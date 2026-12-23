@@ -113,12 +113,12 @@ export function useDriverPosition({
   const active = enabled && isPositionWindowStatus(status)
   const [state, setState] = useState<DriverPositionState>('off')
   const sampleRef = useRef<Sample | null>(null)
-  /** Set by `unavailable` and `invalid_token`: no new attempt for the life of the component. */
-  const stoppedForGoodRef = useRef(false)
+  /** The token `unavailable` or `invalid_token` was given for: no new attempt for it while the component lives. */
+  const stoppedTokenRef = useRef<string | null>(null)
 
   // One effect owns the whole life of an activation; its cleanup is the stop.
   useEffect(() => {
-    if (!active || stoppedForGoodRef.current) return
+    if (!active || stoppedTokenRef.current === token) return
     let stopped = false
     let watchId: number | null = null
     let lock: WakeLockSentinel | null = null
@@ -204,7 +204,7 @@ export function useDriverPosition({
     /** The answers that end the sharing; true when this was one of them. */
     const stopOn = (answer: Answer) => {
       if (answer !== 'closed' && answer !== 'unavailable' && answer !== 'invalid_token') return false
-      if (answer !== 'closed') stoppedForGoodRef.current = true
+      if (answer !== 'closed') stoppedTokenRef.current = token
       halt()
       setState('off')
       if (answer === 'invalid_token') router.refresh()
