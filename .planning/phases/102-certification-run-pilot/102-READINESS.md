@@ -133,12 +133,12 @@ A finding is a step of the procedure for which there is no tool or screen, or a 
 - **Recommended (provisional):** by hand. Decide about an export only if GNet asks for more than the eleven baseline items.
 - **Built in this phase: no**
 
-### F-08. Five questions for GNet are not in the unsent e-mail
+### F-08. Nine questions for GNet are not in the unsent e-mail
 
-- **What is missing:** these are not among the ten questions: what GNet does on an HTTP 503 from our endpoint (RB-15, deferred in `95-UAT.md` to "before certification"); how FI-30 is graded (RB-10); how the FI-8 scenario is started and which account number the second sender uses (RB-12); where evidence is handed over; how the pilot is opened and graded (RB-14).
+- **What is missing:** these are not among the ten questions: what GNet does on an HTTP 503 from our endpoint (RB-15, deferred in `95-UAT.md` to "before certification"); how FI-30 is graded (RB-10); how the FI-8 scenario is started and which account number the second sender uses (RB-12); where evidence is handed over; how the pilot is opened and graded (RB-14). These are questions 11 to 15 of the owner page. Writing the procedure added four more, 16 to 19: how FI-18 is graded for a decline or a skipped step (RB-09); whether an FI-17 warning blocks the sign-off; what "newly connected partner" means (RB-17); how the sign-off is given and by whom (RB-22).
 - **Why it matters:** S6.6, S7, S9, S11. Without the answers some steps cannot be planned or graded.
-- **Options:** add the five questions when the e-mail is sent; send them as a second e-mail; ask only when a step blocks.
-- **Recommended (provisional):** add the five questions when the e-mail is sent. `99-OWNER-ACTIONS.md` is not edited: the added questions stay on the Phase 102 owner page.
+- **Options:** add the questions when the e-mail is sent; send them as a second e-mail; ask only when a step blocks.
+- **Recommended (provisional):** add 11 to 15, and 18 and 19, when the e-mail is sent; send 16 and 17 only if the report calls for them. `99-OWNER-ACTIONS.md` is not edited: the added questions stay on the Phase 102 owner page.
 - **Built in this phase: no**
 
 ### F-09. The robot's partner records are not named anywhere

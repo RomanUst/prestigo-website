@@ -274,7 +274,7 @@ q09=
 
 q10=
 
-**Q-11.** Has the ten-question e-mail to GNet been sent? If not, when - and with the five more questions of this page?
+**Q-11.** Has the ten-question e-mail to GNet been sent? If not, when - and with the further questions of section 7 (nine, numbered 11 to 19; 16 and 17 only if needed)?
 
 The procedure relies on its questions 1 and 4 (what turns "Needs review" into Pass, and in which form the evidence is
 wanted) for the update case, the cancel case and the evidence (sections S6.2, S6.3 and S7).
@@ -367,7 +367,7 @@ it. Where no question or choice decides it, the recommended way of the readiness
 - **F-05** The robot's step time may not fit FI-17. Recommended: tell the assistant what the robot does in the first run.
 - **F-06** The corrected close stays out of the graded case. Decided by: item 9.
 - **F-07** Evidence is copied and photographed by hand. Recommended: by hand.
-- **F-08** Five questions for GNet are not in the unsent e-mail. Decided by: Q-11.
+- **F-08** Nine questions for GNet are not in the unsent e-mail (section 7). Decided by: Q-11.
 - **F-09** The robot's partner records are not named anywhere. Decided by: Q-03.
 - **F-10** Decline and step skip have no robot case. Decided by: item 12; question 16.
 - **F-11** The purge leaves CRM, identity and chat records. Decided by: Q-09.
@@ -454,10 +454,11 @@ assistant writes the record files from what you report; you write nothing into t
    you chose in Q-05, read the list, then run the removal yourself.
    - Procedure: S13. Live plan: 102-13. Record: `102-SIGNOFF.md`, section "After the sign-off".
 
-## 7. Five more questions for GNet
+## 7. Nine more questions for GNet
 
-Add them to the e-mail of section 1 of `99-OWNER-ACTIONS.md` when you send it. If that e-mail has already gone, send
-these five as a short follow-up. They carry no price, no password and no passenger data.
+They are numbered 11 to 19: 11 to 15 go now, 18 and 19 can go with them, 16 and 17 are sent only if needed. Add them to
+the e-mail of section 1 of `99-OWNER-ACTIONS.md` when you send it. If that e-mail has already gone, send them as a short
+follow-up. They carry no price, no password and no passenger data.
 
 > 11. If our Farm In endpoint answers HTTP 503 during an outage on our side, does GNet retry the request, and does the Integration Robot count it against us?
 > 12. FI-30 "Lost NEW acknowledgement" reads "Needs review" in report 0494892c-43b5-469e-a06a-87c3073e9e72, and the robot's Farm In list has no case for it. How is this check graded, and what should we send you?
@@ -518,7 +519,7 @@ Each live plan stays open, without a summary, until its step really happened.
 
 - [ ] Your answers to Q-01 to Q-14 (section 3)
 - [ ] Your confirmation of the provisional choices (section 2)
-- [ ] The ten-question e-mail and the five more questions sent to GNet
+- [ ] The ten-question e-mail and the further questions of section 7 (nine; 16 and 17 only if needed) sent to GNet
 - [ ] GNet's answers
 - [ ] 102-08: deploy day and the test set-up (`102-DEPLOY-GATE.md`)
 - [ ] 102-09: step 0, the robot run, its grading and any re-run (`102-ROBOT-RUNS.md`)
