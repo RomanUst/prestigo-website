@@ -16,22 +16,55 @@ function positionOf(booking: PositionBooking): GnetPositionSummary | null {
   return booking.gnet?.position ?? null
 }
 
-/** The one sentence of the booking view. */
+/** Our own failure codes. The value travelled through the database, so it is checked again before it is shown. */
+const ERROR_CODE = /^[a-z0-9_]{1,40}$/
+
+/** The one sentence of the booking view. A state this screen does not know reads as not read, never as silence. */
 export function positionLineText(position: GnetPositionSummary, formatTime: (iso: string) => string): string {
   switch (position.state) {
     case 'arriving': {
-      return `Driver position: arriving. Last sent to GNet ${formatTime(position.lastDeliveredAt as string)}, ${position.deliveredCount} sent so far.`
+      const at = position.lastDeliveredAt ? `Last sent to GNet ${formatTime(position.lastDeliveredAt)}, ` : ''
+      return `Driver position: arriving. ${at}${position.deliveredCount} sent so far.`
     }
+    case 'none': {
+      const code = position.errorCode && ERROR_CODE.test(position.errorCode) ? ` Last error: ${position.errorCode}.` : ''
+      return `Driver position: none for ${position.silentMinutes} min.${code}`
+    }
+    case 'not_shared':
+      return position.phoneState === 'denied'
+        ? "Driver position: not shared. Location is refused on the driver's phone."
+        : "Driver position: not shared. The driver's phone has no position."
+    case 'waiting':
+      return position.waitingFor === 'en_route'
+        ? 'Driver position: waiting. EN_ROUTE has not reached GNet yet.'
+        : "Driver position: waiting for the first position from the driver's phone."
+    case 'not_started':
+      return 'Driver position: not started.'
+    case 'ended':
+      return 'Driver position: ended.'
     default:
       return 'Driver position: could not be read.'
   }
+}
+
+// The two states that want the office's attention are amber; the quiet ones read like the other notes of the block.
+const attentionStyle: React.CSSProperties = { color: 'var(--status-amber-fg)' }
+const quietStyle: React.CSSProperties = { fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' }
+
+function lineStyle(state: GnetPositionSummary['state']): React.CSSProperties {
+  const tone = state === 'arriving' ? {} : state === 'none' || state === 'not_shared' ? attentionStyle : quietStyle
+  return { overflowWrap: 'anywhere', ...tone }
 }
 
 export function GnetPositionLine({ booking }: { booking: PositionBooking }) {
   const position = positionOf(booking)
   if (!position) return null
   return (
-    <span data-testid={`gnet-position-line-${booking.id}`} data-state={position.state}>
+    <span
+      data-testid={`gnet-position-line-${booking.id}`}
+      data-state={position.state}
+      style={lineStyle(position.state)}
+    >
       {positionLineText(position, formatPushTime)}
     </span>
   )
