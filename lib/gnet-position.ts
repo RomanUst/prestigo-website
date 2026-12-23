@@ -12,10 +12,12 @@
  * per login or per company, so there is ONE slot for the whole account: a single plain command (SET NX PX 1000), not
  * the rate limiter, whose script is billed as several. It is taken as the LAST step before EACH request to the location
  * service, with the token already in hand, so it spaces the requests that reach GNet and not the moments a send began:
- * a slow cache read or a sign-in cannot bring two requests of our account closer than a second. It fails CLOSED towards
- * GNet: a taken slot is slot_busy; an error, an answer that is not ok or not a clear OK, an answer slower than one
- * second or no Upstash at all is slot_unavailable. In both cases nothing goes to the location service and the position
- * is dropped, not delayed, although its token was read (or signed in for) already. An Upstash outage therefore pauses
+ * a slow cache read or a sign-in cannot bring two requests of our account closer than a second. What is left: the second
+ * counts from when Upstash set the key and the request starts when the answer is back, so the gap can be shorter by
+ * the difference between two such answers (normally milliseconds, never a full second). It fails CLOSED towards GNet:
+ * a taken slot is slot_busy; an error, an answer that is not ok or not a clear OK, an answer slower than one second or
+ * no Upstash at all is slot_unavailable. In both cases nothing goes to the location service and the position is
+ * dropped, not delayed, although its token was read (or signed in for) already. An Upstash outage therefore pauses
  * positions; the driver was answered before the send started and the status push takes another route. Without Upstash
  * configured a send ends as token_wait when no token is in memory (there is no sign-in guard either) and as
  * slot_unavailable when one is: nothing is requested anywhere.
