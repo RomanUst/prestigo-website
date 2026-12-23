@@ -495,23 +495,30 @@ describe('useDriverPosition: a phone that gives no fix the route would take', ()
     expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
-  it.each([
-    ['still sends', 60_000, 'sharing'],
-    ['gives up on', 60_001, 'unavailable'],
-  ])('%s a held fix that is %s ms old', async (_name, age, state) => {
+  it('still sends a held fix that is 60000 ms old', async () => {
+    mount()
+    await fix()
+    coarseFreshFix()
+    hide()
+    await advance(60_000)
+
+    await show()
+
+    expect(bodies()[1]).toEqual({ lat: LAT, lng: LNG, accuracy: 12, ageMs: 60_000 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops a held fix that is 60001 ms old on the return without giving up', async () => {
     const hook = mount()
     await fix()
     coarseFreshFix()
     hide()
-    await advance(age)
+    await advance(60_001)
 
     await show()
 
-    expect(bodies()[1]).toEqual(
-      state === 'sharing' ? { lat: LAT, lng: LNG, accuracy: 12, ageMs: age } : { state: 'unavailable' },
-    )
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    if (state === 'unavailable') expect(hook.result.current).toEqual({ state })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(hook.result.current).toEqual({ state: 'paused' })
   })
 
   it('does not fire the start timer once a usable fix arrived', async () => {
@@ -536,7 +543,7 @@ describe('useDriverPosition: a phone that gives no fix the route would take', ()
     expect(bodies()).toEqual([{ state: 'denied' }])
   })
 
-  it('decides nothing while the page is hidden and gives up 60 seconds later', async () => {
+  it('decides nothing while the page is hidden and gives up 60 seconds after the return', async () => {
     const hook = mount()
     await advance(30_000)
     hide()
@@ -544,7 +551,7 @@ describe('useDriverPosition: a phone that gives no fix the route would take', ()
     expect(fetchMock).not.toHaveBeenCalled()
 
     await show()
-    await advance(49_999)
+    await advance(59_999)
     expect(hook.result.current).not.toEqual({ state: 'unavailable' })
     expect(fetchMock).not.toHaveBeenCalled()
 
@@ -783,6 +790,129 @@ describe('useDriverPosition: a hidden page says nothing about the phone', () => 
 
     expect(hook.result.current).toEqual({ state })
     expect(watchPosition).toHaveBeenCalledTimes(watches)
+  })
+})
+
+describe('useDriverPosition: only shown time counts against the phone', () => {
+  const coarseFreshFix = () =>
+    getCurrentPosition.mockImplementation((success: PositionCallback) => success(coords(LAT, LNG, 1500)))
+  const reports = () => bodies().filter((body) => 'state' in body)
+  const away = async (ms: number) => {
+    hide()
+    await advance(ms)
+    await show()
+  }
+
+  it('gives the first fix a full shown minute when the driver left right after "On my way"', async () => {
+    const hook = mount()
+    await advance(5_000)
+
+    await away(113_000)
+    await advance(59_999)
+    expect(hook.result.current).toEqual({ state: 'starting' })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    await advance(1)
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies()).toEqual([{ state: 'unavailable' }])
+  })
+
+  it('runs no minute while the page is hidden', async () => {
+    visibility = 'hidden'
+    mount()
+    await flush()
+    expect(vi.getTimerCount()).toBe(0)
+
+    await show()
+    expect(vi.getTimerCount()).toBe(1)
+    hide()
+
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(300_000)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, () => void]>([
+    [
+      'fails with a timeout',
+      () => {
+        coarseFreshFix()
+        getCurrentPosition.mockImplementationOnce((_success: PositionCallback, failure: PositionErrorCallback) =>
+          failure({ code: 3, message: 'x' } as GeolocationPositionError),
+        )
+      },
+    ],
+    [
+      'finds no position',
+      () => {
+        coarseFreshFix()
+        getCurrentPosition.mockImplementationOnce((_success: PositionCallback, failure: PositionErrorCallback) =>
+          failure({ code: 2, message: 'x' } as GeolocationPositionError),
+        )
+      },
+    ],
+    ['is coarse', coarseFreshFix],
+    ['never answers', () => getCurrentPosition.mockImplementation(() => {})],
+  ])('lets the minute from the return decide when the fresh fix after 90 s away %s', async (_name, phone) => {
+    const hook = mount()
+    await fix()
+    phone()
+
+    await away(90_000)
+    expect(hook.result.current).toEqual({ state: 'paused' })
+
+    await advance(59_999)
+    expect(hook.result.current).toEqual({ state: 'paused' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await advance(1)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies().slice(1)).toEqual([{ state: 'unavailable' }])
+  })
+
+  it('sends the first usable fix after such a return at once', async () => {
+    const hook = mount()
+    await fix()
+    coarseFreshFix()
+    await away(90_000)
+    await advance(2_000)
+
+    await fix(LAT2, LNG2)
+
+    expect(bodies()[1]).toEqual({ lat: LAT2, lng: LNG2, accuracy: 12, ageMs: 0 })
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(30_000)
+    expect(reports()).toEqual([])
+  })
+
+  it('does not give up when a young held fix grows too old inside the minute after the return', async () => {
+    getCurrentPosition.mockImplementation(() => {})
+    const hook = mount()
+    await fix()
+    await away(55_000)
+
+    // The silent read is cut off 12 s after the return; the held fix is 67 s old then.
+    await advance(12_000)
+    expect(hook.result.current).toEqual({ state: 'paused' })
+    await advance(47_999)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await advance(1)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies().slice(1)).toEqual([{ state: 'unavailable' }])
+  })
+
+  it('still gives up at once on two errors in a row inside that minute', async () => {
+    coarseFreshFix()
+    const hook = mount()
+    await fix()
+    await away(90_000)
+
+    await watchError(2)
+    await watchError(2)
+
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+    expect(bodies().slice(1)).toEqual([{ state: 'unavailable' }])
   })
 })
 
