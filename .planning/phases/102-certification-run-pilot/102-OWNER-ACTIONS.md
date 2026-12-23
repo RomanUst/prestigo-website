@@ -423,8 +423,10 @@ assistant writes the record files from what you report; you write nothing into t
 - step A of the Phase 101 position check says to press "On my way": when that button is still locked, the office sets
   "En Route".
 
-1. **Deploy day of Phases 97 to 101.** Say yes on that day to the migrations and to the release, run the timing check and
-   go through the check lists with position sharing off.
+1. **Deploy day of Phases 97 to 101.** Say yes on that day to the migrations. Before you approve the release, check in
+   Vercel (project `prestigo-site`, Settings, Environment Variables) that `GNET_POSITION_SHARING` is not `on`; if it is
+   `on`, or you cannot see its value, remove it first. Then say yes to the release, run the timing check and go through
+   the check lists with position sharing off.
    - Procedure: S3. Live plan: 102-08. Record: `102-DEPLOY-GATE.md`.
 2. **Mark the robot's sender as test and set up the test.** Switch "Test sender" on for the robot's partner records, mark
    two test drivers, have two vehicles ready and run the purge listing, which removes nothing. This is done before any new
