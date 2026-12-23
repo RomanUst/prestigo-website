@@ -27,9 +27,10 @@ import {
  * It makes its own requests to the position path only and shares nothing with the trip's steps.
  *
  * The hook gives up, and tells dispatch why without a place, on a refusal of Location, on two errors in a row, after a
- * first minute without a usable fix and when the held fix has grown too old to send. Errors a hidden page gets are not
- * counted. A report is repeated at the pace of the send loop until the route answers `accepted`, the phone has a
- * usable fix again, or the hook stops; a repeat reads nothing from the phone.
+ * minute without a usable fix (from the start, and again from every time the watch is registered anew) and when the
+ * held fix has grown too old to send. Errors a hidden page gets are not counted. A report is repeated at the pace of
+ * the send loop until the route answers `accepted`, the phone has a usable fix again, or the hook stops; a repeat reads
+ * nothing from the phone.
  *
  * What the state says. `off`: not enabled, outside the window, or stopped. `starting`: no position accepted yet and
  * nothing known to be wrong. `sharing`: the server accepts the positions. `waiting`: the phone has a position and the
@@ -128,7 +129,7 @@ export function useDriverPosition({
     let denied = false
     let busy = false
     let timer: ReturnType<typeof setTimeout> | null = null
-    /** Runs until the first usable fix or a refusal of Location. */
+    /** Runs after the watch is registered, until a usable fix or a refusal of Location. */
     let startTimer: ReturnType<typeof setTimeout> | null = null
     let abortRequest: (() => void) | null = null
     let endFreshFix: (() => void) | null = null
@@ -281,6 +282,7 @@ export function useDriverPosition({
 
     // A phone that only ever gives approximate positions raises no error: time is what tells it apart.
     const awaitFirstFix = () => {
+      clearStartTimer()
       startTimer = setTimeout(() => {
         startTimer = null
         if (hidden()) awaitFirstFix()
@@ -447,7 +449,9 @@ export function useDriverPosition({
       errorsInRow = 0
       if (denied) {
         // The driver may be back from the phone settings. The only moment the watch is registered again: a timer
-        // would show the permission prompt over and over on a phone set to ask every time.
+        // would show the permission prompt over and over on a phone set to ask every time. Location may now be allowed
+        // and still give only approximate positions, which raise no error: the minute runs again.
+        awaitFirstFix()
         startWatch()
       } else {
         // Only what was being shared can have been paused.
