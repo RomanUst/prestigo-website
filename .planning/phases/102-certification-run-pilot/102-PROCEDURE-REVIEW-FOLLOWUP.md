@@ -73,3 +73,67 @@ The MINOR findings, not handled here:
 - M-14 the sentence the driver response page shows (now quoted in S6.2 and S6.3 as part of B-2; check for other places)
 - M-15 GNet sees the test driver's name and phone (now said in S4 item 2 as part of I-10; the S7 part is open)
 - also the review's table "One thing called by several names"
+
+## Second pass
+
+Date: 2026-12-23. Handles what the first pass left: the MINOR findings, one name per thing, and corrections to the owner
+page and the readiness list. Documents only; nothing run against GNet, a database or the live site; nothing pushed. The
+procedure test passes (15 of 15) and was not changed; `tsc` stays at 25 errors. No section id and no step number moved,
+so no live plan needed a new citation.
+
+### Minor findings
+
+| Id | Outcome | Commit | Notes |
+|----|---------|--------|-------|
+| M-1 | fixed | `b10768ff` | Four places now say "check the box is not ticked". It starts unticked (`GnetExchangeLogPanel.tsx`, `NO_FILTERS`). |
+| M-2 | fixed | `b10768ff` | S14 case 4, S6.2 step 9, S6.3 step 10. Step 7 of S6.2 and S6.3 already said it after the first pass. |
+| M-3 | fixed | `b10768ff` | The three schema reasons added to S13. |
+| M-4 | fixed | `b10768ff`, `06d1c3a7` | The restore link is quoted with its three dots. The status list is described once in the reading guide; the words with the current status in them are not a fixed label. |
+| M-5 | fixed | `b10768ff`, `06d1c3a7` | The board is "`Bookings`", tab "`Board`" (`BookingsWorkspace.tsx`). |
+| M-6 | fixed | `b10768ff` | Five fragments completed. |
+| M-7 | nothing to change | - | `be13efac` is still the newest commit touching `app components lib scripts supabase`; the later commits are documents. |
+| M-8 | fixed | `b10768ff` | The long list is gone. RB-15 and RB-16 were cited only there (the test wants each used), so they now stand in S14 case 1 and S6.1, "Поездка", step 10. |
+| M-9 | fixed | `b10768ff` | Heading and two openers reworded. |
+| M-10 | fixed | `b10768ff` | Both wordings. |
+| M-11 | moved | `b10768ff` | The sentence is now in `102-PILOT-TRIP.md`; the line in `102-READINESS.md` points there. |
+| M-12 | fixed | `b10768ff` | S13 says what to have at hand before the list. |
+| M-13 | fixed | `b10768ff` | Upstash is explained in S4 item 6. |
+| M-14 | already fixed in the first pass | - | S6.2 and S6.3 quote the sentence; no other place says it. |
+| M-15 | fixed | `b10768ff` | S7.1 step 2. The S4 part was done in the first pass. |
+
+### One name per thing (`06d1c3a7`)
+
+The names are listed once in "Как читать этот документ".
+
+| Old names | The one name |
+|---|---|
+| заказ, поездка, заявка, бронь | заказ (the record in our admin); заявка only for what GNet sends; поездка only for the drive itself; бронь gone |
+| карточка заказа, окно заказа; карточки в списке | карточка заказа; on the phone list: плитка заказа |
+| страница заказов, страница "Bookings" | список заказов |
+| партнёрская запись, строка, партнёрская строка | партнёрская запись |
+| блок «GNet status delivery», блок доставки, "блок" | блок доставки |
+| сведения для GNet, сведения «GNet evidence» | раздел «GNet evidence» |
+| Exchange log, журнал | журнал обмена (screen paths keep the English labels) |
+| запись обмена, строка журнала | строка обмена |
+| экран поездки, экран водителя | экран поездки |
+| пометка, метка, отметка | метка |
+| transaction id, id поездки, id заявки GNet, номер GNet | «Transaction ID»; ours is "наш номер заказа" |
+| список изменений, "Change history" | список изменений. The review suggested the English label, but the screen shows no such heading. |
+| удаление тестовых поездок | удаление тестовых заказов (also the title of S13) |
+| защита доказательств, удержание | защита доказательств ("то же самое, что удержание" said once) |
+| день выпуска, день выкатки | день выпуска ("то же самое, что день выкатки" said once) |
+| ворота, "можно начинать" | ворота, defined in the reading guide |
+| общий шаг 1, общие действия выше | общий шаг 1 |
+| period "All", list "Future" | период |
+
+### Owner page and readiness list
+
+| Item | Commit | What changed |
+|------|--------|--------------|
+| a. F-36 | `38ca4744` | No admin way out once the test driver accepted; the assistant may not change the database for it; three options, the database change being a new allowed write. |
+| b. Q-04 | `c850f462` | The owner holds the phone and the mailbox of each test driver, ideally separate driver records, signed in to the cabinet before the case. |
+| c. Section 8 | `a47e83c8` | Quotes the procedure's new list instead of the old one-line rule. |
+| d. Deploy day | `45a4b712` | Section 6 step 1: check `GNET_POSITION_SHARING` is not `on` before approving the release. |
+| e. F-37 (new) | `fdb01c5e` | In both files, with one warning line in the S5 rule block of the procedure. The server lets a pending GNet booking be cancelled from the list cards or the board and GNet is sent CANCEL. Read from the code, not tried. |
+| f. Extra questions | `686c98b6` | Nine (11 to 19), 16 and 17 conditional; F-08 reworded in both files. |
+| g. Stale lines | `7bf90ec0` | The readiness list no longer says the owner page is unwritten. |
