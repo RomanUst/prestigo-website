@@ -7,6 +7,7 @@ import { NO_VEHICLE_HELPER, STATUS_LABELS, VEHICLE_UNREAD_TEXT, gnetDisplay, lac
 import { GnetPriceMarker, gnetHasNoPrice } from '../gnet/GnetBookingBits'
 import { GnetPushMarker } from '../gnet/GnetPushMarker'
 import { GnetPartnerChangeMarker } from '../gnet/GnetPartnerChangeMarker'
+import { GnetPositionMarker, positionNeedsMarker } from '../gnet/GnetPositionLine'
 import { GnetTestBadge } from '../gnet/GnetTestBadge'
 import { STATUS_CONFLICT_STYLE } from '../statusConflict'
 import { BadgeShell } from '../StatusBadge'
@@ -289,6 +290,11 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
         label: GNET_PUSH_MARKER_LABELS[marker],
         node: <GnetPushMarker booking={b} only={[marker]} />,
       })
+    }
+    // Phase 101 (D-31): no driver position at GNet for two minutes, or the phone does not share it. It sits with the
+    // other delivery problems, after the push chips.
+    if (positionNeedsMarker(b.gnet?.position)) {
+      flags.push({ key: 'gnet-no-position', label: 'No position', node: <GnetPositionMarker booking={b} /> })
     }
     // Phase 99 (D-05, D-07, D-13, D-16): a refused partner cancel or change, a change not reviewed yet and a change the
     // driver has not seen. Check the price and Cancelled by partner stay on the list and the booking view.

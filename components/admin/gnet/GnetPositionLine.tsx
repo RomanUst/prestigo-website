@@ -1,12 +1,13 @@
 'use client'
 import React from 'react'
+import { BadgeShell } from '../StatusBadge'
 import type { AdminBooking } from '../bookingTypes'
 import { formatPushTime } from './pushTime'
 import type { GnetPositionSummary } from '@/lib/gnet-position-info'
 
-// Phase 101 (D-30, D-31): whether the driver's position reaches GNet, for the booking view of a partner trip. Derived at
-// render from the summary the list API attaches (booking.gnet.position); nothing is fetched or stored here. Only fixed
-// sentences, times, counts and our own failure codes are shown, never a coordinate.
+// Phase 101 (D-30, D-31): whether the driver's position reaches GNet, for the booking view and the dispatch board card of
+// a partner trip. Derived at render from the summary the list API attaches (booking.gnet.position); nothing is fetched or
+// stored here. Only fixed sentences, times, counts and our own failure codes are shown, never a coordinate.
 
 type PositionBooking = Pick<AdminBooking, 'id' | 'gnet'> & Partial<Pick<AdminBooking, 'booking_source'>>
 
@@ -66,6 +67,32 @@ export function GnetPositionLine({ booking }: { booking: PositionBooking }) {
       style={lineStyle(position.state)}
     >
       {positionLineText(position, formatPushTime)}
+    </span>
+  )
+}
+
+/**
+ * D-31: only silence and a phone that does not share raise the chip. A failed read (unknown) does not, so it never looks
+ * like a silent driver.
+ */
+export function positionNeedsMarker(position: GnetPositionSummary | null | undefined): boolean {
+  return position?.state === 'none' || position?.state === 'not_shared'
+}
+
+function markerTitle(position: GnetPositionSummary): string {
+  if (position.state === 'none') return `No driver position at GNet for ${position.silentMinutes} min`
+  return position.phoneState === 'denied'
+    ? "Driver position is not shared: Location is refused on the driver's phone"
+    : "Driver position is not shared: the driver's phone has no position"
+}
+
+/** The board chip. Its text is short so it fits the narrow column; the title says why. */
+export function GnetPositionMarker({ booking }: { booking: PositionBooking }) {
+  const position = positionOf(booking)
+  if (!position || !positionNeedsMarker(position)) return null
+  return (
+    <span data-testid={`gnet-position-marker-${booking.id}`} title={markerTitle(position)}>
+      <BadgeShell family="amber" label="No position" />
     </span>
   )
 }
