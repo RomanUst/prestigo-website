@@ -1,6 +1,6 @@
 -- Migration 123: driver_position
--- Phase 101 (plans 101-01 and 101-02; STAT-08) - the driver's position is passed on to GNet while he is on the way to
--- the pickup.
+-- Phase 101 (plans 101-01, 101-02 and 101-15; STAT-08) - the driver's position is passed on to GNet while he is on the
+-- way to the pickup.
 -- Decisions: D-13 (one database function takes the whole decision: identity, source, window and pacing), D-15 (only the
 -- trip's own current driver), D-17 (at most one accepted position per assignment per 10 seconds), D-26 (no coordinate is
 -- stored on our side: the server passes the position to GNet and forgets it), D-29 (at most two exchange-log rows per
@@ -8,10 +8,10 @@
 -- driver_assignments and the functions; no earlier migration is edited and no function is re-created).
 --
 -- Schema FILE only - applied LIVE by plan 101-11, after 116, 117, 121 and 122, with the rolled-back smoke of plan 101-02
--- run right after. Additive for the deployed code: nine new columns and new functions; no existing object changes.
+-- run right after. Additive for the deployed code: ten new columns and new functions; no existing object changes.
 --
 -- What this file adds:
---   1. public.driver_assignments   nine gps_ columns: timestamps, one counter and two short code texts
+--   1. public.driver_assignments   ten gps_ columns: timestamps, one counter and two short code texts
 --   2. public.driver_position_report(...)   the gate: may this trip's position be sent now?
 --   3. public.driver_position_result(...)   what became of one send, and whether it was the first of its kind
 --
@@ -29,9 +29,10 @@
 --   gps_last_delivered_at   GNet last accepted a position
 --   gps_first_delivered_at  GNet accepted the first one
 --   gps_delivered_count     how many reached GNet
---   gps_last_error(_at)     last failure code and its time
+--   gps_last_error(_at)     newest failure code and its time
 --   gps_first_refused_at    GNet refused a position for the first time
 --   gps_phone_state(_at)    last state the phone reported and since when
+--   gps_renew_paused_until  no renewal of a refused token before this time
 ALTER TABLE public.driver_assignments
   ADD COLUMN IF NOT EXISTS gps_last_received_at timestamptz,
   ADD COLUMN IF NOT EXISTS gps_last_delivered_at timestamptz,
@@ -41,7 +42,8 @@ ALTER TABLE public.driver_assignments
   ADD COLUMN IF NOT EXISTS gps_last_error_at timestamptz,
   ADD COLUMN IF NOT EXISTS gps_first_refused_at timestamptz,
   ADD COLUMN IF NOT EXISTS gps_phone_state text,
-  ADD COLUMN IF NOT EXISTS gps_phone_state_at timestamptz;
+  ADD COLUMN IF NOT EXISTS gps_phone_state_at timestamptz,
+  ADD COLUMN IF NOT EXISTS gps_renew_paused_until timestamptz;
 
 ALTER TABLE public.driver_assignments DROP CONSTRAINT IF EXISTS driver_assignments_gps_delivered_count_check;
 ALTER TABLE public.driver_assignments
@@ -73,8 +75,8 @@ ALTER TABLE public.driver_assignments
 --   * NO lock is taken on bookings: a position arrives every 30 seconds and must never queue behind a status change or
 --     make one wait. The only row lock is the short one of the pacing UPDATE on this assignment, and lock_timeout makes
 --     that wait fail after one second instead of queueing;
---   * renew_allowed (A-01) is false while the last error of this assignment is http_401 and younger than 15 minutes. It
---     is read before this call writes anything.
+--   * renew_allowed (A-01) is false while the renewal pause of this assignment runs (now() is before
+--     gps_renew_paused_until, set by section 3). It is read before this call writes anything.
 CREATE OR REPLACE FUNCTION public.driver_position_report(p_trip_token uuid, p_kind text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -88,8 +90,7 @@ DECLARE
   v_a_driver   uuid;
   v_a_status   text;
   v_a_released timestamptz;
-  v_err        text;
-  v_err_at     timestamptz;
+  v_paused_until timestamptz;
   v_status     text;
   v_b_driver   uuid;
   v_source     text;
@@ -102,8 +103,8 @@ BEGIN
     RETURN jsonb_build_object('status', 'refused', 'reason', 'bad_kind');
   END IF;
 
-  SELECT a.id, a.booking_id, a.driver_id, a.status, a.released_at, a.gps_last_error, a.gps_last_error_at
-    INTO v_assignment, v_booking, v_a_driver, v_a_status, v_a_released, v_err, v_err_at
+  SELECT a.id, a.booking_id, a.driver_id, a.status, a.released_at, a.gps_renew_paused_until
+    INTO v_assignment, v_booking, v_a_driver, v_a_status, v_a_released, v_paused_until
     FROM public.driver_assignments a
    WHERE a.trip_token = p_trip_token;
   IF NOT FOUND THEN
@@ -197,7 +198,7 @@ BEGIN
     'assignment_id', v_assignment,
     'booking_id', v_booking,
     'transaction_id', v_tx,
-    'renew_allowed', NOT COALESCE(v_err = 'http_401' AND v_err_at > now() - interval '15 minutes', false)
+    'renew_allowed', NOT COALESCE(v_paused_until > now(), false)
   );
 END;
 $$;
@@ -218,12 +219,14 @@ GRANT EXECUTE ON FUNCTION public.driver_position_report(uuid, text) TO service_r
 --   * a text that is not a lower-case code of 1 to 40 characters is stored as unknown, so no text from GNet or from a
 --     database reaches the column; a failure without a code is unknown too;
 --   * only http_4xx of a failed send is a refusal. slot_busy, slot_unavailable, token_wait, late, timeout, network,
---     token, config, bad_answer and a 5xx are stored as the last error and are not;
---   * a delivery that needed a new sign-in comes as p_delivered true with the code http_401: the delivery is counted and
---     the code is stored, so the next 401 inside the pause renews nothing (A-01). It is not a refusal;
---   * the pause is not erased: while the stored http_401 is younger than 15 minutes only another http_401 replaces the
---     code and its time (and so moves the pause forward). Without this a slot collision or a time-out a minute later
---     would set renew_allowed of section 2 back to true.
+--     token, config, bad_answer, redirect and a 5xx are stored as the last error and are not;
+--   * gps_last_error and gps_last_error_at always hold the NEWEST code and its time, also inside a pause; a delivery
+--     without a code changes neither. Dispatch reads these two; they decide nothing about the pause;
+--   * the pause has a column of its own: a recorded http_401 sets gps_renew_paused_until to 15 minutes from now only
+--     when no pause is running, and never extends a running one, so an assignment that keeps meeting 401 may renew once
+--     per 15 minutes (A-01). One pair of columns for both uses would hide a newer code or let the pause slide for ever;
+--   * a delivery that needed a new sign-in comes as p_delivered true with the code http_401: the delivery is counted,
+--     the code is stored with the same instant as the delivery and the pause starts. It is not a refusal.
 CREATE OR REPLACE FUNCTION public.driver_position_result(p_assignment_id uuid, p_delivered boolean, p_error text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -265,19 +268,12 @@ BEGIN
          gps_delivered_count = a.gps_delivered_count + CASE WHEN p_delivered THEN 1 ELSE 0 END,
          gps_first_refused_at = CASE WHEN v_refused THEN COALESCE(a.gps_first_refused_at, now())
                                      ELSE a.gps_first_refused_at END,
-         gps_last_error = CASE
-           WHEN v_code IS NULL THEN a.gps_last_error
-           WHEN v_code <> 'http_401'
-                AND COALESCE(a.gps_last_error = 'http_401' AND a.gps_last_error_at > now() - interval '15 minutes', false)
-             THEN a.gps_last_error
-           ELSE v_code
-         END,
-         gps_last_error_at = CASE
-           WHEN v_code IS NULL THEN a.gps_last_error_at
-           WHEN v_code <> 'http_401'
-                AND COALESCE(a.gps_last_error = 'http_401' AND a.gps_last_error_at > now() - interval '15 minutes', false)
-             THEN a.gps_last_error_at
-           ELSE now()
+         gps_last_error = COALESCE(v_code, a.gps_last_error),
+         gps_last_error_at = CASE WHEN v_code IS NULL THEN a.gps_last_error_at ELSE now() END,
+         gps_renew_paused_until = CASE
+           WHEN v_code = 'http_401' AND COALESCE(a.gps_renew_paused_until <= now(), true)
+             THEN now() + interval '15 minutes'
+           ELSE a.gps_renew_paused_until
          END
    WHERE a.id = p_assignment_id;
 
