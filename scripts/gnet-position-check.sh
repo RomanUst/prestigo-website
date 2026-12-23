@@ -17,11 +17,20 @@
 # and the token of the login answer stays in a shell variable, so none of them is in a command line, a process list,
 # the shell history, a file or the output. No coordinate and nothing about a chauffeur is printed.
 #
-# Verdict lines:
-#   SAVE_OK       GNet accepted the test position
-#   READBACK_OK   GNet holds a position for the reservation and gave it back
+# Verdict lines, one per step:
+#   LOGIN_FAILED      no sign-in (wrong login, 429: wait 15 minutes, e-mail verification asked, no answer)
+#   SAVE_OK           GNet accepted the test position
+#   SAVE_REFUSED      401: GNet does not accept this login's token at the location service (a question for GNet);
+#                     403: this user may not report for this reservation; 404: unknown transaction id;
+#                     400: GNet's reason
+#   SAVE_FAILED       any other answer, or none
+#   READBACK_OK       GNet holds a position for the reservation and gave it back
+#   READBACK_EMPTY    three reads without a position (GNet keeps one for about two minutes)
+#   READBACK_REFUSED  this login may not read the position (401 or 403)
+# After a save that was not SAVE_OK there is no read-back.
 #
 # Exit status: 0 when the save (unless --read-only) and the read-back both succeeded, 1 otherwise.
+# At most five requests per run: one sign-in, one save, three reads.
 set -euo pipefail
 export LC_ALL=C
 
@@ -37,17 +46,35 @@ say() {
   printf '%s\n' "${clean:0:400}"
 }
 
-TX="${1:-}"
+refuse() {
+  say "$1"
+  exit 1
+}
+
+# Everything that the arguments decide is decided here, before any question. An argument is never repeated: it
+# could be a password pasted in the wrong place.
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then refuse "$USAGE"; fi
+TX="$1"
 MODE="save"
-if [ "${2:-}" = "--read-only" ]; then MODE="read"; fi
+if [ "$#" -eq 2 ]; then
+  if [ "$2" != "--read-only" ]; then refuse "$USAGE"; fi
+  MODE="read"
+fi
+TX_PATTERN='^[A-Za-z0-9][A-Za-z0-9-]{7,63}$'
+if ! [[ "$TX" =~ $TX_PATTERN ]]; then
+  say "Refusing: the transaction id must be 8 to 64 letters, digits and hyphens, starting with a letter or digit."
+  refuse "$USAGE"
+fi
+if ! command -v curl >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+  refuse "curl and node are required. Nothing was sent."
+fi
 
 if [ "$MODE" = "save" ]; then
   say "Transaction ${TX}: a test position is about to be sent to GNet. The reservation must be a TEST reservation. Type the word test to go on:"
   CONFIRM=""
   IFS= read -r CONFIRM || CONFIRM=""
   if [ "$CONFIRM" != "test" ]; then
-    say "Nothing was sent: the word test was not typed."
-    exit 1
+    refuse "Nothing was sent: the word test was not typed."
   fi
 fi
 
@@ -57,6 +84,9 @@ IFS= read -rs -p "GNet username: " LOGIN_NAME || true
 echo >&2
 IFS= read -rs -p "GNet password: " LOGIN_PW || true
 echo >&2
+if [ -z "$LOGIN_NAME" ] || [ -z "$LOGIN_PW" ]; then
+  refuse "Both the username and the password are required. Nothing was sent."
+fi
 
 # The one place that calls curl. Its standard input is the login body or the token line.
 send() {
@@ -74,13 +104,43 @@ split() {
   if [ "$HTTP_STATUS" = "000" ]; then ANSWER=""; fi
 }
 
-# One sign-in per run.
+# ── Sign in, once per run ──────────────────────────────────────────────────────
+# Prints "ok" and the legacy token, or one word that says why there is none. The same test as the server makes.
+READ_LOGIN='
+const status = Number(process.argv[1])
+const say = (s) => process.stdout.write(s)
+let body = null
+try { body = JSON.parse(require("fs").readFileSync(0, "utf8")) } catch {}
+if (status === 429) say("limit")
+else if (body && body.mfaRequired) say("mfa")
+else if (status < 200 || status > 299) say("status")
+else if (body === null || typeof body !== "object") say("unreadable")
+else if (body.success !== true) say("unsuccessful")
+else if (typeof body.legacy !== "string" || !/^[\x21-\x7e]{1,4096}$/.test(body.legacy)) say("notoken")
+else say("ok\n" + body.legacy)
+'
+
+login_failed() {
+  refuse "LOGIN_FAILED $1 No position was sent."
+}
+
 RESPONSE="$(printf '%s\n%s' "$LOGIN_NAME" "$LOGIN_PW" |
   node -e 'const [uid, pw] = require("fs").readFileSync(0, "utf8").split("\n"); process.stdout.write(JSON.stringify({ uid, pw }))' |
   send --header 'Content-Type: application/json' --data-binary @- "$LOGIN_URL")" || RESPONSE=""
 split "$RESPONSE"
-TOKEN="$(printf '%s' "$ANSWER" |
-  node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).legacy))')"
+if [ "$HTTP_STATUS" = "000" ]; then
+  login_failed "no answer from GNet's login (network error or timeout)."
+fi
+LOGIN_RESULT="$(printf '%s' "$ANSWER" | node -e "$READ_LOGIN" "$HTTP_STATUS")"
+case "${LOGIN_RESULT%%$'\n'*}" in
+  ok) TOKEN="${LOGIN_RESULT#*$'\n'}" ;;
+  limit) login_failed "429: GNet refuses more sign-ins for this user for now. Wait 15 minutes before the next run." ;;
+  mfa) login_failed "GNet asks for an e-mail code. Switch e-mail verification off for this user or give it the GATEWAY role." ;;
+  status) login_failed "${HTTP_STATUS}: GNet refused the sign-in. Check the username and the password." ;;
+  unreadable) login_failed "GNet's login answer was not readable (HTTP ${HTTP_STATUS})." ;;
+  unsuccessful) login_failed "GNet's login answered HTTP ${HTTP_STATUS} but did not report success." ;;
+  *) login_failed "GNet's login answer holds no legacy token." ;;
+esac
 
 token_config() {
   local t="$TOKEN"
@@ -89,6 +149,22 @@ token_config() {
   printf 'header = "token: %s"\n' "$t"
 }
 
+# ── Send the one test position ─────────────────────────────────────────────────
+# GNet's own words about a refusal: its "error" text, else the answer itself, as one short line.
+READ_REASON='
+const raw = require("fs").readFileSync(0, "utf8")
+let body = null
+try { body = JSON.parse(raw) } catch {}
+const reason = body && typeof body.error === "string" ? body.error : raw
+process.stdout.write(reason.replace(/\s+/g, " ").trim().slice(0, 200))
+'
+READ_SAVE='
+let body = null
+try { body = JSON.parse(require("fs").readFileSync(0, "utf8")) } catch {}
+process.stdout.write(body && body.status === "OK" ? "yes" : "no")
+'
+OFF="Keep position sharing switched off."
+
 if [ "$MODE" = "save" ]; then
   NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   SAVE_BODY="$(printf '%s' "$TX" |
@@ -96,14 +172,62 @@ if [ "$MODE" = "save" ]; then
   RESPONSE="$(token_config |
     send --config - --header 'Content-Type: application/json' --data "$SAVE_BODY" "${LOCATION_URL}/saveGPScache")" || RESPONSE=""
   split "$RESPONSE"
-  say "SAVE_OK GNet accepted the test position (HTTP ${HTTP_STATUS})."
+  if [ "$HTTP_STATUS" = "000" ]; then
+    refuse "SAVE_FAILED no answer from GNet's location service (network error or timeout). ${OFF}"
+  fi
+  REASON="$(printf '%s' "$ANSWER" | node -e "$READ_REASON")"
+  case "$HTTP_STATUS" in
+    200)
+      if [ "$(printf '%s' "$ANSWER" | node -e "$READ_SAVE")" != "yes" ]; then
+        refuse "SAVE_FAILED HTTP 200 but GNet did not answer status OK: ${REASON}"
+      fi
+      say "SAVE_OK GNet accepted the test position (HTTP 200, status OK)."
+      ;;
+    400) refuse "SAVE_REFUSED 400: GNet refused the position: ${REASON}" ;;
+    401) refuse "SAVE_REFUSED 401: the location service does not accept this login's token: a question for GNet, not a fault of the phone. ${OFF}" ;;
+    403) refuse "SAVE_REFUSED 403: this user may not report a position for this reservation. Ask GNet which user may. ${OFF}" ;;
+    404) refuse "SAVE_REFUSED 404: GNet does not know this transaction id. Check the id of the test reservation." ;;
+    *) refuse "SAVE_FAILED HTTP ${HTTP_STATUS}: ${REASON}" ;;
+  esac
   sleep 4
 fi
 
-RESPONSE="$(token_config |
-  send --config - "${LOCATION_URL}/GetLocationByTransactionId/${TX}/v1")" || RESPONSE=""
-split "$RESPONSE"
+# ── Read it back, up to three times ────────────────────────────────────────────
 # Only GNet's code and timestamp and whether a position is there: never a coordinate, never the chauffeur.
-SEEN="$(printf '%s' "$ANSWER" |
-  node -e 'const a = JSON.parse(require("fs").readFileSync(0, "utf8")); const l = a.location || {}; const there = Number(l.lat) && Number(l.lon); process.stdout.write("code " + a.code + ", timestamp " + a.timestamp + ", " + (there ? "position present" : "no position"))')"
-say "READBACK_OK HTTP ${HTTP_STATUS}, ${SEEN}."
+READ_BACK='
+let body = null
+try { body = JSON.parse(require("fs").readFileSync(0, "utf8")) } catch {}
+const a = body && typeof body === "object" ? body : {}
+const l = a.location && typeof a.location === "object" ? a.location : {}
+const there = process.argv[1] === "200" && Boolean(Number(l.lat)) && Boolean(Number(l.lon))
+process.stdout.write((there ? "yes" : "no") + "\ncode " + a.code + ", timestamp " + a.timestamp)
+'
+
+ATTEMPT=1
+while :; do
+  RESPONSE="$(token_config |
+    send --config - "${LOCATION_URL}/GetLocationByTransactionId/${TX}/v1")" || RESPONSE=""
+  split "$RESPONSE"
+  case "$HTTP_STATUS" in
+    401 | 403)
+      refuse "READBACK_REFUSED ${HTTP_STATUS}: this login may not read the position back. Ask GNet before you switch position sharing on."
+      ;;
+  esac
+  SEEN="$(printf '%s' "$ANSWER" | node -e "$READ_BACK" "$HTTP_STATUS")"
+  DETAIL="${SEEN#*$'\n'}"
+  if [ "${SEEN%%$'\n'*}" = "yes" ]; then
+    say "Read ${ATTEMPT} of 3: HTTP ${HTTP_STATUS}, ${DETAIL}, position present."
+    break
+  fi
+  say "Read ${ATTEMPT} of 3: HTTP ${HTTP_STATUS}, ${DETAIL}, no position."
+  if [ "$ATTEMPT" -ge 3 ]; then
+    refuse "READBACK_EMPTY no position in three reads. GNet keeps a position for about two minutes."
+  fi
+  ATTEMPT=$((ATTEMPT + 1))
+  sleep 4
+done
+
+say "READBACK_OK GNet holds a position for this reservation and gave it back."
+if [ "$MODE" = "save" ]; then
+  say "Both steps succeeded: GNet takes a position from this login. Position sharing may be switched on."
+fi
