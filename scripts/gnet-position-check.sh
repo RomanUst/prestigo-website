@@ -32,6 +32,10 @@
 # Exit status: 0 when the save (unless --read-only) and the read-back both succeeded, 1 otherwise.
 # At most five requests per run: one sign-in, one save, three reads.
 set -euo pipefail
+# No trace even when started with bash -x, nothing exported by assignment, and no export mark inherited from the
+# caller: the secrets must not reach the screen or the environment of curl and node.
+set +x +a
+unset LOGIN_NAME LOGIN_PW TOKEN RESPONSE ANSWER LOGIN_RESULT
 export LC_ALL=C
 
 LOGIN_URL="https://core.grdd.net/api/token"
@@ -150,12 +154,15 @@ token_config() {
 }
 
 # ── Send the one test position ─────────────────────────────────────────────────
-# GNet's own words about a refusal: its "error" text, else the answer itself, as one short line.
+# GNet's own words about a refusal: its "error" text, else the answer itself, as one short line. The token, the
+# username and the password come first on standard input, so that a text which repeats one of them is blanked.
 READ_REASON='
-const raw = require("fs").readFileSync(0, "utf8")
+const [token, name, pw, ...rest] = require("fs").readFileSync(0, "utf8").split("\n")
+const raw = rest.join("\n")
 let body = null
 try { body = JSON.parse(raw) } catch {}
-const reason = body && typeof body.error === "string" ? body.error : raw
+let reason = body && typeof body.error === "string" ? body.error : raw
+for (const secret of [token, name, pw]) if (secret) reason = reason.split(secret).join("[hidden]")
 process.stdout.write(reason.replace(/\s+/g, " ").trim().slice(0, 200))
 '
 READ_SAVE='
@@ -175,7 +182,7 @@ if [ "$MODE" = "save" ]; then
   if [ "$HTTP_STATUS" = "000" ]; then
     refuse "SAVE_FAILED no answer from GNet's location service (network error or timeout). ${OFF}"
   fi
-  REASON="$(printf '%s' "$ANSWER" | node -e "$READ_REASON")"
+  REASON="$(printf '%s\n%s\n%s\n%s' "$TOKEN" "$LOGIN_NAME" "$LOGIN_PW" "$ANSWER" | node -e "$READ_REASON")"
   case "$HTTP_STATUS" in
     200)
       if [ "$(printf '%s' "$ANSWER" | node -e "$READ_SAVE")" != "yes" ]; then
@@ -193,14 +200,19 @@ if [ "$MODE" = "save" ]; then
 fi
 
 # ── Read it back, up to three times ────────────────────────────────────────────
-# Only GNet's code and timestamp and whether a position is there: never a coordinate, never the chauffeur.
+# Only GNet's code and timestamp and whether a position is there: never a coordinate, never the chauffeur. The code
+# is shown only when it is words, the timestamp only when it has the form of a time, so neither field can carry a
+# number that is a coordinate or a phone.
 READ_BACK='
 let body = null
 try { body = JSON.parse(require("fs").readFileSync(0, "utf8")) } catch {}
 const a = body && typeof body === "object" ? body : {}
 const l = a.location && typeof a.location === "object" ? a.location : {}
 const there = process.argv[1] === "200" && Boolean(Number(l.lat)) && Boolean(Number(l.lon))
-process.stdout.write((there ? "yes" : "no") + "\ncode " + a.code + ", timestamp " + a.timestamp)
+const WORDS = /^[A-Za-z][A-Za-z_ -]{0,39}$/
+const TIME = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:?\d{2})?|1\d{9}|1\d{12}|\/Date\(1\d{12}([+-]\d{4})?\)\/)$/
+const show = (value, form) => (/^(string|number)$/.test(typeof value) && form.test(String(value)) ? String(value) : "not shown")
+process.stdout.write((there ? "yes" : "no") + "\ncode " + show(a.code, WORDS) + ", timestamp " + show(a.timestamp, TIME))
 '
 
 ATTEMPT=1
