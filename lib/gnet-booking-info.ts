@@ -10,6 +10,8 @@ import {
   type GnetPushSummary,
 } from '@/lib/gnet-push-state'
 import { summarizePartnerChanges, type GnetPartnerChangeSummary, type PartnerEventRow } from '@/lib/gnet-partner-change'
+import { loadPositionSummaries, type GnetPositionSummary } from '@/lib/gnet-position-info'
+import { isGnetPositionEnabled } from '@/lib/gnet-position-rules'
 
 /**
  * What an operator needs to see on a GNet booking: the partner's requested type, the class it maps to, whether that
@@ -44,6 +46,11 @@ export interface AdminBookingGnet {
    * office and the driver have not seen yet. Display data; optional like `push`, and null when the events read failed.
    */
   partner_changes?: GnetPartnerChangeSummary | null
+  /**
+   * Phase 101 (D-30): whether the driver's position reaches GNet, worked out when the list is read. Absent while the
+   * feature is switched off (and when the summary itself failed). Display data.
+   */
+  position?: GnetPositionSummary
 }
 
 interface GnetRow {
@@ -172,6 +179,32 @@ export async function attachGnetInfo<
               bookingDriverId: own?.driver_id ?? null,
             }),
     })
+  }
+
+  // Phase 101 (D-30): with the switch off nothing below runs. The summary is display data: whatever it throws, the rows
+  // stay as they are.
+  if (isGnetPositionEnabled()) {
+    try {
+      const summaries = await loadPositionSummaries(
+        data.map((r) => {
+          const own = bookingById.get(r.booking_id)
+          return {
+            bookingId: r.booking_id,
+            status: own?.status ?? null,
+            driverId: own?.driver_id ?? null,
+            exchangeClosed: Boolean(r.exchange_closed_at),
+            ledger: ledgerByBooking === null ? null : (ledgerByBooking.get(r.booking_id) ?? []),
+          }
+        }),
+        createSupabaseServiceClient(),
+      )
+      for (const [bookingId, summary] of summaries) {
+        const gnet = byBooking.get(bookingId)
+        if (gnet) gnet.position = summary
+      }
+    } catch {
+      console.error('[gnet-booking-info] position summary failed code=exception')
+    }
   }
 
   return rows.map((row) => {
