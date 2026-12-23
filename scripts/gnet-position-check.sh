@@ -156,19 +156,27 @@ token_config() {
 # ── Send the one test position ─────────────────────────────────────────────────
 # GNet's own words about a refusal: its "error" text, else the answer itself, as one short line. The token, the
 # username and the password come first on standard input, so that a text which repeats one of them is blanked.
+# As the server does for the token (withoutToken in lib/gnet-position.ts), in ANY letter case. Every secret is taken
+# literally, as typed and as JSON writes it, the longest first so that none leaves a part of another behind.
 READ_REASON='
 const [token, name, pw, ...rest] = require("fs").readFileSync(0, "utf8").split("\n")
 const raw = rest.join("\n")
 let body = null
 try { body = JSON.parse(raw) } catch {}
 let reason = body && typeof body.error === "string" ? body.error : raw
-for (const secret of [token, name, pw]) if (secret) reason = reason.split(secret).join("[hidden]")
+const forms = [token, name, pw].filter(Boolean).flatMap((s) => [s, JSON.stringify(s).slice(1, -1)])
+forms.sort((a, b) => b.length - a.length)
+const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+if (forms.length) reason = reason.replace(new RegExp(forms.map(literal).join("|"), "gi"), "[hidden]")
 process.stdout.write(reason.replace(/\s+/g, " ").trim().slice(0, 200))
 '
+# Delivered by the server's own rule (saysOk in lib/gnet-position.ts): a JSON object whose status is OK in any case.
 READ_SAVE='
 let body = null
 try { body = JSON.parse(require("fs").readFileSync(0, "utf8")) } catch {}
-process.stdout.write(body && body.status === "OK" ? "yes" : "no")
+const object = Boolean(body) && typeof body === "object" && !Array.isArray(body)
+const ok = object && typeof body.status === "string" && body.status.toUpperCase() === "OK"
+process.stdout.write(ok ? "yes" : "no")
 '
 OFF="Keep position sharing switched off."
 
