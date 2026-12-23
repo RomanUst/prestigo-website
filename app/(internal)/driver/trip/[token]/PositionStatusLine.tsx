@@ -1,15 +1,65 @@
 'use client'
 
-import { Navigation } from 'lucide-react'
+import type { CSSProperties } from 'react'
+import { Navigation, TriangleAlert } from 'lucide-react'
 import type { DriverPositionState } from './useDriverPosition'
 
-/** Phase 101 (D-07): the driver's status line. It maps the state of the hook to one sentence and never shows a place. */
+type ShownState = Exclude<DriverPositionState, 'off'>
+
+/** Phase 101 (D-07, A-13): what the driver reads in each state. Provisional owner copy. */
+export const POSITION_LINE_TEXT: Record<ShownState, string> = {
+  starting: 'Getting your position…',
+  sharing: 'Sharing your position with the partner',
+  denied:
+    'Location is off for this app, so your position is not shared with the partner. To turn it on, open your phone settings, find this app or your browser, and allow Location. Your trip steps work as usual.',
+  unavailable:
+    'Your phone has no position right now. Sharing starts again by itself when it has one. Your trip steps work as usual.',
+  paused: 'Sharing was paused while this screen was off or another app was open. Starting again…',
+  offline: 'No connection to the office, so your position is not shared right now. It starts again by itself.',
+}
+
+/** The states the driver may have to act on or wait out; the others are calm. */
+const PROBLEM_STATES: ReadonlySet<ShownState> = new Set<ShownState>(['denied', 'unavailable', 'offline'])
+
+const calmStyle: CSSProperties = { color: 'var(--admin-text-muted)' }
+
+const problemStyle: CSSProperties = {
+  padding: '8px 16px',
+  borderRadius: 'var(--admin-radius-md)',
+  background: 'var(--status-amber-bg)',
+  color: 'var(--status-amber-fg)',
+}
+
+/**
+ * The driver's status line of the position feed: it maps the state of the hook to one sentence and never shows a place.
+ * It holds no state of its own. The sheet's own gap spaces it from the blocks around it.
+ */
 export default function PositionStatusLine({ state }: { state: DriverPositionState }) {
   if (state === 'off') return null
+  const problem = PROBLEM_STATES.has(state)
+  const Icon = problem ? TriangleAlert : Navigation
   return (
-    <div role="status" data-testid="driver-position-line" data-state={state}>
-      <Navigation size={20} aria-hidden="true" />
-      <p style={{ margin: 0 }}>{state === 'sharing' ? 'Sharing your position with the partner' : 'Getting your position…'}</p>
+    <div
+      role="status"
+      data-testid="driver-position-line"
+      data-state={state}
+      style={{ display: 'flex', alignItems: 'flex-start', gap: 8, ...(problem ? problemStyle : calmStyle) }}
+    >
+      <span style={{ flexShrink: 0, paddingTop: 2 }}>
+        <Icon size={20} aria-hidden="true" />
+      </span>
+      <p
+        style={{
+          margin: 0,
+          minWidth: 0,
+          fontSize: 'var(--driver-fs-body)',
+          fontWeight: 400,
+          lineHeight: 1.5,
+          overflowWrap: 'anywhere',
+        }}
+      >
+        {POSITION_LINE_TEXT[state]}
+      </p>
     </div>
   )
 }
