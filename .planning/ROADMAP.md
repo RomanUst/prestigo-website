@@ -561,11 +561,11 @@ Plans:
   4. A real pilot trip with a partner on another platform is received, dispatched, status-pushed and closed with charge lines, and GNet grades it (LV-1 Pass).
   5. GNet's sign-off of the Farm In direction is received and recorded in the repo; only then may the existing `gnettest` robot bookings be removed with the Phase 100 purge command.
 
-**Plans**: 13 plans (7 autonomous, documents and one read-only test, one executor at a time in number order; 6 live plans 102-08 to 102-13, not autonomous, written now and left open until each step really happens - no summary before that). No product code. Every owner choice is provisional (assumptions mode).
+**Plans**: 1/13 plans executed (7 autonomous, documents and one read-only test, one executor at a time in number order; 6 live plans 102-08 to 102-13, not autonomous, written now and left open until each step really happens - no summary before that). No product code. Every owner choice is provisional (assumptions mode).
 
 Plans:
 **Waves 1 to 7** *(autonomous, one plan at a time; plans 102-01, 102-03, 102-04, 102-05 and 102-06 write the same document)*
-- [ ] 102-01-PLAN.md — Run procedure in Russian (docs/gnet), part 1: its frame, the table of all robot checks, the tracer case "Past pickup", what is known about the robot, the order of the live steps, deploy day as a pointer, the test set-up; the consistency test against the source; the empty record of the robot runs
+- [x] 102-01-PLAN.md — Run procedure in Russian (docs/gnet), part 1: its frame, the table of all robot checks, the tracer case "Past pickup", what is known about the robot, the order of the live steps, deploy day as a pointer, the test set-up; the consistency test against the source; the empty record of the robot runs
 - [ ] 102-02-PLAN.md — Empty records of the live steps: the gate before the first run, the FI-8 record, the pilot record, the sign-off record with the English draft of the sign-off request
 - [ ] 102-03-PLAN.md — Run procedure, the case "Full lifecycle": the eight robot steps with FI-1, FI-2, FI-9 to FI-16, what the reservation holds (FI-3 to FI-7) and the driver's position (FI-17, both cases)
 - [ ] 102-04-PLAN.md — Run procedure, the rest of the robot run: partner update and cancel (FI-19, FI-20, FI-22 to FI-24), the second rejection case (FI-27), the checks without a case (FI-18, FI-30, CX-1, CX-3), evidence for GNet, grading the report and what to do with an item that is not cleared
@@ -702,7 +702,7 @@ Plans:
 | 99. Partner Updates & Cancellations | v6.0 | 19/20 | In Progress|  |
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | In Progress|  |
 | 101. Driver GPS to GNet | v6.0 | 22/23 | In Progress|  |
-| 102. Certification Run & Pilot | v6.0 | 0/0 | Not started | - |
+| 102. Certification Run & Pilot | v6.0 | 1/13 | In Progress|  |
 
 ## Backlog
 

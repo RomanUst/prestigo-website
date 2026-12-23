@@ -5,16 +5,16 @@ milestone_name: GNet Farm In Certification
 current_phase: 101
 current_phase_name: Driver GPS to GNet
 status: executing
-stopped_at: Completed 101-23-PLAN.md
-last_updated: "2026-12-23T02:23:11.810Z"
+stopped_at: Completed 102-01-PLAN.md
+last_updated: "2026-12-23T17:59:01.470Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 101 execution started
-state_head: f283ddd44e73b67e04a25758fd73b1548ecddd60
+state_head: 96c9e391ab8a0df72f6572b93b48e55f14ae7df1
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 163
-  completed_plans: 160
+  total_plans: 176
+  completed_plans: 161
   percent: 13
 ---
 
@@ -413,6 +413,8 @@ Recent decisions affecting current work:
 - [Phase 101]: 101-22: --read-only asks for no typed word; the transaction id goes to GNet in the address of the read request, so only the id may be passed as the first argument (provisional)
 - [Phase 101]: 101-23: owner page follows the code after the review; deploy-day check of the position address is 200, not 408 or 413 (no 411)
 - [Phase 101]: 101-23: one new owner question (item 39): a sentence of its own about Precise Location; provisionally none. Plan 101-11 stays on hold (37 smoke steps, ten columns)
+- [Phase 102]: 102-01: run procedure frame and its consistency test; step 0 may set En Route from the office because the driver's On my way opens only about 2 h before pickup
+- [Phase 102]: 102-01: robot assumptions are RB-01..RB-18 in appendix A of the procedure; next free number RB-19
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -604,8 +606,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T02:23:10.526Z
-Stopped at: Completed 101-23-PLAN.md
+Last session: 2026-12-23T17:59:00.646Z
+Stopped at: Completed 102-01-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -838,6 +840,7 @@ Resume file: None
 | Phase 101 P21 | 5 min | 3 tasks | 5 files |
 | Phase 101 P22 | 6 min | 2 tasks | 2 files |
 | Phase 101 P23 | 5 min | 3 tasks | 3 files |
+| Phase 102 P01 | not recorded | 2 tasks | 3 files |
 
 ## Operator Next Steps
 
