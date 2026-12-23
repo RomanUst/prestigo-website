@@ -32,8 +32,18 @@ import {
  * usable fix again, or the hook stops; a repeat reads nothing from the phone.
  */
 
-export type DriverPositionState = 'off' | 'starting' | 'sharing' | 'denied' | 'unavailable' | 'paused' | 'offline'
+export type DriverPositionState =
+  | 'off'
+  | 'starting'
+  | 'sharing'
+  | 'waiting'
+  | 'denied'
+  | 'unavailable'
+  | 'paused'
+  | 'offline'
 
+/** How many answers in a row without an accepted position it takes before the line stops reading as before. */
+const RUN_LIMIT = 2
 const WATCH_OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 10_000, timeout: 30_000 }
 const FRESH_FIX_OPTIONS: PositionOptions = { enableHighAccuracy: true, timeout: 8_000, maximumAge: 0 }
 /** The browser's own timeout starts only after a permission prompt is answered, so the one-shot has its own cap. */
@@ -122,7 +132,13 @@ export function useDriverPosition({
     let sending: PositionOffState | null = null
     let unsent: PositionOffState | null = null
     let accepted = false
+    /** `wait` answers in a row: only an accepted position resets the count. */
+    let waits = 0
     let waitRetries = 0
+    /** The phone gave up and has given no usable fix since. */
+    let noPosition = false
+    /** The first fix after a give-up is due at once, after the request on its way if there is one. */
+    let sendNow = false
 
     const hidden = () => document.visibilityState === 'hidden'
     /** What a hidden page gets says nothing about the phone; a refusal of Location is true whenever it comes. */
@@ -187,6 +203,8 @@ export function useDriverPosition({
     const phoneGaveUp = (off: PositionOffState) => {
       gaveUp += 1
       denied = off === 'denied'
+      noPosition = true
+      sendNow = false
       sampleRef.current = null
       setState(off)
       if (reported === off) return
@@ -216,6 +234,7 @@ export function useDriverPosition({
       sampleRef.current = { lat, lng, accuracy, at: Date.now() }
       errorsInRow = 0
       denied = false
+      noPosition = false
       // A report the route has not taken is out of date now; dispatch may not know it, so a later failure is new.
       if (reported === (toReport ?? unsent ?? sending)) reported = null
       toReport = null
@@ -224,8 +243,11 @@ export function useDriverPosition({
     }
 
     const onFix = (position: GeolocationPosition) => {
-      if (!keep(position) || looping) return
+      // Read before `keep`, which clears it.
+      const recovered = noPosition
+      if (!keep(position) || (looping && !recovered)) return
       looping = true
+      sendNow = recovered
       void run(true)
     }
 
@@ -331,19 +353,25 @@ export function useDriverPosition({
       if (ageMs > POSITION_MAX_FIX_AGE_MS) return void phoneGaveUp('unavailable')
 
       const gaveUpBefore = gaveUp
+      // The newest fix goes now, also one that arrived while the fresh one was awaited.
+      sendNow = false
       const answer = await post({ lat, lng, accuracy, ageMs })
       if (stopped || stopOn(answer) || gaveUp !== gaveUpBefore) return
       if (answer === 'lost') setState('offline')
       if (answer === 'accepted') {
         accepted = true
+        waits = 0
         reported = null
         unsent = null
         setState('sharing')
       }
+      // The phone has a position and our server does not pass it on yet. Whatever the line said before is out of date.
       if (answer === 'wait') {
-        const back = accepted ? 'sharing' : 'starting'
-        setState((now) => (now === 'paused' || now === 'offline' ? back : now))
-        if (!accepted && waitRetries < WAIT_RETRIES) {
+        waits += 1
+        const retry = !accepted && waitRetries < WAIT_RETRIES
+        // One wait after an accepted position is the server's own pacing: a position passed moments ago.
+        setState(retry ? 'starting' : accepted && waits < RUN_LIMIT ? 'sharing' : 'waiting')
+        if (retry) {
           waitRetries += 1
           return WAIT_RETRY_MS
         }
@@ -378,7 +406,8 @@ export function useDriverPosition({
           if (toReport) {
             reportSent = true
             await sendReport(toReport)
-          } else if (looping && !sent && (positionDue || timer === null)) {
+          } else if (looping && (sendNow || (!sent && (positionDue || timer === null)))) {
+            sendNow = false
             sent = true
             clearTimer()
             delay = await sendPosition()

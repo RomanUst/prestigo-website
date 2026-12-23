@@ -16,10 +16,12 @@ export const POSITION_LINE_TEXT: Record<ShownState, string> = {
     'Your phone has no position right now. Sharing starts again by itself when it has one. Your trip steps work as usual.',
   paused: 'Sharing was paused while this screen was off or another app was open. Starting again…',
   offline: 'No connection to the office, so your position is not shared right now. It starts again by itself.',
+  waiting:
+    'Your phone has a position, but it is not shared with the partner yet. There is nothing to change on your phone. Sharing starts by itself.',
 }
 
 /** The states the driver may have to act on or wait out; the others are calm. */
-const PROBLEM_STATES: ReadonlySet<ShownState> = new Set<ShownState>(['denied', 'unavailable', 'offline'])
+const PROBLEM_STATES: ReadonlySet<ShownState> = new Set<ShownState>(['denied', 'unavailable', 'offline', 'waiting'])
 
 const calmStyle: CSSProperties = { color: 'var(--admin-text-muted)' }
 
