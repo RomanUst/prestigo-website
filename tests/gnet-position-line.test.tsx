@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { GnetPositionLine, positionLineText } from '@/components/admin/gnet/GnetPositionLine'
 import { GnetPushBlock } from '@/components/admin/gnet/GnetPushBlock'
 import { formatPushTime } from '@/components/admin/gnet/pushTime'
@@ -111,5 +113,116 @@ describe('GnetPositionLine - positions arrive (tracer)', () => {
   it('makes no request', () => {
     render(<GnetPositionLine booking={row(summary())} />)
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+})
+
+const quiet = { lastDeliveredAt: null, deliveredCount: 0 }
+
+const SENTENCES: Array<[string, Partial<GnetPositionSummary>, string]> = [
+  ['arriving', {}, ARRIVING],
+  ['none', { state: 'none', silentMinutes: 7 }, 'Driver position: none for 7 min.'],
+  [
+    'none with an error code',
+    { state: 'none', silentMinutes: 7, errorCode: 'http_403' },
+    'Driver position: none for 7 min. Last error: http_403.',
+  ],
+  [
+    'not shared, refused',
+    { state: 'not_shared', phoneState: 'denied', ...quiet },
+    "Driver position: not shared. Location is refused on the driver's phone.",
+  ],
+  [
+    'not shared, no position',
+    { state: 'not_shared', phoneState: 'unavailable', ...quiet },
+    "Driver position: not shared. The driver's phone has no position.",
+  ],
+  [
+    'waiting for EN_ROUTE',
+    { state: 'waiting', waitingFor: 'en_route', ...quiet },
+    'Driver position: waiting. EN_ROUTE has not reached GNet yet.',
+  ],
+  [
+    'waiting for the first position',
+    { state: 'waiting', waitingFor: 'first_position', ...quiet },
+    "Driver position: waiting for the first position from the driver's phone.",
+  ],
+  ['not started', { state: 'not_started', ...quiet }, 'Driver position: not started.'],
+  ['ended', { state: 'ended', ...quiet }, 'Driver position: ended.'],
+  ['could not be read', { state: 'unknown', ...quiet }, 'Driver position: could not be read.'],
+]
+
+const DECIMAL_NUMBER = /\d+\.\d+/
+
+describe('positionLineText - every sentence (A-13, word for word)', () => {
+  it.each(SENTENCES)('%s', (_label, over, sentence) => {
+    expect(positionLineText(summary(over), formatPushTime)).toBe(sentence)
+    expect(sentence).not.toMatch(DECIMAL_NUMBER)
+  })
+
+  it('leaves the time out of an arriving summary that has none', () => {
+    const text = positionLineText(summary({ lastDeliveredAt: null }), formatPushTime)
+    expect(text).toBe('Driver position: arriving. 12 sent so far.')
+  })
+
+  it.each([
+    ['capital letters', 'HTTP_403'],
+    ['spaces and words', 'GNet said no'],
+    ['markup', '<b>x</b>'],
+    ['a decimal number', '50.1008'],
+    ['more than 40 characters', 'a'.repeat(41)],
+  ])('does not show an error code with %s', (_label, errorCode) => {
+    const text = positionLineText(summary({ state: 'none', silentMinutes: 7, errorCode }), formatPushTime)
+    expect(text).toBe('Driver position: none for 7 min.')
+  })
+
+  it('shows a code of exactly 40 allowed characters', () => {
+    const errorCode = 'a'.repeat(40)
+    const text = positionLineText(summary({ state: 'none', silentMinutes: 2, errorCode }), formatPushTime)
+    expect(text).toBe(`Driver position: none for 2 min. Last error: ${errorCode}.`)
+  })
+
+  it('reads a state it does not know as not read, never as silence', () => {
+    const position = summary({ state: 'something_new' as GnetPositionSummary['state'] })
+    expect(positionLineText(position, formatPushTime)).toBe('Driver position: could not be read.')
+  })
+})
+
+describe('GnetPositionLine - how each state looks', () => {
+  const rendered = (over: Partial<GnetPositionSummary>) => {
+    render(<GnetPositionLine booking={row(summary(over))} />)
+    return screen.getByTestId('gnet-position-line-b1')
+  }
+
+  it.each(SENTENCES)('%s: sets data-state and renders the sentence as text', (_label, over, sentence) => {
+    const line = rendered(over)
+    expect(line.getAttribute('data-state')).toBe(summary(over).state)
+    expect(line.textContent).toBe(sentence)
+    expect(line.childElementCount).toBe(0)
+    expect(line.style.overflowWrap).toBe('anywhere')
+  })
+
+  it.each(['none', 'not_shared'] as const)('%s wants attention: the amber foreground', (state) => {
+    const line = rendered({ state, silentMinutes: 3, phoneState: 'denied' })
+    expect(line.style.color).toBe('var(--status-amber-fg)')
+    expect(line.style.fontSize).toBe('')
+  })
+
+  it('arriving uses the normal text of the block', () => {
+    const line = rendered({})
+    expect(line.style.color).toBe('')
+    expect(line.style.fontSize).toBe('')
+  })
+
+  it.each(['waiting', 'not_started', 'ended', 'unknown'] as const)('%s uses the muted label style', (state) => {
+    const line = rendered({ state, waitingFor: 'en_route' })
+    expect(line.style.color).toBe('var(--admin-text-muted)')
+    expect(line.style.fontSize).toBe('var(--admin-fs-label)')
+  })
+
+  it('has no colour literal in its source', () => {
+    const source = readFileSync(join(process.cwd(), 'components/admin/gnet/GnetPositionLine.tsx'), 'utf8')
+    expect(source).not.toMatch(/(?<![\w&])#[0-9a-fA-F]{3,8}(?![\w-])/)
+    expect(source).not.toMatch(/\b(?:rgb|rgba|hsl|hsla|oklch|oklab|color-mix)\(/)
+    expect(source).not.toMatch(/\b(?:color|background|border)\s*:\s*['"`]?\s*(?:white|black|red|green|blue|gray|grey|orange|yellow|purple)\b/)
   })
 })
