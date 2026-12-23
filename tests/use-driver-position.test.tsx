@@ -670,6 +670,116 @@ describe('useDriverPosition: hidden, back to the foreground, back online', () =>
   })
 })
 
+describe('useDriverPosition: a hidden page says nothing about the phone', () => {
+  const reports = () => bodies().filter((body) => 'state' in body)
+
+  it.each([2, 3])('does not count two watch errors %s that arrive while it is hidden', async (code) => {
+    const hook = mount()
+    await fix()
+    hide()
+    await watchError(code)
+    await watchError(code)
+    const answer = openRequest()
+
+    await show()
+
+    expect(hook.result.current).toEqual({ state: 'paused' })
+    expect(bodies()[1]).toEqual({ lat: LAT, lng: LNG, accuracy: 12, ageMs: 0 })
+    await answer()
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    await advance(120_000)
+    expect(reports()).toEqual([])
+  })
+
+  it('takes a refusal of Location that arrives while it is hidden and reports it on the return', async () => {
+    const hook = mount()
+    await fix()
+    hide()
+
+    await watchError(1)
+    expect(hook.result.current).toEqual({ state: 'denied' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await show()
+    expect(bodies().slice(1)).toEqual([{ state: 'denied' }])
+  })
+
+  it('counts the errors again from zero on every return', async () => {
+    const hook = mount()
+    await fix()
+    await watchError(2)
+    hide()
+    await show()
+
+    await watchError(2)
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    expect(reports()).toEqual([])
+
+    await watchError(2)
+    expect(hook.result.current).toEqual({ state: 'unavailable' })
+  })
+
+  it('does not count a fresh fix that fails while it is hidden', async () => {
+    let failure!: PositionErrorCallback
+    getCurrentPosition.mockImplementation((_success: PositionCallback, error: PositionErrorCallback) => {
+      failure = error
+    })
+    const hook = mount()
+    await fix()
+    await watchError(2)
+    await advance(30_000)
+    hide()
+
+    await act(async () => {
+      failure({ code: 2, message: 'x' } as GeolocationPositionError)
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays starting when the driver leaves before the first fix and comes back', async () => {
+    const hook = mount()
+    await flush()
+    hide()
+    await advance(20_000)
+
+    await show()
+
+    expect(hook.result.current).toEqual({ state: 'starting' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['sharing', 'offline'])('says paused on the return from %s', async (before) => {
+    if (before === 'offline') fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError('offline')))
+    const hook = mount()
+    await fix()
+    expect(hook.result.current).toEqual({ state: before })
+    hide()
+    openRequest()
+
+    await show()
+
+    expect(hook.result.current).toEqual({ state: 'paused' })
+  })
+
+  it.each([
+    ['denied', 1, 2],
+    ['unavailable', 2, 1],
+  ] as const)('stays %s on the return', async (state, code, watches) => {
+    const hook = mount()
+    await watchError(code)
+    await watchError(code)
+    hide()
+
+    await show()
+
+    expect(hook.result.current).toEqual({ state })
+    expect(watchPosition).toHaveBeenCalledTimes(watches)
+  })
+})
+
 describe('useDriverPosition: the screen wake lock', () => {
   it.each(['stop', 'unmount'])('asks on start and on every return, and releases on %s', async (how) => {
     const { request, sentinels } = stubWakeLock()
