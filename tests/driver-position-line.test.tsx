@@ -21,12 +21,16 @@ vi.mock('@/components/booking/RouteMap', () => ({
   default: () => <div data-testid="route-map" />,
   resolveRouteEndpoints: async () => null,
 }))
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ refresh: h.refresh, push: vi.fn(), replace: vi.fn() }),
-  redirect: vi.fn(),
-  permanentRedirect: vi.fn(),
-  usePathname: () => '/',
-}))
+// One router object for every render, as in Next (the app router comes from a context).
+vi.mock('next/navigation', () => {
+  const router = { refresh: h.refresh, push: vi.fn(), replace: vi.fn() }
+  return {
+    useRouter: () => router,
+    redirect: vi.fn(),
+    permanentRedirect: vi.fn(),
+    usePathname: () => '/',
+  }
+})
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => h.db.client }))
 vi.mock('@/lib/booking-stops', () => ({ loadStopsSafe: h.loadStopsSafe }))
 vi.mock('@/lib/start-gate', async (importOriginal) => ({

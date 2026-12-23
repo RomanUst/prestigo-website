@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { tripLinkViewState } from '@/lib/trip-token'
 import { isTestBooking } from '@/lib/gnet-test-flag'
+import { isGnetPositionEnabled } from '@/lib/gnet-position-rules'
 import { formatVehicleLabel } from '@/lib/email'
 import { buildDriverCash, buildTripView } from '@/lib/driver-trip-step'
 import { getNoShowView } from '@/lib/no-show'
@@ -326,6 +327,8 @@ export default async function TripScreenForToken({
       initialNote={assignment.trip_note ?? null}
       {...(initialStopMarks.length > 0 ? { initialStopMarks } : {})}
       {...(partnerChange ? { partnerChange } : {})}
+      // Phase 101 (D-02, D-05): only a partner trip with the switch on ever asks the phone for its position.
+      {...(booking.booking_source === 'gnet' && isGnetPositionEnabled() ? { positionSharing: true } : {})}
       noShow={{ availableAt: noShowView.noShowAvailableAt, requestedAt: noShowView.noShowRequestedAt }}
       {...(cash ? { cash } : {})}
       {...(backHref ? { backHref } : {})}

@@ -27,6 +27,8 @@ import TripCompleted from './TripCompleted'
 import TripMap from './TripMap'
 import NoShowBlock from './NoShowBlock'
 import StopMarks from './StopMarks'
+import PositionStatusLine from './PositionStatusLine'
+import { useDriverPosition } from './useDriverPosition'
 import type { DriverStopMarkView } from '@/lib/stop-marks'
 import TripDetails, { AirportLine, vehicleCollapsedLine } from './TripDetails'
 import type { DriverVehicle } from './TripDetails'
@@ -86,6 +88,8 @@ export interface TripScreenProps {
   initialNote: string | null
   /** Phase 99 (D-13): a partner change not yet confirmed; driver labels only, never values. Absent when none. */
   partnerChange?: { labels: string[]; at: string }
+  /** Phase 101 (D-02, D-05): set only for a partner trip while position sharing is switched on. */
+  positionSharing?: boolean
   /** Phase 98 (D-15, D-16): the marks already saved for this booking (times and has-position flags only); [] when none. */
   initialStopMarks?: DriverStopMarkView[]
   /** D-15: server-computed unlock instant and the open request (both null outside on_location). */
@@ -169,6 +173,7 @@ export default function TripScreen({
   initialNote,
   initialStopMarks = [],
   partnerChange,
+  positionSharing,
   noShow,
   cash,
   backHref,
@@ -256,6 +261,12 @@ export default function TripScreen({
   const [seenChangeAt, setSeenChangeAt] = useState<string | null>(null)
   const [seenState, setSeenState] = useState<'idle' | 'saving' | 'error'>('idle')
   const seenBusyRef = useRef(false)
+  // Phase 101 (D-02..D-08): the position of a partner trip. It has its own requests and shares nothing with the steps.
+  const position = useDriverPosition({
+    token,
+    enabled: positionSharing === true && completedAt === null,
+    status: settlingTo ?? view.status,
+  })
 
   const noShowActive = view.status === 'on_location'
   // Phase 96 (D-15): the airport lines of the two legs come from the one gated loader; nothing when it failed.
@@ -904,6 +915,8 @@ export default function TripScreen({
             dot="ring"
           />
         </ol>
+
+        <PositionStatusLine state={position.state} />
 
         {view.status === 'on_board' && trip.stops.length > 0 ? (
           <StopMarks
