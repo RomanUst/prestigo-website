@@ -23,7 +23,7 @@ import { isGnetPositionEnabled, positionBodySchema, type PositionAnswer } from '
  *
  * The order: declared length, switch, limiter, token, body, gate, answer. With the switch off the answer is
  * `unavailable` before anything that costs (D-25, A-08). The same answer is given while the database does not have the
- * function yet.
+ * function yet, and for an accepted position whose answer does not name its assignment, booking and reservation.
  *
  * The body is capped twice (D-16). A declared length above the cap is refused unread. Whatever was declared, or with no
  * declaration at all, the body is then counted while it is read: the read stops at the piece that passes the cap (413)
@@ -128,14 +128,17 @@ function failureReply(code: string) {
   return code === 'timeout' ? say('wait') : refuse('update_failed', 500)
 }
 
+/** A cast of what the database answered: nothing here is known to be there. */
 interface GateAnswer {
   status?: unknown
   reason?: unknown
-  assignment_id: string
-  booking_id: string
-  transaction_id: string
+  assignment_id?: unknown
+  booking_id?: unknown
+  transaction_id?: unknown
   renew_allowed?: unknown
 }
+
+const isId = (value: unknown): value is string => typeof value === 'string' && value.length > 0
 
 /** The gate's answer in the phone's words. An unknown token and a wrong driver are the step route's answer. */
 function gateReply(answer: GateAnswer | null) {
@@ -194,12 +197,18 @@ export async function POST(
   const answer = reported.data as GateAnswer | null
   // Only an accepted POSITION goes on: a state report carries no coordinate and relays nothing (D-28).
   if (answer?.status === 'accepted' && 'lat' in body) {
+    const { assignment_id: assignmentId, booking_id: bookingId, transaction_id: transactionId } = answer
+    // A database part that does not match this code: nothing is relayed and the phone stops asking (D-18).
+    if (!isId(assignmentId) || !isId(bookingId) || !isId(transactionId)) {
+      console.error('[driver/position] report failed code=bad_answer')
+      return say('unavailable')
+    }
     try {
       after(() =>
         relayPosition({
-          assignmentId: answer.assignment_id,
-          bookingId: answer.booking_id,
-          transactionId: answer.transaction_id,
+          assignmentId,
+          bookingId,
+          transactionId,
           lat: body.lat,
           lng: body.lng,
           receivedAt,
