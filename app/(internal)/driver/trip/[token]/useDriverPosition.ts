@@ -34,6 +34,8 @@ const FRESH_FIX_OPTIONS: PositionOptions = { enableHighAccuracy: true, timeout: 
 /** The browser's own timeout starts only after a permission prompt is answered, so the one-shot has its own cap. */
 const FRESH_FIX_CAP_MS = 12_000
 const REQUEST_CAP_MS = 10_000
+/** A cold receiver refines its first coarse fix within seconds; a minute without a usable one is a phone that cannot share. */
+const FIRST_FIX_LIMIT_MS = 60_000
 /** "On my way" usually reaches the partner a few seconds after the tap: the first position does not wait 30 s. */
 const WAIT_RETRY_MS = 5_000
 const WAIT_RETRIES = 6
@@ -101,6 +103,8 @@ export function useDriverPosition({
     let denied = false
     let busy = false
     let timer: ReturnType<typeof setTimeout> | null = null
+    /** Runs until the first usable fix or a refusal of Location. */
+    let startTimer: ReturnType<typeof setTimeout> | null = null
     let abortRequest: (() => void) | null = null
     let endFreshFix: (() => void) | null = null
     let errorsInRow = 0
@@ -119,6 +123,11 @@ export function useDriverPosition({
     const clearTimer = () => {
       if (timer !== null) clearTimeout(timer)
       timer = null
+    }
+
+    const clearStartTimer = () => {
+      if (startTimer !== null) clearTimeout(startTimer)
+      startTimer = null
     }
 
     const releaseLock = () => {
@@ -147,6 +156,7 @@ export function useDriverPosition({
       if (stopped) return
       stopped = true
       clearTimer()
+      clearStartTimer()
       stopWatch()
       releaseLock()
       abortRequest?.()
@@ -183,6 +193,7 @@ export function useDriverPosition({
       if (code === PERMISSION_DENIED) {
         looping = false
         clearTimer()
+        clearStartTimer()
         phoneGaveUp('denied')
         return
       }
@@ -193,6 +204,7 @@ export function useDriverPosition({
     const keep = ({ coords }: GeolocationPosition) => {
       const { latitude: lat, longitude: lng, accuracy } = coords
       if (stopped || !isUsableFix({ lat, lng, accuracy })) return false
+      clearStartTimer()
       sampleRef.current = { lat, lng, accuracy, at: Date.now() }
       errorsInRow = 0
       denied = false
@@ -219,6 +231,15 @@ export function useDriverPosition({
       } catch {
         phoneGaveUp('unavailable')
       }
+    }
+
+    // A phone that only ever gives approximate positions raises no error: time is what tells it apart.
+    const awaitFirstFix = () => {
+      startTimer = setTimeout(() => {
+        startTimer = null
+        if (hidden()) awaitFirstFix()
+        else phoneGaveUp('unavailable')
+      }, FIRST_FIX_LIMIT_MS)
     }
 
     /** One fresh fix. Never rejects; a failed or silent one counts like a watch error. */
@@ -289,7 +310,8 @@ export function useDriverPosition({
       if (stopped || !looping || hidden() || !sample) return
       const { lat, lng, accuracy, at } = sample
       const ageMs = Math.max(0, Date.now() - at)
-      if (ageMs > POSITION_MAX_FIX_AGE_MS) return
+      // The phone answers but has given nothing the route would take for too long: it has no position.
+      if (ageMs > POSITION_MAX_FIX_AGE_MS) return void phoneGaveUp('unavailable')
 
       const gaveUpBefore = gaveUp
       const answer = await post({ lat, lng, accuracy, ageMs })
@@ -369,6 +391,7 @@ export function useDriverPosition({
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('online', onOnline)
     askLock()
+    awaitFirstFix()
     startWatch()
 
     return () => {

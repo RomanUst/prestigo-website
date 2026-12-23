@@ -306,7 +306,8 @@ describe('useDriverPosition: from the first fix to sharing and to a clean stop',
     await advance(120_000)
 
     expect(watchPosition).toHaveBeenCalledTimes(2)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    // No position of the old activation; the new one, a minute without a fix, only says so.
+    expect(bodies()).toEqual([{ lat: LAT, lng: LNG, accuracy: 12, ageMs: 0 }, { state: 'unavailable' }])
   })
 })
 
