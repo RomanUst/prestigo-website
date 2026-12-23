@@ -111,7 +111,6 @@ function assignment(bookingId: string, extra: Record<string, unknown> = {}) {
     gps_last_error: null,
     gps_last_error_at: null,
     gps_phone_state: null,
-    gps_phone_state_at: null,
     ...extra,
   }
 }
@@ -202,6 +201,21 @@ describe('attachGnetInfo: the position of a partner trip on its way', () => {
 
     expect(assignmentReads()).toBe(0)
     expect(rows.map((r) => r.gnet?.position?.state)).toEqual(['not_started', 'ended'])
+  })
+
+  // Plan 101-20 (review C-WR-05): the report arrived while the position before it was still on its way to GNet, so the
+  // delivery stamp is the younger of the two.
+  it('says not shared when the phone refused Location, also just after a position reached GNet', async () => {
+    wire({
+      ...answers(),
+      driver_assignments: ok([
+        assignment('g1', { gps_phone_state: 'denied', gps_last_delivered_at: ago(30), gps_delivered_count: 4 }),
+      ]),
+    })
+
+    const [row] = await attachGnetInfo([trip('g1')])
+
+    expect(row.gnet?.position).toMatchObject({ state: 'not_shared', phoneState: 'denied', deliveredCount: 4 })
   })
 
   it('returns site and manual rows untouched', async () => {
@@ -318,7 +332,6 @@ describe('summarizeGnetPosition: the clock', () => {
     gps_last_error: null,
     gps_last_error_at: null,
     gps_phone_state: null,
-    gps_phone_state_at: null,
     ...extra,
   })
   const delivered = (secondsAgo: number) => facts({ gps_last_delivered_at: ago(secondsAgo), gps_delivered_count: 7 })
@@ -373,11 +386,11 @@ describe('summarizeGnetPosition: the clock', () => {
   })
 
   describe('a refused permission or no position on the phone', () => {
-    const phone = (state: string, secondsAgo: number | null, extra: Partial<PositionFacts> = {}) =>
-      facts({ gps_phone_state: state, gps_phone_state_at: secondsAgo === null ? null : ago(secondsAgo), ...extra })
+    const phone = (state: string | null, extra: Partial<PositionFacts> = {}) =>
+      facts({ gps_phone_state: state, ...extra })
 
     it.each(['denied', 'unavailable'])('%s later than the last delivery is not_shared, however short the silence', (state) => {
-      const f = phone(state, 5, { gps_last_delivered_at: ago(30), gps_delivered_count: 3 })
+      const f = phone(state, { gps_last_delivered_at: ago(30), gps_delivered_count: 3 })
       expect(summarize(open(3600), f)).toEqual({
         ...EMPTY,
         state: 'not_shared',
@@ -388,17 +401,36 @@ describe('summarizeGnetPosition: the clock', () => {
     })
 
     it.each(['denied', 'unavailable'])('%s with no delivery at all is not_shared, in the first two minutes too', (state) => {
-      expect(summarize(open(10), phone(state, 5))).toMatchObject({ state: 'not_shared', phoneState: state })
-      expect(summarize(open(900), phone(state, 600))).toMatchObject({ state: 'not_shared', silentMinutes: null })
+      expect(summarize(open(10), phone(state))).toMatchObject({ state: 'not_shared', phoneState: state })
+      expect(summarize(open(900), phone(state))).toMatchObject({ state: 'not_shared', silentMinutes: null })
     })
 
-    it('is ignored when a position reached GNet after it', () => {
-      const f = phone('denied', 60, { gps_last_delivered_at: ago(30), gps_delivered_count: 3 })
-      expect(summarize(open(3600), f)).toMatchObject({ state: 'arriving', phoneState: null })
+    // Plan 101-20 (review C-WR-05). A position passes the gate, one second later the phone reports the refusal, two
+    // seconds after that the relay stamps the delivery. The gate writes 'sharing' with every position it accepts, so a
+    // refusal still standing in the column is the phone's last word, whatever the delivery stamp says.
+    describe.each(['denied', 'unavailable'])('%s reported just before the delivery was stamped', (state) => {
+      it.each([10, 180, 3600])('is still not_shared %i seconds after that delivery', (seconds) => {
+        const f = phone(state, { gps_last_delivered_at: ago(seconds), gps_delivered_count: 3 })
+        expect(summarize(open(7200), f)).toEqual({
+          ...EMPTY,
+          state: 'not_shared',
+          phoneState: state,
+          lastDeliveredAt: ago(seconds),
+          deliveredCount: 3,
+        })
+      })
     })
 
     it('says nothing of its own while the phone is sharing', () => {
-      expect(summarize(open(900), phone('sharing', 1))).toMatchObject({ state: 'none', phoneState: null })
+      expect(summarize(open(900), phone('sharing'))).toMatchObject({ state: 'none', phoneState: null })
+    })
+
+    it.each(['sharing', null, 'something_new'])('a phone state of %s is never not_shared', (state) => {
+      expect(summarize(open(900), phone(state, { gps_last_delivered_at: ago(30) }))).toMatchObject({
+        state: 'arriving',
+        phoneState: null,
+      })
+      expect(summarize(open(900), phone(state))).toMatchObject({ state: 'none', phoneState: null })
     })
   })
 
@@ -430,7 +462,6 @@ describe('summarizeGnetPosition: the clock', () => {
       gps_last_error: 'timeout',
       gps_last_error_at: ago(1),
       gps_phone_state: 'denied',
-      gps_phone_state_at: ago(1),
     })
     expect(summarize({ state }, full)).toEqual({ ...EMPTY, state, waitingFor })
   })
@@ -522,7 +553,13 @@ describe('parity with the database gate and the rules of a position', () => {
       (m) => m[1],
     )
     const read = selects[0].columns.match(/gps_\w+/g) ?? []
-    expect(read.length).toBeGreaterThan(0)
+    expect([...read].sort()).toEqual([
+      'gps_delivered_count',
+      'gps_last_delivered_at',
+      'gps_last_error',
+      'gps_last_error_at',
+      'gps_phone_state',
+    ])
     for (const column of read) expect(added).toContain(column)
   })
 })
