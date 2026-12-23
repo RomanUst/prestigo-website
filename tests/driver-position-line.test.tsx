@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, act, cleanup } from '@testing-library/react'
+import { render, screen, within, act, cleanup, fireEvent } from '@testing-library/react'
 import TripScreen, { type TripScreenProps } from '@/app/(internal)/driver/trip/[token]/TripScreen'
 import PositionStatusLine, { POSITION_LINE_TEXT } from '@/app/(internal)/driver/trip/[token]/PositionStatusLine'
 import { createFakeReservationDb } from './helpers/fake-reservation-db'
@@ -409,5 +409,254 @@ describe('the status line: one sentence per state (D-07)', () => {
     expect(css).toContain('overflow-wrap: anywhere')
     expect(css).not.toMatch(/#[0-9a-fA-F]{3}|rgb|hsl|\b(white|black|red|green|blue|gr[ae]y|orange|yellow|purple)\b/)
     expect(line()!.textContent).not.toMatch(/\d\.\d/)
+  })
+})
+
+// ── Task 3: the notice before "On my way", and the steps that never wait ────────
+
+const NOTICE = 'From now until the passenger is on board, your position is shared with the partner, only while this screen is open.'
+const UNAVAILABLE =
+  'Your phone has no position right now. Sharing starts again by itself when it has one. Your trip steps work as usual.'
+
+const click = async (element: HTMLElement) => {
+  await act(async () => {
+    fireEvent.click(element)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+}
+const knob = () => screen.getByRole('button', { name: /Next step/i })
+const openStep = () => click(knob())
+const notice = () => screen.queryByTestId('driver-position-notice')
+
+async function confirmStep(button: string) {
+  await openStep()
+  await click(screen.getByRole('button', { name: button }))
+}
+
+/** The step requests get `progress`; the position requests get `position` (accepted unless a case says otherwise). */
+function answers(progress: () => Promise<Response>, position: () => Promise<Response> = () => json(200, { status: 'accepted' })) {
+  fetchMock.mockImplementation((url: string) => (url === POSITION_URL ? position() : progress()))
+}
+const stepTo = (status: string, nextStep: string | null) => () => json(200, { ok: true, status, nextStep })
+const requestsTo = (url: string) => fetchMock.mock.calls.filter((call) => call[0] === url)
+
+async function renderLoaded() {
+  const element = await loaderElement()
+  render(element)
+  await flush()
+}
+
+describe('the notice in the "On my way" dialog (D-09)', () => {
+  it('stands once, directly after the question; title and buttons are what they were', async () => {
+    render(<TripScreen {...partner(VIEW.assigned)} />)
+    await openStep()
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getAllByTestId('driver-position-notice')).toHaveLength(1)
+    expect(notice()!.tagName).toBe('P')
+    expect(notice()!.textContent).toBe(NOTICE)
+    expect(notice()!.previousElementSibling?.textContent).toBe('Are you sure you want to move to On my way?')
+    expect(notice()!.getAttribute('style')).toContain('color: var(--admin-text-muted)')
+    expect(within(dialog).getByRole('heading').textContent).toBe('Confirm: On my way')
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(["Yes, I'm on my way", 'Not yet'])
+    expect(within(dialog).queryByRole('checkbox')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Not yet' })).toHaveFocus()
+  })
+
+  it.each<[string, string, string | undefined]>([
+    ['a partner trip while the switch is off', 'gnet', undefined],
+    ['a site trip while the switch is on', 'online', 'on'],
+  ])('is absent for %s', async (_name, source, setting) => {
+    vi.stubEnv('GNET_POSITION_SHARING', setting as string)
+    setUpDb({ booking_source: source, status: 'assigned' })
+    await renderLoaded()
+    await openStep()
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('Confirm: On my way')
+    expect(notice()).toBeNull()
+  })
+
+  it('is there for a partner trip while the switch is on, through the loader', async () => {
+    vi.stubEnv('GNET_POSITION_SHARING', 'on')
+    setUpDb({ status: 'assigned' })
+    await renderLoaded()
+    await openStep()
+
+    expect(notice()!.textContent).toBe(NOTICE)
+  })
+
+  it.each([
+    ['I have arrived', VIEW.en_route],
+    ['Passenger on board', VIEW.on_location],
+    ['Complete trip', VIEW.on_board],
+  ])('is absent in the dialog of "%s"', async (label, view) => {
+    render(<TripScreen {...partner(view)} />)
+    await flush()
+    await openStep()
+
+    expect(screen.getByRole('dialog')).toHaveTextContent(`Confirm: ${label}`)
+    expect(notice()).toBeNull()
+  })
+
+  it('is absent in the help dialog', async () => {
+    render(<TripScreen {...partner(VIEW.assigned)} />)
+    await click(screen.getByRole('button', { name: 'Help' }))
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('Need help?')
+    expect(notice()).toBeNull()
+  })
+
+  it('is absent in the no-show dialog', async () => {
+    render(
+      <TripScreen
+        {...partner(VIEW.on_location, { noShow: { availableAt: '2000-01-01T00:00:00Z', requestedAt: null } })}
+      />,
+    )
+    await click(screen.getByRole('button', { name: 'Request no-show' }))
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('Request a no-show')
+    expect(notice()).toBeNull()
+  })
+})
+
+describe('sharing follows the answer to a step, not the next refresh (D-05, D-06)', () => {
+  it('starts at once when "On my way" is confirmed, and stays while the refreshed view is late', async () => {
+    answers(stepTo('en_route', 'on_site'))
+    render(<TripScreen {...partner(VIEW.assigned)} />)
+    await flush()
+    expect(watchPosition).not.toHaveBeenCalled()
+
+    await confirmStep("Yes, I'm on my way")
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+    expect(line()).toHaveAttribute('data-state', 'starting')
+
+    await advance(20_000)
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+    expect(clearWatch).not.toHaveBeenCalled()
+    expect(line()).not.toBeNull()
+  })
+
+  it('stops at once when "Passenger on board" is confirmed, and never starts again from the old view', async () => {
+    answers(stepTo('on_board', 'completed'))
+    render(<TripScreen {...partner(VIEW.on_location)} />)
+    await flush()
+    await fix()
+    expect(line()).toHaveAttribute('data-state', 'sharing')
+
+    await confirmStep('Yes, passenger on board')
+    expect(clearWatch).toHaveBeenCalledTimes(1)
+    expect(line()).toBeNull()
+
+    const sent = requestsTo(POSITION_URL).length
+    await advance(120_000)
+    expect(requestsTo(POSITION_URL)).toHaveLength(sent)
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+    expect(line()).toBeNull()
+  })
+
+  it('follows the view again once it has moved on, so a step the office takes back shares again', async () => {
+    answers(stepTo('on_board', 'completed'))
+    const { rerender } = render(<TripScreen {...partner(VIEW.on_location)} />)
+    await flush()
+    await confirmStep('Yes, passenger on board')
+
+    rerender(<TripScreen {...partner(VIEW.on_board)} />)
+    await flush()
+    expect(line()).toBeNull()
+
+    rerender(<TripScreen {...partner(VIEW.on_location)} />)
+    await flush()
+    expect(watchPosition).toHaveBeenCalledTimes(2)
+    expect(line()).not.toBeNull()
+  })
+
+  it('is off once the completed screen shows', async () => {
+    answers(() => json(200, { ok: true, status: 'completed', completedAt: '2026-11-04T11:00:00Z' }))
+    render(<TripScreen {...partner(VIEW.on_location)} />)
+    await flush()
+    await fix()
+
+    await confirmStep('Yes, passenger on board')
+
+    expect(screen.queryByTestId('driver-step-bar')).toBeNull()
+    expect(clearWatch).toHaveBeenCalledTimes(1)
+    const sent = requestsTo(POSITION_URL).length
+    await advance(120_000)
+    expect(requestsTo(POSITION_URL)).toHaveLength(sent)
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the steps never wait for a position (D-08)', () => {
+  it('sends the step at once and closes the dialog while a position request never settles', async () => {
+    answers(stepTo('on_location', 'on_board'), () => new Promise<Response>(() => {}))
+    render(<TripScreen {...partner(VIEW.en_route)} />)
+    await flush()
+    await fix()
+    expect(requestsTo(POSITION_URL)).toHaveLength(1)
+
+    await confirmStep('Yes, I have arrived')
+
+    expect(requestsTo(PROGRESS_URL)).toHaveLength(1)
+    expect(JSON.parse((requestsTo(PROGRESS_URL)[0][1] as RequestInit).body as string)).toEqual({ step: 'on_site' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText('Status updated: I have arrived.')).toBeInTheDocument()
+    expect(h.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<[string, () => Promise<Response>]>([
+    ['the position request is rejected', () => Promise.reject(new TypeError('network'))],
+    ['the position answer is a 500', () => json(500, {})],
+    ['the position answer is a 400', () => json(400, { error: 'Invalid payload' })],
+  ])('leaves the step, the note and Help as they are when %s', async (_name, position) => {
+    fetchMock.mockImplementation((url: string, init: RequestInit) => {
+      if (url === POSITION_URL) return position()
+      const body = JSON.parse(init.body as string) as { step?: string; note?: string }
+      return body.note ? json(200, { ok: true }) : json(200, { ok: true, status: 'on_location', nextStep: 'on_board' })
+    })
+    render(<TripScreen {...partner(VIEW.en_route)} />)
+    await flush()
+    await fix()
+    const bar = screen.getByTestId('driver-step-bar')
+    expect(within(bar).queryByRole('status')).toBeNull()
+    expect(within(bar).queryByRole('alert')).toBeNull()
+
+    await click(screen.getByRole('button', { name: 'Show trip details' }))
+    fireEvent.change(screen.getByLabelText('Note for the office'), { target: { value: 'Running late' } })
+    await click(screen.getByRole('button', { name: 'Send note' }))
+    expect(screen.getByText('Note sent')).toBeInTheDocument()
+
+    await click(screen.getByRole('button', { name: 'Help' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Need help?')
+    await click(screen.getByRole('button', { name: 'Close' }))
+
+    await confirmStep('Yes, I have arrived')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText('Status updated: I have arrived.')).toBeInTheDocument()
+    expect(requestsTo(PROGRESS_URL)).toHaveLength(2)
+    expect(within(bar).queryByRole('status')).toBeNull()
+    expect(within(bar).queryByRole('alert')).toBeNull()
+  })
+
+  it.each<[string, () => void]>([
+    ['has no geolocation', () => Object.defineProperty(navigator, 'geolocation', { value: undefined, configurable: true })],
+    [
+      'throws from watchPosition',
+      () =>
+        watchPosition.mockImplementation(() => {
+          throw new Error('broken')
+        }),
+    ],
+  ])('works in a browser that %s', async (_name, breakIt) => {
+    breakIt()
+    answers(stepTo('on_location', 'on_board'))
+    render(<TripScreen {...partner(VIEW.en_route)} />)
+    await flush()
+
+    expect(line()).toHaveAttribute('data-state', 'unavailable')
+    expect(line()!.textContent).toBe(UNAVAILABLE)
+    await confirmStep('Yes, I have arrived')
+    expect(requestsTo(PROGRESS_URL)).toHaveLength(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
