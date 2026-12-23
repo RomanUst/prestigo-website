@@ -117,7 +117,11 @@ function CloseVersionRow({ bookingId, version }: { bookingId: string; version: C
 }
 
 export interface GnetPushBlockProps {
-  booking: Pick<AdminBooking, 'id' | 'status' | 'gnet' | 'driver_id' | 'trip_vehicle' | 'trip_vehicle_unread'>
+  booking: Pick<
+    AdminBooking,
+    // booking_source is read by the position line, which shows nothing for any booking but a partner one.
+    'id' | 'status' | 'booking_source' | 'gnet' | 'driver_id' | 'trip_vehicle' | 'trip_vehicle_unread'
+  >
   onPatched: (id: string, patch: Partial<AdminBooking>) => void
 }
 

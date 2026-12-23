@@ -55,7 +55,7 @@ const booking = (push: GnetPushSummary | null | undefined, status = 'assigned', 
     booking_source: 'gnet',
     gnet: { push },
     ...extra,
-  }) as unknown as Pick<AdminBooking, 'id' | 'status' | 'gnet' | 'driver_id' | 'trip_vehicle'>
+  }) as unknown as Pick<AdminBooking, 'id' | 'status' | 'booking_source' | 'gnet' | 'driver_id' | 'trip_vehicle'>
 
 describe('GnetPushBlock - failure and Send again (tracer)', () => {
   it('shows which code did not arrive, why, when the next attempt is and how many codes wait behind it', () => {

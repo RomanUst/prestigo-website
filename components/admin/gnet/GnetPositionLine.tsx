@@ -9,7 +9,7 @@ import type { GnetPositionSummary } from '@/lib/gnet-position-info'
 // a partner trip. Derived at render from the summary the list API attaches (booking.gnet.position); nothing is fetched or
 // stored here. Only fixed sentences, times, counts and our own failure codes are shown, never a coordinate.
 
-type PositionBooking = Pick<AdminBooking, 'id' | 'gnet'> & Partial<Pick<AdminBooking, 'booking_source'>>
+type PositionBooking = Pick<AdminBooking, 'id' | 'booking_source' | 'gnet'>
 
 /** The position summary of a partner booking; null for any other booking and while the list sends none. */
 function positionOf(booking: PositionBooking): GnetPositionSummary | null {
