@@ -604,6 +604,18 @@ describe('useDriverPosition: Location refused', () => {
     expect(bodies().slice(2)).toEqual([{ state: 'denied' }])
   })
 
+  it('registers the watch again on a later return when the last one stayed silent', async () => {
+    mount()
+    await watchError(1)
+
+    hide()
+    await show()
+    hide()
+    await show()
+
+    expect(watchPosition).toHaveBeenCalledTimes(3)
+  })
+
   it('stays denied when the position already on its way is accepted', async () => {
     const answer = openRequest()
     const hook = mount()
@@ -657,6 +669,20 @@ describe('useDriverPosition: no position from the phone', () => {
 
     expect(hook.result.current).toEqual({ state: 'unavailable' })
     expect(bodies().slice(1)).toEqual([{ state: 'unavailable' }])
+  })
+
+  it('does not count a fresh fix that stayed silent because the page was hidden', async () => {
+    getCurrentPosition.mockImplementation(() => {})
+    const hook = mount()
+    await fix()
+    await watchError(2)
+    await advance(30_000)
+
+    hide()
+    await advance(12_000)
+
+    expect(hook.result.current).toEqual({ state: 'sharing' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('counts a failed fresh fix like a watch error of its code', async () => {
@@ -904,6 +930,24 @@ describe('useDriverPosition: the answer to a state report', () => {
     await backOnline()
 
     expect(bodies()).toEqual([{ state: 'denied' }, { state: 'denied' }])
+  })
+})
+
+describe('useDriverPosition: a report that never arrived', () => {
+  it('is dropped once the phone has a position again, and the next failure is reported', async () => {
+    fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError('offline')))
+    fetchMock.mockImplementation(word('wait'))
+    mount()
+    await watchError(2)
+    await watchError(2)
+
+    await fix()
+    await backOnline()
+    expect(bodies().filter((body) => 'state' in body)).toHaveLength(1)
+
+    await watchError(2)
+    await watchError(2)
+    expect(bodies().filter((body) => 'state' in body)).toEqual([{ state: 'unavailable' }, { state: 'unavailable' }])
   })
 })
 
