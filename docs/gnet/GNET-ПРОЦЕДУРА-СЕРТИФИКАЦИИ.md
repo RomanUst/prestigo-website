@@ -350,6 +350,7 @@
 - В админке открыта страница «`Bookings`» с периодом «`All`» и фильтром «`With test`».
 - Телефон первого тестового водителя у вас под рукой, заряжен и в сети.
 - В этом кейсе после прогона ничего не удаляется.
+- Сделайте по ходу кейса два снимка экрана, позже их не сделать: блок «`GNet status delivery`» с кодом ASSIGNED (сразу после назначения) и строку «`Driver position: arriving.`» (только пока поездка в пути и передача позиции включена).
 
 #### Что в какой шаг робота
 
@@ -439,7 +440,7 @@
 2. **[FI-13]** **[FI-14]** Назначьте первого тестового водителя и машину.
    - **Что сделать:** под заголовком «`Driver and vehicle`» нажмите «`Assign driver`», выберите водителя в списке «`Driver`», машину — его «`default vehicle`» или «`Choose another vehicle`», и нажмите «`Assign driver`» внизу окна.
    - **Где:** то же окно заказа.
-   - **Что должно быть видно:** под списком написано «`Test booking: only drivers marked Test driver are listed.`». Заказ сразу получает статус «`Assigned`»: водителю принимать поездку для этого не нужно. В блоке доставки — код ASSIGNED. Машину, которую увидит GNet, сайт берёт из карточки в «`Fleet`»; проверите её потом в отчёте робота.
+   - **Что должно быть видно:** под списком написано «`Test booking: only drivers marked Test driver are listed.`». Заказ сразу получает статус «`Assigned`»: водителю принимать поездку для этого не нужно. В блоке доставки — код ASSIGNED: сфотографируйте этот блок сейчас, после следующего кода такого снимка не будет. Машину, которую увидит GNet, сайт берёт из карточки в «`Fleet`»; проверите её потом в отчёте робота.
    - **Если этого нет:** «`No test driver`» и «`No driver is marked Test driver.`»: ссылка «`Open Drivers`», затем S4, пункт 2. «`This is a test booking. Choose a driver marked Test driver.`»: выберите тестового. «`This driver has no phone number. Add it on the driver card before assigning a partner trip.`»: заполните телефон в карточке водителя. «`A partner booking cannot be assigned without a vehicle.`»: выберите машину. Статус остался «`Pending`»: вы не подтвердили заказ.
 
 3. **[FI-13]** Подождите не меньше 30 секунд, не меняя статус.
@@ -463,7 +464,7 @@
 2. **[FI-17]** Разрешите геопозицию и проверьте, что она уходит.
    - **Что сделать:** сразу после перевода "в пути" (раздел "Поездка", шаг 1) если телефон спросит о местоположении, разрешите.
    - **Где:** телефон; карточка заказа, блок «`GNet status delivery`».
-   - **Что должно быть видно:** на телефоне сначала «`Getting your position…`», затем «`Sharing your position with the partner`». В карточке «`Driver position: arriving.`», а число перед «`sent so far.`» растёт (страница обновляется примерно раз в полминуты). На доске нет метки «`No position`».
+   - **Что должно быть видно:** на телефоне сначала «`Getting your position…`», затем «`Sharing your position with the partner`». В карточке «`Driver position: arriving.`», а число перед «`sent so far.`» растёт (страница обновляется примерно раз в полминуты). Сфотографируйте эту строку сейчас: после посадки клиента её не будет. На доске нет метки «`No position`».
    - **Если этого нет:** на телефоне «`Location is off for this app, so your position is not shared with the partner.`»: разрешите местоположение в настройках телефона и вернитесь на экран. На телефоне «`Your phone has a position, but it is not shared with the partner yet.`»: подождите. «`Your phone has no position right now.`»: выйдите туда, где телефон ловит местоположение. Через минуту после перевода строки о передаче на телефоне нет вовсе: обновите страницу; всё ещё нет: переключатель выключен (S4, пункт 6). В карточке «`Driver position: waiting. EN_ROUTE has not reached GNet yet.`»: статус не дошёл, общий шаг 1. «`Driver position: none for`» или «`Driver position: not shared. Location is refused on the driver's phone.`»: сначала посмотрите на телефон.
 
 3. **[FI-17]** Не закрывайте экран до посадки клиента.
