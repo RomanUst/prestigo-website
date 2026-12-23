@@ -1,13 +1,18 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import {
+  POSITION_ANSWERS,
   POSITION_FRESH_FIX_AGE_MS,
   POSITION_MAX_FIX_AGE_MS,
   POSITION_SEND_INTERVAL_MS,
   POSITION_SEND_JITTER_MS,
   isPositionWindowStatus,
   isUsableFix,
+  type PositionAnswer,
+  type PositionBody,
+  type PositionOffState,
 } from '@/lib/gnet-position-rules'
 
 /**
@@ -18,15 +23,27 @@ import {
  * Foreground only. While the page is shown it sends the newest fix at once and then every 30 seconds plus a random
  * part, one request at a time. A browser reports a new position only after a significant move, so a car that stands
  * gets one fresh fix whenever the stored one is older than 20 seconds.
+ *
+ * It makes its own requests to the position path only and shares nothing with the trip's steps.
  */
 
-export type DriverPositionState = 'off' | 'starting' | 'sharing' | 'paused'
+export type DriverPositionState = 'off' | 'starting' | 'sharing' | 'denied' | 'unavailable' | 'paused' | 'offline'
 
 const WATCH_OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 10_000, timeout: 30_000 }
 const FRESH_FIX_OPTIONS: PositionOptions = { enableHighAccuracy: true, timeout: 8_000, maximumAge: 0 }
 /** The browser's own timeout starts only after a permission prompt is answered, so the one-shot has its own cap. */
 const FRESH_FIX_CAP_MS = 12_000
 const REQUEST_CAP_MS = 10_000
+/** "On my way" usually reaches the partner a few seconds after the tap: the first position does not wait 30 s. */
+const WAIT_RETRY_MS = 5_000
+const WAIT_RETRIES = 6
+/** GeolocationPositionError codes. */
+const PERMISSION_DENIED = 1
+const POSITION_UNAVAILABLE = 2
+const TIMEOUT = 3
+
+/** The route's word, or what happened instead of one: `skipped` is a refused send, `lost` is no usable answer. */
+type Answer = PositionAnswer | 'invalid_token' | 'skipped' | 'lost'
 
 interface Sample {
   lat: number
@@ -45,6 +62,17 @@ function quietly(call: () => unknown): void {
   }
 }
 
+async function readAnswer(response: Response): Promise<Answer> {
+  if (response.status >= 500) return 'lost'
+  if (response.status === 200) {
+    const { status } = (await response.json()) as { status?: unknown }
+    return POSITION_ANSWERS.find((word) => word === status) ?? 'lost'
+  }
+  if (response.status !== 400) return 'skipped'
+  const body = (await response.json().catch(() => null)) as { error?: unknown } | null
+  return body?.error === 'invalid_token' ? 'invalid_token' : 'skipped'
+}
+
 export function useDriverPosition({
   token,
   enabled,
@@ -54,22 +82,37 @@ export function useDriverPosition({
   enabled: boolean
   status: string | null | undefined
 }): { state: DriverPositionState } {
+  const router = useRouter()
   const active = enabled && isPositionWindowStatus(status)
   const [state, setState] = useState<DriverPositionState>('off')
   const sampleRef = useRef<Sample | null>(null)
+  /** Set by `unavailable` and `invalid_token`: no new attempt for the life of the component. */
+  const stoppedForGoodRef = useRef(false)
 
   // One effect owns the whole life of an activation; its cleanup is the stop.
   useEffect(() => {
-    if (!active) return
+    if (!active || stoppedForGoodRef.current) return
     let stopped = false
     let watchId: number | null = null
     let lock: WakeLockSentinel | null = null
-    /** The first fix has started the send loop. */
+    /** A fix has started the send loop; a refusal of Location ends it. */
     let looping = false
+    /** Location is refused, as far as the phone has told us. */
+    let denied = false
     let busy = false
     let timer: ReturnType<typeof setTimeout> | null = null
     let abortRequest: (() => void) | null = null
     let endFreshFix: (() => void) | null = null
+    let errorsInRow = 0
+    /** How often the phone has given up: an answer to a request sent before that must not overwrite the state. */
+    let gaveUp = 0
+    /** The phone state dispatch already knows about; forgotten once a position is accepted. */
+    let reported: PositionOffState | null = null
+    let toReport: PositionOffState | null = null
+    /** A report that found no connection: once more on the next send or event. */
+    let unsent: PositionOffState | null = null
+    let accepted = false
+    let waitRetries = 0
 
     const hidden = () => document.visibilityState === 'hidden'
 
@@ -94,42 +137,120 @@ export function useDriverPosition({
       )
     }
 
+    const stopWatch = () => {
+      const id = watchId
+      watchId = null
+      if (id !== null) quietly(() => navigator.geolocation.clearWatch(id))
+    }
+
+    const halt = () => {
+      if (stopped) return
+      stopped = true
+      clearTimer()
+      stopWatch()
+      releaseLock()
+      abortRequest?.()
+      endFreshFix?.()
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('online', onOnline)
+      sampleRef.current = null
+    }
+
+    /** The answers that end the sharing; true when this was one of them. */
+    const stopOn = (answer: Answer) => {
+      if (answer !== 'closed' && answer !== 'unavailable' && answer !== 'invalid_token') return false
+      if (answer !== 'closed') stoppedForGoodRef.current = true
+      halt()
+      setState('off')
+      if (answer === 'invalid_token') router.refresh()
+      return true
+    }
+
+    const phoneGaveUp = (off: PositionOffState) => {
+      gaveUp += 1
+      denied = off === 'denied'
+      sampleRef.current = null
+      setState(off)
+      if (reported === off) return
+      reported = off
+      toReport = off
+      unsent = null
+      void run(false)
+    }
+
+    const phoneError = (code: number) => {
+      if (stopped) return
+      if (code === PERMISSION_DENIED) {
+        looping = false
+        clearTimer()
+        phoneGaveUp('denied')
+        return
+      }
+      errorsInRow += 1
+      if (errorsInRow >= 2) phoneGaveUp('unavailable')
+    }
+
     const keep = ({ coords }: GeolocationPosition) => {
       const { latitude: lat, longitude: lng, accuracy } = coords
       if (stopped || !isUsableFix({ lat, lng, accuracy })) return false
       sampleRef.current = { lat, lng, accuracy, at: Date.now() }
+      errorsInRow = 0
+      denied = false
+      // A report that never arrived is out of date now; dispatch does not know it, so a later failure is new.
+      if (unsent) {
+        if (reported === unsent) reported = null
+        unsent = null
+      }
       return true
     }
 
-    /** One fresh fix. Never rejects; a failed or silent one leaves the stored fix as it was. */
+    const onFix = (position: GeolocationPosition) => {
+      if (!keep(position) || looping) return
+      looping = true
+      void run(true)
+    }
+
+    const startWatch = () => {
+      stopWatch()
+      errorsInRow = 0
+      try {
+        if (!navigator.geolocation) return phoneGaveUp('unavailable')
+        watchId = navigator.geolocation.watchPosition(onFix, (error) => phoneError(error.code), WATCH_OPTIONS)
+      } catch {
+        phoneGaveUp('unavailable')
+      }
+    }
+
+    /** One fresh fix. Never rejects; a failed or silent one counts like a watch error. */
     const freshFix = () =>
       new Promise<void>((resolve) => {
         let settled = false
-        const done = () => {
+        const done = (errorCode?: number) => {
           if (settled) return
           settled = true
           clearTimeout(cap)
           endFreshFix = null
+          if (errorCode !== undefined) phoneError(errorCode)
           resolve()
         }
-        const cap = setTimeout(done, FRESH_FIX_CAP_MS)
-        endFreshFix = done
+        // Silence while the page is hidden says nothing about the phone: no position is given to a hidden page.
+        const cap = setTimeout(() => done(hidden() ? undefined : TIMEOUT), FRESH_FIX_CAP_MS)
+        endFreshFix = () => done()
         try {
           navigator.geolocation.getCurrentPosition(
             (position) => {
               if (!settled) keep(position)
               done()
             },
-            done,
+            (error) => done(error.code),
             FRESH_FIX_OPTIONS,
           )
         } catch {
-          done()
+          done(POSITION_UNAVAILABLE)
         }
       })
 
-    /** The route's word, or null when there was no usable answer. */
-    const post = async (body: unknown): Promise<unknown> => {
+    const post = async (body: PositionBody): Promise<Answer> => {
       const controller = new AbortController()
       const cap = setTimeout(() => controller.abort(), REQUEST_CAP_MS)
       abortRequest = () => {
@@ -143,98 +264,118 @@ export function useDriverPosition({
           body: JSON.stringify(body),
           signal: controller.signal,
         })
-        return response.status === 200 ? ((await response.json()) as { status?: unknown }).status : null
+        return await readAnswer(response)
       } catch {
-        return null
+        return 'lost'
       } finally {
         clearTimeout(cap)
         abortRequest = null
       }
     }
 
-    const sendPosition = async () => {
+    // The answer to a report never changes the state, except to stop.
+    const sendReport = async (off: PositionOffState) => {
+      toReport = null
+      const answer = await post({ state: off })
+      if (stopped || stopOn(answer)) return
+      if (answer === 'lost') unsent = off
+    }
+
+    /** Sends the newest fix. Returns the delay to the next send when it is not the normal one. */
+    const sendPosition = async (): Promise<number | undefined> => {
       const stored = sampleRef.current
       if (!stored || Date.now() - stored.at > POSITION_FRESH_FIX_AGE_MS) await freshFix()
       const sample = sampleRef.current
-      if (stopped || hidden() || !sample) return
+      if (stopped || !looping || hidden() || !sample) return
       const { lat, lng, accuracy, at } = sample
       const ageMs = Math.max(0, Date.now() - at)
       if (ageMs > POSITION_MAX_FIX_AGE_MS) return
-      const word = await post({ lat, lng, accuracy, ageMs })
-      if (stopped) return
-      if (word === 'accepted') setState('sharing')
-      if (word === 'closed') {
-        halt()
-        setState('off')
+
+      const gaveUpBefore = gaveUp
+      const answer = await post({ lat, lng, accuracy, ageMs })
+      if (stopped || stopOn(answer) || gaveUp !== gaveUpBefore) return
+      if (answer === 'lost') setState('offline')
+      if (answer === 'accepted') {
+        accepted = true
+        reported = null
+        unsent = null
+        setState('sharing')
+      }
+      if (answer === 'wait') {
+        const back = accepted ? 'sharing' : 'starting'
+        setState((now) => (now === 'paused' || now === 'offline' ? back : now))
+        if (!accepted && waitRetries < WAIT_RETRIES) {
+          waitRetries += 1
+          return WAIT_RETRY_MS
+        }
       }
     }
 
     // A chain of single timers, not an interval: the random part is drawn again every time, so two trips that started
     // in the same second do not keep meeting at the partner.
-    const schedule = () => {
+    const schedule = (delay = POSITION_SEND_INTERVAL_MS + Math.random() * POSITION_SEND_JITTER_MS) => {
       clearTimer()
       if (stopped) return
       timer = setTimeout(() => {
         timer = null
         if (hidden()) schedule()
-        else void run()
-      }, POSITION_SEND_INTERVAL_MS + Math.random() * POSITION_SEND_JITTER_MS)
+        else void run(true)
+      }, delay)
     }
 
-    const run = async () => {
-      if (stopped || busy || !looping || hidden()) return
+    /** The one place requests are made from, so there is never more than one on its way. Nothing while hidden. */
+    const run = async (positionDue: boolean) => {
+      if (stopped || busy || hidden()) return
       busy = true
-      clearTimer()
+      if (positionDue && unsent) {
+        toReport ??= unsent
+        unsent = null
+      }
+      let sent = false
+      let delay: number | undefined
       try {
-        await sendPosition()
+        while (!stopped && !hidden()) {
+          if (toReport) {
+            await sendReport(toReport)
+          } else if (looping && !sent && (positionDue || timer === null)) {
+            sent = true
+            clearTimer()
+            delay = await sendPosition()
+          } else {
+            break
+          }
+        }
       } finally {
         busy = false
-        schedule()
+        if (looping && (sent || timer === null)) schedule(delay)
       }
-    }
-
-    const onFix = (position: GeolocationPosition) => {
-      if (!keep(position) || looping) return
-      looping = true
-      void run()
     }
 
     const onVisibility = () => {
       if (hidden()) return
       askLock()
-      setState('paused')
-      void run()
+      if (denied) {
+        // The driver may be back from the phone settings. The only moment the watch is registered again: a timer
+        // would show the permission prompt over and over on a phone set to ask every time.
+        startWatch()
+      } else {
+        setState((now) => (now === 'denied' || now === 'unavailable' ? now : 'paused'))
+      }
+      void run(true)
     }
-    const onOnline = () => void run()
-
-    const halt = () => {
-      if (stopped) return
-      stopped = true
-      clearTimer()
-      quietly(() => {
-        if (watchId !== null) navigator.geolocation.clearWatch(watchId)
-      })
-      releaseLock()
-      abortRequest?.()
-      endFreshFix?.()
-      document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('online', onOnline)
-      sampleRef.current = null
-    }
+    const onOnline = () => void run(true)
 
     setState('starting')
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('online', onOnline)
     askLock()
-    quietly(() => {
-      watchId = navigator.geolocation?.watchPosition(onFix, () => {}, WATCH_OPTIONS) ?? null
-    })
+    startWatch()
 
     return () => {
       halt()
       setState('off')
     }
-  }, [token, active])
+  }, [token, active, router])
 
   return { state: active ? state : 'off' }
 }
