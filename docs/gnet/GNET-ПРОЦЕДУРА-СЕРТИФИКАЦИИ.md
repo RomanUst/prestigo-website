@@ -896,13 +896,85 @@
 
 ## S9. Второй тестовый отправитель: FI-8
 
-<!-- UNWRITTEN S9 plan 102-05 -->
-Раздел ещё не написан.
+Проверяется одно: заявки двух разных отправителей попадают на две разные партнёрские записи.
+
+Прежде чем начинать, должно быть так:
+
+- Часть с роботом разобрана и наших пунктов не осталось (S8.3): в файле прогона `graded=yes` и `ours_to_fix=none`.
+- GNet ответил, что второй тестовый отправитель настроен. Как запускается его сценарий и какой номер счёта он использует, неизвестно (предположение RB-12 — подтвердить). Спросите GNet и передайте помощнику дату ответа, готовность и номер счёта.
+- Тип машины, который запросит этот отправитель, есть на вкладке «`Vehicle types`», иначе заявку отклонят.
+
+Шаги 1 и 2 — когда номер счёта известен заранее. Шаг 3 — когда заранее он неизвестен.
+
+1. Номер известен: добавьте партнёра до первой заявки.
+   - **Что сделать:** нажмите «`Add partner`». В поле «`Account number`» впишите номер ровно так, как его прислал GNet, в поле «`Name`» — понятное вам название, и нажмите «`Add partner`» внизу окна.
+   - **Где:** админка сайта, «`GNet`», вкладка «`Partners`».
+   - **Что должно быть видно:** под полем номера написано «`Exactly as GNet sends it in account.accountNumber. The next reservation with this number lands on this partner.`» После сохранения в списке есть строка с этим номером.
+   - **Если этого нет:** написано «`A partner with this account number already exists.`»: запись уже есть, откройте её карандашом и переходите к шагу 2.
+
+2. Сделайте эту запись тестовой.
+   - **Что сделать:** в новой строке нажмите кнопку с карандашом, в окне «`Edit partner`» нажмите переключатель «`Test sender`», прочитайте окно и нажмите «`Mark as test sender`». Переключатель есть только в окне изменения, поэтому партнёра сначала добавляют, а потом открывают снова.
+   - **Где:** «`GNet`», «`Partners`».
+   - **Что должно быть видно:** до красной кнопки окно пишет «`This partner has no reservations yet.`»; после неё у строки пометка «`Test sender`».
+   - **Если этого нет:** «`Could not count the reservations. Go back and try again.`»: вернитесь и попробуйте ещё раз. «`Could not change the test sender setting. Nothing was changed. Try again.`»: ничего не изменилось, повторите. «`Could not confirm the change. Close this window and check the partner before trying again.`»: закройте окно и посмотрите, стоит ли пометка.
+
+3. Номер неизвестен: отметьте запись сразу после первой заявки.
+   - **Что сделать:** заранее ничего не добавляйте. Запустив сценарий (шаг 5), откройте «`Partners`»: появится новая строка с пометкой «`New partner`». Сразу включите у неё «`Test sender`», как в шаге 2. Пока не включили, эту заявку не подтверждайте и никого на неё не назначайте.
+   - **Где:** «`GNet`», «`Partners`», затем «`Bookings`».
+   - **Что должно быть видно:** окно пишет «`1 existing reservation of this partner will be marked TEST.`», после кнопки у заказа метка «`TEST`». Назовите помощнику наш номер этого заказа: он войдёт в список на удаление (S13). Эти несколько минут заказ считался настоящим: он мог попасть в статистику и офисный календарь (после отметки это убирается) и оставить записи в CRM, реестре контактов и чате, которые удаление не затрагивает.
+   - **Если этого нет:** заказ лёг на запись с пометкой «`Service record`»: GNet не прислал номер счёта, а такую запись тестовой не сделать («`The service record cannot be a test sender.`»). Никого не назначайте и сразу сообщите помощнику: пометить или удалить такой заказ обычным путём нельзя.
+
+4. Убедитесь, что записей действительно две разные. Делается до сценария (после шагов 1 и 2) или сразу после шага 3.
+   - **Что сделать:** сравните колонки «`Partner`», «`Account number`» и «`Status`».
+   - **Где:** «`GNet`», «`Partners`».
+   - **Что должно быть видно:** у второго отправителя своя строка с пометкой «`Test sender`», и её номер не совпадает ни с одной строкой робота. Строк робота может быть уже две (S4, пункт 1), поэтому просто "две тестовые строки" ничего не доказывают.
+   - **Если этого нет:** отдельной строки у второго отправителя нет: сценарий не начинайте (или остановите) и сообщите помощнику.
+
+5. Запустите сценарий второго отправителя.
+   - **Что сделать:** запустите его так, как сказал GNet (предположение RB-12 — подтвердить). Если сценарий просит вести поездку, ведите её как в S6.1, тестовым водителем.
+   - **Где:** кабинет GNet, затем «`Bookings`».
+   - **Что должно быть видно:** у каждого нового заказа метка «`TEST`», а в карточке поле «`Partner`» называет второго отправителя. Заказы двух отправителей сидят на двух разных партнёрских строках.
+   - **Если этого нет:** оба отправителя на одной строке: ничего не редактируйте и сообщите помощнику, это ошибка на нашей стороне. Заказ без метки «`TEST`»: отправитель не был отмечен, включите «`Test sender`» сейчас, пометка добавится и к уже пришедшим заказам.
+
+6. **[FI-8]** Прочитайте оценку в отчёте.
+   - **Что сделать:** запросите у робота отчёт сертификации, найдите FI-8 и передайте помощнику оценку словами отчёта, id отчёта и дату сценария.
+   - **Где:** кабинет GNet и чат с помощником.
+   - **Что должно быть видно:** FI-8 — "Pass"; помощник записал это в `.planning/phases/102-certification-run-pilot/102-FI8-SECOND-SENDER.md`.
+   - **Если этого нет:** оценка не "Pass": сценарий не повторяйте, пункт разбирается по трём случаям из S8.2 и остаётся открытым.
+
+Что помощник записывает в `102-FI8-SECOND-SENDER.md` с ваших слов: когда и что ответил GNet; номер счёта и был ли он известен заранее; когда запись отмечена тестовой и есть ли заказ, пришедший раньше; что вы увидели на двух строках; дату сценария, id отчёта и оценку; пришло ли письмо о новом партнёре, видели ли пометку и отметили ли запись проверенной (S10); где лежит доказательство.
 
 ## S10. Сценарий "новый подключённый партнёр"
 
-<!-- UNWRITTEN S10 plan 102-05 -->
-Раздел ещё не написан.
+Слова "newly connected partner" наш план работ (`ROADMAP.md`) приводит как слова сертификации GNet; что GNet понимает под ними дословно, в проекте не записано. Наше прочтение: это первая заявка с номером счёта, которого мы ещё не видели (предположение RB-17 — подтвердить).
+
+Где вы это увидите на самом деле: со вторым тестовым отправителем, если не добавляли его заранее (S9, шаг 3), и с первой заявкой пилотного партнёра (S11), если его записи ещё нет. У партнёра, добавленного заранее, не будет ни пометки, ни письма. Пилотный партнёр настоящий: тестовым его не делают.
+
+Такую заявку можно подтверждать, назначать и везти как обычно: пометка нового партнёра ничего не запрещает.
+
+1. Заявка принята.
+   - **Что сделать:** ничего не нажимайте, найдите новый заказ.
+   - **Где:** «`Bookings`» с периодом «`All`».
+   - **Что должно быть видно:** заказ есть, рядом с меткой «`GNet`» стоит «`New partner`». Незнакомый номер счёта не причина для отказа.
+   - **Если этого нет:** заказа нет: в «`Exchange log`» поставьте галочку «`Only requests without a booking`», прочитайте причину и передайте помощнику.
+
+2. Партнёрская запись появилась сама.
+   - **Что сделать:** откройте список партнёров и карточку заказа.
+   - **Где:** «`GNet`», «`Partners`», затем карточка заказа.
+   - **Что должно быть видно:** новая строка с названием, которое прислал GNet (если названия не было, с номером счёта), в колонке «`Status`» пометка «`New partner`». В карточке заказа в поле «`Partner`» та же пометка и ссылка «`Review in GNet partners`».
+   - **Если этого нет:** заказ лёг на «`Service record`»: GNet не прислал номер счёта; сообщите помощнику.
+
+3. Офис получил письмо.
+   - **Что сделать:** проверьте офисную почту.
+   - **Где:** почтовый ящик офиса.
+   - **Что должно быть видно:** одно письмо с темой «`New GNet partner account`». Пометки «`[TEST]`» в этой теме нет, даже если отправителя потом отметят тестовым.
+   - **Если этого нет:** проверьте спам. Заявка всё равно принята; сообщите помощнику: это письмо ни разу не проверялось на боевом сайте (`95-UAT.md`).
+
+4. Заполните запись и отметьте её проверенной.
+   - **Что сделать:** нажмите карандаш, заполните «`Name`», «`Contact name`», «`Contact email`», «`Contact phone`», нажмите «`Save changes`». Затем в той же строке нажмите «`Mark reviewed`».
+   - **Где:** «`GNet`», «`Partners`».
+   - **Что должно быть видно:** пометка сменилась на «`Reviewed`». Контакты партнёра остаются только в админке: в файлы проекта и в чат они не идут.
+   - **Если этого нет:** «`Could not save the partner. Check your connection and try again.`» или «`Could not mark as reviewed. Try again.`»: повторите; не помогло — сообщите помощнику.
 
 ## S11. Пилотная поездка: LV-1
 
@@ -1272,5 +1344,29 @@
 | `Status` | `lib/gnet-exchange-log.ts` |
 | `Driver position` | `lib/gnet-exchange-log.ts` |
 | `Match` | `components/admin/gnet/GnetVehicleTypesPanel.tsx` |
+| `Add partner` | `components/admin/gnet/GnetPartnersPanel.tsx` |
+| `Name` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Exactly as GNet sends it in account.accountNumber. The next reservation with this number lands on this partner.` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `A partner with this account number already exists.` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `This partner has no reservations yet.` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Could not change the test sender setting. Nothing was changed. Try again.` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Could not confirm the change. Close this window and check the partner before trying again.` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `1 existing reservation of this partner will be marked TEST.` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `The service record cannot be a test sender.` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Service record` | `components/admin/gnet/GnetPartnersPanel.tsx` |
+| `New partner` | `components/admin/gnet/GnetPartnersPanel.tsx` |
+| `Partner` | `components/admin/gnet/GnetPartnersPanel.tsx` |
+| `Partner` | `components/admin/BookingDetailPanel.tsx` |
+| `Status` | `components/admin/gnet/GnetPartnersPanel.tsx` |
+| `Review in GNet partners` | `components/admin/gnet/GnetBookingBits.tsx` |
+| `New GNet partner account` | `lib/email.ts` |
+| `Contact name` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Contact email` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Contact phone` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Save changes` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Mark reviewed` | `components/admin/gnet/GnetPartnersPanel.tsx` |
+| `Reviewed` | `components/admin/gnet/GnetPartnersPanel.tsx` |
+| `Could not save the partner. Check your connection and try again.` | `components/admin/gnet/GnetPartnerForm.tsx` |
+| `Could not mark as reviewed. Try again.` | `components/admin/gnet/GnetPartnersPanel.tsx` |
 
 <!-- labels:end -->
