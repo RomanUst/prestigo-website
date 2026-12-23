@@ -363,6 +363,9 @@ describe('the live region is on the sheet before its first sentence (D-07)', () 
     expect(line()).toBe(region)
     expect(region.textContent).toBe('Sharing your position with the partner')
 
+    // The refreshed views: the one of the confirmed step, then "I have arrived".
+    rerender(<TripScreen {...partner(VIEW.en_route)} />)
+    await flush()
     rerender(<TripScreen {...partner(VIEW.on_location)} />)
     await flush()
     answers(stepTo('on_board', 'completed'))
@@ -377,11 +380,12 @@ describe('the live region is on the sheet before its first sentence (D-07)', () 
 
   it('takes a first sentence that is a problem into the region mounted with the sheet', async () => {
     Object.defineProperty(navigator, 'geolocation', { value: undefined, configurable: true })
-    const observer = new MutationObserver(() => {})
+    const records: MutationRecord[] = []
+    const observer = new MutationObserver((batch) => records.push(...batch))
     observer.observe(document.body, { childList: true, subtree: true })
     render(<TripScreen {...partner(VIEW.en_route)} />)
     await flush()
-    const records = observer.takeRecords()
+    records.push(...observer.takeRecords())
     observer.disconnect()
 
     expect(line()!.textContent).toBe(

@@ -927,7 +927,7 @@ export default function TripScreen({
           />
         </ol>
 
-        <PositionStatusLine state={position.state} />
+        <PositionStatusLine enabled={positionSharing === true && completedAt === null} state={position.state} />
 
         {view.status === 'on_board' && trip.stops.length > 0 ? (
           <StopMarks

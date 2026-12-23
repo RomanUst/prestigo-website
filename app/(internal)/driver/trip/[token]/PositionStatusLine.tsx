@@ -32,21 +32,10 @@ const problemStyle: CSSProperties = {
   color: 'var(--status-amber-fg)',
 }
 
-/**
- * The driver's status line of the position feed: it maps the state of the hook to one sentence and never shows a place.
- * It holds no state of its own. The sheet's own gap spaces it from the blocks around it.
- */
-export default function PositionStatusLine({ state }: { state: DriverPositionState }) {
-  if (state === 'off') return null
-  const problem = PROBLEM_STATES.has(state)
-  const Icon = problem ? TriangleAlert : Navigation
+/** The icon and the sentence of one state. */
+function sentence(state: ShownState, Icon: typeof Navigation) {
   return (
-    <div
-      role="status"
-      data-testid="driver-position-line"
-      data-state={state}
-      style={{ display: 'flex', alignItems: 'flex-start', gap: 8, ...(problem ? problemStyle : calmStyle) }}
-    >
+    <>
       <span style={{ flexShrink: 0, paddingTop: 2 }}>
         <Icon size={20} aria-hidden="true" />
       </span>
@@ -62,6 +51,34 @@ export default function PositionStatusLine({ state }: { state: DriverPositionSta
       >
         {POSITION_LINE_TEXT[state]}
       </p>
+    </>
+  )
+}
+
+/**
+ * The driver's status line of the position feed: it maps the state of the hook to one sentence and never shows a place.
+ * It holds no state of its own. The sheet's own gap spaces it from the blocks around it.
+ *
+ * `enabled` is what the hook gets: position sharing is possible for this trip. Without it nothing is rendered. With it
+ * the live region is mounted for the whole life of the sheet, empty at `off`, because many screen readers announce only
+ * a change inside a region that already exists: a region that appears together with its first sentence stays silent.
+ */
+export default function PositionStatusLine({ enabled, state }: { enabled: boolean; state: DriverPositionState }) {
+  if (!enabled) return null
+  const shown = state === 'off' ? null : state
+  const problem = shown !== null && PROBLEM_STATES.has(shown)
+  return (
+    <div
+      role="status"
+      data-testid="driver-position-line"
+      data-state={state}
+      style={
+        shown === null
+          ? undefined
+          : { display: 'flex', alignItems: 'flex-start', gap: 8, ...(problem ? problemStyle : calmStyle) }
+      }
+    >
+      {shown === null ? null : sentence(shown, problem ? TriangleAlert : Navigation)}
     </div>
   )
 }
