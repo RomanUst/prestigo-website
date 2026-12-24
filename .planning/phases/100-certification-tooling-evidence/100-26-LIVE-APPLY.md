@@ -1,10 +1,10 @@
 # 100-26 Live apply of migrations 121 and 122
 
-**Status: NOT APPLIED. Plan 100-26 is open (Task 1 decided, Tasks 2 and 3 wait for the owner).**
+**Status: APPLIED to production on 2026-12-24. Evidence is in the last section of this file.**
 
 ## Decision
 
-decision=hold
+decision=apply-now (owner, 2026-12-24: asked "on which day", he answered "now"; the hold text below is history)
 
 Recorded 2026-12-22. The owner said the migrations will be done later ("миграции сделаем позже", said on 2026-12-21
 about 116 and 117, see `99-11-LIVE-APPLY.md`). He is not available now and told the orchestrator to go on without him.
@@ -229,3 +229,38 @@ Follow `100-26-PLAN.md` Task 2 (its eight steps). This list adds what the execut
 
 Phase 99 has its own live checks (bookings list and board on real data, change history, one "Reviewed" press): see
 `99-11-LIVE-APPLY.md` "To do on apply day". The owner's checks are in `100-OWNER-ACTIONS.md`.
+
+## Apply evidence (2026-12-24)
+
+Applied through the Supabase connector by sub-runs of the orchestrator, each file verbatim. Sections above that say
+"NOT APPLIED" or "has never been run" describe the state before this day.
+
+- Numbers re-checked: 116 and 117 applied the same day; no 121/122 name before the apply.
+- Live function against file 120, second comparison: count 1, md5 `1e125dbb910bb40495e0ad7bab728780` = expected.
+- Catalogue pre-check against the allow-lists of 122: clean. 23 foreign keys to `bookings` (exactly the list),
+  `driver_assignments` referenced by `booking_stop_marks` and `gnet_partner_events` (SET NULL), `gnet_bookings` by none;
+  25 booking-id column pairs (24 plus `gnet_partner_events.booking_id`); no DELETE trigger on the three tables or on any
+  of the 19 purge tables; the one extra foreign key is `gnet_close_versions.ledger_row_id` to `gnet_status_pushes`.
+- Counts before: GNet bookings per partner record 23 and 4 (third record 0); test bookings 0; exchange log 0 rows;
+  test partners 0. Owner counts (A-05): outbox rows of GNet bookings `sync.booking` 72, `lead.booking` 61, `sync.espo`
+  34, `gnet.price` 7, all sent; `booking_identity` rows 17.
+- `121_gnet_test_flag`: version `20261224172724`. Stored statement 27367 bytes, md5
+  `33b5760d8b9a26d0a0805deef0f57c20`, equal to the file. md5(prosrc) of all seven functions equals the file bodies. The
+  first `apply_migration` call ended as an expired confirmation and applied nothing (checked); the second identical
+  call succeeded, so there is one record.
+- `122_gnet_purge_exchange_log`: version `20261224174230`. Stored statement 45548 bytes, md5
+  `981287ab72e54355d7f51ab6a62a48ad`, equal to the file. md5(prosrc) of all four functions equals the file bodies.
+- schema_reload=sent after each apply.
+- Grants: anon and authenticated execute none of the eleven functions; no PUBLIC entry; service_role executes the
+  three partner functions, `stats_trips`, `admin_search_bookings`, `erasure_anonymise_person`, `gnet_test_purge_list`,
+  `gnet_test_purge_delete`; `gnet_test_purge_scan` service_role=false. The two trigger functions show service_role=yes
+  from the project's default privileges, not from the file.
+- Post-checks: one `admin_search_bookings`, ten arguments, `p_test` last with default NULL, four `pickup_time` lines;
+  `drivers.is_test` and `gnet_partners.evidence_hold` exist; no partner has `evidence_hold = false`; triggers
+  `gnet_bookings_stamp_test` and `driver_assignments_test_rule` exist; `gnet_test_purge_runs` RLS on, 0 policies; both
+  body-size constraints convalidated=true; index `gnet_exchange_log_created_idx` exists.
+- SMOKE_OK_121: 19 tokens, `calendar_queued` not skipped. SMOKE_OK_122: 22 tokens. SMOKE_OK_116 and SMOKE_OK_117
+  again after each. No retry was needed.
+- Cleanup counts: all zero; partners 3 (0 test, 0 with hold off); no test booking, no test driver.
+- Purge, listing only: status `ok`, count 0, `sender_off_count` 0, nothing removable, kept or blocked.
+- Not done here: the live checks after the deploy and the owner's checks.

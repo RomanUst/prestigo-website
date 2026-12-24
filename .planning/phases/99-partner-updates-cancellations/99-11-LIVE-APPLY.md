@@ -1,10 +1,10 @@
 # 99-11 Live apply of migrations 116 and 117
 
-**Status: NOT APPLIED. Plan 99-11 is open (Task 1 decided, Tasks 2 and 3 wait for the owner).**
+**Status: APPLIED to production on 2026-12-24. Evidence is in the last section of this file.**
 
 ## Decision
 
-decision=hold
+decision=apply-now (owner, 2026-12-24: asked "on which day", he answered "now"; the hold text below is history)
 
 Recorded 2026-12-22. During the Phase 99 run on 2026-12-21 the owner said the migrations will be done later
 ("миграции сделаем позже"). Migrations 116 and 117 therefore stay files only and stay editable: a SQL defect found
@@ -62,3 +62,25 @@ Why the order is strict, from the executors of this phase:
   `driver_assignments` embed) has only run against a test double (99-06).
 - Open the change history of one partner booking; press "Reviewed" once on a real GNet booking with a partner event
   and check the `partner_reviewed` history row (99-07, 99-10).
+
+## Apply evidence (2026-12-24)
+
+Applied through the Supabase connector by sub-runs of the orchestrator, each file verbatim. Sections above that say
+"NOT APPLIED" or "has never been run" describe the state before this day.
+
+- `116_gnet_partner_changes`: version `20261224164503`. Stored statement 21593 bytes, md5
+  `0790fe21a997ed49728e01306b12d645`, equal to the file. md5(prosrc) of all five functions equals the file bodies.
+- `117_gnet_partner_update`: version `20261224165101`. Stored statement 34985 bytes, md5
+  `834afb99783fdab3e68a09dc533be74d`, equal to the file. md5(prosrc) of all five functions equals the file bodies. One
+  function per name; the two-argument `gnet_partner_mark_reviewed` is gone.
+- Before 117 (rollback reference): `gnet_apply_update` md5 `c36552242456f5130ed1a7b1bf023920`, `gnet_apply_price` md5
+  `77727241968aa478cb77bbebd4e0fcec`.
+- Grants, ten functions: anon_execute=false and authenticated_execute=false ten times; no PUBLIC entry; service_role
+  executes only `gnet_apply_cancel`, `gnet_partner_mark_reviewed`, `gnet_apply_update`, `gnet_apply_price`.
+- `gnet_partner_events`: RLS on, 0 policies, 0 rows.
+- SMOKE_OK_116: all 26 tokens. SMOKE_OK_117: all 37 tokens, `refused_no_calendar_call` ran for real. SMOKE_OK_110
+  (`96-19-smoke-110.sql`): passed unchanged. 116 and 117 smokes passed again after 121 and after 122.
+- Cleanup counts: all zero. Known and unchanged: 10 older `booking_edit_audit_log` rows with field `partner_price_eur`
+  (the plan's pre-check expected 0 `partner%` rows; these are not from 116 or its smoke).
+- Not done here: the live checks of "To do on apply day" (bookings list and board on real data, change history, one
+  "Reviewed" press) wait for the deploy and the owner.
