@@ -257,6 +257,25 @@ export default function LandingView({
         </div>
       </section>
 
+      {content.spotlight && (
+        <>
+          <Divider />
+
+          {/* Spotlight (optional) */}
+          <section className="bg-anthracite py-16 md:py-24" id="spotlight">
+            <div className="max-w-7xl mx-auto px-6 md:px-12 grid grid-cols-1 md:grid-cols-2 gap-16">
+              <Reveal variant="up"><div>
+                <p className="label mb-6">{content.spotlight.label}</p>
+                <h2 className="display text-[28px] md:text-[38px]">{content.spotlight.headingLine1} <br /><span className="display-italic">{content.spotlight.headingItalic}</span></h2>
+              </div></Reveal>
+              <Reveal variant="up" delay={150}><div className="flex flex-col gap-5">
+                {content.spotlight.paragraphs.map((p, i) => (<p key={i} className="body-text text-[13px]" style={{ lineHeight: '1.9' }}>{bidi(p)}</p>))}
+              </div></Reveal>
+            </div>
+          </section>
+        </>
+      )}
+
       <Divider />
 
       {/* FAQ */}

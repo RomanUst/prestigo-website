@@ -59,7 +59,7 @@
     }
   ],
   "journeyHeading": {
-    "line1": "Prague to Budapest,",
+    "line1": "Private transfer from Prague to Budapest,",
     "italic": "the route."
   },
   "journeyStops": [
@@ -196,6 +196,10 @@
     {
       "q": "Can the chauffeur speak Hungarian?",
       "a": "Every Prestigo chauffeur speaks fluent English and Czech as standard, which covers every practical situation on the route and on arrival in Budapest. A Hungarian-speaking chauffeur is available on request with advance notice."
+    },
+    {
+      "q": "How do I book a transfer from Prague to Budapest?",
+      "a": "Book online at rideprestigo.com/book: enter your Prague pickup address and your Budapest drop-off, choose the date, time and a Mercedes E-Class, S-Class or V-Class, and pay by card. The fare shown is fixed and confirmation arrives straight away by email. If you would like a stop on the way, a return leg or an invoice for a company, message us on WhatsApp or call +420 725 986 855 — dispatch answers around the clock and confirms the transfer from Prague to Budapest for you."
     }
   ],
   "relatedRoutesIntro": "Budapest sits at the eastern edge of the Prague corridor, and many of the cities between are destinations in their own right. Every Prestigo route has the same fixed-fare model, the same fleet, and the same chauffeurs.",

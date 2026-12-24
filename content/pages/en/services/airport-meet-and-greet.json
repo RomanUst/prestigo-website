@@ -65,9 +65,20 @@
       "Booking for someone else — a client, a parent, a colleague on their first trip to Prague? Enter their name at checkout. The board shows their name, the chauffeur has their flight, and you get the confirmation."
     ]
   },
+  "spotlight": {
+    "label": "VIP service",
+    "headingLine1": "Prague Airport VIP service:",
+    "headingItalic": "what is included.",
+    "paragraphs": [
+      "A VIP service at Prague Airport starts with what every Prestigo arrival already has: your chauffeur meets you inside the Arrivals hall with a name board, takes the luggage and escorts you to the car. Nothing is left for you to find or arrange after landing.",
+      "On request we add what makes an arrival VIP: a Mercedes S-Class with a senior chauffeur, fast-track through passport control and security, porter assistance, and several cars coordinated for a delegation or a family. For the most private arrival we work around the airport’s own Club CONTINENTAL VIP lounge, with its private passage through security and passport control — your chauffeur then waits at the VIP entrance instead of the public hall.",
+      "How it differs from an ordinary transfer: a standard pickup gives you a car and a meeting point. The VIP service gives you a person from the terminal doors to your hotel reception, a shorter way through the airport, and one team that plans the arrival around your flight. Fast-track and the VIP lounge need confirmation from the airport, so please ask 24–48 hours before you land."
+    ]
+  },
   "faqsHeading": "Meet & greet questions",
   "faqs": [
     { "q": "What is the meet and greet service at Prague Airport?", "a": "Your chauffeur waits inside the Arrivals hall at Prague Václav Havel Airport (PRG) holding a name board, takes your luggage and walks you to the car. It is included on every Prestigo airport transfer at no extra charge." },
+    { "q": "What is the VIP service at Prague Airport?", "a": "It is a meet & greet with the airport formalities shortened. Your chauffeur meets you inside Arrivals with a name board and escorts you to a Mercedes; on request we add fast-track through passport control, porter help, an S-Class with a senior chauffeur and the airport’s Club CONTINENTAL VIP lounge. The name-board welcome is included on every transfer; the extras are arranged 24–48 hours before landing." },
     { "q": "How much does a meet and greet at Prague Airport cost?", "a": "The meet & greet itself is free — you pay a fixed price for the car: from €{businessPrice} for a Mercedes E-Class, €{vClassAirport} for a V-Class van and €{sClassAirport} for an S-Class. Fast-track and porter service are the only extras and are quoted per arrival." },
     { "q": "Where will my driver wait at Prague Airport?", "a": "Inside the public Arrivals hall of your terminal — Terminal 1 for non-Schengen flights, Terminal 2 for Schengen flights — holding a board with the passenger’s name. You also receive the chauffeur’s phone number before you land." },
     { "q": "What happens if my flight is delayed?", "a": "Nothing changes for you. We track the flight live and your chauffeur adjusts to the actual landing time. Up to 60 minutes of waiting after landing is included at no extra charge." },

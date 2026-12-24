@@ -37,7 +37,7 @@
     { "name": "Mercedes-Benz S-Class", "category": "Executive Class", "capacity": "1–3 passengers", "bags": "2 bags", "price": "From €{sPrice}", "photo": "/vehicles/s-class.avif" },
     { "name": "Mercedes-Benz V-Class", "category": "Business Van", "capacity": "1–6 passengers", "bags": "6 bags", "price": "From €{vPrice}", "photo": "/vehicles/v-class.avif" }
   ],
-  "journeyHeading": { "line1": "Prague to Munich,", "italic": "the route." },
+  "journeyHeading": { "line1": "Private transfer from Prague to Munich,", "italic": "the route." },
   "journeyStops": [
     { "city": "Prague", "note": "Pickup from your hotel, office, or Prague Airport (PRG). Driver waits up to 60 minutes at the airport.", "anchor": true, "custom": false },
     { "city": "Plzeň (optional)", "note": "West Bohemia's capital on the D5 — Pilsner Urquell brewery available as an en-route stop.", "anchor": false, "custom": false },
@@ -83,7 +83,8 @@
     { "q": "Can I book a same-day round trip from Prague to Munich?", "a": "Yes, though it is a long day. A round trip is roughly 8 hours of driving, so most clients depart Prague at 6:00 to give themselves four to six hours on the ground in Munich before the return. A same-day return receives a 10% discount. If you need the chauffeur to move around with you, add hourly city rental." },
     { "q": "Do you cross the German border without problems?", "a": "Both countries are inside the Schengen Area. The Czech-German border at Rozvadov/Waidhaus has no routine checks. The Czech motorway vignette is already on the car, and German motorways need none — they are toll-free for cars." },
     { "q": "Is a child seat available?", "a": "Yes. Rear-facing infant seats, forward-facing toddler seats, and booster seats are available at no extra cost. Please specify your child's age at booking so the correct seat is installed before pickup." },
-    { "q": "Can the chauffeur speak German?", "a": "A German-speaking chauffeur is available on request — useful for Bavarian hotel concierges, Oktoberfest pickups, or business meetings in Munich. Every Prestigo chauffeur speaks fluent English and Czech as standard." }
+    { "q": "Can the chauffeur speak German?", "a": "A German-speaking chauffeur is available on request — useful for Bavarian hotel concierges, Oktoberfest pickups, or business meetings in Munich. Every Prestigo chauffeur speaks fluent English and Czech as standard." },
+    { "q": "How do I book a transfer from Prague to Munich?", "a": "Book online at rideprestigo.com/book: enter your Prague pickup address and your Munich drop-off, choose the date, time and a Mercedes E-Class, S-Class or V-Class, and pay by card. The fare shown is fixed and confirmation arrives straight away by email. If you would like a stop on the way, a return leg or an invoice for a company, message us on WhatsApp or call +420 725 986 855 — dispatch answers around the clock and confirms the transfer from Prague to Munich for you." }
   ],
   "relatedRoutesIntro": "Munich anchors the Bavarian corridor between Prague and the Alps. Many clients combine the Munich run with Nuremberg, Regensburg, or extend into Austria. Every Prestigo route has the same fixed-fare model, the same fleet, and the same chauffeurs.",
   "airportArticle": {

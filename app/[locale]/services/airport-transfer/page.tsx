@@ -26,6 +26,7 @@ const GUIDE_SLUGS = [
   'prague-airport-arrivals-guide',
   'prague-airport-late-night-arrivals',
   'prague-to-munich-airport-private-transfer',
+  'prague-ski-transfers-2026',
 ]
 
 type AirportTransferContent = {
