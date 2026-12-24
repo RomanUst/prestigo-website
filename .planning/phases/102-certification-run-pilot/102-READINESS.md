@@ -147,6 +147,7 @@ A finding is a step of the procedure for which there is no tool or screen, or a 
 - **Why it matters:** S4 item 1, S9, S13. The wrong record marked as test is a real partner treated as a test.
 - **Options:** the orchestrator reads both records, read-only, and the owner confirms; the owner reads them on the Partners tab after the release.
 - **Recommended (provisional):** the owner confirms the names and account numbers from a read-only read before he switches anything on.
+- **Settled 2026-12-24:** read-only read of 2026-12-23 plus the owner's answer to Q-03: the robot has one record, `gnettest` (23 reservations). `chauffeurservices` (4 reservations) is a real partner and is never marked as test. The Phase 100 page was wrong.
 - **Built in this phase: no**
 
 ### F-10. Decline and step skip have no robot case
@@ -307,6 +308,7 @@ A finding is a step of the procedure for which there is no tool or screen, or a 
 - **Why it matters:** S9. The proof is a row whose account number differs from every robot row.
 - **Options:** compare the account numbers, as S9 says.
 - **Recommended (provisional):** compare the account numbers.
+- **Corrected 2026-12-24:** the robot has one partner record (`gnettest`), not two; the second record is a real partner (Q-03). The proof is unchanged: a test-sender row whose account number is not `gnettest`.
 - **Built in this phase: no**
 
 ### F-30. A sender without an account number cannot be marked as test

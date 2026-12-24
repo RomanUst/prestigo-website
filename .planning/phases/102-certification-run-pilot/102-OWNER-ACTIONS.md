@@ -238,7 +238,11 @@ saying what `chauffeurservices` is and whether it is ever to be marked as test.
 The assistant can read both records, read-only, and show you their names and account numbers to confirm before you switch
 anything on (finding F-09).
 
-q03=
+Owner's answer, 2026-12-24: `chauffeurservices` is a real partner, not the robot. So the robot has exactly one partner
+record, `gnettest`. On deploy day only `gnettest` is marked as test sender; `chauffeurservices` is never marked as test,
+its hold is never released and its reservations are never on a removal list.
+
+q03=answered 2026-12-24: robot = `gnettest` only; `chauffeurservices` = real partner, never test
 
 **Q-04.** Which two drivers become test drivers, and which two vehicles in Fleet fit the class the robot books? Answer
 with the drivers' first names only and the vehicles by make and model - no phone number, no surname, no plate.
