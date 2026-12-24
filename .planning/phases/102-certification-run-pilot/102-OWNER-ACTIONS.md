@@ -251,7 +251,12 @@ During the run you need both the phone and the mailbox of each test driver in yo
 read his e-mails yourself. Separate driver records set up for the run are the best. If a test driver has a cabinet, you
 sign in to it on that phone before the case. Phone numbers and addresses stay in the admin and are never written here.
 
-q04=
+Read from production on 2026-12-24 (read-only): the Fleet tab holds no vehicle at all, so the two vehicle cards have to
+be created by the owner before the run. Seven driver records exist. The robot's 23 earlier reservations mapped to
+Business (9, mostly type SEDAN), Business Van (10) and First Class (4).
+
+q04=answered 2026-12-24: test drivers = Roman and Denis. Vehicles not named by the owner; provisional (assistant's
+recommendation, open to change): two Fleet cards of class Business, e.g. two Mercedes E-Class.
 
 **Q-05.** How is the evidence hold released after the sign-off (finding F-01): by the assistant on your yes, by you in
 the database console, or with a small script planned and built first?
