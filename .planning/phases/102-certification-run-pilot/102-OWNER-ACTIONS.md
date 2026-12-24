@@ -258,6 +258,13 @@ Business (9, mostly type SEDAN), Business Van (10) and First Class (4).
 q04=answered 2026-12-24: test drivers = Roman and Denis. Vehicles not named by the owner; provisional (assistant's
 recommendation, open to change): two Fleet cards of class Business, e.g. two Mercedes E-Class.
 
+Update 2026-12-24, at the owner's request ("create the vehicles that are already in the database"): the assistant
+created five Fleet cards in production from the vehicles written on the driver records that have a plate - three
+Mercedes-Benz V-Class (Business Van), one E-Class (Business), one S-Class (First Class). All active, no colour, no year.
+Two driver records (an E-Class and a V-Class) have no plate, so no card could be made for them. No driver was linked to
+a card. This replaces the provisional vehicles above: the only class with two cards is Business Van, so the two test
+vehicles are two V-Class cards unless the owner adds a second E-Class.
+
 **Q-05.** How is the evidence hold released after the sign-off (finding F-01): by the assistant on your yes, by you in
 the database console, or with a small script planned and built first?
 
