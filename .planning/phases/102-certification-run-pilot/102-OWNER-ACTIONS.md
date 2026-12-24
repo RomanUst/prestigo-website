@@ -299,7 +299,8 @@ q09=
 
 **Q-10.** On which day is the hold on migrations 116, 117, 121, 122 and 123 lifted?
 
-q10=
+q10=answered 2026-12-24: "now" - the owner lifted the hold on migrations 116, 117, 121, 122, 123 and on the deploy of the
+code of Phases 97-101; apply and deploy started the same day, position sharing stays off.
 
 **Q-11.** Has the ten-question e-mail to GNet been sent? If not, when - and with the further questions of section 7 (nine, numbered 11 to 19; 16 and 17 only if needed)?
 
