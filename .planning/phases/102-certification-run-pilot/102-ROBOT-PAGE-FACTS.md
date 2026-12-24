@@ -58,3 +58,22 @@ robot page. This file replaces guesses RB-01 and following wherever they disagre
 - Test drivers are NOT set. Both drivers the owner named (Roman, Denis) hold open real trips (25 and 26 December), and
   the Test driver switch refuses a driver with an open real trip. Separate test driver records are needed.
 - No robot run was started.
+
+## Rehearsal run of 2026-12-24 (tab Farm In, case Full lifecycle)
+
+Driven by the assistant in the owner's signed-in browser: robot page in one tab, the admin in the other. Not graded.
+
+- Two separate test driver records were created first (`Test Driver A`, `Test Driver B`; marked Test driver, no cabinet,
+  the owner's own mailbox and phone, default vehicles two V-Class cards), because the two named drivers hold real trips.
+- Robot: run started 19:54:36, vehicle type SUV_LUX, our reference `PRG-20261224-F943FB`, marked GNet and TEST at arrival.
+- Admin actions: partner price saved, status Confirmed, Assign driver (Test Driver A, default vehicle), status En Route,
+  Change driver to Test Driver B with B's vehicle, then On Location, On Board, Completed, Close trip and Send CLOSE.
+  Every status was set in the booking panel of the admin; no phone was used.
+- Robot log: CONFIRMED received 19:55:53 with the price; vehicle and driver received 19:56:23; EN_ROUTE 19:57:08;
+  ON_LOCATION 19:58:13; PASSENGER_ON_BOARD 19:58:27; COMPLETE 19:58:32; CLOSE 19:59:08; "Run complete — the full ride
+  lifecycle was received." About four and a half minutes in all.
+- Our side (read-only): eight ledger rows, all delivered with no failed attempt, among them one `update` row for the
+  driver change; nine exchange-log rows; CRM and identity jobs skipped for the test booking; no identity row created.
+- What the rehearsal does not show: whether the robot counts the driver change (FI-16) - only a graded report says so.
+- Facts for the procedure: the robot's step clock restarts at each step; the robot page shows the exact call it waits
+  for; the status list of the booking panel is enough to drive a trip, so the driver's phone is not needed for the run.
