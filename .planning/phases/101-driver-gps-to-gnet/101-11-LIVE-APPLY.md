@@ -1,11 +1,10 @@
 # 101-11 Live apply of migration 123
 
-**Status: NOT APPLIED. Plan 101-11 is open (Task 1 decided, Tasks 2 and 3 wait for the owner). No 101-11-SUMMARY.md
-is written while the hold lasts.**
+**Status: APPLIED to production on 2026-12-24. Evidence is in the last section of this file.**
 
 ## Decision
 
-decision=hold
+decision=apply-now (owner, 2026-12-24: asked "on which day", he answered "now"; the hold text below is history)
 
 Recorded 2026-12-23 by the orchestrator. The owner said the migrations will be done later ("миграции сделаем позже",
 said on 2026-12-21 about 116 and 117, see `99-11-LIVE-APPLY.md`) and told the orchestrator to go on without him. The
@@ -100,3 +99,25 @@ What needs which step:
 4. Run plan 101-11 Task 3, then write `101-11-SUMMARY.md`.
 5. Never call GNet, never set the position-sharing switch and never run the purge delete outside the rolled-back smoke
    of 122 as part of the apply.
+
+## Apply evidence (2026-12-24)
+
+Applied through the Supabase connector by a sub-run of the orchestrator. Sections above that say "NOT APPLIED" or "has
+never been run" describe the state before this day.
+
+- Order kept: 116 (`20261224164503`), 117 (`20261224165101`), 121 (`20261224172724`), 122 (`20261224174230`), then 123.
+- Pre-checks repeated: `gps_columns_before=0`; neither function existed; two UPDATE triggers of ours on
+  `driver_assignments` (`driver_assignments_gcal_sync` on released_at, status, vehicle_id; `driver_assignments_test_rule`
+  on booking_id, driver_id); `gnet_rows_missing=0`, `gnet_rows_double=0`; 100 rows; `booking_id_nullable=YES`.
+- `123_driver_position`: version `20261224175519`, first attempt, no lock timeout. `apply_lock_timeout=5s`: the apply
+  text was `SET lock_timeout = '5s';`, the file verbatim, `RESET lock_timeout;`. Stored statement 15856 bytes, md5
+  `cb1276b0fc2a8fb54c171b6a4f0c0bdf` (the file alone: 15812 bytes, md5 `0f5e8a6abd97b906540f50c1c5efb423`).
+- md5(prosrc): `driver_position_report` `5c90ba3fe50b00a814e57167a87ddb32`, `driver_position_result`
+  `2a3d78613c16def6e1f3f9f90de48649`, both equal to the file bodies.
+- `schema_reload=sent`. `columns_present=10`. The three CHECK constraints are convalidated=true.
+- Grants, both functions: `anon_execute=false`, `authenticated_execute=false`, service_role executes, no PUBLIC entry.
+- SMOKE_OK_123: all 37 tokens, no retry. SMOKE_OK_121, SMOKE_OK_122, SMOKE_OK_116 and SMOKE_OK_117 passed again.
+- Cleanup counts: all zero; no assignment has a `gps_` value; `gnet_test_purge_runs` 0 rows; partners 3, fleet 5.
+- During the run two real office assignments were made in the admin (100 to 102 rows); they are not smoke rows.
+- GNet was not called and the position-sharing switch was not set.
+- Not done here: the owner's position check, the Upstash check, the switch and the phone checks (plan 101-12).
