@@ -419,18 +419,22 @@ describe('DriverAssignmentSection background refresh', () => {
     expect(screen.getByText('En Route')).toBeDefined()
   })
 
-  it('keeps a reassignment in progress: the picker and the chosen driver stay', async () => {
+  // Phase 98 replaced the inline picker by the assign dialog, so "a reassignment in progress" is the open dialog:
+  // while it is open nothing is refreshed under the operator's hands.
+  it('keeps a reassignment in progress: nothing is refreshed while the assign dialog is open', async () => {
     const server = { assignment: assignment({ status: 'pending' }) as unknown }
-    stubAssignment(server)
+    const { assignmentCalls } = stubAssignment(server)
     render(<DriverAssignmentSection bookingId="b1" bookingStatus="assigned" />)
     await advance(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Reassign' }))
-    const select = screen.getByRole('combobox') as HTMLSelectElement
-    fireEvent.change(select, { target: { value: 'd2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change driver' }))
+    expect(screen.getByRole('dialog')).toBeDefined()
+    const before = assignmentCalls()
 
     server.assignment = assignment({ status: 'accepted' })
     await advance(60_000)
-    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('d2')
+    expect(assignmentCalls()).toBe(before)
+    expect(screen.getByRole('dialog')).toBeDefined()
+    expect(screen.queryByText('accepted')).toBeNull()
   })
 
   it('makes no request while the tab is hidden, and none for a finished booking', async () => {

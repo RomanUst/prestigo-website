@@ -26,6 +26,12 @@ export interface BookingStop {
    * of BookingStop keep compiling. booking_stops.note is never mapped here (stop notes live in booking_notes).
    */
   parts?: LocationPartsView | null
+  /**
+   * Phase 98 (D-15): when the driver tapped "at the stop" / "left the stop" (ISO instants). Set by attachStops only,
+   * and only on a stop that has a mark; the stop-mark table is read for its two times, never for a position.
+   */
+  actualArrivedAt?: string | null
+  actualLeftAt?: string | null
 }
 
 /** Ids per `in` filter, so a long list never builds an oversized request URL. */
@@ -125,10 +131,72 @@ export async function loadStopsByBookingIds(ids: ReadonlyArray<string>): Promise
   return byBooking
 }
 
-/** Adds `stops` to every row: the stored stops of that booking, or [] when it has none. One query for the whole list. */
+/** Phase 98: the columns of a stop mark a list may read. Times only: a position never leaves the database in a list. */
+const MARK_TIME_COLUMNS = 'booking_id, stop_position, arrived_at, left_at'
+
+type MarkTimes = { arrivedAt: string | null; leftAt: string | null }
+
+const isoOrNull = (v: unknown): string | null => {
+  if (typeof v !== 'string' || v === '') return null
+  return Number.isFinite(Date.parse(v)) ? v : null
+}
+
+/**
+ * Phase 98 (D-15): the arrive and leave times the driver recorded at the stops of many bookings, keyed by booking id
+ * then stop position. Never throws: a failed read returns what was read so far (nothing on the first chunk) and logs a
+ * fixed line with no id. No query for an empty list; chunks of 200 ids.
+ */
+async function loadStopMarkTimes(ids: ReadonlyArray<string>): Promise<Map<string, Map<number, MarkTimes>>> {
+  const byBooking = new Map<string, Map<number, MarkTimes>>()
+  const unique = [...new Set(ids)]
+  if (unique.length === 0) return byBooking
+  try {
+    const supabase = createSupabaseServiceClient()
+    for (let i = 0; i < unique.length; i += ID_CHUNK) {
+      const chunk = unique.slice(i, i + ID_CHUNK)
+      const { data, error } = await supabase
+        .from('booking_stop_marks')
+        .select(MARK_TIME_COLUMNS)
+        .in('booking_id', chunk)
+        .order('stop_position', { ascending: true })
+      if (error || !Array.isArray(data)) {
+        console.error('[booking-stops] stop marks could not be read')
+        return byBooking
+      }
+      for (const raw of data as unknown as Array<Record<string, unknown>>) {
+        const bookingId = String(raw.booking_id)
+        const marks = byBooking.get(bookingId) ?? new Map<number, MarkTimes>()
+        marks.set(Number(raw.stop_position), { arrivedAt: isoOrNull(raw.arrived_at), leftAt: isoOrNull(raw.left_at) })
+        byBooking.set(bookingId, marks)
+      }
+    }
+  } catch {
+    console.error('[booking-stops] stop marks could not be read')
+  }
+  return byBooking
+}
+
+/**
+ * Adds `stops` to every row: the stored stops of that booking, or [] when it has none. One query for the stops and, when
+ * any booking has stops, one more for the times the driver marked at them (Phase 98, D-15): a stop with a mark gets
+ * actualArrivedAt and actualLeftAt, every other stop is left exactly as stored. A failed marks read changes nothing.
+ */
 export async function attachStops<T extends { id: string }>(rows: T[]): Promise<Array<T & { stops: BookingStop[] }>> {
   const stopsById = await loadStopsByBookingIds(rows.map((row) => row.id))
-  return rows.map((row) => ({ ...row, stops: stopsById.get(row.id) ?? [] }))
+  const withStops = rows.filter((row) => (stopsById.get(row.id)?.length ?? 0) > 0).map((row) => row.id)
+  const marksById = await loadStopMarkTimes(withStops)
+  return rows.map((row) => {
+    const stops = stopsById.get(row.id) ?? []
+    const marks = marksById.get(row.id)
+    if (!marks) return { ...row, stops }
+    return {
+      ...row,
+      stops: stops.map((stop) => {
+        const mark = marks.get(stop.position)
+        return mark ? { ...stop, actualArrivedAt: mark.arrivedAt, actualLeftAt: mark.leftAt } : stop
+      }),
+    }
+  })
 }
 
 /**

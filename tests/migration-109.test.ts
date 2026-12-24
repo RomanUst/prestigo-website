@@ -243,7 +243,9 @@ describe('109 new columns and constraints', () => {
 
 describe('109 erasure_anonymise_person', () => {
   const m096 = tryLoad('096_quote_tour_lines.sql')
-  const latest = tryBody('erasure_anonymise_person')
+  // Migration 115 (Phase 98, plan 98-03) re-creates this function with one more statement (tests/migration-115.test.ts), so
+  // these tests pin the 109 definition itself, not the live one.
+  const latest = bodyIn(m109, 'erasure_anonymise_person')
   const latestFlat = latest.replace(/\s+/g, ' ')
 
   // Comment lines are stripped by loadMigration, so each added statement is followed by one blank line.
@@ -260,9 +262,9 @@ describe('109 erasure_anonymise_person', () => {
       '          OR bs.flight_number IS NOT NULL OR bs.landmark IS NOT NULL OR bs.note IS NOT NULL);\n\n',
   ]
 
-  it('the live definition is the 109 one, not the 096 one', () => {
-    expect(latest).toBe(bodyIn(m109, 'erasure_anonymise_person'))
+  it('the 109 definition is not the 096 one and is superseded by 115 (pinned in tests/migration-115.test.ts)', () => {
     expect(latest).not.toBe(bodyIn(m096, 'erasure_anonymise_person'))
+    expect(tryBody('erasure_anonymise_person')).not.toBe(latest)
   })
 
   it('is the 096 definition verbatim plus four statements (every 096 statement kept whole)', () => {

@@ -254,7 +254,8 @@ export default function BookingsWorkspace({
 
     // Today's bookings count
     // Only real trips count (REVENUE_STATUSES): cancelled, unpaid, pending and no-show stay out of the KPIs.
-    fetch(`/api/admin/bookings?startDate=${todayISO}&endDate=${todayISO}&limit=100`)
+    // Phase 100 (D-13): both cards always ask without test reservations, whatever the list filter says.
+    fetch(`/api/admin/bookings?startDate=${todayISO}&endDate=${todayISO}&test=hide&limit=100`)
       .then(res => res.ok ? res.json() : null)
       .then(data => {
         if (data && data.bookings) {
@@ -265,7 +266,7 @@ export default function BookingsWorkspace({
       .catch(() => {})
 
     // This week's revenue
-    fetch(`/api/admin/bookings?startDate=${mondayISO}&endDate=${sundayISO}&limit=100`)
+    fetch(`/api/admin/bookings?startDate=${mondayISO}&endDate=${sundayISO}&test=hide&limit=100`)
       .then(res => res.ok ? res.json() : null)
       .then(data => {
         if (data && data.bookings) {

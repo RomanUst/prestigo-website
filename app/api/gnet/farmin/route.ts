@@ -11,7 +11,7 @@ import { GNET_TYPE_RE } from '@/lib/gnet-admin-schemas'
 import { generateBookingReference } from '@/lib/booking-reference'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { lookupReplay, runIntake, intakeSuccess, findBookingForCancel, isClosedBookingStatus } from '@/lib/gnet-intake'
-import { dispatchAfterResponse, enqueueOutboxEvent, gnetPriceKey } from '@/lib/outbox'
+import { dispatchAfterResponse, gnetPriceKey } from '@/lib/outbox'
 import { isPickupInPast, resolvePickupTimezone } from '@/lib/gnet-pickup-timezone'
 import { getPricingConfig } from '@/lib/pricing-config'
 import { computeOutboundLegTotal } from '@/lib/server-pricing'
@@ -19,6 +19,16 @@ import { googleRoutesDistanceKm, resolveWaypoint, type Waypoint } from '@/lib/gn
 import { isAirportLocation } from '@/lib/gnet-location'
 import { GnetPayloadSchema, stripUnsafeText, type GnetPayload } from '@/lib/gnet-farmin-schema'
 import { buildReservationContent, leadPassengerColumns } from '@/lib/gnet-reservation-content'
+import {
+  parseCancelAnswer,
+  parseUpdateAnswer,
+  CANCEL_REFUSED_TEXT,
+  UPDATE_REFUSED_TEXT,
+  type PartnerCancelOutcome,
+  type PartnerUpdateOutcome,
+} from '@/lib/gnet-partner-change'
+import { newFarmInTrace, safeExchangeId, type FarmInTrace } from '@/lib/gnet-exchange-log'
+import { recordInboundExchange } from '@/lib/gnet-exchange-writer'
 import type { VehicleClass } from '@/types/booking'
 
 export const runtime = 'nodejs'
@@ -136,6 +146,65 @@ async function quoteTrip(args: {
   return { ok: true, price }
 }
 
+/**
+ * Phase 99 (D-05, D-11, D-17): tells the driver and the office about a partner CANCEL, after the answer. The notice
+ * module (push and email) is imported only then, so it stays off the answer's path (RECV-02). A failed notice or a
+ * missing request scope never changes the answer; the log carries fixed codes only.
+ */
+function schedulePartnerCancelNotice(bookingId: string, outcome: PartnerCancelOutcome): void {
+  try {
+    after(async () => {
+      try {
+        const { notifyPartnerCancel } = await import('@/lib/gnet-partner-notify')
+        await notifyPartnerCancel({ bookingId, outcome })
+      } catch {
+        console.error('[gnet-farmin] partner cancel notice failed code=exception')
+      }
+    })
+  } catch {
+    console.warn('[gnet-farmin] after() unavailable, partner cancel notice skipped')
+  }
+}
+
+/**
+ * Phase 99 (D-07, D-09, D-11, D-16): the same for a partner UPDATE that was applied or refused. The driver and the office
+ * hear about it after the answer.
+ */
+function schedulePartnerUpdateNotice(bookingId: string, outcome: PartnerUpdateOutcome): void {
+  try {
+    after(async () => {
+      try {
+        const { notifyPartnerUpdate } = await import('@/lib/gnet-partner-notify')
+        await notifyPartnerUpdate({ bookingId, outcome })
+      } catch {
+        console.error('[gnet-farmin] partner update notice failed code=exception')
+      }
+    })
+  } catch {
+    console.warn('[gnet-farmin] after() unavailable, partner update notice skipped')
+  }
+}
+
+/**
+ * Phase 99 (CR-01): a request that committed but whose answer was lost is repeated by GNet and answered as nothing new.
+ * That repeat is the moment to send what the first request never sent: the events of the booking without notified_at.
+ * After the answer, like the notices.
+ */
+function schedulePartnerNoticeCatchup(bookingId: string): void {
+  try {
+    after(async () => {
+      try {
+        const { notifyPendingPartnerEvents } = await import('@/lib/gnet-partner-notice-catchup')
+        await notifyPendingPartnerEvents(bookingId)
+      } catch {
+        console.error('[gnet-farmin] partner notice catch-up failed code=exception')
+      }
+    })
+  } catch {
+    console.warn('[gnet-farmin] after() unavailable, partner notice catch-up skipped')
+  }
+}
+
 // ── Handlers ───────────────────────────────────────────────────────────────
 export function GET(req: Request): Response {
   // SEC-19: require Basic Auth even for health-check to avoid confirming endpoint existence.
@@ -145,7 +214,35 @@ export function GET(req: Request): Response {
   return Response.json({ success: true }, { status: 200 })
 }
 
+/**
+ * Phase 100 (D-19, D-21): every authenticated request is recorded once, with the answer it got. The writer module does
+ * the write after the answer; nothing from it reaches GNet. A request refused by the size guard or by Basic Auth is
+ * never recorded.
+ */
+function recordExchange(trace: FarmInTrace, res: Response | null): void {
+  if (!trace.authenticated) return
+  try {
+    recordInboundExchange(trace, res)
+  } catch {
+    console.error('[gnet-farmin] exchange record failed code=exception')
+  }
+}
+
 export async function POST(req: Request): Promise<Response> {
+  const trace = newFarmInTrace()
+  let res: Response
+  try {
+    res = await handleFarmIn(req, trace)
+  } catch (err) {
+    recordExchange(trace, null)
+    throw err
+  }
+  recordExchange(trace, res)
+  return res
+}
+
+/** The webhook itself. `trace` only collects facts for the exchange record; no answer depends on it. */
+async function handleFarmIn(req: Request, trace: FarmInTrace): Promise<Response> {
   const startedAt = Date.now()
 
   // 1. Body-size guard
@@ -156,6 +253,7 @@ export async function POST(req: Request): Promise<Response> {
   if (!verifyBasicAuth(req.headers.get('authorization'))) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 })
   }
+  trace.authenticated = true
 
   // 3. Parse JSON
   let raw: unknown
@@ -166,6 +264,10 @@ export async function POST(req: Request): Promise<Response> {
   } catch {
     return businessFailure('Invalid JSON payload')
   }
+  trace.requestBody = raw
+  // An invalid UPDATE of a known reservation must be findable by its transaction id (D-22, D-30).
+  // Nobody has validated this payload yet, so only an id-shaped value is taken from it.
+  if (raw !== null && typeof raw === 'object') trace.transactionId = safeExchangeId((raw as Record<string, unknown>).transactionId)
 
   // 4. Zod validation
   const parsed = GnetPayloadSchema.safeParse(raw)
@@ -174,6 +276,11 @@ export async function POST(req: Request): Promise<Response> {
     console.error('[gnet-farmin] zod validation failed', parsed.error.issues.map((i) => i.path.join('.')))
     return businessFailure('Invalid payload schema')
   }
+  // The exchange record names the request the way the branches below read it: CANCEL first, then QUOTE, then UPDATE.
+  const action = parsed.data.affiliateReservation?.action?.toUpperCase()
+  const isQuote = parsed.data.reservationType?.toUpperCase() === 'QUOTE'
+  trace.kind = action === 'CANCEL' ? 'cancel' : isQuote ? 'quote' : action === 'UPDATE' ? 'update' : 'new'
+  trace.transactionId = parsed.data.transactionId
 
   // 5. griddID verification — only when present in payload.
   // GRDD's verifyFleet flow omits griddID; Basic Auth already proves the
@@ -183,9 +290,12 @@ export async function POST(req: Request): Promise<Response> {
     return businessFailure('Unknown griddID')
   }
 
-  // 5b. Cancellation branch — affiliateReservation.action === 'CANCEL'.
-  // Find existing booking by transaction_id and flip status to 'cancelled'.
-  const action = parsed.data.affiliateReservation?.action?.toUpperCase()
+  // 5b. Cancellation branch — affiliateReservation.action === 'CANCEL' (CHG-02, D-01..D-05, D-17).
+  // The database decides, writes and answers in one locked call (gnet_apply_cancel): refused from 1 hour before pickup
+  // or once the driver has left, so a trip in progress is never cancelled by the partner. The answer is built from what
+  // the database did; an error or an unknown answer is 503, so GNet retries. The same call writes the status through the
+  // one status writer and closes the exchange, so nothing more is sent to GNet. The office calendar event is removed by
+  // the DB trigger that follows the status change (D-14).
   if (action === 'CANCEL') {
     const supabase = createSupabaseServiceClient()
     // The lookup waits on the intake's advisory lock, so a CANCEL racing the NEW that is still committing
@@ -196,46 +306,40 @@ export async function POST(req: Request): Promise<Response> {
       // Nothing to cancel on our side — say so explicitly (GNet: success:false + reason).
       return businessFailure('No matching reservation')
     }
-    const existingGnet = { booking_id: found.bookingId }
+    const bookingId = found.bookingId
+    trace.bookingId = bookingId
 
-    // A partner CANCEL never rewrites a finished trip: completed and no_show are terminal (D-09).
-    const { data: cancelled, error: cancelErr } = await supabase
-      .from('bookings')
-      .update({ status: 'cancelled' })
-      .eq('id', existingGnet.booking_id)
-      .not('status', 'in', '(completed,no_show)')
-      .select('booking_reference')
-      .maybeSingle()
-
-    if (!cancelErr && !cancelled) {
-      const { data: finished } = await supabase
-        .from('bookings')
-        .select('booking_reference, status')
-        .eq('id', existingGnet.booking_id)
-        .maybeSingle()
-      if (finished && (finished.status === 'completed' || finished.status === 'no_show')) {
-        console.warn('[gnet-farmin] cancel ignored, booking already final', {
-          bookingId: existingGnet.booking_id,
-          status: finished.status,
-        })
-        // The trip is over, so the cancellation is refused: success:false with the reason.
-        return businessFailure('Reservation already finished')
-      }
-    }
-
-    if (cancelErr) {
-      console.error(`[gnet-farmin] cancel failed code=${cancelErr.code ?? 'unknown'}`)
+    // The log carries a code only, never database or partner text.
+    const failed = (code: string): Response => {
+      console.error(`[gnet-farmin] cancel failed code=${code}`)
       return infraFailure('Internal error (cancel)')
     }
-    if (!cancelled) {
-      console.error('[gnet-farmin] cancel matched no row')
-      return businessFailure('Internal error (cancel)')
+    let outcome: PartnerCancelOutcome
+    try {
+      const { data, error } = await supabase.rpc('gnet_apply_cancel', { p_booking_id: bookingId })
+      if (error) return failed(error.code ?? 'unknown')
+      const answer = parseCancelAnswer(data)
+      if (!answer) return failed('bad_answer')
+      outcome = answer
+    } catch {
+      return failed('thrown')
     }
 
+    if (outcome.status === 'not_gnet') return businessFailure('No matching reservation')
+    // Completed and no_show are terminal: the trip is over, so the cancellation is refused (D-04).
+    if (outcome.status === 'finished') return businessFailure('Reservation already finished')
+    if (outcome.status === 'refused') {
+      schedulePartnerCancelNotice(bookingId, outcome)
+      return businessFailure(CANCEL_REFUSED_TEXT[outcome.reason])
+    }
+    // 'cancelled', or 'replay' of a cancel already made: the same success. A replay is also what GNet's retry of a lost
+    // answer gets, so it sends whatever the first request did not (CR-01).
+    if (outcome.status === 'cancelled') schedulePartnerCancelNotice(bookingId, outcome)
+    else schedulePartnerNoticeCatchup(bookingId)
     return Response.json(
       {
         success:       true,
-        reservationId: cancelled.booking_reference,
+        reservationId: outcome.reference,
         transactionId: parsed.data.transactionId,
       },
       { status: 200 },
@@ -244,7 +348,6 @@ export async function POST(req: Request): Promise<Response> {
 
   // 5c. What kind of request is this? A QUOTE is priced and never stored, an UPDATE changes a stored
   // reservation, everything else is a NEW. Only QUOTE talks to Google, and only inside its time budget (RECV-02).
-  const isQuote  = parsed.data.reservationType?.toUpperCase() === 'QUOTE'
   const isUpdate = !isQuote && action === 'UPDATE'
   const isNew    = !isQuote && !isUpdate
   const transactionId = parsed.data.transactionId
@@ -262,6 +365,7 @@ export async function POST(req: Request): Promise<Response> {
     ])
     if (!replay.ok) return infraFailure('Internal error (lookup)')
     if (replay.hit) {
+      trace.bookingId = replay.hit.bookingId
       // WR-03: a reservation we hold as cancelled or finished is not "booked"; say so instead of success.
       if (isClosedBookingStatus(replay.hit.status)) return businessFailure('Reservation is cancelled or already finished')
       return intakeSuccess(replay.hit.bookingReference, transactionId)
@@ -294,10 +398,12 @@ export async function POST(req: Request): Promise<Response> {
   // 7b. A pickup time that has already passed is refused (GNet certification check). "Passed" is judged on
   // the wall clock at the pickup location (D-12); a location whose zone cannot be told is judged in Prague
   // (D-13). The partner's date and time are stored exactly as sent, never converted (D-11).
+  // An UPDATE is not answered here (WR-01): for a reservation we hold, the database judges first, because a trip that
+  // is closed to the partner must be refused with its real reason and recorded for the office (D-06, D-07). The other
+  // refusals of an UPDATE that is invalid in itself (vehicle type, unreadable time, coordinates) stay where they are.
   const pickupTz = resolvePickupTimezone(parsed.data.locations.pickup)
-  if (isPickupInPast(dt.date, dt.time, pickupTz.tz)) {
-    return businessFailure('Pickup time is in the past')
-  }
+  const pickupInPast = isPickupInPast(dt.date, dt.time, pickupTz.tz)
+  if (pickupInPast && !isUpdate) return businessFailure('Pickup time is in the past')
 
   // 7c. Hourly hire: GNet sends runType HOURLY with the duration in minutes.
   const isHourly = parsed.data.runType?.toUpperCase() === 'HOURLY'
@@ -358,17 +464,19 @@ export async function POST(req: Request): Promise<Response> {
   const luggageRaw = Number(parsed.data.luggageCount)
   const luggage = Number.isFinite(luggageRaw) ? Math.min(20, Math.max(0, Math.trunc(luggageRaw))) : 0
 
-  // 10a. UPDATE branch — affiliateReservation.action === 'UPDATE'. Never waits on Google (RECV-02, D-15): the flat
-  // fields change as sent and a booking without an agreed price is re-priced in the background by the gnet.price
-  // job. With no stored booking the UPDATE is taken as a NEW. The full UPDATE rework (time, vehicle and route
-  // changes with the office) belongs to Phase 99.
-  type StoredGnet = { booking_id: string; agreed_amount_eur?: unknown }
+  // 10a. UPDATE branch — affiliateReservation.action === 'UPDATE' (Phase 99, D-06..D-10, D-18). Never waits on Google
+  // (RECV-02, D-15). The database decides in one locked call: applied, unchanged, refused (from 1 hour before pickup or
+  // once the driver has left, D-06), past (the pickup has passed on a trip that is still open to the partner) or
+  // closed, and the answer is built from what the database did. The database also
+  // queues the price job in the transaction of the UPDATE (a locked price only ever gets a reference figure, D-18);
+  // the route only publishes the key it is given. With no stored booking the UPDATE is taken as a NEW.
+  type StoredGnet = { booking_id: string }
 
   // A failed read is NOT "no stored booking": the caller must refuse, never fall through to the intake (CR-01).
   const readStored = async (): Promise<{ ok: true; row: StoredGnet | null } | { ok: false }> => {
     const { data, error } = await supabase
       .from('gnet_bookings')
-      .select('booking_id, agreed_amount_eur')
+      .select('booking_id')
       .eq('transaction_id', transactionId)
       .maybeSingle()
     if (error) {
@@ -380,19 +488,18 @@ export async function POST(req: Request): Promise<Response> {
 
   // A partner UPDATE is ONE database call (WR-06): public.gnet_apply_update changes the flat columns, replaces the content
   // (passengers, address parts, stops, notes, booked minutes, with partner-update semantics for the note decisions: D-08,
-  // D-10, CR-01), clears the stale price of a still-pending booking and refreshes the snapshot, all in one transaction.
-  // Any failure inside rolls the whole call back, so new date, time or route can never sit next to the old passengers,
-  // notes or price. The route writes nothing to bookings or gnet_bookings before it. An error, a rejected call or an
-  // answer it does not know is refused with 503 so GNet retries the whole UPDATE (T-96-20, T-96-68). The log carries the
-  // error code only, never database or partner text (T-96-21, T-96-69).
+  // D-10, CR-01), writes the history, releases a driver whose vehicle no longer fits (D-09) and decides about the price,
+  // all in one transaction. Any failure inside rolls the whole call back, so new date, time or route can never sit next
+  // to the old passengers, notes or price. The route writes nothing to bookings or gnet_bookings before it. An error, a
+  // rejected call or an answer parseUpdateAnswer does not know is refused with 503 so GNet retries the whole UPDATE
+  // (T-96-20, T-96-68). The log carries the error code only, never database or partner text (T-96-21, T-96-69).
   const applyUpdate = async (stored: StoredGnet): Promise<Response> => {
-    // A price already agreed with the partner survives the update untouched; only an un-agreed booking is
-    // re-priced, after the reply. While the booking is still waiting for the office the function also clears the old
-    // figure, so the D-16 gate refuses CONFIRMED until the new one (or an agreed price) is there (WR-01).
-    const agreed = Number(stored.agreed_amount_eur)
-    const needsPrice = !(Number.isFinite(agreed) && agreed > 0)
-
-    let outcome: { status: 'updated'; reference: string } | { status: 'closed' } | { status: 'failed'; code: string }
+    trace.bookingId = stored.booking_id
+    const failed = (code: string): Response => {
+      console.error(`[gnet-farmin] update failed code=${code}`)
+      return infraFailure('Internal error (update)')
+    }
+    let outcome: PartnerUpdateOutcome
     try {
       const { data, error } = await supabase.rpc('gnet_apply_update', {
         p_booking_id: stored.booking_id,
@@ -418,52 +525,38 @@ export async function POST(req: Request): Promise<Response> {
           mapping_exact:          mappingExact,
           pickup_tz:              pickupTz.tz,
           pickup_tz_source:       pickupTz.source,
+          // Not part of the stored trip: the function reads it after the refusal rule and answers 'past' (WR-01).
+          pickup_in_past:         pickupInPast,
         },
-        p_needs_price: needsPrice,
+        // The signature needs it; the database decides about the price under its own lock (IN-04, D-18).
+        p_needs_price: true,
       })
-      const answer = data as { status?: unknown; booking_reference?: unknown } | null
-      if (error) {
-        outcome = { status: 'failed', code: error.code ?? 'unknown' }
-      } else if (answer?.status === 'closed') {
-        outcome = { status: 'closed' }
-      } else if (answer?.status === 'updated' && typeof answer.booking_reference === 'string') {
-        outcome = { status: 'updated', reference: answer.booking_reference }
-      } else {
-        outcome = { status: 'failed', code: 'bad_answer' }
-      }
+      if (error) return failed(error.code ?? 'unknown')
+      const answer = parseUpdateAnswer(data)
+      if (!answer) return failed('bad_answer')
+      outcome = answer
     } catch {
-      outcome = { status: 'failed', code: 'thrown' }
+      return failed('thrown')
     }
 
-    if (outcome.status === 'failed') {
-      console.error(`[gnet-farmin] update failed code=${outcome.code}`)
-      return infraFailure('Internal error (update)')
+    // Cancelled or finished trips are not reopened by a partner update.
+    if (outcome.status === 'closed') return businessFailure('Reservation is cancelled or already finished')
+    if (outcome.status === 'refused') {
+      // Nothing was applied; the office gets what was asked for (D-07).
+      schedulePartnerUpdateNotice(stored.booking_id, outcome)
+      return businessFailure(UPDATE_REFUSED_TEXT[outcome.reason])
     }
-    if (outcome.status === 'closed') {
-      // Cancelled or finished trips are not reopened by a partner update.
-      return businessFailure('Reservation is cancelled or already finished')
-    }
+    // Nothing was written, nothing is told to anybody.
+    if (outcome.status === 'past') return businessFailure('Pickup time is in the past')
 
-    if (needsPrice) {
-      const key = gnetPriceKey(stored.booking_id, Date.now())
-      const queued = await enqueueOutboxEvent({
-        eventType: 'gnet.price',
-        aggregateType: 'booking',
-        aggregateId: stored.booking_id,
-        idempotencyKey: key,
-      })
-      if (queued) {
-        dispatchAfterResponse(key)
-      } else {
-        // No job will price this booking: say so instead of leaving it "pending" for ever. The update stands.
-        console.warn('[gnet-farmin] re-price job not queued')
-        const { error: markErr } = await supabase
-          .from('gnet_bookings')
-          .update({ price_calc_state: 'failed' })
-          .eq('booking_id', stored.booking_id)
-        if (markErr) console.error(`[gnet-farmin] price state not marked code=${markErr.code ?? 'unknown'}`)
-      }
-    }
+    // The job is already queued, in the transaction of the write (CR-01): publishing it is all that is left. A repeated
+    // UPDATE is answered 'unchanged' with the key of the job that is still open, so a lost answer or a lost publish is
+    // made good by GNet's retry. Publishing a key twice is harmless to the dispatcher.
+    if (outcome.priceKey) dispatchAfterResponse(outcome.priceKey)
+    // 'unchanged' is the same success with nothing new to tell. It is also what GNet's retry of a lost answer gets, so it
+    // sends whatever the first request did not (CR-01).
+    if (outcome.status === 'updated') schedulePartnerUpdateNotice(stored.booking_id, outcome)
+    else schedulePartnerNoticeCatchup(stored.booking_id)
 
     return Response.json(
       {
@@ -480,7 +573,8 @@ export async function POST(req: Request): Promise<Response> {
     const stored = await readStored()
     if (!stored.ok) return infraFailure('Internal error (update)')
     if (stored.row) return applyUpdate(stored.row)
-    // No stored booking: fall through to the intake below.
+    // No stored booking: fall through to the intake below, which never takes a pickup in the past.
+    if (pickupInPast) return businessFailure('Pickup time is in the past')
   }
 
   // 11. NEW (and an UPDATE for a reservation we do not have): one transaction through gnet_intake_new.
@@ -519,6 +613,7 @@ export async function POST(req: Request): Promise<Response> {
 
   if (intake.status === 'res_no_conflict') return businessFailure('This reservation number is already in use')
   if (intake.status === 'error') return infraFailure('Internal error (intake)')
+  trace.bookingId = intake.bookingId
   if (intake.status === 'duplicate') {
     if (!isUpdate) {
       if (isClosedBookingStatus(intake.bookingStatus)) return businessFailure('Reservation is cancelled or already finished')

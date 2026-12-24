@@ -6,11 +6,13 @@ import { Banknote, CircleCheck } from 'lucide-react'
 import type { DriverTripCash } from '@/lib/driver-trip-step'
 import { BUSINESS_TEL_URL } from '@/lib/contact-channels'
 import { formatPickupDate, formatPragueTime } from '@/lib/driver-trip-format'
+import { DRIVER_SCREEN_TEXT } from '@/lib/gnet-test-flag'
 import ConfirmStepDialog from './ConfirmStepDialog'
 
 export interface TripCompletedProps {
   variant: 'in-session' | 'reopened'
-  summary?: { bookingReference: string; pickupDate: string; completedAt: string }
+  /** Phase 100 (D-10): isTest marks the Booking row of a test trip. Absent = false. */
+  summary?: { bookingReference: string; pickupDate: string; completedAt: string; isTest?: boolean }
   /** Phase 89 (D-11): the trip token and the cash facts, present only for a cash_guarantee booking. */
   token?: string
   cash?: DriverTripCash
@@ -146,7 +148,12 @@ export default function TripCompleted({ variant, summary, token, cash, backHref 
             textAlign: 'left',
           }}
         >
-          <SummaryRow caption="Booking" value={summary.bookingReference} />
+          <SummaryRow
+            caption="Booking"
+            value={
+              summary.isTest ? `${summary.bookingReference}${DRIVER_SCREEN_TEXT.bookingSuffix}` : summary.bookingReference
+            }
+          />
           <SummaryRow caption="Date" value={formatPickupDate(summary.pickupDate)} />
           <SummaryRow caption="Completed at" value={formatPragueTime(summary.completedAt)} />
         </dl>

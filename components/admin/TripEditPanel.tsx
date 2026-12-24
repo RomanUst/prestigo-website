@@ -206,9 +206,17 @@ function SaveHint({ state, errorText }: { state: SaveState; errorText?: string }
   return null
 }
 
+// Phase 97 (D-21, D-17, D-14): what the partner-price save did toward GNet, from the route's gnet_update answer.
+const PARTNER_PRICE_SAVE_NOTES: Record<string, string> = {
+  queued: 'Saved. GNet receives the new price with the current status.',
+  with_confirm: 'Saved. The price goes to GNet with CONFIRMED.',
+  not_sent_completed: 'Saved. Not sent to GNet: the trip is completed. Close trip uses this price.',
+  not_sent_closed: 'Saved. Not sent to GNet: the exchange with the partner is closed.',
+}
+
 /**
  * Price agreed with the GNet partner (EUR, cents allowed). Saving stores it and re-sends the
- * booking's current status to GNet with that price.
+ * booking's current status to GNet with that price (the note after saving says what actually went).
  */
 function PartnerPriceField({
   booking,
@@ -261,7 +269,8 @@ function PartnerPriceField({
       }
       setValue(Number(data.agreed_amount_eur).toFixed(2))
       setState('saved')
-      setNote('Saved. The price goes to GNet with the booking status.')
+      const update = String(data?.gnet_update)
+      setNote(Object.prototype.hasOwnProperty.call(PARTNER_PRICE_SAVE_NOTES, update) ? PARTNER_PRICE_SAVE_NOTES[update] : 'Saved.')
       onSaved({ amount_eur: data.amount_eur, amount_czk: data.amount_czk })
     } catch {
       setState('error')

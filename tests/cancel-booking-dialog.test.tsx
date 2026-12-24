@@ -209,6 +209,32 @@ describe('CancelBookingDialog: the outcome table renders exactly one row', () =>
     expect(screen.getByRole('status').textContent).toContain('Nothing was collected. Only the status changes.')
   })
 
+  describe('GNet wording (97-05: D-01, D-19)', () => {
+    const GNET_NONE = { booking_source: 'gnet' as const, payment_intent_id: null, payment_mode: null, payment_state: null }
+    const BASE =
+      'This booking was received from a GNet partner. Billing is handled directly by the GNet partner. CANCEL is sent to GNet. Once the trip is assigned, GNet may refuse a cancel from our side; the booking then shows it and the partner must cancel on their side.'
+    const DECLINE = 'To send the partner a reason, close this and use Decline reservation on the booking instead.'
+    const gnetNote = () => screen.getByText(/received from a GNet partner/).textContent ?? ''
+
+    it('a confirmed partner booking says CANCEL is sent and that GNet may refuse once assigned', () => {
+      renderDialog(makeBooking({ ...GNET_NONE, status: 'confirmed' }))
+      expect(gnetNote()).toBe(BASE)
+      expect(gnetNote()).not.toContain('Decline reservation')
+      expect(gnetNote()).not.toContain('pushed')
+    })
+
+    it('a pending partner booking adds the Decline reservation sentence', () => {
+      renderDialog(makeBooking({ ...GNET_NONE, status: 'pending' }))
+      expect(gnetNote()).toBe(`${BASE} ${DECLINE}`)
+    })
+
+    it('a site booking shows neither sentence', () => {
+      renderDialog(makeBooking({ status: 'pending' }))
+      expect(screen.queryByText(/GNet/)).toBeNull()
+      expect(screen.queryByText(/Decline reservation/)).toBeNull()
+    })
+  })
+
   it('card booking already captured: free refunds the captured amount; late keeps it', () => {
     const base = { payment_state: 'captured', payment_amount_minor: 9000 }
     const { unmount } = renderDialog(makeBooking({ ...base, ...IN_TIME }))

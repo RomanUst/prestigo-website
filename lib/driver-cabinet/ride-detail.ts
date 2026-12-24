@@ -14,6 +14,7 @@ import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/b
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'
 import { driverFeeLabel, dropoffText, tourDropoffText } from '@/lib/driver-cabinet/format'
 import { isValidMonth } from '@/lib/driver-cabinet/rides'
+import { isTestBooking } from '@/lib/gnet-test-flag'
 
 // Minimal structural type of the service client: the tests pass an in-memory stand-in.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -21,7 +22,7 @@ type ServiceClient = { from: (table: string) => any }
 
 /** Column gate: no client name, phone, email, flight, notes, client fare or payment column. */
 export const RIDE_DETAIL_SELECT =
-  'id, driver_id, status, trip_token, booking_id, bookings!inner(id, booking_reference, status, pickup_date, pickup_time, origin_address, destination_address, vehicle_class, driver_price_czk, trip_type, tour_title)'
+  'id, driver_id, status, trip_token, booking_id, bookings!inner(id, booking_reference, status, pickup_date, pickup_time, origin_address, destination_address, vehicle_class, driver_price_czk, trip_type, tour_title, is_test)'
 
 export interface RideSummary {
   bookingReference: string
@@ -32,6 +33,8 @@ export interface RideSummary {
   vehicleLabel: string
   /** The driver's own fee ('2 500 Kč'); set for a completed ride with a positive-integer fee only. */
   feeLabel: string | null
+  /** A test trip (Phase 100 D-10): the Booking row reads '{reference} · TEST'. Missing means not test. */
+  isTest?: boolean
 }
 
 export type CabinetRideResolution =
@@ -52,6 +55,7 @@ interface DetailBooking {
   driver_price_czk: number | null
   trip_type?: string | null
   tour_title?: string | null
+  is_test?: boolean | null
 }
 
 interface DetailRow {
@@ -83,6 +87,7 @@ function summaryOf(booking: DetailBooking, withFee: boolean): RideSummary {
     dropoff: tourDropoffText(booking.trip_type, booking.tour_title) ?? dropoffText(booking.destination_address),
     vehicleLabel: formatVehicleLabel(booking.vehicle_class ?? ''),
     feeLabel: withFee ? driverFeeLabel(booking.driver_price_czk) : null,
+    isTest: isTestBooking(booking),
   }
 }
 

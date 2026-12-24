@@ -2,12 +2,21 @@ import { timingSafeEqual } from 'crypto'
 import { NextResponse } from 'next/server'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { logEmail } from '@/lib/email-log'
-import { sendClientReminderEmail, sendDriverReminderEmail, getAcceptedDriver } from '@/lib/email'
+import { sendClientReminderEmail, sendDriverReminderEmail } from '@/lib/email'
 import type { ReminderEmailBooking } from '@/lib/email'
+import { pickCurrentAssignment, vehicleLabel } from '@/lib/fleet'
+import { isPartnerBooking } from '@/lib/booking-status'
+import { isTestBooking } from '@/lib/gnet-test-flag'
+import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 import { purgeQuoteLeads } from '@/lib/purge-quote-leads'
 import { buildPolicyBlockHtml } from '@/lib/payments/emails/policy-block'
 
 export const maxDuration = 300
+
+/** PostgREST returns an embedded to-one row as an object or a one-element array. */
+function firstOf<T>(value: T | T[] | null | undefined): T | undefined {
+  return (Array.isArray(value) ? value[0] : value) ?? undefined
+}
 
 export async function GET(request: Request) {
   // 1. CRON_SECRET guard (fail-closed: also 401 if env var not set) — T-41-01
@@ -37,7 +46,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: true, processed: 0, failed: 0, skipped_reason: 'flag_disabled' })
   }
 
-  // 3. Query bookings with pickup_utc in 24-25h window, status=confirmed
+  // 3. Query bookings with pickup_utc in 24-25h window, status confirmed or assigned (Phase 98, D-23)
   const now = Date.now()
   // 23h–25h window (2h wide) instead of 24h–25h (1h) — prevents gaps when cron
   // fires slightly late or pickups fall outside the narrow 1h slot.
@@ -53,12 +62,14 @@ export async function GET(request: Request) {
       locale, cancel_policy_version, cancel_policy, trip_type, distance_km, pickup_utc, origin_lat, origin_lng,
       payment_mode, payment_amount_minor, payment_currency, amount_eur, outbound_amount_czk, return_amount_czk,
       leg, booking_source, anonymised_at, hours, tour_title, tour_extra_hours, tour_description,
+      driver_id, is_test,
       driver_assignments!left(
-        status,
-        drivers!inner(name, email, vehicle_info)
+        id, status, driver_id, created_at, released_at,
+        drivers!inner(name, email),
+        fleet_vehicles(make, model, color, plate)
       )
     `)
-    .in('status', ['confirmed'])
+    .in('status', ['confirmed', 'assigned'])
     .gte('pickup_utc', windowStart)
     .lte('pickup_utc', windowEnd)
     .order('pickup_utc', { ascending: true })
@@ -74,7 +85,12 @@ export async function GET(request: Request) {
 
   for (const booking of (bookings ?? [])) {
     try {
-      const driver = getAcceptedDriver(booking.driver_assignments)
+      // Phase 98 (RESEARCH R11, UI-SPEC Decision 19): the client sees the driver and the car only from the booking's
+      // CURRENT assignment, and only once that driver accepted. A pending or replaced assignment shows nothing.
+      const current = pickCurrentAssignment(booking.driver_assignments, booking.driver_id)
+      const accepted = current && current.status === 'accepted' ? current : null
+      const driver = firstOf(accepted?.drivers)
+      const fleetVehicle = firstOf(accepted?.fleet_vehicles)
 
       const reminderBooking: ReminderEmailBooking = {
         booking_reference: booking.booking_reference,
@@ -86,7 +102,7 @@ export async function GET(request: Request) {
         client_email: booking.client_email,
         driver_name: driver?.name,
         driver_email: driver?.email,
-        driver_vehicle_info: driver?.vehicle_info,
+        vehicle_label: fleetVehicle ? vehicleLabel(fleetVehicle) || undefined : undefined,
         // Phase 93 (TRIP-04): the client reminder of a tour shows its title and hours.
         trip_type: booking.trip_type,
         tour_title: booking.tour_title,
@@ -101,14 +117,34 @@ export async function GET(request: Request) {
         await sendClientReminderEmail(policyBlockHtml ? { ...reminderBooking, policyBlockHtml } : reminderBooking, '24h')
       }
 
+      // 96 D-06: the driver reminder carries date and route only, never a vehicle.
+      const { vehicle_label: _vehicleLabel, ...driverReminderBooking } = reminderBooking
+      void _vehicleLabel
+
+      // CR-01 (D-12, D-23): partner passengers are the partner's clients and get no Prestigo mail; their client_email is
+      // the partner's lead address or the noreply@gnet.local placeholder. The driver branch below is unchanged.
+      const skipClientMail = isPartnerBooking(booking)
+
+      // Phase 100 (D-09): a driver who is not a test driver hears nothing about a test booking. The rule is asked before
+      // logEmail, so a reminder that is never sent leaves no log row; a later run asks the rule again.
+      const driverReminder = async (driverId: string, email: string): Promise<void> => {
+        const bookingIsTest = isTestBooking(booking)
+        if (!(await mayNotifyDriver(supabase, { bookingId: booking.id, driverId, bookingIsTest }))) {
+          console.log(`[cron/reminder-24h] driver notice skipped booking=${booking.id} code=test_booking_real_driver`)
+          return
+        }
+        if (await logEmail({ bookingId: booking.id, emailType: 'reminder_24h', recipient: email })) {
+          await sendDriverReminderEmail(driverReminderBooking, '24h')
+        }
+      }
+
       // Client + driver dedup-check and send in parallel
       await Promise.all([
-        logEmail({ bookingId: booking.id, emailType: 'reminder_24h', recipient: booking.client_email })
-          .then(ok => ok ? clientReminder() : undefined),
-        driver?.email
-          ? logEmail({ bookingId: booking.id, emailType: 'reminder_24h', recipient: driver.email })
-              .then(ok => ok ? sendDriverReminderEmail(reminderBooking, '24h') : undefined)
-          : undefined,
+        skipClientMail
+          ? undefined
+          : logEmail({ bookingId: booking.id, emailType: 'reminder_24h', recipient: booking.client_email })
+              .then(ok => ok ? clientReminder() : undefined),
+        accepted && driver?.email ? driverReminder(accepted.driver_id, driver.email) : undefined,
       ])
 
       results.processed++

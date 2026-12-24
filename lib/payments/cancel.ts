@@ -18,7 +18,9 @@
 // on_board trip, and must acknowledge the outcome it was shown. A failed money step keeps the cancel: a refund_failed
 // ledger row, an operator alert and a money_failed answer.
 //
-// Partner bookings get a status change only (assertMoneyEligible, Pitfall 15).
+// Partner bookings get a status change only on the money side (assertMoneyEligible, Pitfall 15), plus CANCEL sent to
+// GNet after the response (Phase 97, STAT-02): an assigned-or-later trip is sent too, GNet may refuse it, the booking
+// then shows the refusal and nothing retries it automatically (D-19).
 //
 // A trip that belongs to a quote (quote_id set, Phase 92 D-11, D-12) is always free on the trip side: whoever cancels and
 // however late, no fee case is opened and nothing is kept. The only money a client can lose on a quote is the deposit,
@@ -35,8 +37,10 @@ import {
   type StatusActor,
 } from '@/lib/booking-status-service'
 import { getAcceptedDriver, sendDriverCancelledEmail } from '@/lib/email'
+import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
+import { pushGnetForTransition } from '@/lib/gnet-push'
 import { logEmail } from '@/lib/email-log'
-import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
+import { VALID_TRANSITIONS, isPendingPartnerReservation } from '@/lib/booking-transitions'
 import { evaluateCancellation, policyFromSnapshot, proposedFeeMinor, tripFactsFromRow } from '@/lib/cancellation-policy'
 import { czkToEur } from '@/lib/currency'
 import { sendPaymentOperatorAlert } from '@/lib/payments/alerts'
@@ -271,22 +275,36 @@ function scheduleCancelNotices(input: CancelBookingInput, applied: AppliedCancel
 /**
  * The accepted driver of the booking gets one plain email "Trip cancelled" (D-03, T-89-29): the reference, the pickup
  * time and the trip link. Nothing about money and nothing about the client beyond the reference. No accepted driver,
- * no mail. Deduped with the email log.
+ * no mail. Deduped with the email log. A driver who is not a test driver hears nothing about a test booking
+ * (Phase 100, D-09).
  */
 async function notifyAssignedDriver(bookingId: string, booking: BookingRow, cancelledBy: 'client' | 'prestigo'): Promise<void> {
-  const { data, error } = await createSupabaseServiceClient()
+  const supabase = createSupabaseServiceClient()
+  const { data, error } = await supabase
     .from('driver_assignments')
-    .select('status, trip_token, drivers!inner(name, email, vehicle_info)')
+    .select('status, driver_id, trip_token, drivers!inner(name, email)')
     .eq('booking_id', bookingId)
     .eq('status', 'accepted')
   if (error) throw new Error('driver lookup failed')
-  const assignments = (data ?? []) as unknown as Array<{ status: string; trip_token?: string | null; drivers?: unknown }>
+  const assignments = (data ?? []) as unknown as Array<{
+    status: string
+    driver_id: string
+    trip_token?: string | null
+    drivers?: unknown
+  }>
   const driver = getAcceptedDriver(assignments)
   if (!driver?.email) return
 
   const accepted = assignments.find((a) => a.status === 'accepted')
+  if (!accepted) return
+  // Asked before logEmail: a mail that is never sent leaves no log row. The rule reads the booking flag itself, so the
+  // columns of the cancel engine stay as they are.
+  if (!(await mayNotifyDriver(supabase, { bookingId, driverId: accepted.driver_id }))) {
+    console.log(`[cancel] driver notice skipped booking=${bookingId} code=test_booking_real_driver`)
+    return
+  }
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim().replace(/\/+$/, '')
-  const tripUrl = accepted?.trip_token ? `${siteUrl}/driver/trip/${accepted.trip_token}` : null
+  const tripUrl = accepted.trip_token ? `${siteUrl}/driver/trip/${accepted.trip_token}` : null
 
   const allowed = await logEmail({ bookingId, emailType: 'driver_cancelled', recipient: driver.email })
   if (!allowed) return
@@ -318,6 +336,11 @@ async function runCancel(input: CancelBookingInput, holder: { applied: AppliedCa
     if (previousStatus === 'cancelled') return { kind: 'already_cancelled' }
   }
   if (!statusAllowsCancel(previousStatus, isClient)) return { kind: 'not_cancellable', status: previousStatus }
+  // F-37: a partner reservation that is still pending is declined with a reason (GNet is told REJECT), never
+  // cancelled (CANCEL). Refused here, before anything is read or written; the status service refuses it as well.
+  if (isPendingPartnerReservation({ status: previousStatus, booking_source: partner ? 'gnet' : null })) {
+    return { kind: 'not_cancellable', status: previousStatus }
+  }
 
   // The outcome from the terms the booking was made under (D-18), never today's settings. Cancelled by Prestigo is
   // always free (D-20, T-89-28); an admin cancel for the client after the pickup time counts as late.
@@ -468,9 +491,29 @@ async function runCancel(input: CancelBookingInput, holder: { applied: AppliedCa
     }
   }
 
-  // Partner bookings: the status change was all there was to do.
+  // Partner bookings: the status change plus the CANCEL to GNet (RESEARCH C1). Without it the partner was never told of
+  // a cancel made on our side. An assigned-or-later trip is sent too: GNet may refuse it, the engine records the refusal,
+  // the booking shows it and nothing retries it (D-19). The push runs after the response and never blocks or fails the
+  // cancel (T-97-16): a missing request scope is caught here.
   if (partner) {
     clientMail(booking, previousStatus, freeNotice(initiator, 'none'))
+    try {
+      after(async () => {
+        try {
+          await pushGnetForTransition({
+            bookingId,
+            bookingSource: 'gnet',
+            status: 'cancelled',
+            amountEur: booking.amount_eur,
+            logTag: '[cancel:gnet-push]',
+          })
+        } catch {
+          console.error('[cancel:gnet-push] push rejected', { bookingId })
+        }
+      })
+    } catch {
+      console.warn('[cancel:gnet-push] after() unavailable, CANCEL not scheduled', { bookingId })
+    }
     return { kind: 'ok', outcome, money: 'none' }
   }
 

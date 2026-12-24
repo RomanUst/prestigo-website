@@ -29,6 +29,7 @@ import { deliverCustomTourAlert, type CustomTourAlertDeps } from '@/lib/custom-t
 import { deliverContactInquiryToChatwoot, type ContactInquiryChatwootDeps } from '@/lib/contact-inquiry-chatwoot'
 import { deliverChangeRequestToChatwoot, type ChangeRequestChatwootDeps } from '@/lib/change-request-chatwoot'
 import { deliverGnetPrice, type GnetPriceDeps } from '@/lib/gnet-price-deliver'
+import { deliverGnetPush, type GnetPushDeliverDeps } from '@/lib/gnet-push-deliver'
 import type { ErasureStore } from '@/lib/erasure-store'
 import {
   buildLeadFromBooking,
@@ -78,6 +79,8 @@ export interface DispatchDeps {
   changeRequest?: ChangeRequestChatwootDeps
   /** Phase 95 (plan 95-08): GNet price job store, distance and pricing; undefined = Supabase / Google / admin rates. */
   gnetPrice?: GnetPriceDeps
+  /** Phase 97 (plan 97-06): GNet status push watchdog; undefined = the Supabase ledger and the live GNet client. */
+  gnetPush?: GnetPushDeliverDeps
 }
 
 const LEASE_SECONDS = 120
@@ -113,6 +116,7 @@ function resolveDeps(deps: Partial<DispatchDeps>): DispatchDeps {
     contactInquiry: deps.contactInquiry,
     changeRequest: deps.changeRequest,
     gnetPrice: deps.gnetPrice,
+    gnetPush: deps.gnetPush,
   }
 }
 
@@ -170,6 +174,16 @@ async function handleClaimed(row: OutboxRow, d: DispatchDeps): Promise<DispatchR
   if (row.event_type === 'gnet.price') {
     try {
       return await deliverGnetPrice(row, d, d.gnetPrice)
+    } catch (err) {
+      return handleFailure(row, err, d)
+    }
+  }
+
+  // Phase 97 (STAT-10): GNet status push retry and crash watchdog. Supabase and GNet only, so it also sits BEFORE the
+  // CRM gate: a missing CRM configuration must never hold a status back.
+  if (row.event_type === 'gnet.push') {
+    try {
+      return await deliverGnetPush(row, d, d.gnetPush)
     } catch (err) {
       return handleFailure(row, err, d)
     }
@@ -320,6 +334,8 @@ async function deliverBooking(
   const booking = await d.store.readBooking(row.aggregate_id)
   // GNet inserts a booking and deletes it again on a duplicate transaction: no ghost Lead.
   if (!booking) return skip(row, d, 'source_missing')
+  // A-05: a test reservation never becomes a CRM Lead (the purge cannot remove records outside Supabase).
+  if (booking.is_test === true) return skip(row, d, 'test_booking')
   if (booking.leg === 'return') return skip(row, d, 'return_leg')
 
   // D-21: capture is forward-only; no start instant means capture is off.

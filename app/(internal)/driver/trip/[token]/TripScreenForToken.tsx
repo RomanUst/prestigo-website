@@ -1,11 +1,15 @@
 import { z } from 'zod'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { tripLinkViewState } from '@/lib/trip-token'
+import { isTestBooking } from '@/lib/gnet-test-flag'
+import { isGnetPositionEnabled } from '@/lib/gnet-position-rules'
 import { formatVehicleLabel } from '@/lib/email'
 import { buildDriverCash, buildTripView } from '@/lib/driver-trip-step'
 import { getNoShowView } from '@/lib/no-show'
 import { getNoShowThresholds, isAirportPickup } from '@/lib/no-show-wait'
 import { loadStopsSafe } from '@/lib/booking-stops'
+import { loadStopMarksForDriver } from '@/lib/stop-marks'
+import { loadUnseenPartnerChange } from '@/lib/gnet-partner-driver'
 import { loadDriverReservationContent, type DriverReservationView } from '@/lib/reservation-content'
 import { airportLine, clientNameDisplay, formatBookedDuration, leadPassengerLabel } from '@/lib/reservation-display'
 import { tourDisplay } from '@/components/admin/bookingTypes'
@@ -17,6 +21,7 @@ import { driverFeeLabel } from '@/lib/driver-cabinet/format'
 import InvalidTripLinkView from './InvalidTripLinkView'
 import TripCompleted from './TripCompleted'
 import TripScreen from './TripScreen'
+import type { TripScreenProps } from './TripScreen'
 
 // Explicit row shape for the trip-sheet join query. createSupabaseServiceClient()
 // is not generic-typed against Database (matches the rest of this codebase's
@@ -64,11 +69,21 @@ interface TripSheetBookingRow {
   payment_currency?: string | null
   // Phase 94 (D-11): selected only for the cabinet (showDriverFee); the token page never reads it.
   driver_price_czk?: number | null
+  // Phase 100 (D-10): read only to mark a test trip on the sheet.
+  is_test?: boolean | null
 }
 
 interface TripSheetDriverRow {
   name: string | null
-  vehicle_info: string | null
+}
+
+// Phase 98 (D-02, D-11): the car the office put on THIS assignment, read from the fleet record. PostgREST may return the
+// embedded row as an object or as a one-element array, so the loader normalises it.
+interface TripSheetVehicleRow {
+  make: string | null
+  model: string | null
+  color: string | null
+  plate: string | null
 }
 
 interface TripSheetAssignmentRow {
@@ -78,6 +93,8 @@ interface TripSheetAssignmentRow {
   trip_note: string | null
   bookings: TripSheetBookingRow | null
   drivers: TripSheetDriverRow | null
+  vehicle_id?: string | null
+  fleet_vehicles?: TripSheetVehicleRow | TripSheetVehicleRow[] | null
 }
 
 // D-06: the driver never sees an amount, so bookings.amount_eur is not selected at all. The one scoped exception
@@ -89,14 +106,26 @@ const TRIP_SELECT =
   'origin_address, destination_address, origin_lat, origin_lng, destination_lat, destination_lng, ' +
   'client_first_name, client_last_name, flight_number, flight_iata, ' +
   'vehicle_class, distance_km, completed_at, no_show_requested_at, status, driver_id, ' +
-  'payment_mode, payment_state, payment_amount_minor, payment_currency, ' +
+  'payment_mode, payment_state, payment_amount_minor, payment_currency, is_test, ' +
   'landing_date, landing_time, pickup_offset_min, trip_type, hours, tour_title, tour_extra_hours, tour_description), ' +
-  'drivers(name, vehicle_info)'
+  'drivers(name), ' +
+  'vehicle_id, fleet_vehicles(make, model, color, plate)'
 
 // Phase 94 (D-11, Pitfall 6): the cabinet adds exactly one column, the driver's own fee. Without showDriverFee the
 // select is the Phase 87 string untouched, so the token page still matches neither amount_eur nor price.
 function tripSelect(showDriverFee: boolean): string {
   return showDriverFee ? TRIP_SELECT.replace('tour_description), ', 'tour_description, driver_price_czk), ') : TRIP_SELECT
+}
+
+// The trip's vehicle for the sheet: null when none is chosen or the row has no make, model and plate at all.
+function tripVehicle(value: TripSheetAssignmentRow['fleet_vehicles']): TripScreenProps['trip']['vehicle'] {
+  const row = Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
+  if (!row) return null
+  const make = (row.make ?? '').trim()
+  const model = (row.model ?? '').trim()
+  const plate = (row.plate ?? '').trim()
+  if (!make && !model && !plate) return null
+  return { make, model, colour: (row.color ?? '').trim() || null, plate }
 }
 
 function hourlyDuration(reservation: DriverReservationView, hours: number | null): string | null {
@@ -231,7 +260,15 @@ export default async function TripScreenForToken({
   // Phase 96 (RECV-04, D-05, T-96-32/33): the passengers, the name sign and the phone numbers reach this screen only
   // through the one gated loader, after the view-state checks above (an ended or completed link never gets here). The
   // client phone is no longer part of TRIP_SELECT, so the page cannot hand a number to the browser by any other route.
+  // Phase 98 (D-15, D-16): the marks already saved, read only while the passenger is on board and the trip has stops.
+  // Times and has-position flags only; a coordinate never leaves the server.
+  const initialStopMarks =
+    booking.status === 'on_board' && stops.length > 0 ? await loadStopMarksForDriver(supabase, booking.id) : []
   const reservation = await loadDriverReservationContent({ bookingId: booking.id, nowMs })
+  // Phase 99 (D-12, D-13): a partner change the driver has not confirmed yet, labels only. Read for partner bookings
+  // only, after the view-state checks above, and for THIS assignment, so a replacement driver never gets it.
+  const partnerChange =
+    booking.booking_source === 'gnet' ? await loadUnseenPartnerChange(supabase, assignment.id) : null
   // The card above the map: lead passenger and ' +N'; on a loader failure the booking's own name, placeholders read as
   // 'Name not given'. Never a phone number.
   const leadLabel = reservation.ok
@@ -257,6 +294,7 @@ export default async function TripScreenForToken({
       view={view}
       trip={{
         bookingReference: booking.booking_reference,
+        isTest: isTestBooking(booking),
         pickupDate: booking.pickup_date,
         pickupTime: booking.pickup_time,
         originAddress: booking.origin_address ?? '',
@@ -266,7 +304,7 @@ export default async function TripScreenForToken({
         passengerName: leadLabel,
         reservation,
         vehicleLabel: formatVehicleLabel(booking.vehicle_class),
-        vehicleInfo: driver?.vehicle_info ?? null,
+        vehicle: tripVehicle(assignment.fleet_vehicles),
         driverName: driver?.name?.trim() || null,
         flight: booking.flight_number ?? booking.flight_iata ?? null,
         // Phase 96 (D-13): a partner stop never shows waiting allowance or fee text; decided on the booking source, so it
@@ -287,6 +325,10 @@ export default async function TripScreenForToken({
         }),
       }}
       initialNote={assignment.trip_note ?? null}
+      {...(initialStopMarks.length > 0 ? { initialStopMarks } : {})}
+      {...(partnerChange ? { partnerChange } : {})}
+      // Phase 101 (D-02, D-05): only a partner trip with the switch on ever asks the phone for its position.
+      {...(booking.booking_source === 'gnet' && isGnetPositionEnabled() ? { positionSharing: true } : {})}
       noShow={{ availableAt: noShowView.noShowAvailableAt, requestedAt: noShowView.noShowRequestedAt }}
       {...(cash ? { cash } : {})}
       {...(backHref ? { backHref } : {})}

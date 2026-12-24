@@ -2,6 +2,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { StatusBadge } from './StatusBadge'
 import { DISPLAY_NOTE_SCOPES, noteCaption, type DisplayNoteScope } from '@/lib/reservation-display'
+import { officeFieldLabel } from '@/lib/gnet-partner-change'
 
 // Local type — deliberately NOT imported from types/database.types.ts (stale, Pitfall 1).
 interface AuditRow {
@@ -12,7 +13,17 @@ interface AuditRow {
   operator_id: string | null
   changed_at: string
   notified: boolean
+  /** Migration 116: 'gnet_partner' for a row a partner request wrote, NULL for an office row. */
+  source?: string | null
 }
+
+// Phase 99 (D-15): the partner shares the feed with the office and is named as the author. No "Notified" badge on these
+// rows: they carry notified = false although the driver is told by push and email (Pitfall 8).
+const PARTNER_SOURCE = 'gnet_partner'
+const PARTNER_AUTHOR = 'Partner (GNet)'
+// The office's "Reviewed" press (D-15, D-16). It is an office row, but it records a press and not a change: there is
+// nobody to notify, so it carries no badge either.
+const REVIEWED_FIELD = 'partner_reviewed'
 
 interface BookingChangeHistoryProps {
   bookingId: string
@@ -39,6 +50,11 @@ const FIELD_LABELS: Record<string, string> = {
   landing_date: 'Landing date',
   landing_time: 'Landing time',
   pickup_offset_min: 'Minutes after landing',
+  // Phase 98: the assigned vehicle changed, the vehicle switch-off took the driver and vehicle off the trip, and the
+  // office sent a corrected CLOSE to GNet.
+  vehicle: 'Vehicle',
+  fleet_release: 'Driver and vehicle removed',
+  gnet_close_correct: 'Corrected close',
 }
 
 const NOTE_VISIBILITY_PREFIX = 'note_visibility:'
@@ -54,13 +70,16 @@ function humanizeField(field: string): string {
       return `Driver visibility of ${caption.toLowerCase()}`
     }
   }
-  return FIELD_LABELS[field] ?? field
+  // Phase 99 (D-15): the names a partner request writes come from the shared vocabulary; an unknown one prints as is.
+  return FIELD_LABELS[field] ?? officeFieldLabel(field)
 }
 
 function formatTimestamp(iso: string): string {
   const parsed = new Date(iso)
   if (Number.isNaN(parsed.getTime())) return iso
+  // Prague time, like the Partner changes block and the partner chips on the same screen.
   return parsed.toLocaleString('en-GB', {
+    timeZone: 'Europe/Prague',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -72,6 +91,7 @@ function formatTimestamp(iso: string): string {
 interface HistoryGroup {
   changedAt: string
   operatorId: string | null
+  source: string | null
   rows: AuditRow[]
 }
 
@@ -87,6 +107,7 @@ function groupRows(rows: AuditRow[]): HistoryGroup[] {
   const groups: HistoryGroup[] = Array.from(byTimestamp.entries()).map(([changedAt, groupRows]) => ({
     changedAt,
     operatorId: groupRows[0]?.operator_id ?? null,
+    source: groupRows[0]?.source ?? null,
     rows: groupRows,
   }))
   groups.sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime())
@@ -199,7 +220,8 @@ export function BookingChangeHistory({ bookingId, refreshKey = 0 }: BookingChang
                   marginBottom: 8,
                 }}
               >
-                {formatTimestamp(group.changedAt)} · {group.operatorId ?? 'Unknown operator'}
+                {formatTimestamp(group.changedAt)} ·{' '}
+                {group.source === PARTNER_SOURCE ? PARTNER_AUTHOR : (group.operatorId ?? 'Unknown operator')}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {group.rows.map(row => (
@@ -222,12 +244,14 @@ export function BookingChangeHistory({ bookingId, refreshKey = 0 }: BookingChang
                         flex: '1 1 auto',
                       }}
                     >
-                      {humanizeField(row.field)}: {row.old_value ?? '—'} → {row.new_value ?? '—'}
+                      {humanizeField(row.field)}: {row.old_value || '—'} → {row.new_value || '—'}
                     </span>
-                    <StatusBadge
-                      variant={row.notified ? 'active' : 'inactive'}
-                      label={row.notified ? 'Notified' : 'Not notified'}
-                    />
+                    {row.source !== PARTNER_SOURCE && row.field !== REVIEWED_FIELD && (
+                      <StatusBadge
+                        variant={row.notified ? 'active' : 'inactive'}
+                        label={row.notified ? 'Notified' : 'Not notified'}
+                      />
+                    )}
                   </div>
                 ))}
               </div>

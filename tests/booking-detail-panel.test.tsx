@@ -8,6 +8,18 @@ import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import type { BookingMovesApi } from '@/components/admin/useBookingMoves'
 
+// The real evidence section, unless a case asks it to throw during render (Phase 100 plan 39, UWR-03).
+const evidenceFault = vi.hoisted(() => ({ on: false }))
+vi.mock('@/components/admin/gnet/GnetEvidenceSection', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/admin/gnet/GnetEvidenceSection')>()
+  return {
+    GnetEvidenceSection: (props: Parameters<typeof actual.GnetEvidenceSection>[0]) => {
+      if (evidenceFault.on) throw new Error('evidence render fault')
+      return <actual.GnetEvidenceSection {...props} />
+    },
+  }
+})
+
 // AddressInput is a next-intl consumer; the trip-edit panel mounts it when edit mode opens.
 vi.mock('@/components/booking/AddressInput', () => ({
   default: () => null,
@@ -140,6 +152,22 @@ describe('BookingDetailPanel', () => {
     )
     expect((screen.getByPlaceholderText('Add internal notes...') as HTMLTextAreaElement).value).toBe('Gate B')
     expect((screen.getByPlaceholderText(/e\.g\. 1000/) as HTMLInputElement).value).toBe('900')
+  })
+
+  it('hands the test flag of the booking to the assignment section (A-06)', async () => {
+    const answer = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) })
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith('/assignment')) {
+        return answer({
+          assignment: { id: 'a1', driver_id: 'd1', status: 'accepted', trip_token: '', drivers: { name: 'Rita Real', email: 'r@example.com' } },
+          booking: { vehicle_class: 'business', booking_source: 'gnet' },
+        })
+      }
+      if (url === '/api/admin/drivers') return answer({ data: [{ id: 'd1', name: 'Rita Real', is_test: false }] })
+      return answer({})
+    }))
+    render(<BookingDetailPanel booking={makeBooking({ is_test: true })} moves={fakeMoves()} onPatched={vi.fn()} />)
+    expect(await screen.findByTestId('assignment-test-mismatch')).toBeDefined()
   })
 
   describe('operator notes', () => {
@@ -315,7 +343,9 @@ describe('BookingDetailPanel', () => {
             }),
           })
         }
-        if (url.endsWith('/assignment')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ assignment: null }) })
+        if (url.endsWith('/assignment')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ assignment: null, booking: { vehicle_class: 'business', booking_source: 'website' } }) })
+        }
         if (url === '/api/admin/drivers') {
           return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: [{ id: DRIVER_ID, name: 'Test Driver', active: true }] }) })
         }
@@ -324,14 +354,16 @@ describe('BookingDetailPanel', () => {
     }
 
     async function assignDriver() {
-      // the status select shares the role; the driver select is the one that lists the driver
+      // Phase 98: the driver is chosen in the assign dialog (the section only shows the Assign driver button)
+      fireEvent.click(await screen.findByRole('button', { name: 'Assign driver' }))
+      const dialog = await screen.findByRole('dialog')
       const select = await waitFor(() => {
-        const found = screen.getAllByRole('combobox').find(el => within(el).queryByText('Test Driver'))
-        expect(found).toBeDefined()
-        return found as HTMLElement
+        const found = within(dialog).getByLabelText('Driver') as HTMLSelectElement
+        expect(within(found).queryByText('Test Driver')).not.toBeNull()
+        return found
       })
       fireEvent.change(select, { target: { value: DRIVER_ID } })
-      fireEvent.click(screen.getByRole('button', { name: /^assign$/i }))
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Assign driver' }))
     }
 
     it('keeps the status the server reported (a pending booking stays pending) and asks the views to refetch', async () => {
@@ -438,6 +470,88 @@ describe('BookingDetailPanel', () => {
 // ---------------------------------------------------------------------------------------------------------------
 // Phase 90 plan 05: the provider that hosts the side panel, the move dialogs and the selection for every view.
 // ---------------------------------------------------------------------------------------------------------------
+
+// Phase 98 plan 16 (D-02): an ended booking hides the assignment section, so the grid names the car read-only.
+describe('BookingDetailPanel - Assigned vehicle cell (Phase 98 plan 16)', () => {
+  const eClass = {
+    id: 'v1',
+    make: 'Mercedes-Benz',
+    model: 'E-Class',
+    color: 'Black',
+    plate: '1AB 2345',
+    year: 2024,
+    vehicle_class: 'business',
+    active: true,
+  }
+
+  beforeEach(() => {
+    stubFetch()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the full label of the car on a completed booking', () => {
+    render(
+      <BookingDetailPanel
+        booking={makeBooking({ status: 'completed', driver_id: 'd1', trip_vehicle: eClass })}
+        moves={fakeMoves()}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Assigned vehicle')).toBeDefined()
+    expect(screen.getByTestId('assigned-vehicle-value').textContent).toBe('Mercedes-Benz E-Class, Black, 1AB 2345')
+  })
+
+  it('shows a muted dash when the ended booking has no vehicle', () => {
+    render(
+      <BookingDetailPanel
+        booking={makeBooking({ status: 'cancelled', driver_id: 'd1', trip_vehicle: null })}
+        moves={fakeMoves()}
+        onPatched={vi.fn()}
+      />,
+    )
+    const value = screen.getByTestId('assigned-vehicle-value')
+    expect(value.textContent).toBe('-')
+    expect(value.style.color).toBe('var(--warmgrey)')
+  })
+
+  it('shows no read-only cell while the booking is open (the assignment section shows the car instead)', () => {
+    render(
+      <BookingDetailPanel
+        booking={makeBooking({ status: 'assigned', driver_id: 'd1', trip_vehicle: eClass })}
+        moves={fakeMoves()}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText('Assigned vehicle')).toBeNull()
+    expect(screen.queryByTestId('assigned-vehicle-value')).toBeNull()
+  })
+
+  it('keeps the Phase 95 partner Vehicle row separate from the Assigned vehicle cell', () => {
+    render(
+      <BookingDetailPanel
+        booking={makeBooking({
+          booking_source: 'gnet',
+          status: 'completed',
+          trip_vehicle: eClass,
+          gnet: {
+            requested_vehicle_type: 'SUV',
+            mapped_vehicle_class: 'business',
+            mapping_exact: true,
+            price_calc_state: 'done',
+            partner: null,
+          },
+        })}
+        moves={fakeMoves()}
+        onPatched={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Vehicle')).toBeDefined()
+    expect(screen.getByText('Assigned vehicle')).toBeDefined()
+  })
+})
 
 describe('BookingPanelProvider', () => {
   let api: BookingPanelValue
@@ -868,6 +982,90 @@ describe('BookingPanelProvider', () => {
       expect(screen.getByText('Review in GNet partners').closest('a')?.getAttribute('href')).toBe('/admin/gnet/partners')
     })
 
+    // Phase 100 plan 19 (D-12): the chip follows the partner's flag, not the booking's.
+    it('shows the Test sender chip under the account number for a test sender', () => {
+      render(
+        <BookingDetailPanel
+          booking={makeBooking({
+            booking_source: 'gnet',
+            gnet: gnetSnap({ partner: { id: 'p1', name: 'Acme Travel', account_number: 'A-100', review_state: 'to_review', is_service_record: false, is_test: true } }),
+          })}
+          moves={fakeMoves()}
+          onPatched={vi.fn()}
+        />,
+      )
+      const chip = screen.getByTestId('gnet-test-sender-b1')
+      expect(chip.textContent).toBe('Test sender')
+      const follows = Node.DOCUMENT_POSITION_FOLLOWING
+      expect(screen.getByText('A-100').compareDocumentPosition(chip) & follows).toBe(follows)
+      expect(chip.compareDocumentPosition(screen.getByTestId('gnet-new-partner-b1')) & follows).toBe(follows)
+    })
+
+    it.each([
+      ['false', { is_test: false }],
+      ['missing', {}],
+    ])('shows no Test sender chip when the partner flag is %s', (_name, flag) => {
+      render(
+        <BookingDetailPanel
+          booking={makeBooking({
+            booking_source: 'gnet',
+            gnet: gnetSnap({ partner: { id: 'p1', name: 'Acme Travel', account_number: 'A-100', review_state: 'reviewed', is_service_record: false, ...flag } }),
+          })}
+          moves={fakeMoves()}
+          onPatched={vi.fn()}
+        />,
+      )
+      expect(screen.queryByTestId('gnet-test-sender-b1')).toBeNull()
+      expect(screen.queryByText('Test sender')).toBeNull()
+    })
+
+    // Phase 100 plan 19 (D-12): the note that says a reservation is a test.
+    const NOTE = 'Test booking. Not counted in statistics, not in the office calendar. Only a test driver can be assigned.'
+
+    it('shows the test note as the first element of a test booking, above the no-show banner', () => {
+      render(
+        <BookingDetailPanel
+          booking={makeBooking({ is_test: true, status: 'on_location', no_show_requested_at: '2026-05-01T08:30:00Z' })}
+          moves={fakeMoves()}
+          onPatched={vi.fn()}
+        />,
+      )
+      const note = screen.getByTestId('booking-test-note-b1')
+      expect(note.textContent).toBe(NOTE)
+      const panel = screen.getByTestId('booking-detail-panel')
+      expect(panel.firstElementChild).toBe(note)
+      expect(panel.children.length).toBeGreaterThan(1)
+      expect(note.getAttribute('role')).toBeNull()
+      expect(note.getAttribute('aria-live')).toBeNull()
+      expect(note.querySelector('button, a, svg')).toBeNull()
+    })
+
+    it.each([
+      ['not test', { is_test: false }],
+      ['without the field', {}],
+    ])('shows no test note for a booking %s', (_name, flag) => {
+      render(<BookingDetailPanel booking={makeBooking(flag)} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.queryByTestId('booking-test-note-b1')).toBeNull()
+      expect(screen.queryByText(NOTE)).toBeNull()
+    })
+
+    it('adds no live region with the test note', () => {
+      const live = '[role="status"], [role="alert"], [aria-live]'
+      const plain = render(<BookingDetailPanel booking={makeBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
+      const before = plain.container.querySelectorAll(live).length
+      plain.unmount()
+      const marked = render(<BookingDetailPanel booking={makeBooking({ is_test: true })} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.getByTestId('booking-test-note-b1')).toBeDefined()
+      expect(marked.container.querySelectorAll(live).length).toBe(before)
+    })
+
+    // Phase 100 plan 19 (S13, D-29): the push block is the working tool; the exchange list is the record.
+    it("labels the push block 'GNet status delivery'", () => {
+      render(<BookingDetailPanel booking={makeBooking({ booking_source: 'gnet', gnet: gnetSnap() })} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.getByText('GNet status delivery')).toBeDefined()
+      expect(screen.queryByText('GNet exchange')).toBeNull()
+    })
+
     it('omits the Partner row and shows no GNet rows for a site booking', () => {
       render(<BookingDetailPanel booking={makeBooking()} moves={fakeMoves()} onPatched={vi.fn()} />)
       expect(screen.queryByTestId('gnet-vehicle-line-b1')).toBeNull()
@@ -882,7 +1080,8 @@ describe('BookingPanelProvider', () => {
     it('shows the price marker and helper in the detail when no price exists', () => {
       render(
         <BookingDetailPanel
-          booking={makeBooking({ booking_source: 'gnet', amount_eur: null, amount_czk: 0, gnet: gnetSnap({ price_calc_state: 'failed' }) })}
+          // An unpriced partner booking is still pending: it cannot be confirmed without a price (D-16).
+          booking={makeBooking({ booking_source: 'gnet', status: 'pending', amount_eur: null, amount_czk: 0, gnet: gnetSnap({ price_calc_state: 'failed' }) })}
           moves={fakeMoves()}
           onPatched={vi.fn()}
         />,
@@ -1512,5 +1711,138 @@ describe('BookingPanelProvider', () => {
       const el = screen.getByText(longName)
       expect(el.style.overflowWrap).toBe('anywhere')
     })
+  })
+})
+
+// Phase 100 plan 29 (CERT-02, D-26): the evidence section sits in the booking view of a GNet booking only.
+describe('BookingDetailPanel - GNet evidence section (Phase 100 plan 29)', () => {
+  const EVIDENCE_URL = '/api/admin/bookings/b1/gnet-evidence'
+  const EVIDENCE = { logStartsOn: null, exchanges: [], partnerEvents: [], partnerValues: [] }
+
+  beforeEach(() => {
+    stubFetch()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const gnetBooking = (over: Partial<AdminBooking> = {}) =>
+    makeBooking({
+      booking_source: 'gnet',
+      gnet: {
+        requested_vehicle_type: 'SEDAN',
+        mapped_vehicle_class: 'business',
+        mapping_exact: true,
+        price_calc_state: 'done',
+        partner: null,
+      } as unknown as AdminBooking['gnet'],
+      reservation: {
+        passengers: [{ position: 1, firstName: 'Ada', middleName: null, lastName: 'Lovelace', email: null, phones: [] }],
+        nameSign: 'LOVELACE',
+        locationParts: { pickup: null, dropoff: null },
+        notes: [{ scope: 'driver', stopPosition: null, body: 'For the driver', visibleToDriver: true, context: null }],
+      },
+      ...over,
+    })
+
+  const renderPanel = (booking: AdminBooking) =>
+    render(<BookingDetailPanel booking={booking} moves={fakeMoves()} onPatched={vi.fn()} />)
+
+  const urls = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
+  const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+  /** The panel's own stub, with the evidence route answered by `evidence`. */
+  function answerEvidence(evidence: () => Promise<unknown>) {
+    const base = fetch as unknown as (url: string, init?: unknown) => Promise<unknown>
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: unknown) => (url === EVIDENCE_URL ? evidence() : base(url, init))))
+  }
+
+  it('sits directly under the change history and above Cancel Booking', async () => {
+    renderPanel(gnetBooking())
+    const history = await screen.findByText('No changes recorded yet.')
+    const section = screen.getByTestId('gnet-evidence-b1')
+    const wrapper = section.parentElement!
+    expect(wrapper.previousElementSibling?.contains(history)).toBe(true)
+    expect(follows(section, screen.getByText('Cancel Booking'))).toBe(true)
+    expect(wrapper.nextElementSibling?.textContent).toBe('Cancel Booking')
+  })
+
+  it('sits above Decline reservation on a pending reservation', () => {
+    renderPanel(gnetBooking({ status: 'pending' }))
+    expect(follows(screen.getByTestId('gnet-evidence-b1'), screen.getByText('Decline reservation'))).toBe(true)
+  })
+
+  it.each(['online', 'manual'] as const)('renders no evidence element for a %s booking', (source) => {
+    renderPanel(makeBooking({ booking_source: source }))
+    expect(screen.queryByTestId('gnet-evidence-b1')).toBeNull()
+    expect(screen.queryByText('GNet evidence')).toBeNull()
+  })
+
+  it('makes no evidence request when the panel opens', async () => {
+    renderPanel(gnetBooking())
+    await screen.findByText('No changes recorded yet.')
+    expect(screen.getByTestId('gnet-evidence-toggle-b1').getAttribute('aria-expanded')).toBe('false')
+    expect(urls().some((u) => u.includes('gnet-evidence'))).toBe(false)
+  })
+
+  it('adds no status region and no duplicate id inside the full panel (T17)', async () => {
+    answerEvidence(async () => ({ ok: true, json: async () => EVIDENCE }))
+    renderPanel(gnetBooking())
+    await screen.findByText('No changes recorded yet.')
+    const closed = document.querySelectorAll('[role="status"]').length
+    expect(closed).toBeGreaterThan(0)
+    fireEvent.click(screen.getByTestId('gnet-evidence-toggle-b1'))
+    await screen.findByTestId('gnet-evidence-item-8-b1')
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(closed)
+    const ids = [...document.querySelectorAll('[id]')].map((el) => el.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('leaves every other block rendered when the evidence fetch throws', async () => {
+    answerEvidence(() => {
+      throw new Error('offline')
+    })
+    renderPanel(gnetBooking())
+    await screen.findByText('No changes recorded yet.')
+    fireEvent.click(screen.getByTestId('gnet-evidence-toggle-b1'))
+    const alert = await within(screen.getByTestId('gnet-evidence-b1')).findByRole('alert')
+    expect(alert.textContent).toContain('Could not load the partner requests and the exchange.')
+    expect(screen.getByText('Origin')).toBeDefined()
+    expect(screen.getByTestId('gnet-notes-b1')).toBeDefined()
+    expect(screen.getByText('No changes recorded yet.')).toBeDefined()
+    expect(screen.getByText('Cancel Booking')).toBeDefined()
+  })
+
+  it('keeps a render fault of the section inside it, and tries again for another booking (UWR-03)', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    evidenceFault.on = true
+    try {
+      const view = renderPanel(gnetBooking())
+      const history = await screen.findByText('No changes recorded yet.')
+
+      const line = screen.getByTestId('admin-section-fault')
+      expect(line.textContent).toBe('This part could not be shown. Reload the page.')
+      expect(line.parentElement?.previousElementSibling?.contains(history)).toBe(true)
+      expect(line.parentElement?.nextElementSibling?.textContent).toBe('Cancel Booking')
+      expect(screen.getByText('Origin')).toBeDefined()
+      expect(screen.getByTestId('gnet-notes-b1')).toBeDefined()
+      expect(log).toHaveBeenCalledWith('[admin/section-boundary] code=render_fault')
+
+      evidenceFault.on = false
+      view.rerender(<BookingDetailPanel booking={gnetBooking({ id: 'b2' })} moves={fakeMoves()} onPatched={vi.fn()} />)
+      expect(screen.queryByTestId('admin-section-fault')).toBeNull()
+      expect(screen.getByTestId('gnet-evidence-b2')).toBeDefined()
+    } finally {
+      evidenceFault.on = false
+      log.mockRestore()
+    }
+  })
+
+  it('does not carry an opened section over to another booking', () => {
+    const view = renderPanel(gnetBooking())
+    fireEvent.click(screen.getByTestId('gnet-evidence-toggle-b1'))
+    view.rerender(<BookingDetailPanel booking={gnetBooking({ id: 'b2' })} moves={fakeMoves()} onPatched={vi.fn()} />)
+    expect(screen.getByTestId('gnet-evidence-toggle-b2').getAttribute('aria-expanded')).toBe('false')
   })
 })

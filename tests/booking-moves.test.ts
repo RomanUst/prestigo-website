@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
 import { BOOKING_STATUSES } from '@/lib/booking-status'
-import { UI_TRANSITIONS, VALID_TRANSITIONS } from '@/lib/booking-transitions'
+import { UI_TRANSITIONS, VALID_TRANSITIONS, uiTransitionsFor } from '@/lib/booking-transitions'
 import {
   planMove,
   completeEffect,
@@ -44,6 +44,23 @@ describe('planMove: carried-forward rejections', () => {
     expect(VALID_TRANSITIONS.assigned).toContain('completed')
     expect(planMove(b('confirmed'), 'completed', s).kind).toBe('rejected')
     expect(planMove(b('assigned'), 'completed', s).kind).toBe('rejected')
+  })
+
+  // F-37: a pending partner reservation is declined with a reason, never cancelled, on every surface.
+  it.each(SURFACES)('rejects pending -> cancelled for a partner (gnet) booking on %s', (s) => {
+    expect(planMove(b('pending', { booking_source: 'gnet' }), 'cancelled', s).kind).toBe('rejected')
+    expect(planMove(b('pending', { booking_source: 'gnet' }), 'confirmed', s).kind).not.toBe('rejected')
+    expect(planMove(b('pending', { booking_source: 'online' }), 'cancelled', s).kind).not.toBe('rejected')
+    expect(planMove(b('confirmed', { booking_source: 'gnet' }), 'cancelled', s).kind).not.toBe('rejected')
+  })
+
+  it('uiTransitionsFor hides cancelled only for a pending partner booking', () => {
+    expect(uiTransitionsFor({ status: 'pending', booking_source: 'gnet' })).toEqual(['confirmed'])
+    expect(uiTransitionsFor({ status: 'pending', booking_source: 'online' })).toEqual(UI_TRANSITIONS.pending)
+    expect(uiTransitionsFor({ status: 'pending' })).toEqual(UI_TRANSITIONS.pending)
+    expect(uiTransitionsFor({ status: 'confirmed', booking_source: 'gnet' })).toEqual(UI_TRANSITIONS.confirmed)
+    expect(uiTransitionsFor({ status: 'completed', booking_source: 'gnet' })).toEqual([])
+    expect(uiTransitionsFor({ status: 'not-a-status' })).toEqual([])
   })
 
   it.each(SURFACES)('rejects a move to the current status on %s', (s) => {

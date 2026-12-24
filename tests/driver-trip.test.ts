@@ -103,7 +103,9 @@ function makeAssignmentRow(overrides: {
       pickup_offset_min: null,
       ...overrides.booking,
     },
-    drivers: { name: 'John Driver', phone: '+420999888777', vehicle_info: 'Black Mercedes E-Class' },
+    drivers: { name: 'John Driver', phone: '+420999888777' },
+    vehicle_id: 'veh-1',
+    fleet_vehicles: { make: 'Mercedes-Benz', model: 'E-Class', color: 'Black', plate: '1AB 2345' },
   }
 }
 
@@ -373,6 +375,49 @@ describe('TripSheetPage (app/(internal)/driver/trip/[token]/page.tsx)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'), 'utf8')
     expect(src).not.toMatch(/special_requests|clientNotes/)
     expect(container.textContent ?? '').not.toMatch(/Notes from the client/)
+  })
+
+  it('selects the trip vehicle from the fleet record and no free-text driver vehicle (Phase 98, D-02, D-11)', async () => {
+    const { selectFn } = mockSupabaseSingle(makeAssignmentRow())
+    await renderPage()
+    const cols = String(selectFn.mock.calls[0][0])
+    expect(cols).toContain('vehicle_id, fleet_vehicles(make, model, color, plate)')
+    expect(cols).toContain('drivers(name)')
+    expect(cols).not.toMatch(/vehicle_info/)
+    expect(cols).not.toMatch(/amount_eur/)
+  })
+
+  it('the collapsed line and the expanded Vehicle row show the fleet vehicle (D-11)', async () => {
+    mockSupabaseSingle(makeAssignmentRow())
+    await renderPage()
+    expect(screen.getByTestId('driver-vehicle-line')).toHaveTextContent('Mercedes-Benz E-Class \u00b7 1AB 2345')
+    fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+    expect(screen.getByText('Vehicle')).toBeInTheDocument()
+    expect(screen.getByText('Mercedes-Benz E-Class, Black')).toBeInTheDocument()
+    expect(screen.getByText('1AB 2345')).toBeInTheDocument()
+  })
+
+  it('an embedded vehicle that comes as a one-element array is normalised', async () => {
+    const row = makeAssignmentRow()
+    ;(row as Record<string, unknown>).fleet_vehicles = [{ make: 'Mercedes-Benz', model: 'V-Class', color: null, plate: '2AB 1111' }]
+    mockSupabaseSingle(row)
+    await renderPage()
+    expect(screen.getByTestId('driver-vehicle-line')).toHaveTextContent('Mercedes-Benz V-Class \u00b7 2AB 1111')
+    fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+    expect(screen.getByText('Mercedes-Benz V-Class')).toBeInTheDocument()
+  })
+
+  it('without a vehicle there is no collapsed line and the row reads "Not chosen yet. Ask the office."', async () => {
+    const row = makeAssignmentRow()
+    ;(row as Record<string, unknown>).fleet_vehicles = null
+    ;(row as Record<string, unknown>).vehicle_id = null
+    mockSupabaseSingle(row)
+    await renderPage()
+    expect(screen.queryByTestId('driver-vehicle-line')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
+    expect(screen.getByText('Vehicle')).toBeInTheDocument()
+    expect(screen.getByText('Not chosen yet. Ask the office.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /change|vehicle/i })).not.toBeInTheDocument()
   })
 
   it('does not select the fare of the booking (Phase 89: only the cash payment columns are added, D-11)', async () => {

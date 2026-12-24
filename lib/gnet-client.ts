@@ -3,7 +3,9 @@
  * Server-only. Wraps providerUpdateStatusByTransactionId / ByResNo with typed errors and retry-on-401.
  */
 
-import { getGnetToken, GnetTokenError } from '@/lib/gnet-token'
+import { getGnetToken, GnetTokenError, GNET_TOKEN_TIMEOUT_MS, GNET_UPSTASH_TIMEOUT_MS } from '@/lib/gnet-token'
+import { GNET_PRICE_CURRENCY } from '@/lib/gnet-push-state'
+import { EXCHANGE_BODY_MAX_BYTES, REDACTED_MARKER, redactText } from '@/lib/gnet-exchange-log'
 
 export type GnetStatus =
   | 'CONFIRMED'
@@ -14,6 +16,7 @@ export type GnetStatus =
   | 'COMPLETE'
   | 'CLOSE'
   | 'CANCEL'
+  | 'REJECT'
   | 'NO_SHOW'
 
 export type GnetClientErrorCode =
@@ -21,6 +24,8 @@ export type GnetClientErrorCode =
   | 'NETWORK_ERROR'
   | 'PARSE_ERROR'
   | 'AUTH_FAILED'
+  /** A required setting is missing (GNET_GRIDDID): an operator problem, not a refusal by GNet. */
+  | 'MISSING_CONFIG'
 
 export class GnetClientError extends Error {
   public readonly code: GnetClientErrorCode
@@ -40,6 +45,21 @@ function gnetBaseUrl(): string {
   return base.replace(/\/$/, '')
 }
 
+/** Every GNet request is cut off after this long, so a hung call never holds a lease or an invocation. */
+export const GNET_HTTP_TIMEOUT_MS = 10_000
+
+/**
+ * The longest one pushGnetStatus call can take, the sum of every bounded step on its worst path:
+ *  - 3 status POSTs (the first, the retry after a 401 with a forced token, the retry after a non-GUID 400 with a
+ *    forced token), each under GNET_HTTP_TIMEOUT_MS, body read included;
+ *  - 3 token fetches (the first token and the two forced ones), each a Gateway request then a Core request under
+ *    GNET_TOKEN_TIMEOUT_MS apiece, then the Upstash write of the new token under GNET_UPSTASH_TIMEOUT_MS;
+ *  - 1 Upstash cache read of the first token under GNET_UPSTASH_TIMEOUT_MS.
+ * GNET_PUSH_LEASE_SECONDS (lib/gnet-push-state.ts) must exceed this; tests/gnet-push-state.test.ts pins the margin.
+ */
+export const GNET_STATUS_PUSH_MAX_MS =
+  3 * GNET_HTTP_TIMEOUT_MS + 3 * (2 * GNET_TOKEN_TIMEOUT_MS + GNET_UPSTASH_TIMEOUT_MS) + GNET_UPSTASH_TIMEOUT_MS
+
 // docs.grdd.dev: the version path segment must be V1.
 const GNET_API_VERSION = 'V1'
 
@@ -58,6 +78,12 @@ export type GnetVehicle = {
   plateNo?: string
   vColor?: string
   vehicleType?: string
+  /**
+   * year and vehicleId are documented provider-update Vehicle keys; plateNo and vColor are the repo-proven callback
+   * keys (FI-14 passed with them), RESEARCH R1/A3. year is a string like every wire value.
+   */
+  year?: string
+  vehicleId?: string
 }
 
 /** One charge line of GRDD's statusUpdateObj; fee is a string amount. */
@@ -67,6 +93,24 @@ export type GnetFee = {
   description: string
   fee: string
   currency: string
+}
+
+/**
+ * One HTTP attempt of a status push, as an observer gets it (D-19, A-02). The token travels in a header only and this
+ * type has no field for it (D-20).
+ */
+export type GnetHttpAttempt = {
+  startedAt: Date
+  /** The object that was serialised to the wire. */
+  body: Record<string, unknown>
+  /** null for a network failure: GNet gave no answer. */
+  httpStatus: number | null
+  ok: boolean
+  /**
+   * GNet's answer without our token, long enough to be parsed: cut only at the body cap of the exchange log.
+   * '' when it could not be read; null when there was none.
+   */
+  responseText: string | null
 }
 
 /**
@@ -80,8 +124,49 @@ export type GnetPushDetails = {
   providerResNo?: string | null
   chauffeur?: GnetChauffeur | null
   vehicle?: GnetVehicle | null
-  /** Charge lines; GNet wants them on CLOSE and they must add up to totalAmount. */
+  /**
+   * Charge lines that must add up to totalAmount. When a price is sent and no lines are given,
+   * buildStatusBody adds one all-inclusive EUR line (gnetBaseFee); given lines are sent as they are.
+   * Ignored when no price is sent.
+   */
   fees?: GnetFee[] | null
+  /**
+   * Free text for the partner, the only documented text field of a status update. Used by REJECT
+   * to carry the decline reason (plain text, see declineProviderNote). Omitted when blank.
+   */
+  providerNote?: string | null
+  /**
+   * Called once for every HTTP attempt, before the push returns or throws. It only watches: what it throws is
+   * swallowed. It never reaches the wire, because buildStatusBody copies the fields of the body by name - keep it so.
+   */
+  onAttempt?: (attempt: GnetHttpAttempt) => void
+}
+
+/**
+ * The one all-inclusive charge line of a price, in an explicit currency (D-18). fees[].currency is
+ * the only currency field GNet documents, so every priced status body carries it.
+ */
+export function gnetBaseFee(totalAmount: string): GnetFee {
+  return {
+    type: 'CHARGE',
+    code: 'base',
+    description: 'Transfer, all inclusive',
+    fee: totalAmount,
+    currency: GNET_PRICE_CURRENCY,
+  }
+}
+
+/**
+ * The price as the wire string amount.toFixed(2), or null when it is not a positive finite number
+ * (0, negative, NaN, empty, null). The total and the fee line share this one string, so the line
+ * equals the total to the cent with no second rounding.
+ */
+function wireAmount(totalAmount: string | null): string | null {
+  if (totalAmount === null || totalAmount === undefined) return null
+  const n = typeof totalAmount === 'string' && totalAmount.trim() === '' ? NaN : Number(totalAmount)
+  if (!Number.isFinite(n) || n <= 0) return null
+  const fixed = n.toFixed(2)
+  return fixed === '0.00' ? null : fixed
 }
 
 /** Wall-clock time in Prague as YYYY-MM-DDTHH:MM:SS (GNet's LocalTimestamp). */
@@ -114,12 +199,61 @@ function buildStatusBody(
     LocalTimestamp: pragueLocalTimestamp(now),
   }
   if (details.transactionId) body.transactionId = details.transactionId
-  // The price goes out only when the caller passes one (agreed, from confirmation on).
-  if (totalAmount !== null) body.totalAmount = totalAmount
+  // The price goes out only when the caller passes a positive one (agreed, from confirmation on),
+  // and it never travels without an explicit EUR line (D-18, STAT-03). No price: no fees either.
+  const amount = wireAmount(totalAmount)
+  if (amount !== null) {
+    body.totalAmount = amount
+    body.fees = details.fees?.length ? details.fees : [gnetBaseFee(amount)]
+  }
+  const note = typeof details.providerNote === 'string' ? details.providerNote.trim() : ''
+  if (note) body.providerNote = note
   if (details.chauffeur) body.chauffeur = details.chauffeur
   if (details.vehicle) body.vehicle = details.vehicle
-  if (details.fees?.length) body.fees = details.fees
   return body
+}
+
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The answer of one POST: its body is read once and shared by the observer and the error detail. */
+type GnetAnswer = { status: number; ok: boolean; text: string }
+
+/**
+ * Never throws: a 2xx whose body cannot be read is still a delivered push. The fetch signal bounds the read.
+ * A copy is read, so the response itself stays unused.
+ */
+async function readTextOnce(res: Response): Promise<string> {
+  try {
+    return await res.clone().text()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Should GNet write our token back, in any letter case, it is taken out (D-20).
+ * A "token" of letters only is a message getToken2 answered with, not a credential (see describeToken): it stays.
+ */
+function withoutToken(text: string, token: string): string {
+  if (token.length < 8 || /^[A-Za-z ]+$/.test(token)) return text
+  return text.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), REDACTED_MARKER)
+}
+
+/**
+ * The answer as an observer gets it. It has to stay parseable, so the key filter of the exchange log can see its keys:
+ * it is cut only at the body cap of the log, which replaces anything larger anyway.
+ */
+function observedText(text: string, token: string): string {
+  return withoutToken(text, token).slice(0, EXCHANGE_BODY_MAX_BYTES)
+}
+
+/** Watching never changes delivery. */
+function report(details: GnetPushDetails, attempt: GnetHttpAttempt): void {
+  try {
+    details.onAttempt?.(attempt)
+  } catch {
+    // A failing observer must not fail a delivered push: GNet would then receive it twice.
+  }
 }
 
 async function postOnce(
@@ -129,7 +263,7 @@ async function postOnce(
   totalAmount: string | null,
   griddID: string,
   details: GnetPushDetails,
-): Promise<Response> {
+): Promise<GnetAnswer> {
   // Per GRDD docs: POST /providerUpdateStatusByTransactionId/{transactionId}/{version}
   // or, with no transaction id on file, /providerUpdateStatusByResNo/{griddID}/{resNo}/{version}.
   // In the ByResNo form both parts are the PROVIDER's: our GRiDD ID with OUR reservation number
@@ -138,22 +272,28 @@ async function postOnce(
   const url = details.transactionId
     ? `${gnetBaseUrl()}/providerUpdateStatusByTransactionId/${encodeURIComponent(details.transactionId)}/${GNET_API_VERSION}`
     : `${gnetBaseUrl()}/providerUpdateStatusByResNo/${encodeURIComponent(griddID)}/${encodeURIComponent(details.providerResNo || gnetResNo)}/${GNET_API_VERSION}`
+  const body = buildStatusBody(gnetResNo, status, totalAmount, griddID, details)
+  const startedAt = new Date()
+  let res: Response
   try {
-    return await fetch(url, {
+    res = await fetch(url, {
       method: 'POST',
       headers: {
         token,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(buildStatusBody(gnetResNo, status, totalAmount, griddID, details)),
+      body: JSON.stringify(body),
       cache: 'no-store',
+      signal: AbortSignal.timeout(GNET_HTTP_TIMEOUT_MS),
     })
   } catch (err) {
+    report(details, { startedAt, body, httpStatus: null, ok: false, responseText: null })
     throw new GnetClientError('NETWORK_ERROR', 'GNet status push fetch failed', undefined, err)
   }
+  const text = await readTextOnce(res)
+  report(details, { startedAt, body, httpStatus: res.status, ok: res.ok, responseText: observedText(text, token) })
+  return { status: res.status, ok: res.ok, text }
 }
-
-const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
  * Shape of the token for the error record, never the token itself. A value made of letters only
@@ -179,14 +319,13 @@ function describeHosts(): string {
   return `api ${host(gnetBaseUrl())}, auth ${host(authUrl)}`
 }
 
-/** GNet's own explanation of a rejected push, trimmed for the log and last_push_error. */
-async function readErrorDetail(res: Response): Promise<string> {
-  try {
-    const text = (await res.text()).replace(/\s+/g, ' ').trim()
-    return text ? `: ${text.slice(0, 300)}` : ''
-  } catch {
-    return ''
-  }
+/**
+ * GNet's own explanation of a rejected push, trimmed for the log and last_push_error. It reaches the database and an
+ * alert e-mail, so our token and every credential the text filter knows are taken out before the cut.
+ */
+function errorDetail(answer: string, token: string): string {
+  const text = redactText(withoutToken(answer, token)).replace(/\s+/g, ' ').trim()
+  return text ? `: ${text.slice(0, 300)}` : ''
 }
 
 /**
@@ -203,7 +342,7 @@ export async function pushGnetStatus(
 ): Promise<void> {
   const griddID = process.env.GNET_GRIDDID?.replace(/\\n$/, '').trim()
   if (!griddID) {
-    throw new GnetClientError('AUTH_FAILED', 'GNET_GRIDDID env var is not set')
+    throw new GnetClientError('MISSING_CONFIG', 'GNET_GRIDDID env var is not set')
   }
 
   // First attempt — cached token path. GnetTokenError propagates without wrapping.
@@ -247,10 +386,9 @@ export async function pushGnetStatus(
   }
 
   if (!res.ok) {
-    const detail = await readErrorDetail(res)
     throw new GnetClientError(
       'API_ERROR',
-      `GNet returned ${res.status}${detail} [${describeToken(token)}; ${describeHosts()}]`,
+      `GNet returned ${res.status}${errorDetail(res.text, token)} [${describeToken(token)}; ${describeHosts()}]`,
       res.status,
     )
   }

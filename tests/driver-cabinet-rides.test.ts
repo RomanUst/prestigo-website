@@ -17,6 +17,8 @@ import {
 
 const DRIVER = 'd0000000-0000-4000-8000-000000000001'
 const OTHER = 'd0000000-0000-4000-8000-000000000002'
+const VEH_A = 'f0000000-0000-4000-8000-00000000000a'
+const VEH_B = 'f0000000-0000-4000-8000-00000000000b'
 const TODAY = '2026-11-25'
 
 const bid = (n: number) => `b0000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -51,24 +53,30 @@ function assignment(n: number, bookingN: number, over: Record<string, unknown> =
     booking_id: bid(bookingN),
     driver_id: DRIVER,
     status: 'accepted',
+    vehicle_id: VEH_A,
     created_at: new Date(Date.UTC(2026, 10, 1, 8, 0, seq)).toISOString(),
     ...over,
   }
 }
 
-function dbWith(bookings: unknown[], assignments: unknown[], drivers?: unknown[]) {
+// Phase 98 D-02: plates come from the fleet vehicle of each assignment, not from the driver row.
+function dbWith(bookings: unknown[], assignments: unknown[]) {
   return createFakeDriverCabinetDb({
-    drivers: (drivers ?? [
-      { id: DRIVER, name: 'Ana', vehicle_plate: ' 1ab 2345 ' },
-      { id: OTHER, name: 'Boris', vehicle_plate: '9ZZ 9999' },
-    ]) as never,
+    drivers: [
+      { id: DRIVER, name: 'Ana' },
+      { id: OTHER, name: 'Boris' },
+    ] as never,
+    fleet_vehicles: [
+      { id: VEH_A, make: 'Mercedes-Benz', model: 'V-Class', plate: ' 1ab 2345 ', vehicle_class: 'business_van' },
+      { id: VEH_B, make: 'Mercedes-Benz', model: 'S-Class', plate: '9ZZ 9999', vehicle_class: 'first_class' },
+    ] as never,
     bookings: bookings as never,
     driver_assignments: assignments as never,
   })
 }
 
 describe('loadDriverRides (D-04: one driver, no client money)', () => {
-  it('filters by driver_id, reads only this driver plate and never selects client fare / payment / contact columns', async () => {
+  it('filters by driver_id, reads the plate of each ride vehicle and never selects client fare / payment / contact columns', async () => {
     const db = dbWith(
       [booking(1), booking(2, { origin_address: 'Other driver pickup' })],
       [assignment(1, 1), assignment(2, 2, { driver_id: OTHER })],
@@ -76,19 +84,39 @@ describe('loadDriverRides (D-04: one driver, no client money)', () => {
     const source = await loadDriverRides(db.client as never, DRIVER)
 
     expect(source.rows).toHaveLength(1)
-    expect(source.plate).toBe('1AB 2345')
+    expect(upcomingGroups(source, TODAY)[0].rows[0].plate).toBe('1AB 2345')
     const selects = db.calls.filter((c) => c.op === 'select')
     for (const call of selects) expect(call.columns ?? '').not.toMatch(/amount_|payment_|client_last_name|client_phone|client_email|deposit/)
     expect(RIDE_SELECT).not.toMatch(/amount_|payment_|client_last_name|client_phone|client_email|deposit/)
     const assignmentQuery = selects.find((c) => c.table === 'driver_assignments' && c.columns === RIDE_SELECT)
     expect(assignmentQuery?.filters).toContain('eq driver_id')
-    const driverQuery = selects.find((c) => c.table === 'drivers')
-    expect(driverQuery?.filters).toEqual(['eq id'])
+    // D-02: no read of the old per-driver plate; the plate rides on the assignment select.
+    expect(RIDE_SELECT).toContain('vehicle_id, fleet_vehicles(plate)')
+    expect(RIDE_SELECT).not.toMatch(/vehicle_plate|vehicle_info/)
+    expect(selects.some((c) => c.table === 'drivers')).toBe(false)
     // The fake DB returns whole embedded rows; the column gate above is what keeps them out of a real select.
     expect(JSON.stringify(upcomingGroups(source, TODAY))).not.toMatch(/Other driver pickup|Novak|jan@example|9999/)
   })
 
-  it('a failing query yields empty rides and no plate', async () => {
+  // Phase 100 D-10: the one new column. A row without it (every fixture above) is not a test trip.
+  it('selects bookings.is_test and maps it to isTest, false for a row without the column', async () => {
+    expect(RIDE_SELECT).toMatch(/bookings!inner\([^)]*\bis_test\b[^)]*\)/)
+    const db = dbWith(
+      [
+        booking(1, { pickup_date: '2026-11-25', pickup_time: '09:00' }),
+        booking(2, { pickup_date: '2026-11-25', pickup_time: '10:00', is_test: true }),
+        booking(3, { pickup_date: '2026-11-25', pickup_time: '11:00', is_test: null }),
+      ],
+      [assignment(1, 1), assignment(2, 2), assignment(3, 3)],
+    )
+    const source = await loadDriverRides(db.client as never, DRIVER)
+    const rows = upcomingGroups(source, TODAY)[0].rows
+    expect(rows.map((r) => r.isTest)).toEqual([false, true, false])
+    // The stored name is the trip itself; the prefix is added by the row component.
+    expect(rows[1].accessibleName.startsWith('10:00, ')).toBe(true)
+  })
+
+  it('a failing query yields empty rides', async () => {
     const source = await loadDriverRides(
       {
         from: () => ({
@@ -98,7 +126,6 @@ describe('loadDriverRides (D-04: one driver, no client money)', () => {
       DRIVER,
     )
     expect(source.rows).toEqual([])
-    expect(source.plate).toBeNull()
   })
 })
 
@@ -151,8 +178,7 @@ describe('upcomingGroups (DCAB-06)', () => {
         booking(1, { pickup_date: '2026-11-25', pickup_time: '14:00:00', destination_address: '  ' }),
         booking(2, { pickup_date: '2026-11-25', pickup_time: '15:00', client_first_name: 'Eva' }),
       ],
-      [assignment(1, 1), assignment(2, 2)],
-      [{ id: DRIVER, name: 'Ana', vehicle_plate: null }],
+      [assignment(1, 1, { vehicle_id: null }), assignment(2, 2, { vehicle_id: null })],
     )
     const source = await loadDriverRides(db.client as never, DRIVER)
     const [first, second] = upcomingGroups(source, TODAY)[0].rows
@@ -171,12 +197,37 @@ describe('upcomingGroups (DCAB-06)', () => {
     expect(JSON.stringify(upcomingGroups(source, TODAY))).not.toMatch(/Novak|jan@example|\+420|9999/)
   })
 
-  it('shows the plate in the accessible name when the driver has one', async () => {
+  it('shows the plate in the accessible name when the ride has a vehicle', async () => {
     const db = dbWith([booking(1, { pickup_date: '2026-11-25' })], [assignment(1, 1)])
     const source = await loadDriverRides(db.client as never, DRIVER)
     const row = upcomingGroups(source, TODAY)[0].rows[0]
     expect(row.plate).toBe('1AB 2345')
     expect(row.accessibleName).toContain('plate 1AB 2345')
+  })
+
+  it('shows each ride with the plate of its own vehicle, Pending when it has none', async () => {
+    const db = dbWith(
+      [
+        booking(1, { pickup_date: '2026-11-25', pickup_time: '09:00' }),
+        booking(2, { pickup_date: '2026-11-25', pickup_time: '10:00' }),
+        booking(3, { pickup_date: '2026-11-25', pickup_time: '11:00' }),
+      ],
+      [assignment(1, 1), assignment(2, 2, { vehicle_id: VEH_B }), assignment(3, 3, { vehicle_id: null })],
+    )
+    const source = await loadDriverRides(db.client as never, DRIVER)
+    const rows = upcomingGroups(source, TODAY)[0].rows
+    expect(rows.map((r) => r.plate)).toEqual(['1AB 2345', '9ZZ 9999', null])
+    expect(rows[2].accessibleName).toContain('plate pending')
+  })
+
+  it('a released assignment (declined, released_at set) never reaches the list', async () => {
+    const db = dbWith(
+      [booking(1, { pickup_date: '2026-11-25' })],
+      [assignment(1, 1, { status: 'declined', released_at: '2026-11-24T10:00:00.000Z' })],
+    )
+    const source = await loadDriverRides(db.client as never, DRIVER)
+    expect(source.rows).toEqual([])
+    expect(upcomingGroups(source, TODAY)).toEqual([])
   })
 
   it('labels dates by Prague calendar day across both DST changes, year only when it differs', async () => {

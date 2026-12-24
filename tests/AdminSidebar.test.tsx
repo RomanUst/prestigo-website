@@ -52,6 +52,15 @@ describe('AdminSidebar', () => {
     expect(screen.getByText('Quotes').closest('a')?.getAttribute('href')).toBe('/admin/quotes')
   })
 
+  it('renders Fleet nav item linking to /admin/fleet directly after Drivers (98 D-03)', () => {
+    render(<AdminSidebar />)
+    const hrefs = screen.getAllByRole('link').map((l) => l.getAttribute('href'))
+    const drivers = hrefs.indexOf('/admin/drivers')
+    expect(drivers).toBeGreaterThanOrEqual(0)
+    expect(hrefs[drivers + 1]).toBe('/admin/fleet')
+    expect(screen.getByText('Fleet').closest('a')?.getAttribute('href')).toBe('/admin/fleet')
+  })
+
   it('renders Identities nav item linking to /admin/identities directly after Outbox', () => {
     render(<AdminSidebar />)
     const hrefs = screen.getAllByRole('link').map((l) => l.getAttribute('href'))
@@ -140,6 +149,7 @@ const NAV = [
   ['Custom tours', '/admin/custom-tours'],
   ['Accounts', '/admin/accounts'],
   ['Drivers', '/admin/drivers'],
+  ['Fleet', '/admin/fleet'],
   ['GNet', '/admin/gnet'],
   ['Promos', '/admin/promo-codes'],
   ['Settings', '/admin/settings'],
@@ -170,7 +180,7 @@ describe('AdminSidebar nav, icons and active state (D-09)', () => {
     window.history.pushState({}, '', '/')
   })
 
-  it('renders all 15 items in order with hrefs, an svg icon and the label', () => {
+  it('renders all 16 items in order with hrefs, an svg icon and the label', () => {
     render(<AdminSidebar />)
     const links = screen.getAllByRole('link')
     expect(links.map((l) => l.getAttribute('href'))).toEqual(NAV.map(([, href]) => href))

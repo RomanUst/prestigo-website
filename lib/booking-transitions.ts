@@ -26,10 +26,32 @@ export const VALID_TRANSITIONS: Record<string, string[]> = {
   no_show:     [],
 }
 
+/**
+ * A partner (GNet) reservation that the office has not answered yet. It is refused with a reason through the
+ * decline route (GNet is told REJECT), never cancelled: a cancel would tell the partner CANCEL for a trip that was
+ * never taken. The server refuses the move (lib/booking-status-service.ts, lib/payments/cancel.ts); the screens
+ * hide it with uiTransitionsFor below.
+ */
+export function isPendingPartnerReservation(b: { status: string; booking_source?: string | null }): boolean {
+  return b.status === 'pending' && b.booking_source === 'gnet'
+}
+
+/** The message the server gives when a pending partner reservation is asked to be cancelled. */
+export const PENDING_PARTNER_CANCEL_MESSAGE = 'A pending partner reservation is declined with a reason, not cancelled'
+
 // UI subset: omit direct-to-completed shortcuts for confirmed / assigned
 // so the admin is guided through the natural flow (en_route → on_location → completed).
 export const UI_TRANSITIONS: Record<string, string[]> = {
   ...VALID_TRANSITIONS,
   confirmed: ['assigned', 'cancelled'],
   assigned:  ['en_route', 'cancelled'],
+}
+
+/**
+ * The statuses a screen may offer for this booking: UI_TRANSITIONS, without 'cancelled' for a partner reservation
+ * that is still pending (it is declined with a reason instead). Every status menu reads this, never the map itself.
+ */
+export function uiTransitionsFor(b: { status: string; booking_source?: string | null }): string[] {
+  const targets = UI_TRANSITIONS[b.status] ?? []
+  return isPendingPartnerReservation(b) ? targets.filter((s) => s !== 'cancelled') : targets
 }

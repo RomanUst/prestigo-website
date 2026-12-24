@@ -1,6 +1,9 @@
 // The price agreed with a GNet partner for one farmed-in booking.
-// GET reads it; PATCH stores it (with cents) and re-sends the booking's current status to GNet
-// so the partner sees the agreed price at once.
+// GET reads it; PATCH stores it (with cents). The price travels with CONFIRMED (a pending booking sends it
+// when it is confirmed). After that a change repeats the furthest code GNet already has with the new price
+// (an 'update' push, Phase 97 D-21): the literal CONFIRMED is never re-sent after ASSIGNED. On a completed
+// trip the price is only stored, kept for the Close trip dialog (D-14); once the exchange is closed nothing
+// is sent either (D-17). The answer's gnet_update says which of these happened.
 
 import { NextResponse, after } from 'next/server'
 import { z } from 'zod'
@@ -94,7 +97,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     .from('gnet_bookings')
     .update({ agreed_amount_eur: agreed })
     .eq('booking_id', id.data)
-    .select('id')
+    .select('id, exchange_closed_at')
   if (gnetError) return NextResponse.json({ error: 'DB update failed' }, { status: 500 })
   if (!gnetRow || gnetRow.length === 0) return NextResponse.json({ error: 'Not a GNet booking' }, { status: 404 })
 
@@ -118,19 +121,29 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   ])
   if (auditError) console.error('[admin/partner-price.PATCH] audit insert failed:', auditError.message)
 
-  // Tell GNet now: the current status goes out again, this time with the agreed price.
-  // 'pending' has no GNet status, so nothing is sent before the booking is confirmed.
+  // What reaches GNet (D-21, D-17): closed exchange and completed trip are stored only, a booking that is not
+  // confirmed yet sends the price with CONFIRMED later, anything in between repeats the furthest delivered code.
   const status = booking.status as string
-  after(() =>
-    pushGnetForTransition({
-      bookingId: id.data,
-      bookingSource: 'gnet',
-      status,
-      amountEur,
-      logTag: '[partner-price:gnet-push]',
-      force: true,
-    }),
-  )
+  let gnetUpdate: 'queued' | 'with_confirm' | 'not_sent_completed' | 'not_sent_closed'
+  if (gnetRow[0].exchange_closed_at) {
+    gnetUpdate = 'not_sent_closed'
+  } else if (status === 'completed') {
+    gnetUpdate = 'not_sent_completed'
+  } else if (status === 'pending' || status === 'unpaid') {
+    gnetUpdate = 'with_confirm'
+  } else {
+    gnetUpdate = 'queued'
+    after(() =>
+      pushGnetForTransition({
+        bookingId: id.data,
+        bookingSource: 'gnet',
+        status,
+        amountEur,
+        logTag: '[partner-price:gnet-push]',
+        kind: 'update',
+      }),
+    )
+  }
 
-  return NextResponse.json({ ok: true, agreed_amount_eur: agreed, amount_eur: amountEur, amount_czk: amountCzk })
+  return NextResponse.json({ ok: true, agreed_amount_eur: agreed, amount_eur: amountEur, amount_czk: amountCzk, gnet_update: gnetUpdate })
 }

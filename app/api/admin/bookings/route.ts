@@ -23,7 +23,9 @@ import { buildPolicyBlockHtml } from '@/lib/payments/emails/policy-block'
 import { attachStops, loadStopsByBookingIds } from '@/lib/booking-stops'
 import { attachGnetInfo } from '@/lib/gnet-booking-info'
 import { attachReservationContent } from '@/lib/reservation-content'
+import { attachTripVehicles } from '@/lib/fleet-vehicle'
 import { LANDING_OFFSETS, pickupFromLanding } from '@/lib/airport-pickup'
+import { isTestBooking, parseTestFilter } from '@/lib/gnet-test-flag'
 
 // The status change itself (VALID_TRANSITIONS check, write, side effects) lives in
 // lib/booking-status-service.ts (Phase 87 D-01). VALID_TRANSITIONS is the canonical
@@ -232,6 +234,10 @@ export async function GET(request: Request) {
   const rawHorizon = searchParams.get('horizon')
   const horizon = rawHorizon && KNOWN_HORIZONS.has(rawHorizon) ? rawHorizon : null
 
+  // Phase 100 (D-13, A-01): test reservations are listed by default. Only the exact words 'hide' and 'only' travel to
+  // the database as p_test; anything else is the default and adds no argument.
+  const testFilter = parseTestFilter(searchParams.get('test'))
+
   // Horizon → date-range + sort resolution (D-01: server-computed Prague
   // "today", never client-derived). D-07: an explicit manual startDate/endDate
   // takes session precedence over horizon — the horizon branch runs ONLY when
@@ -296,27 +302,45 @@ export async function GET(request: Request) {
   // We still cap the search string length defensively.
   const boundedSearch = search ? search.trim().slice(0, 100) : null
 
-  const { data, error: dbError } = await supabase
-    .rpc('admin_search_bookings', {
-      p_query:      boundedSearch,
-      p_start_date: resolvedStartDate,
-      p_end_date:   resolvedEndDate,
-      p_trip_type:  tripType ?? null,
-      p_status:     statusFilter,
-      p_sort:       sort,
-      p_offset:     page * limit,
-      p_limit:      limit,
-      p_hide_cancelled: hideCancelled,
-    })
+  const searchArgs = {
+    p_query:      boundedSearch,
+    p_start_date: resolvedStartDate,
+    p_end_date:   resolvedEndDate,
+    p_trip_type:  tripType ?? null,
+    p_status:     statusFilter,
+    p_sort:       sort,
+    p_offset:     page * limit,
+    p_limit:      limit,
+    p_hide_cancelled: hideCancelled,
+  }
+
+  let { data, error: dbError } = await supabase.rpc(
+    'admin_search_bookings',
+    testFilter ? { ...searchArgs, p_test: testFilter } : searchArgs,
+  )
+
+  // p_test comes with migration 121. The KPI cards send test=hide on every load, so while the database answers
+  // "function not found" (PostgREST PGRST202, also a stale schema cache; Postgres 42883) the call is made once more
+  // without it. The database does not filter that second answer, so the route filters the page itself by the stored
+  // flag (live since migration 107) and tells the caller: the total and the paging still count every booking.
+  let testFilterFallback = false
+  if (testFilter && (dbError?.code === 'PGRST202' || dbError?.code === '42883')) {
+    console.warn(`[admin/bookings] p_test unavailable code=${dbError.code}`)
+    testFilterFallback = true
+    ;({ data, error: dbError } = await supabase.rpc('admin_search_bookings', searchArgs))
+  }
 
   if (dbError) {
-    console.error('[admin/bookings.GET] RPC failed:', dbError.message)
+    console.error(`[admin/bookings.GET] RPC failed: code=${dbError.code || 'unknown'}`)
     return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
   }
 
   // admin_search_bookings returns a single row: { rows: JSONB[], total_count: bigint }
   const row = Array.isArray(data) && data.length > 0 ? data[0] : null
-  const rpcRows: Array<{ id: string }> = Array.isArray(row?.rows) ? row.rows : []
+  const answeredRows: Array<{ id: string; is_test?: unknown }> = Array.isArray(row?.rows) ? row.rows : []
+  const rpcRows = testFilterFallback
+    ? answeredRows.filter((r) => isTestBooking(r) === (testFilter === 'only'))
+    : answeredRows
   const total = row?.total_count != null ? Number(row.total_count) : 0
 
   // Phase 91 (STOP-04): every row carries its stops (ordered by position, [] when none) from the one loader.
@@ -327,13 +351,15 @@ export async function GET(request: Request) {
     // Phase 95: GNet rows also carry their intake snapshot (requested type, mapping, partner). Never throws.
     // Phase 96 (RECV-04): GNet rows also carry the office reservation content (every passenger and phone, the name
     // sign, the address parts, the notes). Admin-guarded above; never throws, rows come back unchanged on a read failure.
-    bookings = await attachReservationContent(await attachGnetInfo(await attachStops(rpcRows)))
+    // Phase 98 (D-02): every row also carries trip_vehicle, the fleet vehicle of its current assignment (or null).
+    // attachTripVehicles never throws; one query for the whole page.
+    bookings = await attachTripVehicles(await attachReservationContent(await attachGnetInfo(await attachStops(rpcRows))))
   } catch (stopsError) {
     console.error('[admin/bookings.GET] stops read failed:', stopsError instanceof Error ? stopsError.message : 'unknown')
     return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
   }
 
-  return NextResponse.json({ bookings, total, page, limit })
+  return NextResponse.json({ bookings, total, page, limit, ...(testFilterFallback ? { testFilterFallback } : {}) })
 }
 
 export async function PATCH(request: Request) {

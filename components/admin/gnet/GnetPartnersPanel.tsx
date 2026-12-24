@@ -4,8 +4,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, RefreshCw } from 'lucide-react'
 import { Modal } from '@/components/admin/Modal'
 import { BadgeShell } from '@/components/admin/StatusBadge'
-import GnetPartnerForm from '@/components/admin/gnet/GnetPartnerForm'
+import GnetPartnerForm, {
+  restoreAnnouncement,
+  testSenderAnnouncement,
+} from '@/components/admin/gnet/GnetPartnerForm'
 import type { GnetPartnerRow } from '@/lib/gnet-admin-schemas'
+import { TEST_SENDER_LABEL } from '@/lib/gnet-test-flag'
 
 // Phase 95-09 (MAP-02, D-02, D-03, D-04, D-05): the Partners tab of the admin "GNet" section.
 // Admin copy is English literals (the admin is not localised). Colours come from --admin-* / --status-* tokens only.
@@ -56,6 +60,11 @@ export default function GnetPartnersPanel() {
   const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({})
   const [announcement, setAnnouncement] = useState('')
   const [focusEditId, setFocusEditId] = useState<string | null>(null)
+  // Title of the partner form's confirm step (Test sender), which lives inside the same modal.
+  const [stepTitle, setStepTitle] = useState<string | null>(null)
+  const testPendingRef = useRef(false)
+  // Set when a Test sender change could not be confirmed: the rows are read again when the window closes.
+  const rowsStaleRef = useRef(false)
   const editButtons = useRef(new Map<string, HTMLButtonElement>())
   const reviewingRef = useRef(new Set<string>())
 
@@ -78,6 +87,20 @@ export default function GnetPartnersPanel() {
     void load()
   }, [load])
 
+  // Reads the rows again without the loading row, so the buttons stay mounted and keep the focus.
+  const refreshRows = useCallback(async () => {
+    try {
+      const res = await fetch(PARTNERS_API)
+      if (!res.ok) throw new Error(`status ${res.status}`)
+      const json = (await res.json()) as { partners?: GnetPartnerRow[] }
+      if (!Array.isArray(json.partners)) throw new Error('no partners in response')
+      setPartners(json.partners)
+      setLoadError(false)
+    } catch {
+      setLoadError(true)
+    }
+  }, [])
+
   const rows = useMemo(() => sortPartners(partners), [partners])
 
   // After Mark reviewed the pressed button unmounts: hand focus to the same row's Edit button.
@@ -94,7 +117,46 @@ export default function GnetPartnersPanel() {
     )
   }, [])
 
-  const closeForm = useCallback(() => setForm(null), [])
+  // Esc, scrim click and the corner X all arrive here: they do nothing while the Test sender request runs.
+  const closeForm = useCallback(() => {
+    if (testPendingRef.current) return
+    setStepTitle(null)
+    setForm(null)
+    // "Check the partner" must lead to the stored state, not to the rows loaded before the change (UWR-04).
+    if (!rowsStaleRef.current) return
+    rowsStaleRef.current = false
+    void refreshRows()
+  }, [refreshRows])
+
+  const handleTestUnconfirmed = useCallback(() => {
+    rowsStaleRef.current = true
+  }, [])
+
+  const handleStepTitle = useCallback((title: string | null) => {
+    // A new step clears the region, so the same result sentence is announced again.
+    if (title !== null) setAnnouncement('')
+    setStepTitle(title)
+  }, [])
+
+  const handleTestPending = useCallback((pending: boolean) => {
+    testPendingRef.current = pending
+    // A request that writes is starting: clear the region, so the same result sentence is announced again.
+    if (pending) setAnnouncement('')
+  }, [])
+
+  // The server has set the flag: the row gains or loses its chip and the result is announced. No refetch.
+  const handleTestChanged = useCallback(
+    (partner: GnetPartnerRow, isTest: boolean, marked: number, testTotal: number) => {
+      setPartners((prev) => prev.map((p) => (p.id === partner.id ? { ...p, is_test: isTest } : p)))
+      setAnnouncement(testSenderAnnouncement(partner.name, isTest, marked, testTotal))
+    },
+    [],
+  )
+
+  // A restore changes no row: the chip follows the sender's flag, which the restore does not touch.
+  const handleTestRestored = useCallback((partner: GnetPartnerRow, restored: number) => {
+    setAnnouncement(restoreAnnouncement(partner.name, restored))
+  }, [])
 
   const markReviewed = useCallback(async (id: string) => {
     if (reviewingRef.current.has(id)) return
@@ -231,7 +293,7 @@ export default function GnetPartnersPanel() {
         </table>
       </div>
 
-      {/* Polite announcement for Mark reviewed; the chip flipping is the visual signal. */}
+      {/* Polite announcement for Mark reviewed and the Test sender switch; the chip is the visual signal. */}
       <div aria-live="polite" style={hiddenStyle}>
         {announcement}
       </div>
@@ -239,7 +301,7 @@ export default function GnetPartnersPanel() {
       <Modal
         isOpen={form !== null}
         onClose={closeForm}
-        title={form?.mode === 'edit' ? 'Edit partner' : 'Add partner'}
+        title={stepTitle ?? (form?.mode === 'edit' ? 'Edit partner' : 'Add partner')}
       >
         {form && (
           <GnetPartnerForm
@@ -247,6 +309,11 @@ export default function GnetPartnersPanel() {
             partner={form.mode === 'edit' ? form.partner : null}
             onSaved={handleSaved}
             onClose={closeForm}
+            onStepTitle={handleStepTitle}
+            onTestPending={handleTestPending}
+            onTestChanged={handleTestChanged}
+            onTestUnconfirmed={handleTestUnconfirmed}
+            onTestRestored={handleTestRestored}
           />
         )}
       </Modal>
@@ -296,6 +363,11 @@ function PartnerRow({
             {partner.name}
           </span>
           {isServiceRecord && <BadgeShell family="neutral" label="Service record" />}
+          {partner.is_test === true && (
+            <span data-testid={`gnet-partner-test-${partner.id}`}>
+              <BadgeShell family="neutral" label={TEST_SENDER_LABEL} />
+            </span>
+          )}
         </div>
       </td>
       <td

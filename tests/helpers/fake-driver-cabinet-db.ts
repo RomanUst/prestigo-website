@@ -1,9 +1,10 @@
 // Phase 94 (plan 94-01): an in-memory PostgREST stand-in for the driver cabinet tables.
-// Tables: drivers, driver_login_codes, driver_sessions, driver_push_subscriptions, driver_assignments, bookings.
+// Tables: drivers, driver_login_codes, driver_sessions, driver_push_subscriptions, driver_assignments, bookings,
+// fleet_vehicles (Phase 98).
 // Supports from().select / insert / update / upsert / delete with eq, neq, in, is, gt, gte, lt, lte, order, limit,
 // single, maybeSingle, a chained select() after writes, and thenable awaits. Embedded selects resolve by naming
-// convention (an embed of 'drivers' joins on driver_id, 'bookings' on booking_id; '!inner' drops parent rows with no
-// match) and return the FULL related row (column gates are asserted on the recorded select strings in `calls`).
+// convention (an embed of 'drivers' joins on driver_id, 'bookings' on booking_id, 'fleet_vehicles' on vehicle_id of an
+// assignment and on default_vehicle_id of a driver; '!inner' drops parent rows with no match) and return the FULL related row (column gates are asserted on the recorded select strings in `calls`).
 // rpc('consume_driver_login_code') mirrors the SQL contract of migration 100. Defaults mirror migration 100.
 // Every later cabinet test imports this helper unchanged.
 
@@ -41,10 +42,9 @@ const DEFAULTS: Record<string, () => Row> = {
     name: '',
     email: '',
     phone: '',
-    vehicle_info: null,
+    default_vehicle_id: null,
     cabinet_enabled: false,
     cabinet_invited_at: null,
-    vehicle_plate: null,
     created_at: nowIso(),
   }),
   driver_login_codes: () => ({
@@ -72,10 +72,19 @@ const DEFAULTS: Record<string, () => Row> = {
     trip_progress: null,
     trip_note: null,
     trip_progress_updated_at: null,
+    vehicle_id: null,
+    released_at: null,
     created_at: nowIso(),
   }),
   bookings: () => ({
     id: randomUUID(),
+    created_at: nowIso(),
+  }),
+  fleet_vehicles: () => ({
+    id: randomUUID(),
+    color: null,
+    year: null,
+    active: true,
     created_at: nowIso(),
   }),
 }
@@ -87,11 +96,14 @@ const UNIQUE: Record<string, string[][]> = {
   driver_push_subscriptions: [['id'], ['endpoint']],
   driver_assignments: [['id']],
   bookings: [['id']],
+  fleet_vehicles: [['id']],
 }
 
 const CASCADE_FROM_DRIVERS = ['driver_login_codes', 'driver_sessions', 'driver_push_subscriptions']
 
-const EMBED_FK: Record<string, string> = { drivers: 'driver_id', bookings: 'booking_id' }
+const EMBED_FK: Record<string, string> = { drivers: 'driver_id', bookings: 'booking_id', fleet_vehicles: 'vehicle_id' }
+// A driver points at its default vehicle; an assignment points at the vehicle of that assignment.
+const EMBED_FK_BY_TABLE: Record<string, Record<string, string>> = { drivers: { fleet_vehicles: 'default_vehicle_id' } }
 
 type Embed = { name: string; inner: boolean }
 
@@ -119,6 +131,7 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     driver_push_subscriptions: [],
     driver_assignments: [],
     bookings: [],
+    fleet_vehicles: [],
   }
   for (const [name, rows] of Object.entries(seed)) {
     tables[name] = (rows ?? []).map((r) => ({ ...(DEFAULTS[name]?.() ?? {}), ...r }))
@@ -231,7 +244,7 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
         const next: Row = { ...r }
         let dropped = false
         for (const e of embeds) {
-          const fk = EMBED_FK[e.name]
+          const fk = EMBED_FK_BY_TABLE[this.table]?.[e.name] ?? EMBED_FK[e.name]
           const related = fk ? (tables[e.name] ?? []).find((x) => x.id === r[fk]) : undefined
           next[e.name] = related ? { ...related } : null
           if (e.inner && !related) dropped = true

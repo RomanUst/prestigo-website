@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, TouchEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { CircleHelp, Clock, Info, MessageSquare, Navigation, Phone, TriangleAlert } from 'lucide-react'
-import { StatusBadge } from '@/components/admin/StatusBadge'
+import { BadgeShell, StatusBadge } from '@/components/admin/StatusBadge'
 import type { StatusBadgeVariant } from '@/components/admin/StatusBadge'
 import { DRIVER_STEP_LABEL, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import type { NavigationTarget } from '@/lib/driver-nav-url'
 import type { DriverStep } from '@/lib/booking-status'
+import { DRIVER_SCREEN_TEXT } from '@/lib/gnet-test-flag'
 import {
   DRIVER_STATUS_LABEL,
   formatPickupDate,
@@ -25,7 +26,12 @@ import NavigateChooser from './NavigateChooser'
 import TripCompleted from './TripCompleted'
 import TripMap from './TripMap'
 import NoShowBlock from './NoShowBlock'
-import TripDetails, { AirportLine } from './TripDetails'
+import StopMarks from './StopMarks'
+import PositionStatusLine from './PositionStatusLine'
+import { useDriverPosition } from './useDriverPosition'
+import type { DriverStopMarkView } from '@/lib/stop-marks'
+import TripDetails, { AirportLine, vehicleCollapsedLine } from './TripDetails'
+import type { DriverVehicle } from './TripDetails'
 import DriverBackLink from '@/components/driver/DriverBackLink'
 import type { DriverReservationView } from '@/lib/reservation-content'
 import { LOAD_FAILED_TEXT, NAME_NOT_GIVEN, NO_PHONE_TEXT, PHONE_NOT_GIVEN, passengerCountLabel, phoneHintText } from '@/lib/reservation-display'
@@ -40,6 +46,8 @@ export interface TripScreenProps {
   }
   trip: {
     bookingReference: string
+    /** Phase 100 (D-10): a test trip is marked TEST on the sheet. Absent = false. */
+    isTest?: boolean
     pickupDate: string
     pickupTime: string
     originAddress: string
@@ -51,7 +59,8 @@ export interface TripScreenProps {
     /** Phase 96 (D-05): the one gated driver view; the `phones` key of a passenger does not exist before pickup - 60 min. */
     reservation: DriverReservationView
     vehicleLabel: string
-    vehicleInfo: string | null
+    /** Phase 98 (D-02, D-11): the trip's fleet vehicle; null when the office has not chosen one. Display only. */
+    vehicle: DriverVehicle | null
     driverName: string | null
     flight: string | null
     distanceKm: number | null
@@ -77,6 +86,12 @@ export interface TripScreenProps {
     tour?: { title: string; hoursText: string | null; description?: string } | null
   }
   initialNote: string | null
+  /** Phase 99 (D-13): a partner change not yet confirmed; driver labels only, never values. Absent when none. */
+  partnerChange?: { labels: string[]; at: string }
+  /** Phase 101 (D-02, D-05): set only for a partner trip while position sharing is switched on. */
+  positionSharing?: boolean
+  /** Phase 98 (D-15, D-16): the marks already saved for this booking (times and has-position flags only); [] when none. */
+  initialStopMarks?: DriverStopMarkView[]
   /** D-15: server-computed unlock instant and the open request (both null outside on_location). */
   noShow: { availableAt: string | null; requestedAt: string | null }
   /** Phase 89 (D-11): present only for a cash_guarantee booking; a formatted label, never a number. */
@@ -151,7 +166,19 @@ function airportLineHasFlight(line: string | null): boolean {
   return /^\d{1,5}$/.test(last)
 }
 
-export default function TripScreen({ token, view, trip, initialNote, noShow, cash, backHref, driverFee }: TripScreenProps) {
+export default function TripScreen({
+  token,
+  view,
+  trip,
+  initialNote,
+  initialStopMarks = [],
+  partnerChange,
+  positionSharing,
+  noShow,
+  cash,
+  backHref,
+  driverFee,
+}: TripScreenProps) {
   const router = useRouter()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -230,6 +257,27 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
   const [noShowSentAt, setNoShowSentAt] = useState<string | null>(null)
   const sendingRef = useRef(false)
   const helpChatBusyRef = useRef(false)
+  // Phase 99 (D-13): the change confirmed in this session, by its time, so a later change shows the block again.
+  const [seenChangeAt, setSeenChangeAt] = useState<string | null>(null)
+  const [seenState, setSeenState] = useState<'idle' | 'saving' | 'error'>('idle')
+  const seenBusyRef = useRef(false)
+  // Phase 101 (D-02..D-08): the position of a partner trip. It has its own requests and shares nothing with the steps.
+  // Sharing follows the server's answer to a step (D-05, D-06) until the view moves off the status it was answered
+  // over: `settlingTo` is dropped after 8 s to free the step control, and a late refresh must not read the phone again
+  // after "Passenger on board".
+  const [stepAnswer, setStepAnswer] = useState<{ status: string; over: string } | null>(null)
+  const [settlingSeen, setSettlingSeen] = useState<string | null>(null)
+  if (settlingSeen !== settlingTo) {
+    setSettlingSeen(settlingTo)
+    if (settlingTo !== null) setStepAnswer({ status: settlingTo, over: view.status })
+  } else if (stepAnswer !== null && stepAnswer.over !== view.status) {
+    setStepAnswer(null)
+  }
+  const position = useDriverPosition({
+    token,
+    enabled: positionSharing === true && completedAt === null,
+    status: stepAnswer?.over === view.status ? stepAnswer.status : view.status,
+  })
 
   const noShowActive = view.status === 'on_location'
   // Phase 96 (D-15): the airport lines of the two legs come from the one gated loader; nothing when it failed.
@@ -559,7 +607,34 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
     }
   }, [router, postProgress, handleSharedFailure, closeNoShowDialog])
 
+  // Phase 99 (D-13): "Seen" sends the time of the block on screen, so nothing newer is confirmed; the server takes the
+  // assignment from the token. It has its own busy flag, so confirming a change never blocks a step, a stop mark or a
+  // no-show request.
+  const confirmPartnerChange = useCallback(async () => {
+    if (!partnerChange || seenBusyRef.current) return
+    seenBusyRef.current = true
+    setSeenState('saving')
+    try {
+      const { status, body } = await postProgress({ action: 'ack_partner_change', at: partnerChange.at })
+      if (status === 200 && body?.ok) {
+        setSeenChangeAt(partnerChange.at)
+        setSeenState('idle')
+        setAnnouncement('Change confirmed.')
+      } else if (status === 400 && handleSharedFailure(status, body, () => {})) {
+        // A dead link: the refreshed page renders the ended view. There is no dialog to close.
+        setSeenState('idle')
+      } else {
+        setSeenState('error')
+      }
+    } catch {
+      setSeenState('error')
+    } finally {
+      seenBusyRef.current = false
+    }
+  }, [partnerChange, postProgress, handleSharedFailure])
+
   const badgeVariant = view.status as StatusBadgeVariant
+  const statusBadge = <StatusBadge variant={badgeVariant} label={statusLabel(view.status)} />
 
   if (completedAt !== null) {
     return (
@@ -567,6 +642,7 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
         variant="in-session"
         summary={{
           bookingReference: trip.bookingReference,
+          isTest: trip.isTest,
           pickupDate: trip.pickupDate,
           completedAt,
         }}
@@ -660,6 +736,10 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
         </button>
       </header>
 
+      {partnerChange && partnerChange.at !== seenChangeAt ? (
+        <PartnerChangeBlock labels={partnerChange.labels} state={seenState} onSeen={confirmPartnerChange} />
+      ) : null}
+
       <PassengerCard name={trip.passengerName} />
 
       <TripMap
@@ -752,8 +832,31 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
             >
               {formatPickupDate(trip.pickupDate)}
             </div>
+            {trip.vehicle ? (
+              <div
+                data-testid="driver-vehicle-line"
+                style={{
+                  fontSize: 'var(--driver-fs-label)',
+                  fontWeight: 400,
+                  lineHeight: 1.4,
+                  color: 'var(--admin-text-muted)',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                {vehicleCollapsedLine(trip.vehicle)}
+              </div>
+            ) : null}
           </div>
-          <StatusBadge variant={badgeVariant} label={statusLabel(view.status)} />
+          {trip.isTest ? (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+              {statusBadge}
+              <span data-testid="driver-test-mark" style={{ display: 'flex' }}>
+                <BadgeShell family="neutral" label={DRIVER_SCREEN_TEXT.chip} />
+              </span>
+            </div>
+          ) : (
+            statusBadge
+          )}
         </div>
 
         {trip.tour ? (
@@ -824,6 +927,16 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
           />
         </ol>
 
+        <PositionStatusLine enabled={positionSharing === true && completedAt === null} state={position.state} />
+
+        {view.status === 'on_board' && trip.stops.length > 0 ? (
+          <StopMarks
+            token={token}
+            stops={trip.stops.map((stop) => ({ position: stop.position, address: stop.address }))}
+            initialMarks={initialStopMarks}
+          />
+        ) : null}
+
         {expanded ? (
           <PassengerList reservation={trip.reservation} leadName={trip.passengerName} />
         ) : null}
@@ -832,9 +945,10 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
           <TripDetails
             token={token}
             bookingReference={trip.bookingReference}
+            isTest={trip.isTest}
             driverName={trip.driverName}
             vehicleLabel={trip.vehicleLabel}
-            vehicleInfo={trip.vehicleInfo}
+            vehicle={trip.vehicle}
             flight={airportCarriesFlight ? null : trip.flight}
             partnerNotes={trip.reservation.ok ? trip.reservation.notes : []}
             pickupTime={trip.pickupTime}
@@ -941,6 +1055,7 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
           stepLabel={DRIVER_STEP_LABEL[nextStep]}
           isFinal={nextStep === 'completed'}
           cash={cash && cash.state === 'due' ? { amountLabel: cash.amountLabel } : undefined}
+          positionNotice={positionSharing === true && nextStep === 'en_route'}
           submitting={submitting}
           error={dialogError}
           onConfirm={submit}
@@ -948,6 +1063,62 @@ export default function TripScreen({ token, view, trip, initialNote, noShow, cas
         />
       ) : null}
     </main>
+  )
+}
+
+// Phase 99 (D-13): what the partner changed, above everything else on the sheet. Fixed labels only; it covers no
+// control and disables none.
+function PartnerChangeBlock({
+  labels,
+  state,
+  onSeen,
+}: {
+  labels: string[]
+  state: 'idle' | 'saving' | 'error'
+  onSeen: () => void
+}) {
+  const line: CSSProperties = {
+    margin: 0,
+    fontSize: 'var(--driver-fs-body)',
+    fontWeight: 400,
+    lineHeight: 1.5,
+    overflowWrap: 'anywhere',
+  }
+  return (
+    <section
+      aria-label="Changed by partner"
+      style={{
+        boxSizing: 'border-box',
+        margin: '0 24px 16px',
+        padding: 16,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        borderRadius: 'var(--admin-radius-md)',
+        background: 'var(--status-amber-bg)',
+        color: 'var(--status-amber-fg)',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Info size={20} aria-hidden="true" />
+        <h2 style={{ ...line, fontFamily: 'inherit', fontWeight: 500 }}>Changed by partner</h2>
+      </div>
+      <p style={line}>{`Changed: ${labels.join(', ')}. The details on this screen are up to date.`}</p>
+      {state === 'error' ? (
+        <p role="alert" style={{ ...line, fontWeight: 500 }}>
+          Could not save. Try again.
+        </p>
+      ) : null}
+      <button
+        type="button"
+        data-driver-focus=""
+        onClick={onSeen}
+        disabled={state === 'saving'}
+        style={{ ...iconButtonStyle, width: '100%', fontFamily: 'inherit', fontSize: 'var(--driver-fs-body)', fontWeight: 500, cursor: 'pointer' }}
+      >
+        {state === 'saving' ? 'Saving…' : 'Seen'}
+      </button>
+    </section>
   )
 }
 

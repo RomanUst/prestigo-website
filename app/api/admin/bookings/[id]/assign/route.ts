@@ -7,13 +7,22 @@ import { logEmail } from '@/lib/email-log'
 import { sendDriverAssignmentEmail } from '@/lib/email'
 import { notifyCabinetDriverOfOffer } from '@/lib/driver-cabinet/offer-notify'
 import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
-import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
+import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { advanceBookingStatus } from '@/lib/booking-status-service'
 import { pushGnetForTransition } from '@/lib/gnet-push'
+import { isVehicleAllowedForBooking } from '@/lib/fleet'
+import { ASSIGNMENT_RULE_MESSAGES, assignmentRuleError, canNotifyDriver, isTestBooking } from '@/lib/gnet-test-flag'
+import { loadDriverIsTest } from '@/lib/gnet-test-flag-read'
 
+// Phase 98 (D-01, D-09): vehicle_id absent = the driver's default vehicle, explicit null = no vehicle.
 const assignSchema = z.object({
   driver_id: z.string().uuid(),
+  vehicle_id: z.string().uuid().nullable().optional(),
 })
+
+// Phase 100: the office sentence for a refusal of the database trigger of migration 121.
+const TEST_DRIVER_RULE_MESSAGE =
+  'A TEST booking takes only a test driver, and a real booking never does. Reload the page and choose again.'
 
 export async function POST(
   request: Request,
@@ -45,12 +54,13 @@ export async function POST(
   }
 
   const { driver_id: driverId } = parsed.data
+  const explicitVehicle = parsed.data.vehicle_id !== undefined
   const supabase = createSupabaseServiceClient()
 
   // 5a. Verify driver exists
   const { data: driver, error: driverError } = await supabase
     .from('drivers')
-    .select('id, name, email, cabinet_enabled')
+    .select('id, name, email, cabinet_enabled, phone, default_vehicle_id')
     .eq('id', driverId)
     .single()
 
@@ -61,7 +71,7 @@ export async function POST(
   // 5b. Verify booking exists and get trip details for email (blocking — required for email)
   const { data: booking, error: bookingError } = await supabase
     .from('bookings')
-    .select('id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, status, booking_source, amount_eur, amount_czk, driver_price_czk, landing_date, landing_time, pickup_offset_min, vehicle_class, trip_type, tour_title')
+    .select('id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, status, booking_source, amount_eur, amount_czk, driver_price_czk, landing_date, landing_time, pickup_offset_min, vehicle_class, trip_type, tour_title, is_test')
     .eq('id', bookingId)
     .single()
 
@@ -79,14 +89,81 @@ export async function POST(
     )
   }
 
-  // 5c. Insert assignment (DB generates token + token_expires_at)
+  // 5b-ter. Phase 98: the vehicle of this assignment, resolved and checked on the server (T-98-18). An absent key takes
+  // the driver's default vehicle, explicit null means none. The default is a convenience: when it is switched off or of
+  // a lower class it is dropped silently, while an id the office chose is refused with a code.
+  const isPartner = booking.booking_source === 'gnet'
+  const requestedVehicleId: string | null = explicitVehicle
+    ? (parsed.data.vehicle_id ?? null)
+    : ((driver.default_vehicle_id as string | null | undefined) ?? null)
+  let vehicleId: string | null = null
+  if (requestedVehicleId) {
+    const { data: vehicle, error: vehicleError } = await supabase
+      .from('fleet_vehicles')
+      .select('id, vehicle_class, active')
+      .eq('id', requestedVehicleId)
+      .maybeSingle()
+    if (vehicleError) {
+      console.error('[assign] vehicle read failed:', vehicleError.message)
+      return NextResponse.json({ error: 'Failed to read vehicle' }, { status: 500 })
+    }
+    if (!vehicle) {
+      if (explicitVehicle) {
+        return NextResponse.json({ error: 'vehicle_not_found', message: 'This vehicle does not exist' }, { status: 422 })
+      }
+    } else if (vehicle.active !== true) {
+      if (explicitVehicle) {
+        return NextResponse.json({ error: 'vehicle_inactive', message: 'This vehicle is switched off' }, { status: 422 })
+      }
+    } else if (!isVehicleAllowedForBooking(booking.vehicle_class as string | null, vehicle.vehicle_class as string | null)) {
+      if (explicitVehicle) {
+        return NextResponse.json(
+          { error: 'vehicle_class_not_allowed', message: 'The vehicle class is lower than the booked class' },
+          { status: 422 },
+        )
+      }
+    } else {
+      vehicleId = vehicle.id as string
+    }
+  }
+  // D-06: a partner booking is never assigned without a vehicle. A site booking may be (marked "vehicle not chosen").
+  if (isPartner && !vehicleId) {
+    return NextResponse.json(
+      { error: 'vehicle_required', message: 'A partner booking needs a vehicle before a driver can be assigned' },
+      { status: 422 },
+    )
+  }
+  // STAT-04, D-13: the partner receives the chauffeur's own phone, so a partner booking cannot go to a driver without one.
+  if (isPartner && String(driver.phone ?? '').trim() === '') {
+    return NextResponse.json(
+      { error: 'driver_phone_missing', message: 'This driver has no phone number, add it before assigning a partner booking' },
+      { status: 422 },
+    )
+  }
+
+  // D-09, A-06 (Phase 100): a test trip takes a test driver and a real trip never does. drivers.is_test exists only after
+  // migration 121, so it is read on its own and never added to the driver select above: a failed read counts as "not a
+  // test driver" and a real booking is assigned as before. The trigger of 121 is the second layer.
+  const bookingIsTest = isTestBooking(booking)
+  const { isTest: driverIsTest } = await loadDriverIsTest(supabase, driverId)
+  const ruleError = assignmentRuleError({ bookingIsTest, driverIsTest })
+  if (ruleError) {
+    return NextResponse.json({ error: ruleError, message: ASSIGNMENT_RULE_MESSAGES[ruleError] }, { status: 422 })
+  }
+
+  // 5c. Insert assignment (DB generates token + token_expires_at). The vehicle is written in the same insert.
   const { data: assignment, error: insertError } = await supabase
     .from('driver_assignments')
-    .insert({ booking_id: bookingId, driver_id: driverId })
+    .insert({ booking_id: bookingId, driver_id: driverId, vehicle_id: vehicleId })
     .select('id, driver_id, status, token, trip_token')
     .single()
 
   if (insertError || !assignment) {
+    // Only the trigger's own refusal is the rule: any other check violation stays an insert error.
+    if (insertError?.code === '23514' && insertError.message?.includes('test_driver_rule')) {
+      console.error(`[assign] insert refused booking=${bookingId} driver=${driverId} code=23514`)
+      return NextResponse.json({ error: 'test_driver_rule', message: TEST_DRIVER_RULE_MESSAGE }, { status: 422 })
+    }
     console.error('[assign] insert error:', insertError?.message)
     return NextResponse.json({ error: 'Failed to create assignment' }, { status: 500 })
   }
@@ -117,6 +194,35 @@ export async function POST(
         expectedFrom: previousStatus,
         patch: { driver_id: driverId },
       })
+      if (assignResult.ok && booking.booking_source === 'gnet') {
+        // D-05, D-10: a booking that came back after its vehicle was switched off already has ASSIGNED at GNet, so the
+        // status path above plans nothing the second time. An update carries the new chauffeur and vehicle across.
+        // The assignment is already saved: a failed ledger read is logged and never fails the request.
+        try {
+          const { data: delivered } = await supabase
+            .from('gnet_status_pushes')
+            .select('id')
+            .eq('booking_id', bookingId)
+            .eq('code', 'ASSIGNED')
+            .eq('kind', 'status')
+            .in('state', ['delivered', 'sending'])
+            .limit(1)
+          if (Array.isArray(delivered) && delivered.length > 0) {
+            after(() =>
+              pushGnetForTransition({
+                bookingId,
+                bookingSource: 'gnet',
+                status: 'assigned',
+                amountEur: booking.amount_eur,
+                logTag: '[assign:gnet-after-release]',
+                kind: 'update',
+              }),
+            )
+          }
+        } catch {
+          console.error('[assign] ledger read failed')
+        }
+      }
       if (!assignResult.ok) {
         if (assignResult.code === 'conflict') {
           // Lost the race (e.g. the booking was cancelled meanwhile): the assignment row stays,
@@ -131,8 +237,14 @@ export async function POST(
           console.error('[assign] bookings update failed:', assignResult.message)
         }
       }
-    } else if (previousStatus === 'assigned') {
-      // D-07: reassign — only driver_id, do not touch status
+    } else if (
+      previousStatus === 'assigned' ||
+      (IN_PROGRESS_BOOKING_STATUSES as ReadonlySet<string>).has(previousStatus)
+    ) {
+      // D-07 / Phase 97 D-08: a driver change at assigned or at any in-progress step (en_route, on_location,
+      // on_board) writes only bookings.driver_id and never touches the status. Before Phase 97 only 'assigned'
+      // reached this write, so a change mid-trip inserted the assignment row while the booking kept the old
+      // driver. driver_id now follows every change, which also ends the previous driver's trip link.
       const { error: updateErr } = await supabase
         .from('bookings')
         .update({ driver_id: driverId })
@@ -140,21 +252,22 @@ export async function POST(
       if (updateErr) {
         console.error('[assign] bookings reassign update failed:', updateErr.message)
       } else if (booking.booking_source === 'gnet') {
-        // The partner must see the new chauffeur: re-send ASSIGNED with the driver now on the
-        // booking (GNet wants an update whenever driver or vehicle changes, status or not).
+        // The partner must see the new chauffeur: an 'update' push repeats the furthest status GNet already has
+        // with the driver now on the booking (GNet wants an update whenever driver or vehicle changes). The
+        // engine sends only after ASSIGNED was delivered and never after the exchange ended (97-01/97-04 rules).
         after(() =>
           pushGnetForTransition({
             bookingId,
             bookingSource: 'gnet',
-            status: 'assigned',
+            status: previousStatus,
             amountEur: booking.amount_eur,
             logTag: '[assign:gnet-reassign]',
-            force: true,
+            kind: 'update',
           }),
         )
       }
     }
-    // else: status not in valid transition AND not 'assigned' (e.g. pending) —
+    // else: status not in valid transition AND not assigned / in progress (e.g. pending) —
     // driver_assignments row is still created; bookings.status untouched (admin must
     // first confirm the booking via PATCH /api/admin/bookings before assigning).
   }
@@ -169,7 +282,9 @@ export async function POST(
     .eq('id', 1)
     .single()
 
-  const shouldSendEmail = config?.notification_flags?.driver_assigned !== false
+  // D-09 (send-time guard): every driver sender asks the rule. The gate above has already refused the mismatch.
+  const shouldSendEmail =
+    config?.notification_flags?.driver_assigned !== false && canNotifyDriver({ bookingIsTest, driverIsTest })
 
   // 5e. Send assignment email (gated on notification_flags + logEmail dedup)
   // Dedup key: assignment.id encoded in emailType so each new assignment gets
@@ -190,6 +305,7 @@ export async function POST(
           supabase,
           driverId: driver.id as string,
           assignmentId: assignment.id as string,
+          testFlags: { bookingIsTest, driverIsTest },
           email: {
             to: driver.email,
             pickupDate: booking.pickup_date,
@@ -236,6 +352,7 @@ export async function POST(
         id: assignment.id,
         driver_id: assignment.driver_id,
         status: assignment.status,
+        vehicle_id: vehicleId,
         // SEC-18: token omitted — used only server-side for email URL, must not be returned to browser
       },
       booking_status: reportedStatus,

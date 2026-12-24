@@ -40,11 +40,6 @@ export const STATUS_WRITER_ALLOWLIST: AllowlistEntry[] = [
       'Stripe webhook (W5/W6): payment confirmation unpaid -> confirmed and refund-driven cancels; refund cancels skip completed / no_show (a refund after the trip keeps the trip); the trigger logs them as system',
   },
   {
-    path: 'app/api/gnet/farmin/route.ts',
-    reason:
-      'GNet farm-in partner-originated cancel (W7): must not echo a CANCEL push back to GNet, which the status service would do for gnet bookings; the trigger logs it as system',
-  },
-  {
     path: 'app/api/admin/bookings/[id]/payment-link/route.ts',
     reason:
       'payment-link route (W8): documented direct move to unpaid together with the new link, a transition VALID_TRANSITIONS deliberately forbids for manual changes; guarded by payment_link_url IS NULL',

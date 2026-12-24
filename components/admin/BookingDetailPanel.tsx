@@ -3,6 +3,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from './StatusBadge'
 import { GnetVehicleLine, GnetPartnerValue, GnetPriceMarker, GnetPassengersBlock, GnetOverCapacityChip, GnetNotesBlock, GnetAddressParts, GnetAirportLine, hasGnetNotes, notesTextDigest } from './gnet/GnetBookingBits'
+import { GnetPushBlock } from './gnet/GnetPushBlock'
+import { GnetPartnerChangesBlock, hasPartnerChangeContent } from './gnet/GnetPartnerChangesBlock'
+import { GnetDeclineDialog } from './gnet/GnetDeclineDialog'
+import { GnetEvidenceSection } from './gnet/GnetEvidenceSection'
+import AdminSectionBoundary from './AdminSectionBoundary'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
@@ -14,9 +19,11 @@ import { TripEditPanel } from './TripEditPanel'
 import { TripRouteSection } from './TripRouteSection'
 import { PaymentLinkSection } from './PaymentLinkSection'
 import { DriverAssignmentSection } from '@/components/admin/DriverAssignmentSection'
-import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { uiTransitionsFor } from '@/lib/booking-transitions'
 import { formatMinor } from '@/lib/payments/money'
-import type { BookingStatus } from '@/lib/booking-status'
+import { TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
+import { vehicleLabel } from '@/lib/fleet'
+import { isTestBooking, TEST_MARK_TITLE } from '@/lib/gnet-test-flag'
 import { STATUS_LABELS, patchBooking, tourDisplay, type AdminBooking, type AdminLocationParts } from './bookingTypes'
 import type { BookingMovesApi } from './useBookingMoves'
 import {
@@ -130,7 +137,10 @@ interface BookingDetailPanelProps {
 
 export function BookingDetailPanel({ booking, moves, onPatched, onSearchReference, refreshSignal = 0, onDirtyChange }: BookingDetailPanelProps) {
   const bookingId = booking.id
-  const transitions = UI_TRANSITIONS[booking.status] ?? []
+  // Phase 97 (D-01): a pending partner reservation is declined with a reason, never cancelled, so the select offers no 'cancelled'.
+  const isPendingGnet = booking.booking_source === 'gnet' && booking.status === 'pending'
+  const transitions = uiTransitionsFor(booking)
+  const [declineOpen, setDeclineOpen] = useState(false)
   const tour = tourDisplay(booking)
   // Phase 96 (D-01): a partner reservation with passenger rows shows every passenger in one full-width block, in place
   // of the single count cell and the single Phone cell. Without rows the existing cells stay.
@@ -322,6 +332,23 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
 
   return (
     <div data-testid="booking-detail-panel">
+      {/* Phase 100 (D-12): what a test reservation means, in the sentence of the TEST chip. Plain text, no live region. */}
+      {isTestBooking(booking) && (
+        <div
+          data-testid={`booking-test-note-${booking.id}`}
+          style={{
+            background: 'var(--admin-hover)',
+            border: '1px solid var(--admin-border-strong)',
+            borderRadius: 'var(--admin-radius-md)',
+            padding: '16px',
+            marginBottom: '16px',
+            fontSize: 'var(--admin-fs-body)',
+            color: 'var(--admin-text)',
+          }}
+        >
+          {TEST_MARK_TITLE}
+        </div>
+      )}
       {hasOpenNoShowRequest(booking) && booking.no_show_requested_at && (
         <NoShowBanner
           bookingId={booking.id}
@@ -352,8 +379,55 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             <DetailField label="Vehicle" value={<GnetVehicleLine booking={booking} />} />
           </div>
         )}
+        {/* Phase 98 (D-02): the assignment section is hidden once a trip has ended, so the car stays readable here. A
+            different label from the Phase 95 partner "Vehicle" row above, which names the booked class, not a car. */}
+        {TERMINAL_BOOKING_STATUSES.has(booking.status as BookingStatus) && (
+          <DetailField
+            label="Assigned vehicle"
+            value={
+              booking.trip_vehicle ? (
+                <span data-testid="assigned-vehicle-value">{vehicleLabel(booking.trip_vehicle)}</span>
+              ) : (
+                <span data-testid="assigned-vehicle-value" style={{ color: 'var(--warmgrey)' }}>-</span>
+              )
+            }
+          />
+        )}
         {booking.booking_source === 'gnet' && booking.gnet?.partner && (
           <DetailField label="Partner" value={<GnetPartnerValue booking={booking} />} />
+        )}
+        {booking.booking_source === 'gnet' && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField label="GNet status delivery" value={<GnetPushBlock booking={booking} onPatched={onPatched} />} />
+          </div>
+        )}
+        {/* Phase 99 (D-16): what the partner changed, asked for or cancelled, with the "Reviewed" press. */}
+        {booking.booking_source === 'gnet' && hasPartnerChangeContent(booking.gnet?.partner_changes) && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField
+              label="Partner changes"
+              value={
+                <GnetPartnerChangesBlock
+                  booking={booking}
+                  onPatched={onPatched}
+                  onReviewed={() => setHistoryBump(n => n + 1)}
+                />
+              }
+            />
+          </div>
+        )}
+        {/* Phase 99 (UWR-04): null means the partner events could not be read, which is not "nothing from the partner". */}
+        {booking.booking_source === 'gnet' && booking.gnet?.partner_changes === null && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <DetailField
+              label="Partner changes"
+              value={
+                <span style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)' }}>
+                  Partner changes unavailable.
+                </span>
+              }
+            />
+          </div>
         )}
         {booking.booking_source === 'gnet' && booking.amount_eur === null && booking.amount_czk === 0 && (
           <div style={{ gridColumn: '1 / -1' }}>
@@ -691,6 +765,7 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
       <DriverAssignmentSection
         bookingId={booking.id}
         bookingStatus={booking.status}
+        bookingIsTest={isTestBooking(booking)}
         onAssigned={handleAssigned}
       />
 
@@ -735,8 +810,55 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         <BookingChangeHistory bookingId={booking.id} refreshKey={historyBump + refreshSignal} />
       </div>
 
+      {/* Phase 100 (D-26): everything GNet asks to see, closed until the office opens it; partner reservations only. */}
+      {booking.booking_source === 'gnet' && (
+        <div style={{ marginTop: '16px' }} onClick={(e) => e.stopPropagation()}>
+          {/* A render fault stays in the section. The key drops a loaded answer when the booking changes. */}
+          <AdminSectionBoundary resetKey={booking.id}>
+            <GnetEvidenceSection key={booking.id} booking={booking} />
+          </AdminSectionBoundary>
+        </div>
+      )}
+
+      {/* Phase 97 (D-01): a pending partner reservation is declined, with a reason the partner reads, in place of Cancel
+          (D-17: not once the exchange with the partner is closed) */}
+      {isPendingGnet && !booking.gnet?.push?.exchangeClosed && (
+        <div style={{ marginTop: '16px' }}>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setDeclineOpen(true) }}
+            style={{
+              border: '1px solid var(--anthracite-light)',
+              background: 'transparent',
+              color: 'var(--warmgrey)',
+              fontFamily: 'var(--font-montserrat)',
+              fontSize: '11px',
+              fontWeight: 500,
+              letterSpacing: '3px',
+              textTransform: 'uppercase',
+              padding: '0 24px',
+              minHeight: '44px',
+              borderRadius: '2px',
+              cursor: 'pointer',
+            }}
+          >
+            Decline reservation
+          </button>
+          <GnetDeclineDialog
+            bookingId={booking.id}
+            bookingReference={booking.booking_reference}
+            open={declineOpen}
+            onClose={() => setDeclineOpen(false)}
+            onDeclined={(push) => {
+              setDeclineOpen(false)
+              onPatched(booking.id, { status: 'cancelled', ...(booking.gnet ? { gnet: { ...booking.gnet, push } } : {}) })
+            }}
+          />
+        </div>
+      )}
+
       {/* Cancel Booking button — only for cancellable statuses */}
-      {(booking.status === 'pending' || booking.status === 'confirmed') && (
+      {!isPendingGnet && (booking.status === 'pending' || booking.status === 'confirmed') && (
         <div style={{ marginTop: '16px' }}>
           <button
             onClick={(e) => { e.stopPropagation(); moves.openCancel(booking) }}

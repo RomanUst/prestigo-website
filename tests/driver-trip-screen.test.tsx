@@ -36,6 +36,10 @@ const routerReplaceMock = vi.fn()
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: refreshMock, push: routerPushMock, replace: routerReplaceMock }),
+  // The loader tests (Phase 98) import the real loader, whose libraries build navigation helpers from these.
+  redirect: vi.fn(),
+  permanentRedirect: vi.fn(),
+  usePathname: () => '/',
 }))
 
 // 87-UAT gap 3: the hard navigation to the help page is observed, not performed.
@@ -50,6 +54,30 @@ import { BUSINESS_TEL_URL, BUSINESS_PHONE_DISPLAY } from '@/lib/contact-channels
 import TripScreen, { type TripScreenProps } from '@/app/(internal)/driver/trip/[token]/TripScreen'
 import SlideToAdvance from '@/app/(internal)/driver/trip/[token]/SlideToAdvance'
 import type { DriverReservationView } from '@/lib/reservation-content'
+import { createFakeReservationDb } from './helpers/fake-reservation-db'
+
+// Phase 98 (98-13): the loader tests below run the real TripScreenForToken against a recording stand-in database.
+const h98 = vi.hoisted(() => ({
+  db: null as unknown as { client: unknown },
+  loadStopsSafe: vi.fn(),
+  getNoShowThresholds: vi.fn(),
+  getStartGate: vi.fn(),
+  getNoShowView: vi.fn(),
+}))
+vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => h98.db.client }))
+vi.mock('@/lib/booking-stops', () => ({ loadStopsSafe: h98.loadStopsSafe }))
+vi.mock('@/lib/start-gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/start-gate')>()),
+  getStartGate: h98.getStartGate,
+}))
+vi.mock('@/lib/no-show', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/no-show')>()),
+  getNoShowView: h98.getNoShowView,
+}))
+vi.mock('@/lib/no-show-wait', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/no-show-wait')>()),
+  getNoShowThresholds: h98.getNoShowThresholds,
+}))
 
 const TOKEN = 'a0000004-0000-4000-8000-000000000004'
 
@@ -89,7 +117,7 @@ function makeProps(
       passengerName: 'Alice Smith',
       reservation: makeReservation(),
       vehicleLabel: 'Business Class',
-      vehicleInfo: 'Black Mercedes E-Class',
+      vehicle: { make: 'Mercedes-Benz', model: 'E-Class', colour: 'Black', plate: '1AB 2345' },
       driverName: 'John Driver',
       flight: null,
       distanceKm: 12.4,
@@ -888,18 +916,30 @@ describe('TripScreen: passenger card, map and navigation (D-18)', () => {
     expect(screen.getByText('Vehicle class')).toBeInTheDocument()
     expect(screen.getByText('Business Class')).toBeInTheDocument()
     expect(screen.getByText('Vehicle')).toBeInTheDocument()
-    expect(screen.getByText('Black Mercedes E-Class')).toBeInTheDocument()
+    expect(screen.getByText('Mercedes-Benz E-Class, Black')).toBeInTheDocument()
+    expect(screen.getByText('1AB 2345')).toBeInTheDocument()
+    // the collapsed line sits under the pickup date
+    expect(screen.getByTestId('driver-vehicle-line')).toHaveTextContent('Mercedes-Benz E-Class \u00b7 1AB 2345')
   })
 
-  it('expanded: no Driver or Vehicle row when the driver profile has neither', () => {
+  it('expanded: no Driver row without a driver name; no vehicle shows the ask-the-office text and no collapsed line', () => {
     const props = makeProps()
-    props.trip.vehicleInfo = null
+    props.trip.vehicle = null
     props.trip.driverName = null
     render(<TripScreen {...props} />)
     openSheet()
     expect(screen.getByText('Business Class')).toBeInTheDocument()
     expect(screen.queryByText('Driver')).not.toBeInTheDocument()
-    expect(screen.queryByText('Vehicle')).not.toBeInTheDocument()
+    expect(screen.getByText('Vehicle')).toBeInTheDocument()
+    expect(screen.getByText('Not chosen yet. Ask the office.')).toBeInTheDocument()
+    expect(screen.queryByTestId('driver-vehicle-line')).not.toBeInTheDocument()
+  })
+
+  it('the vehicle is display only: no control to change it (D-08)', () => {
+    render(<TripScreen {...makeProps()} />)
+    openSheet()
+    const row = screen.getByTestId('driver-vehicle-row')
+    expect(row.querySelector('button, a, input, select')).toBeNull()
   })
 
   it('renders one SMS and one Call link per number with named aria-labels and 48px targets (D-01)', () => {
@@ -2330,5 +2370,143 @@ describe('InvalidTripLinkView: the cancelled line (UI-SPEC 6.3)', () => {
     const { container } = render(<InvalidTripLinkView />)
     expect(screen.getByText('This trip link is no longer active.')).toBeInTheDocument()
     expect(container.textContent ?? '').not.toMatch(/cancelled|Booking/)
+  })
+})
+
+describe('Phase 98 (98-13): the token page and the cabinet ride share one loader, one vehicle line and one Stops block', () => {
+  const DRIVER = 'd0000000-0000-4000-8000-000000000001'
+  const LOADER_TOKEN = 'a0000005-0000-4000-8000-000000000005'
+  const selects: string[] = []
+  let markTables: string[] = []
+
+  function assignmentRow() {
+    return {
+      id: 'a0000006-0000-4000-8000-000000000006',
+      driver_id: DRIVER,
+      status: 'accepted',
+      trip_note: null,
+      vehicle_id: 'veh-1',
+      fleet_vehicles: { make: 'Mercedes-Benz', model: 'E-Class', color: 'Black', plate: '1AB 2345' },
+      drivers: { name: 'John Driver' },
+      bookings: {
+        id: 'b0000001-0000-4000-8000-000000000001',
+        booking_reference: 'PRG-98',
+        booking_source: null,
+        pickup_utc: null,
+        pickup_date: '2026-12-19',
+        pickup_time: '10:30',
+        origin_address: 'Prague Airport',
+        destination_address: 'Wenceslas Square',
+        origin_lat: 50.1,
+        origin_lng: 14.26,
+        destination_lat: 50.08,
+        destination_lng: 14.42,
+        client_first_name: 'Alice',
+        client_last_name: 'Smith',
+        flight_number: null,
+        flight_iata: null,
+        vehicle_class: 'business',
+        distance_km: 12.4,
+        completed_at: null,
+        no_show_requested_at: null,
+        status: 'on_board',
+        driver_id: DRIVER,
+        driver_price_czk: 2500,
+      },
+    }
+  }
+
+  function setUpDb(status = 'on_board') {
+    const row = assignmentRow()
+    row.bookings.status = status
+    const reservationDb = createFakeReservationDb({
+      bookings: { rows: [{ ...row.bookings, passengers: 1, booked_minutes: null }] },
+      booking_passengers: { rows: [] },
+      booking_notes: { rows: [] },
+      booking_location_parts: { rows: [] },
+    })
+    h98.db = {
+      client: {
+        from: (table: string) => {
+          if (table === 'driver_assignments') {
+            return {
+              select: (cols: string) => {
+                selects.push(cols)
+                return { eq: () => ({ single: async () => ({ data: row, error: null }) }) }
+              },
+            }
+          }
+          if (table === 'booking_stop_marks') {
+            markTables.push(table)
+            return {
+              select: () => ({
+                eq: () => ({
+                  order: async () => ({
+                    data: [
+                      { stop_position: 1, arrived_at: '2026-12-19T09:05:00Z', left_at: null, arrived_lat: 50.2301, left_lat: null },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }
+          }
+          return reservationDb.client.from(table)
+        },
+      },
+    }
+  }
+
+  async function loaderElement(options: { backHref?: string; showDriverFee?: boolean } = {}) {
+    const mod = await import('@/app/(internal)/driver/trip/[token]/TripScreenForToken')
+    return (await mod.default({ token: LOADER_TOKEN, ...options })) as React.ReactElement
+  }
+
+  beforeEach(() => {
+    selects.length = 0
+    markTables = []
+    h98.loadStopsSafe.mockResolvedValue([
+      { position: 1, address: 'Karlovy Vary, Hotel Pupp', lat: 50.23, lng: 12.87, waitMinutes: 0, parts: null },
+    ])
+    h98.getNoShowThresholds.mockResolvedValue({ airportMin: 60, cityMin: 15 })
+    h98.getStartGate.mockResolvedValue({ unlocksAtMs: null, open: true })
+    h98.getNoShowView.mockResolvedValue({ noShowAvailableAt: null, noShowRequestedAt: null })
+    setUpDb()
+  })
+
+  it('both variants render the same vehicle line and the same Stops block for one on_board trip with one stop', async () => {
+    const plain = render(await loaderElement())
+    const plainVehicle = screen.getByTestId('driver-vehicle-line').textContent
+    const plainStops = screen.getByTestId('driver-stop-marks').textContent
+    plain.unmount()
+
+    render(await loaderElement({ backHref: '/driver/rides', showDriverFee: true }))
+    expect(screen.getByTestId('driver-vehicle-line').textContent).toBe(plainVehicle)
+    expect(screen.getByTestId('driver-stop-marks').textContent).toBe(plainStops)
+    expect(plainVehicle).toBe('Mercedes-Benz E-Class \u00b7 1AB 2345')
+    // the saved mark of the loader reaches the block, as a time only
+    expect(plainStops).toContain('At the stop since 10:05')
+    expect(plainStops).not.toContain('50.2301')
+    expect(screen.getByRole('button', { name: 'Mark leaving stop 1' })).toBeInTheDocument()
+  })
+
+  it('the token page selects no driver_price_czk and no free-text vehicle; the cabinet adds only the fee column', async () => {
+    await loaderElement()
+    await loaderElement({ backHref: '/driver/rides', showDriverFee: true })
+    expect(selects).toHaveLength(2)
+    expect(selects[0]).not.toMatch(/driver_price_czk|amount_eur|price/i)
+    expect(selects[0]).not.toMatch(/vehicle_info/)
+    expect(selects[0]).toContain('fleet_vehicles(make, model, color, plate)')
+    expect(selects[1].replace(', driver_price_czk', '')).toBe(selects[0])
+  })
+
+  it('the saved marks are read only while the booking is on board', async () => {
+    setUpDb('en_route')
+    const el = await loaderElement()
+    expect(markTables).toEqual([])
+    expect((el.props as { initialStopMarks?: unknown }).initialStopMarks).toBeUndefined()
+    render(el)
+    expect(screen.queryByTestId('driver-stop-marks')).not.toBeInTheDocument()
+    expect(screen.getByTestId('driver-vehicle-line')).toBeInTheDocument()
   })
 })

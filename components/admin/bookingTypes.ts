@@ -1,6 +1,6 @@
 // Pure booking types and helpers shared by the bookings list, the detail panel,
 // the move hook and (Phase 90) the board and calendar views. No React import.
-import { BOOKING_STATUS_LABELS } from '@/lib/booking-status'
+import { BOOKING_STATUS_LABELS, TERMINAL_BOOKING_STATUSES, isBookingStatus } from '@/lib/booking-status'
 import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
 import type { AdminBookingGnet } from '@/lib/gnet-booking-info'
 
@@ -53,12 +53,32 @@ export interface AdminBookingStop {
   feeEur: number
   // Phase 96 (RECV-05): the address parts of a partner stop, null when none was stored. Optional for old fixtures.
   parts?: AdminLocationParts | null
+  // Phase 98 (D-15): the instants the driver tapped "at the stop" and "left the stop" (ISO). Present only on a stop with a
+  // mark; times only, a position never reaches a list. Optional for old fixtures.
+  actualArrivedAt?: string | null
+  actualLeftAt?: string | null
+}
+
+// Phase 98 (D-02): the fleet vehicle on a trip, field for field the FleetVehicleRow of lib/fleet.ts (kept apart so
+// this client-safe module carries no server import). vehicle_class stays a plain string like AdminBooking.vehicle_class.
+export interface AdminTripVehicle {
+  id: string
+  make: string
+  model: string
+  color: string | null
+  plate: string
+  year: number | null
+  vehicle_class: string
+  active: boolean
 }
 
 export interface AdminBooking {
   id: string
   booking_reference: string
   booking_source: 'online' | 'manual' | 'gnet'
+  // Phase 100 (D-12): a test reservation from a partner marked Test sender. Arrives with the row (select b.*) once
+  // migration 121 is applied; absent before that.
+  is_test?: boolean
   pickup_date: string
   pickup_time: string
   client_first_name: string
@@ -138,6 +158,11 @@ export interface AdminBooking {
   pickup_offset_min?: number | null
   // Phase 91: the stops of the booking, attached by the list and dispatch routes ([] when none).
   stops?: AdminBookingStop[]
+  // Phase 98 (D-02): the fleet vehicle of the booking's current assignment, attached by the list and dispatch routes.
+  // null when there is no driver, no vehicle was chosen, or the read failed; absent on old fixtures.
+  trip_vehicle?: AdminTripVehicle | null
+  // Phase 100: set only when the vehicle read failed, so no screen says "not chosen" or "No vehicle" for an unread one.
+  trip_vehicle_unread?: boolean
   // Phase 92 (migration 091): set on a booking created from an accepted quote (QUOTE-05). quote_deposit_minor is this
   // trip's share of the quote deposit in the quote's currency (bigint: JSON number, or a string on some paths).
   // All three arrive through admin_search_bookings (select b.*); ordinary bookings and old fixtures omit them.
@@ -185,6 +210,31 @@ export function tourDisplay(
 
 // One definition lives in bookingMoves.ts (Phase 90 plan 06); re-exported so existing importers keep working.
 export { hasCancelMoney, showsPaymentBadge } from './bookingMoves'
+
+/** Phase 98 (D-06): the chip title, also the helper sentence of the list and the panel. */
+export const NO_VEHICLE_HELPER = 'Vehicle not chosen. Open the booking and choose one.'
+
+/** Phase 100: what a screen says when the assigned vehicle could not be read. */
+export const VEHICLE_UNREAD_TEXT = 'Could not read the assigned vehicle. Reload the bookings list.'
+
+/** A driver is assigned, the row has no vehicle (null, not absent) and the trip is not over. */
+function driverWithoutVehicle(b: AdminBooking): boolean {
+  if (!b.driver_id || b.trip_vehicle !== null) return false
+  return !(isBookingStatus(b.status) && TERMINAL_BOOKING_STATUSES.has(b.status))
+}
+
+/**
+ * Phase 98 (D-06): a driver is assigned, the read says no vehicle was chosen and the trip is not over. A booking whose
+ * list read did not carry trip_vehicle (undefined), or whose vehicle read failed, never shows the mark.
+ */
+export function lacksVehicle(b: AdminBooking): boolean {
+  return !b.trip_vehicle_unread && driverWithoutVehicle(b)
+}
+
+/** The same trip when the vehicle read failed: whether a car was chosen is not known. */
+export function vehicleUnread(b: AdminBooking): boolean {
+  return b.trip_vehicle_unread === true && driverWithoutVehicle(b)
+}
 
 export const vehicleClassMap: Record<string, string> = {
   business: 'Business',

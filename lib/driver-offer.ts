@@ -85,7 +85,7 @@ async function respondByToken(
   // Look up assignment by token
   const { data: assignment, error: lookupError } = await supabase
     .from('driver_assignments')
-    .select('id, booking_id, driver_id, status, token_used_at, token_expires_at')
+    .select('id, booking_id, driver_id, status, token_used_at, token_expires_at, released_at')
     .eq('token', token)
     .single()
 
@@ -93,24 +93,33 @@ async function respondByToken(
     return { ok: false, error: 'invalid_token' }
   }
 
-  // Check if already used or expired — use uniform error to prevent oracle enumeration
-  if (assignment.token_used_at || new Date(assignment.token_expires_at) < new Date()) {
+  // Check if already used, expired or released — use uniform error to prevent oracle enumeration. A released row
+  // (D-05, WR-03: a vehicle switch-off took the trip away from this driver, status 'declined' + released_at) can never
+  // be answered through the old emailed link; a declined row is final for the same reason.
+  if (
+    assignment.token_used_at ||
+    assignment.released_at ||
+    assignment.status === 'declined' ||
+    new Date(assignment.token_expires_at) < new Date()
+  ) {
     return { ok: false, error: 'invalid_token' }
   }
 
   // Atomically update: set status + token_used_at
-  // Use gt(token_expires_at, now) + is(token_used_at, null) as double guard
+  // Use gt(token_expires_at, now) + is(token_used_at, null) + is(released_at, null) as guard: a switch-off that commits
+  // between the read and this write leaves no row to update.
   const { data: updated, error: updateError } = await supabase
     .from('driver_assignments')
     .update({ status: action, token_used_at: new Date().toISOString() })
     .eq('id', assignment.id)
     .gt('token_expires_at', new Date().toISOString())
     .is('token_used_at', null)
+    .is('released_at', null)
     .select('id, status, token_used_at')
     .single()
 
   if (updateError || !updated) {
-    // Race condition — token was used or expired between check and update
+    // Race condition — token was used, expired or released between check and update
     return { ok: false, error: 'used' }
   }
 

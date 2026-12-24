@@ -26,6 +26,8 @@ export interface CancelDialogBooking {
   id: string
   booking_reference: string
   booking_source: 'online' | 'manual' | 'gnet'
+  /** Only read to word the GNet note: a pending partner booking can be declined with a reason instead. */
+  status?: string | null
   pickup_date: string
   pickup_time: string
   pickup_utc?: string | null
@@ -472,7 +474,9 @@ export function CancelBookingDialog({ booking, onClose, onCancelled, onRefundFai
 
           {booking.booking_source === 'gnet' && (
             <p style={{ ...mutedText, marginTop: '12px' }}>
-              This booking was received from a GNet partner. Billing is handled directly by the GNet partner, and the CANCEL status is pushed to GNet.
+              This booking was received from a GNet partner. Billing is handled directly by the GNet partner. CANCEL is sent to GNet. Once the trip is assigned, GNet may refuse a cancel from our side; the booking then shows it and the partner must cancel on their side.
+              {booking.status === 'pending' &&
+                ' To send the partner a reason, close this and use Decline reservation on the booking instead.'}
             </p>
           )}
 

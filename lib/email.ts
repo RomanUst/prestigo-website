@@ -5,6 +5,9 @@ import { BUSINESS_PHONE_DISPLAY, BUSINESS_TEL_URL, TRIPADVISOR_URL, TRUSTPILOT_U
 import { loadStopsSafe } from '@/lib/booking-stops'
 import { waitingTotalEur } from '@/lib/stops'
 import { pickupFromLanding } from '@/lib/airport-pickup'
+import { PARTNER_REFUSAL_REASON_LABELS, type PartnerRefusalReason } from '@/lib/gnet-partner-change'
+import { testSubject } from '@/lib/gnet-test-flag'
+import type { ReleaseReason } from '@/lib/fleet-release-notify'
 
 // D-11 (Phase 77-02): every customer-facing transactional email replies to the
 // bookings@ Chatwoot inbox, so a customer reply becomes an operator-visible
@@ -886,6 +889,8 @@ export async function sendGnetNewPartnerAlert(data: {
       from: 'PRESTIGO System <bookings@rideprestigo.com>',
       to: [manager],
       replyTo: manager,
+      // Never "[TEST] " (Phase 100, D-11), on purpose: this mail goes out on the first reservation of an account nobody
+      // has seen, so its partner record cannot be a test sender yet and the reservation is not a test one.
       subject: 'New GNet partner account',
       text,
     })
@@ -893,6 +898,299 @@ export async function sendGnetNewPartnerAlert(data: {
   } catch {
     console.error('Resend GNet new partner alert exception')
     // Non-fatal — do not throw
+  }
+}
+
+/**
+ * Phase 97 (D-11): the operator alerts of the GNet push engine. Goes to MANAGER_EMAIL only, plain text.
+ *  - 'exhausted': the automatic retries of one code for one booking stopped (the sixth failed attempt).
+ *  - 'signin': GNet refused our sign-in, or a setting the sign-in needs is missing (`cause`: 'refused' by default,
+ *    'credentials_missing', 'griddid_missing'); the caller throttles this to one per hour.
+ *  - 'not_queued' (plan 97-16, WR-05): the plan failed and the re-plan row could not be written either, so GNet
+ *    was not told and nothing will retry; `code` is the GNet status code, or 'UPDATE' for a driver or price change.
+ * Every interpolated value is flattened to one line (also in the subject), so a value cannot add a line or a
+ * header. The sign-in detail is the error class and code only, never a token, password or env value.
+ * Never throws; the log carries the error name only. Resolves true only when Resend accepted the mail (plan 97-17,
+ * review WR-09): a missing MANAGER_EMAIL (logged as an error), a Resend error and an exception all resolve false,
+ * so the caller can tell a mail that never left from one that did.
+ * Phase 100 (D-11): isTest puts "[TEST] " at the start of the subject, nothing else changes.
+ */
+export async function sendGnetPushAlert(
+  data: { isTest?: boolean } & (
+    | { kind: 'signin'; detail: string; cause?: 'refused' | 'credentials_missing' | 'griddid_missing' }
+    | { kind: 'exhausted'; bookingReference: string; code: string; lastError: string | null; attempts: number }
+    | { kind: 'not_queued'; bookingReference: string; code: string }
+  ),
+): Promise<boolean> {
+  const manager = process.env.MANAGER_EMAIL
+  if (!manager) {
+    console.error(`[email] MANAGER_EMAIL not set, GNet push alert not sent kind=${data.kind}`)
+    return false
+  }
+
+  const oneLine = (v: string | null | undefined) => (v ?? '').replace(/[\r\n]+/g, ' ').trim()
+  const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim()
+
+  let subject: string
+  let text: string
+  if (data.kind === 'exhausted') {
+    const reference = oneLine(data.bookingReference)
+    subject = `GNet status not delivered: ${reference}`
+    text = [
+      `GNet did not accept the ${oneLine(data.code)} status for booking ${reference} after ${Number(data.attempts)} attempts. Automatic retries have stopped.`,
+      '',
+      `Last error: ${oneLine(data.lastError) || 'none recorded'}`,
+      '',
+      'Open the booking and press Send again once GNet is reachable.',
+      '',
+      `${base}/admin/bookings?search=${encodeURIComponent(reference)}`,
+    ].join('\n')
+  } else if (data.kind === 'not_queued') {
+    const reference = oneLine(data.bookingReference)
+    const code = oneLine(data.code)
+    subject = `GNet status not queued: ${reference}`
+    const what =
+      code === 'UPDATE'
+        ? `The driver or price change of booking ${reference}`
+        : `The ${code} status of booking ${reference}`
+    text = [
+      `${what} could not be queued for GNet because the database did not answer. GNet has not been told and nothing will retry it.`,
+      '',
+      'Tell the partner on GNet directly. A driver or price change can also be saved again in the admin once it works.',
+      '',
+      `${base}/admin/bookings?search=${encodeURIComponent(reference)}`,
+    ].join('\n')
+  } else {
+    const retried = 'status updates to partners are not being delivered. They are retried automatically for a few minutes and stay on the booking with Send again.'
+    let lead: string
+    let advice: string
+    if (data.cause === 'credentials_missing') {
+      subject = 'GNet login settings missing'
+      lead = `GNET_UID or GNET_PW is not set, so ${retried}`
+      advice = 'Set GNET_UID and GNET_PW in the Vercel environment and redeploy.'
+    } else if (data.cause === 'griddid_missing') {
+      subject = 'GNet settings missing: GNET_GRIDDID'
+      lead = `GNET_GRIDDID is not set, so ${retried}`
+      advice = 'Set GNET_GRIDDID in the Vercel environment and redeploy.'
+    } else {
+      subject = 'GNet sign-in refused'
+      lead = `GNet refused our sign-in, so ${retried}`
+      advice = 'Check the GNet login in the Vercel environment (GNET_UID / GNET_PW). A second-factor prompt on that login breaks it.'
+    }
+    text = [lead, '', `Detail: ${oneLine(data.detail)}`, '', advice, '', `${base}/admin/bookings`].join('\n')
+  }
+
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO System <bookings@rideprestigo.com>',
+      to: [manager],
+      replyTo: manager,
+      subject: testSubject(subject, data.isTest === true),
+      text,
+    })
+    if (error) {
+      console.error('Resend GNet push alert error:', error.name ?? 'unknown')
+      return false
+    }
+    return true
+  } catch {
+    console.error('Resend GNet push alert exception')
+    // Non-fatal — do not throw
+    return false
+  }
+}
+
+/** One changed field of a partner request, already labelled by the caller (officeFieldLabel). */
+interface GnetPartnerAlertChange {
+  label: string
+  old: string | null
+  new: string | null
+}
+
+export type GnetPartnerChangeAlert = {
+  /** A test reservation (Phase 100, D-11): "[TEST] " starts the subject. */
+  isTest?: boolean
+} & (
+  | {
+      kind: 'cancel_refused'
+      bookingReference: string
+      reason: PartnerRefusalReason
+      bookingStatus: string
+      pickupDate: string
+      pickupTime: string
+    }
+  | {
+      kind: 'cancelled'
+      bookingReference: string
+      driverName: string | null
+      previousStatus: string
+      pickupDate: string
+      pickupTime: string
+    }
+  | {
+      kind: 'update_refused'
+      bookingReference: string
+      reason: PartnerRefusalReason
+      bookingStatus: string
+      changes: GnetPartnerAlertChange[]
+    }
+  | {
+      kind: 'updated'
+      bookingReference: string
+      changes: GnetPartnerAlertChange[]
+      driverName: string | null
+      /** The accepted driver was sent the change notice (D-12). */
+      driverNotified: boolean
+      /** A notice for the driver was held back: a test reservation and not a test driver (Phase 100, D-09). */
+      driverHeldAsTest?: boolean
+      assignmentRemoved: boolean
+      priceCheck: boolean
+      pickupMovedInsideHour: boolean
+    }
+)
+
+const PARTNER_ALERT_VALUE_MAX = 200
+const PARTNER_ALERT_CHANGES_MAX = 40
+/** What lib/gnet-partner-notify.ts sends instead of a changed phone number or e-mail (D-14). */
+const PARTNER_ALERT_MASKED_VALUE = 'changed (open the booking)'
+
+/** One line, at most 200 characters (counted in code points, so no character is cut in half). */
+function partnerAlertValue(v: string | null | undefined): string {
+  const flat = (v ?? '').replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim()
+  return Array.from(flat).slice(0, PARTNER_ALERT_VALUE_MAX).join('')
+}
+
+function partnerAlertChangeLines(
+  changes: GnetPartnerAlertChange[],
+  line: (label: string, before: string, after: string) => string,
+): string[] {
+  const lines = changes.slice(0, PARTNER_ALERT_CHANGES_MAX).map((c) => {
+    // A masked change has no values to set side by side.
+    if (c.old === null && c.new === PARTNER_ALERT_MASKED_VALUE) return `${partnerAlertValue(c.label)}: ${c.new}`
+    return line(partnerAlertValue(c.label), partnerAlertValue(c.old) || '—', partnerAlertValue(c.new) || '—')
+  })
+  const rest = changes.length - PARTNER_ALERT_CHANGES_MAX
+  if (rest > 0) lines.push(`… and ${rest} more`)
+  return lines
+}
+
+function partnerAlertMessage(data: GnetPartnerChangeAlert, reference: string): { subject: string; body: string[] } {
+  const driverLine = (name: string | null) =>
+    name ? `Assigned driver: ${partnerAlertValue(name)}` : 'No driver was assigned.'
+
+  if (data.kind === 'cancel_refused') {
+    return {
+      subject: `URGENT: partner asked to cancel, refused — ${reference}`,
+      body: [
+        `The partner asked to cancel booking ${reference} and was refused: ${PARTNER_REFUSAL_REASON_LABELS[data.reason]}.`,
+        '',
+        'Nothing was changed. The trip stays live on both sides: we are still expected to run it.',
+        `Booking status: ${partnerAlertValue(data.bookingStatus)}`,
+        `Pickup: ${partnerAlertValue(data.pickupDate)} at ${partnerAlertValue(data.pickupTime)}`,
+        '',
+        'Decide by hand:',
+        '1. Run the trip.',
+        '2. Cancel it on our side. Cancel booking sends CANCEL to GNet.',
+        '3. Mark a no-show.',
+      ],
+    }
+  }
+  if (data.kind === 'cancelled') {
+    return {
+      subject: `Cancelled by partner — ${reference}`,
+      body: [
+        `The partner cancelled booking ${reference}. The cancellation was accepted.`,
+        '',
+        `Previous status: ${partnerAlertValue(data.previousStatus)}`,
+        `Pickup: ${partnerAlertValue(data.pickupDate)} at ${partnerAlertValue(data.pickupTime)}`,
+        driverLine(data.driverName),
+        '',
+        'The calendar event is removed automatically. Nothing more is sent to GNet for this booking.',
+      ],
+    }
+  }
+  if (data.kind === 'update_refused') {
+    return {
+      subject: `Partner asked for a change, refused — ${reference}`,
+      body: [
+        `The partner asked to change booking ${reference} and was refused: ${PARTNER_REFUSAL_REASON_LABELS[data.reason]}.`,
+        '',
+        'Nothing was changed. To apply any of it, agree it with the partner and enter it by hand.',
+        `Booking status: ${partnerAlertValue(data.bookingStatus)}`,
+        '',
+        ...partnerAlertChangeLines(data.changes, (label, before, after) => `${label}: was ${before} -> asked for ${after}`),
+      ],
+    }
+  }
+  return {
+    subject: `Changed by partner — ${reference}`,
+    body: [
+      `The partner changed booking ${reference}. The changes are applied.`,
+      '',
+      ...partnerAlertChangeLines(data.changes, (label, before, after) => `${label}: ${before} -> ${after}`),
+      '',
+      driverLine(data.driverName),
+      ...(data.driverName && !data.assignmentRemoved
+        ? [
+            data.driverHeldAsTest
+              ? 'Driver told about the change: no (this is a test reservation and he is not a test driver)'
+              : data.driverNotified
+                ? 'Driver told about the change: yes'
+                : 'Driver told about the change: no (nothing he sees changed, or he has not accepted the trip)',
+          ]
+        : []),
+      ...(data.assignmentRemoved
+        ? [
+            'The driver and vehicle were removed: the assigned vehicle no longer fits the class. Assign the trip again.',
+            ...(data.driverName
+              ? [
+                  data.driverHeldAsTest
+                    ? 'The removed driver is not told: this is a test reservation and he is not a test driver.'
+                    : 'The removed driver is told that the trip was taken off his list.',
+                ]
+              : []),
+          ]
+        : []),
+      ...(data.priceCheck
+        ? ['Check the price: the trip changed after a price was agreed. The agreed price was not changed.']
+        : []),
+      ...(data.pickupMovedInsideHour ? ['The new pickup time is less than 1 hour from now.'] : []),
+    ],
+  }
+}
+
+/**
+ * Phase 99 (D-05, D-07, D-09, D-16, D-17, D-18): the office mail about a partner CANCEL or UPDATE. Goes to
+ * MANAGER_EMAIL only, plain text, fixed subject plus our own reference. Every interpolated value is flattened to one
+ * line and clamped, also in the subject, so partner text cannot add a line or a header. Never throws; the log carries
+ * the error name only. Resolves true only when Resend accepted the mail.
+ */
+export async function sendGnetPartnerChangeAlert(data: GnetPartnerChangeAlert): Promise<boolean> {
+  const manager = process.env.MANAGER_EMAIL
+  if (!manager) {
+    console.error(`[email] MANAGER_EMAIL not set, partner alert not sent kind=${data.kind}`)
+    return false
+  }
+
+  try {
+    const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim()
+    const reference = partnerAlertValue(data.bookingReference)
+    const { subject, body } = partnerAlertMessage(data, reference)
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO System <bookings@rideprestigo.com>',
+      to: [manager],
+      replyTo: manager,
+      subject: testSubject(subject, data.isTest === true),
+      text: [...body, '', `${base}/admin/bookings?search=${encodeURIComponent(reference)}`].join('\n'),
+    })
+    if (error) {
+      console.error('Resend GNet partner alert error:', error.name ?? 'unknown')
+      return false
+    }
+    return true
+  } catch {
+    console.error('Resend GNet partner alert exception')
+    return false
   }
 }
 
@@ -2844,6 +3142,8 @@ export async function sendDriverDeclineNotification(data: DriverDeclineNotificat
 /**
  * What the driver of a cancelled trip is told (Phase 89, D-03, UI-SPEC 8.3). Reference, pickup time and the trip link
  * only: no amount, no fee, no client name, e-mail or phone (T-89-29).
+ * The pickup is labelled "(Prague)" except on a partner cancel: a partner trip can be in another time zone, so its
+ * pickup time is printed as the partner sent it, with no zone label (Phase 99).
  */
 export interface DriverCancelledEmailData {
   driverEmail: string
@@ -2852,13 +3152,20 @@ export interface DriverCancelledEmailData {
   pickupTime: string
   /** The driver's permanent trip link; the button is left out when the assignment has none. */
   tripUrl?: string | null
-  /** Who cancelled: the client, or Prestigo itself. Decides the first sentence only. */
-  cancelledBy: 'client' | 'prestigo'
+  /** Who cancelled: the client, Prestigo itself, or the GNet partner (Phase 99, D-11). Decides the first sentence only. */
+  cancelledBy: 'client' | 'prestigo' | 'partner'
+}
+
+const DRIVER_CANCELLED_LEADS: Record<DriverCancelledEmailData['cancelledBy'], string> = {
+  client: 'The client cancelled this trip.',
+  prestigo: 'Prestigo cancelled this trip.',
+  partner: 'The partner cancelled this trip.',
 }
 
 export function buildDriverCancelledEmailHtml(data: DriverCancelledEmailData): string {
   const formattedDate = formatPickupDate(data.pickupDate)
-  const lead = data.cancelledBy === 'prestigo' ? 'Prestigo cancelled this trip.' : 'The client cancelled this trip.'
+  const lead = DRIVER_CANCELLED_LEADS[data.cancelledBy]
+  const zoneLabel = data.cancelledBy === 'partner' ? '' : ' (Prague)'
   const tripLink =
     typeof data.tripUrl === 'string' && data.tripUrl.startsWith('https://')
       ? `<div style="text-align: center; margin: 24px 0;">
@@ -2883,7 +3190,7 @@ export function buildDriverCancelledEmailHtml(data: DriverCancelledEmailData): s
       </tr>
       <tr>
         <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Pickup</td>
-        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} (Prague)</td>
+        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}${zoneLabel}</td>
       </tr>
     </table>
     ${tripLink}
@@ -2919,6 +3226,173 @@ export async function sendDriverCancelledEmail(data: DriverCancelledEmailData): 
   }
 }
 
+/**
+ * What the driver of a trip taken off his list is told: after a vehicle switch-off (Phase 98, D-05, UI-SPEC S14) or a
+ * partner change of the vehicle class (Phase 99, D-09), each with its own sentence. Reference, pickup date and time
+ * only: no vehicle, no route, no passenger data, no amount (96 D-06).
+ * After a class change the trip is a partner trip, which can be in another time zone, so its pickup time is printed as
+ * the partner sent it, with no zone label.
+ */
+export interface DriverTripRemovedEmailData {
+  driverEmail: string
+  bookingReference: string
+  pickupDate: string
+  pickupTime: string
+  /** Why the trip was taken off the list. Absent means the vehicle switch-off. */
+  reason?: ReleaseReason
+}
+
+export function buildDriverTripRemovedEmailHtml(data: DriverTripRemovedEmailData): string {
+  const formattedDate = formatPickupDate(data.pickupDate)
+  const classChange = data.reason === 'partner_class_change'
+  const why = classChange
+    ? 'was taken off your list because the partner changed the vehicle class'
+    : 'has been given to another driver'
+  const zoneLabel = classChange ? '' : ' (Prague)'
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Trip removed — ${escapeHtml(data.bookingReference)}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #0F1D2C; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
+    <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
+    <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 16px;">Trip removed from your list</h1>
+    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #F3EEE3; word-wrap: break-word; overflow-wrap: anywhere;">Booking ${escapeHtml(data.bookingReference)} on ${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} ${why}. You do not need to do anything.</p>
+    <table style="width: 100%; border-collapse: collapse;">
+      <tr>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
+        <td style="font-size: 14px; color: #BFA06A; padding: 8px 0; font-weight: 600;">${escapeHtml(data.bookingReference)}</td>
+      </tr>
+      <tr>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Pickup</td>
+        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}${zoneLabel}</td>
+      </tr>
+    </table>
+    <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
+    <div style="text-align: center;">
+      ${emailLogoImg(16)}
+    </div>
+  </div>
+</body>
+</html>`
+}
+
+/**
+ * Tell the driver of a trip that it was taken off his list (Phase 98, D-05; Phase 99, D-09). Non-fatal: catches and
+ * logs errors, does not throw. No replyTo (driver/operator send). Returns true when Resend accepted the message.
+ */
+export async function sendDriverTripRemovedEmail(data: DriverTripRemovedEmailData): Promise<boolean> {
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO Bookings <bookings@rideprestigo.com>',
+      to: [data.driverEmail],
+      subject: `Trip ${data.bookingReference} removed from your list`,
+      html: buildDriverTripRemovedEmailHtml(data),
+    })
+    if (error) {
+      console.error('[fleet-release] trip removed email error:', error)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.error('[fleet-release] trip removed email exception:', err)
+    return false
+  }
+}
+
+/**
+ * What the assigned driver is told when the partner changed his trip (Phase 99, D-11): date, time, pickup, drop-off,
+ * stops, the names of what changed and the trip link. There is deliberately no field for a passenger name, phone,
+ * e-mail, note, vehicle class or amount (96 D-06).
+ */
+export interface DriverPartnerChangeEmailData {
+  driverEmail: string
+  bookingReference: string
+  pickupDate: string
+  pickupTime: string
+  originAddress: string
+  /** Null for a trip without a drop-off (hourly hire): the row is left out. */
+  destinationAddress: string | null
+  /** Stop addresses in trip order. */
+  stops: string[]
+  /** Driver labels of what changed (driverFieldLabels): names only, never values. */
+  changed: string[]
+  /** The driver's permanent trip link; the button is left out when the assignment has none. */
+  tripUrl?: string | null
+}
+
+function driverChangeRow(label: string, valueHtml: string, color = '#F3EEE3'): string {
+  return `
+      <tr>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%; vertical-align: top;">${label}</td>
+        <td style="font-size: 14px; color: ${color}; padding: 8px 0; word-wrap: break-word; overflow-wrap: anywhere;">${valueHtml}</td>
+      </tr>`
+}
+
+export function buildDriverPartnerChangeEmailHtml(data: DriverPartnerChangeEmailData): string {
+  const formattedDate = formatPickupDate(data.pickupDate)
+  const changed = escapeHtml(data.changed.join(', '))
+  const rows = [
+    driverChangeRow('Booking Reference', escapeHtml(data.bookingReference), '#BFA06A'),
+    driverChangeRow('Pickup', `${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}`),
+    driverChangeRow('From', escapeHtml(data.originAddress)),
+    data.destinationAddress ? driverChangeRow('To', escapeHtml(data.destinationAddress)) : '',
+    data.stops.length > 0 ? driverChangeRow('Stops', data.stops.map(escapeHtml).join('<br>')) : '',
+  ].join('')
+  const tripLink =
+    typeof data.tripUrl === 'string' && data.tripUrl.startsWith('https://')
+      ? `<div style="text-align: center; margin: 24px 0;">
+      <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">OPEN TRIP</a>
+    </div>`
+      : ''
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Trip changed — ${escapeHtml(data.bookingReference)}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #0F1D2C; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
+    <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
+    <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 16px;">Trip changed</h1>
+    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #F3EEE3;">The partner changed this trip: ${changed}. You still have this trip; the details below are the new ones.</p>
+    <table style="width: 100%; border-collapse: collapse;">${rows}
+    </table>
+    ${tripLink}
+    <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
+    <div style="text-align: center;">
+      ${emailLogoImg(16)}
+    </div>
+  </div>
+</body>
+</html>`
+}
+
+/**
+ * Tell the assigned driver that the partner changed his trip (Phase 99, D-11). Non-fatal: never throws, logs the error
+ * name only. No replyTo (driver/operator send). Returns true when Resend accepted the message.
+ */
+export async function sendDriverPartnerChangeEmail(data: DriverPartnerChangeEmailData): Promise<boolean> {
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO Bookings <bookings@rideprestigo.com>',
+      to: [data.driverEmail],
+      subject: `Trip changed — ${data.bookingReference}`,
+      html: buildDriverPartnerChangeEmailHtml(data),
+    })
+    if (error) {
+      console.error('[gnet-partner-notify] change email error:', error.name ?? 'unknown')
+      return false
+    }
+    return true
+  } catch {
+    console.error('[gnet-partner-notify] change email exception')
+    return false
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // REMINDER EMAILS (Phase 41)
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2927,17 +3401,17 @@ export async function sendDriverCancelledEmail(data: DriverCancelledEmailData): 
 export interface DriverInfo {
   name: string
   email: string
-  vehicle_info: string
 }
 
 /**
  * Extracts the accepted driver from a booking's driver_assignments array.
- * Returns undefined if no assignment with status='accepted' is found.
+ * Returns undefined if no assignment with status='accepted' is found. A released row (released_at set: a vehicle switch-off
+ * took the trip away from that driver, D-05) is skipped, so no reader can name a removed driver.
  */
 export function getAcceptedDriver(
-  driverAssignments: Array<{ status: string; drivers?: unknown }> | null | undefined
+  driverAssignments: Array<{ status: string; released_at?: string | null; drivers?: unknown }> | null | undefined
 ): DriverInfo | undefined {
-  const assignment = (driverAssignments ?? []).find(da => da.status === 'accepted')
+  const assignment = (driverAssignments ?? []).find(da => da.status === 'accepted' && !da.released_at)
   return assignment?.drivers as DriverInfo | undefined
 }
 
@@ -2952,7 +3426,11 @@ export interface ReminderEmailBooking {
   // Driver info (optional — only present if driver assigned+accepted)
   driver_name?: string
   driver_email?: string
-  driver_vehicle_info?: string
+  /**
+   * Phase 98 (D-02, D-12): the full label `{Make} {Model}, {Colour}, {PLATE}` of the fleet vehicle on the booking's
+   * current, accepted assignment. Client mail only; the driver reminder never prints a vehicle (96 D-06).
+   */
+  vehicle_label?: string
   // No client name or phone here (D-06): the driver reminder carries date, route and reference only.
   /** Cancellation box and Manage booking button in the booking language (Phase 89, CANC-02); client mail only. */
   policyBlockHtml?: string
@@ -2995,10 +3473,10 @@ function buildClientReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
             <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Name</td>
             <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.driver_name)}</td>
           </tr>
-          ${booking.driver_vehicle_info ? `
+          ${booking.vehicle_label ? `
           <tr>
             <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.driver_vehicle_info)}</td>
+            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.vehicle_label)}</td>
           </tr>
           ` : ''}
         </table>

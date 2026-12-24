@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
-current_phase: 97
-current_phase_name: Reliable Status Delivery
-status: planning
-stopped_at: Phase 96 complete, ready to plan Phase 97
-last_updated: "2026-12-18T06:56:37.038Z"
-last_activity: 2026-12-18
-last_activity_desc: Phase 96 complete, transitioned to Phase 97
-state_head: 9053b9650287da590bbe5027818a33d9355533ba
+current_phase: 101
+current_phase_name: Driver GPS to GNet
+status: executing
+stopped_at: Completed 102-07-PLAN.md
+last_updated: "2026-12-23T18:41:12.279Z"
+last_activity: 2026-12-23
+last_activity_desc: Phase 101 execution started
+state_head: fcb1548807332d16e517ea18a4259d0559daf1ff
 progress:
   total_phases: 8
   completed_phases: 1
-  total_plans: 38
-  completed_plans: 38
+  total_plans: 176
+  completed_plans: 167
   percent: 13
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 96 — Reservation Content — Passengers, Addresses, Stops & Notes
+**Current focus:** Phase 101 — Driver GPS to GNet
 
 ## Current Position
 
-Phase: 97 — Reliable Status Delivery
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-18 — Phase 96 complete, transitioned to Phase 97
+Phase: 101 (Driver GPS to GNet) — EXECUTING
+Plan: 14 of 14
+Status: Ready to execute
+Last activity: 2026-12-23 — Phase 101 execution started
 
 Progress: [█░░░░░░░░░] 13%
 
@@ -225,6 +225,209 @@ Recent decisions affecting current work:
 - [Phase 96]: 96-21: landmark routable only with a city; calendar escapes < and > once and indents partner continuation lines; stripUnsafeText drops prototype keys
 - [Phase 96]: 96-22: partner UPDATE is one rpc gnet_apply_update call; any error, rejected call or unknown answer is 503 (retry); route writes nothing else; deploy waits for 96-24 SMOKE_OK_110
 - [Phase 96]: 96-23: note switch is one rpc('admin_set_note_visibility') call carrying the seen body; 409 note_changed reverts the switch; notes block keyed on booking id + text digest (visibility excluded); admin seat chip and board flag use effectivePassengerCount
+- [Phase 97]: 97-01: ledger rules live in Postgres (FOR UPDATE per booking, head-only claim, six sends then exhausted); gnet_close_trip plans CLOSE before storing closed_total_eur
+- [Phase 97]: 97-02: price normalised once to toFixed(2); total and EUR base fee line share that string; no positive price means no fees
+- [Phase 97]: 97-12: pushGnetForTransition takes kind 'status'|'update' (force removed); caller tests assert at the push seam
+- [Phase 97]: 97-04: engine drain stop result follows the record result (exhausted once, failed always with nextAttemptAt, refused); price read at send time, caller amountEur unused
+- [Phase 97]: 97-05: partner cancel pushes CANCEL via after() with its own try/catch; Farm In partner CANCEL stamps PARTNER_CANCEL in after(), answer unchanged on failure
+- [Phase 97]: 97-06: gnet.push retry is flat (ledger next_attempt_at, fallback now+60s), never the outbox ladder; exhausted and refused complete the outbox row failed (push_exhausted, push_refused)
+- [Phase 97]: 97-11: exhausted alert fires from the record that made the row exhausted; sign-in alert claimed after the failure is recorded, detail is error class and code only
+- [Phase 97]: 97-07: driver change writes bookings.driver_id at every in-progress step and pushes an update; partner price repeats the furthest code (gnet_update), stored only once completed or closed
+- [Phase 97]: 97-08: decline refusals are 422 with the reason as error, except already_declined (409); Close never writes agreed_amount_eur; partnerVersusOursLine is null for off-chain booking statuses
+- [Phase 97]: 97-09: Decline reservation replaces Cancel Booking for a pending GNet booking; Send again and Close trip patch the row with the returned push summary
+- [Phase 97]: 97-10: list/board markers show only fixed labels and the preset decline reason; board flags only for failed push and refused cancel; partner-price note follows gnet_update
+- [Phase 97]: 97-13: gnet_push_plan step (f) counts sending rows as the furthest code; failed send behind a live CANCEL/REJECT is superseded; claim of a cancelled booking hands out only CANCEL/REJECT (migration 112)
+- [Phase 97]: 97-14: record fenced by the claim's lease_until (untouched string token); engine fails closed on a claim without one; lease 150 s over a 102 s bounded worst case
+- [Phase 97]: 97-16: a failed plan is retried 3x, then queued as a gnet.push p/d re-plan row; a duplicate key counts as queued; only an enqueue error or exception mails the operator (not_queued)
+- [Phase 97]: 97-16: loadPushDetails throws on bookings/drivers read errors so the attempt fails and the watchdog retries (WR-06)
+- [Phase 97]: 97-17: a Core login outage is NETWORK_ERROR/PARSE_ERROR (retried, no sign-in alert); missing GNET_GRIDDID is MISSING_CONFIG with its own mail wording; sendGnetPushAlert reports success and an unsent sign-in mail releases the throttle window
+- [Phase 98]: 98-01: fleet_vehicle_trip_set is revoked from service_role too (Supabase default grants); release re-checks the live assignment after locking each booking
+- [Phase 98]: 98-02: CLOSE lines are recomputed in SQL (gnet_close_lines_total); a corrected CLOSE is an update/CLOSE ledger row inserted by gnet_close_correct inside 30 days, passed through a closed exchange only by the claim and manual re-send carve-out
+- [Phase 98]: 98-03: driver_mark_stop has no time parameter; mark times are now() in SQL; bad position stored as NULL, never refused; marks have no FK to booking_stops
+- [Phase 98]: 98-04: wire waiting descriptions name the charged minutes; normalizePlate collapses ASCII whitespace only; buildCloseLines adds error bad_line for SQL-limit violations
+- [Phase 98]: 98-05: CLOSE builder fails closed (named version missing or lines not adding up throws, attempt retried); observe gap 5000 ms after a delivered status ASSIGNED only
+- [Phase 98]: 98-06: a vehicle switch-off is a request of its own (active:false cannot be combined with other edits); default drivers cannot be set on a switched-off vehicle
+- [Phase 98]: 98-07: partner assign needs a vehicle and a driver phone (422 vehicle_required / driver_phone_missing); an unusable driver default vehicle is dropped silently, an explicit unusable id is refused
+- [Phase 98]: 98-07: vehicle change on a running trip is an in-place UPDATE of the current assignment (never an insert), with a GNet update push and a driver push 'Vehicle changed'
+- [Phase 98]: 98-08: close body schema failures answer 422 with the broken field code (bad_base, bad_minutes, invalid_payload); settings schema failures stay 400, airport-below-city is 422
+- [Phase 98]: 98-09: a position without lat, lng and accuracy is dropped and the stop mark is still saved; geolocation=(self) only on /driver/:path*
+- [Phase 98]: 98-15: cabinet ride plate comes from the ride's own assignment vehicle; You tab reads drivers.default_vehicle_id; stats exclude released_at rows
+- [Phase 98]: 98-16: No vehicle mark needs trip_vehicle === null and skips terminal bookings on both board and list (shared lacksVehicle)
+- [Phase 98]: 98-10: Default for drivers lists every driver (no active flag on drivers); switched-off vehicle edit form hides default drivers; a failed fleet or roster read never clears a link
+- [Phase 98]: 98-11: vehicle choice in the assign dialog is derived until touched (Keep, else usable default, else Choose another / No vehicle yet); Change vehicle never calls onAssigned or the assign route
+- [Phase 98]: 98-12: empty minutes field sends no line; no waiting rate disables the minute fields and sends the base fare only; Send again on a closed exchange only for a failed correction
+- [Phase 98]: 98-13: driver sheet reads the assignment's fleet vehicle (display only); stop marks shown only while on_board, mark sent without position when the phone gives none (12 s hard cap), server time shown
+- [Phase 98]: 98-14: calendar Car line follows the current assignment in any status (office-only); client reminders show driver and car only from an ACCEPTED current assignment
+- [Phase 98]: 98-19: client reminders (24h cron, 2h QStash) skip GNet partner bookings via isPartnerBooking guard; driver reminder unchanged (CR-01)
+- [Phase 98]: 98-20: released assignment rows (declined + released_at) are refused by the token path and read as null by the assignment read; Keep vehicle only when active
+- [Phase 98]: [98-21] pickTripAssignment: driverless trip uses the newest row only when live; board/list stay keyed on bookings.driver_id; calendar Driver+Car from one row
+- [Phase 99]: 99-01: migration 116 (file only, live apply in 99-11): a missing or empty pickup date/time is judged too_close; lock order is content advisory lock, gnet_bookings, then bookings - migration 117 must keep it
+- [Phase 99]: 99-02: lib/gnet-partner-change.ts parses the two RPC answers strictly (null means 503); migration 117 must send every version 2 key, with null or false where empty; only a null pickup date or time is tolerated as empty text
+- [Phase 99]: 99-03: a c-tagged gnet.price row is a reference run that writes only gnet_bookings.reference_amount_eur
+- [Phase 99]: 99-03: a reference run that gives up ends its outbox row only and never touches price_calc_state
+- [Phase 99]: 99-04: the updated answer of gnet_apply_update carries the booking status after the call; the release object carries the pickup from before the change
+- [Phase 99]: 99-04: the change snapshot reads every column the content writer stores (all stop parts, further phones) so no stored partner change passes without a history row
+- [Phase 99]: 99-05: the partner CANCEL notices run through lib/gnet-partner-notify.ts inside after(); migration 116 must be applied before this code is deployed, or every partner CANCEL answers 503
+- [Phase 99]: 99-05: an offered but not accepted driver is named to the office and not told; an unreadable driver name is never reported as no driver
+- [Phase 99]: [99-06] GNet list and board enrichment selects reference_amount_eur: migration 116 must be applied before this code is deployed, or GNet rows lose partner, mapping and push data
+- [Phase 99]: [99-06] Check the price chip takes its time from the newest unreviewed applied change that set the price mark
+- [Phase 99]: [99-07] Migration 116 must be applied before this code is deployed: the booking history read selects booking_edit_audit_log.source and answers 500 without it
+- [Phase 99]: [99-07] Partner history rows carry no Notified badge; the office partner_reviewed row stays an office row (operator id and badge)
+- [Phase 99]: 99-08: the driver's Seen (ack_partner_change) takes no id and no time; an update landing between the last sheet refresh and the press is confirmed with the earlier one
+- [Phase 99]: 99-08: Seen on a completed, cancelled or no-show trip is refused with invalid_token, as the driver note is
+- [Phase 99]: [99-09]: a driver whose offer is still pending gets no partner-change notice (RESEARCH A6) - owner to confirm
+- [Phase 99]: [99-09]: apply migrations 116 and 117 before the deploy - with the old function the new route answers 503 to every partner UPDATE although the change is written
+- [Phase 99]: [99-09]: phone numbers and e-mails in partner notes, name sign and passenger names are replaced in the office change mail (D-14)
+- [Phase 99]: 99-10: a Reviewed answer without a summary clears only the office marks; driver-not-seen and Cancelled by partner stay
+- [Phase 99]: 99-10: Reviewed clears every unreviewed partner event, also one that arrived after the booking was opened (RPC of 116 takes no event ids); owner may decide before 116 is applied
+- [Phase 99]: 99-12: support_email=later and reminder_decision=follow_up are provisional, set by the orchestrator and awaiting owner confirmation; the email has not been sent
+- [Phase 99]: 99-13: Reviewed clears only the listed partner events (owner choice 7, provisional); route change is plan 99-17, so 116 must not be applied before it
+- [Phase 99]: 99-13: a repeated refused CANCEL writes one event per 10 minutes while unreviewed (narrows owner choice 8, provisional)
+- [Phase 99]: 99-18: "Seen" sends the block time (at); the server stamps only unseen applied partner updates created at or before it (owner choice 3, provisional)
+- [Phase 99]: 99-18: partner class-change "Trip removed" e-mail has its own sentence; partner cancel and class-change driver e-mails drop "(Prague)", other callers keep it (owner choices 5 and 6, provisional)
+- [Phase 99]: 99-14: after the office has confirmed (status other than pending/unpaid) or CONFIRMED was delivered, no automatic write changes the booking amount (provisional owner choice)
+- [Phase 99]: 99-14: the partner UPDATE price job is queued inside gnet_apply_update; do not apply migration 117 before plan 99-15 is in
+- [Phase 99]: 99-20: a repeated refused partner UPDATE with the same asked values is one record per 10 minutes while unreviewed (provisional, owner-facing)
+- [Phase 99]: 99-20: a past pickup is answered past only after the refusal rule; an identical resend with a passed pickup is answered past, not unchanged
+- [Phase 99]: 99-20: pickup_tz is part of the partner change history and is not driver visible
+- [Phase 99]: 99-15: on the locked answer the price job writes no price but settles price_calc_state (done with a price on the booking, failed without one)
+- [Phase 99]: 99-15: parseUpdateAnswer is strict about price_key on updated (503, the retry lands on unchanged) and lenient on unchanged (a 503 would loop)
+- [Phase 99]: 99-16: an unsent partner notice is sent only when GNet repeats the request within 1 hour; notified_at records a complete notice; no sweep
+- [Phase 99]: 99-16: a failed read of what a notice needs leaves the event unsent; a repeat inside 10 minutes of a failed send still stamps it, because email_log records attempts (open for the orchestrator)
+- [Phase 99]: 99-17: 'Reviewed' confirms only the partner events on screen (owner choice 7, provisional); it still clears a price check whose figure has not arrived
+- [Phase 99]: 99-17: the driver mark shows only on an open trip whose driver is the one told; route body limit raised to 5 KB for 100 event ids
+- [Phase 99]: 99-19: partner chips use short wrapping labels, layout asserted on styles only, deploy-day check 11 stays (owner choice 9 narrowed by UWR-06, provisional)
+- [Phase 99]: 99-19: history has no badge on the Partner changes reviewed row and reads note:other as Other note (owner choices 1 and 2, provisional)
+- [Phase 100]: 100-01: the GNet test flag is stamped by a trigger on gnet_bookings that takes its own FOR KEY SHARE lock on the partner row; migration 118 is a file only, not applied
+- [Phase 100]: 100-01 (provisional, owner to confirm): sender switch ON marks all existing reservations, OFF never un-marks; test trips take only a test driver and the reverse; evidence hold on by default
+- [Phase 100]: 100-03: erasure keeps GNet exchange-log rows and blanks request_body, response_body and message (migration 119, file only, not applied); 119 must be applied before the log writers deploy
+- [Phase 100]: GNet exchange log: a short credential word matches the whole key or one word of it (GNET_PW redacted, passengers not)
+- [Phase 100]: Exchange without a booking: per-side keep-lists; the answer list also keeps totalAmount (our quoted price); account.accountNumber is not stored (provisional, owner to confirm)
+- [Phase 100]: A-05 (100-07): test reservations skip the CRM lead job and the booking sync job (code test_booking); records already created by the existing gnettest bookings stay untouched
+- [Phase 100]: 100-08: a test reservation is never written to the office calendar; it goes to the optional GOOGLE_CALENDAR_TEST_ID calendar when set (ignored if it names the office calendar), else nowhere (provisional D-07)
+- [Phase 100]: Migration 118 re-creates stats_trips (084 plus is_test = false) and admin_search_bookings (089 plus p_test: hide or only, anything else filters nothing); text-tested only, smoke 100-02 runs at the live apply
+- [Phase 100]: 100-04: the purge scan and listing are STABLE; a booking with GNet rows of several senders is judged by all of them (non-test sender excludes it, held sender keeps it)
+- [Phase 100]: 100-04: only a completed erasure request counts as finished; previewed, confirmed, running or failed ones block the purge
+- [Phase 100]: 100-09: mayNotifyDriver reads drivers.is_test only for a test booking; a failed flag read allows the notice, while the assignment of a test booking is then refused
+- [Phase 100]: 100-09: the refusal of the 118 trigger is answered 422 test_driver_rule only for code 23514 with the rule name; its office sentence is provisional (not in the UI contract)
+- [Phase 100]: 100-10: A-06 is enforced in both directions by the driver update route (422 driver_has_real_trips / driver_has_test_trips); live trip = pickTripAssignment on an unfinished booking; a failed read writes nothing
+- [Phase 100]: 100-10: drivers.is_test is written only when the request carries it, so the Test driver switch needs migration 118 and untouched saves work before it
+- [Phase 100]: 100-13: the inbound exchange record kind follows the handler branch order (cancel, quote, update, new, else invalid)
+- [Phase 100]: 100-13: no extra lookup for the log; an UPDATE refused before the stored booking is read is stored by transaction id only (scrubbed) - provisional owner choice
+- [Phase 100]: 100-16: the Test sender switch has its own route and confirm step; needs migration 118 before it works
+- [Phase 100]: 100-16 (provisional): the confirm list adds one line for completed, cancelled and no-show trips; the wording is outside the UI contract
+- [Phase 100]: 100-20: driver cabinet TEST mark words come from lib/gnet-test-flag.ts; driver emails and pushes get no new word (provisional, UI choice 11)
+- [Phase 100]: 100-22: admin reads of the exchange log never put partner text in a filter string; a transaction id is only the argument of eq, the one filter string is built from a pattern-checked cursor, and no list selects a body
+- [Phase 100]: 100-22: evidence parts read on their own, null means could not be read; partnerValues match partnerEvents by the identical at string; logStartsOn is the Prague day
+- [Phase 100]: 100-05: the purge delete locks the gnet_bookings rows of released senders before the bookings, and any scan status other than ok removes nothing
+- [Phase 100]: 100-05: the smoke of 119 runs erasure_anonymise_person itself on a throwaway request and calls the delete only after proving the listing holds its own rows
+- [Phase 100]: 100-11: a release notice skipped by the test-driver rule leaves complete true, so a partner event is stamped and not repeated
+- [Phase 100]: 100-11: the accepted e-mail asks the test-driver rule before logEmail, so a blocked notice leaves no e-mail log row
+- [Phase 100]: 100-12: a driver notice skipped by the test-driver rule writes no email_log row, only a server log line
+- [Phase 100]: 100-12: the cancel engine keeps BOOKING_COLUMNS; the driver notice block reads the test flags through mayNotifyDriver
+- [Phase 100]: 100-14: a token GNet writes back into its answer is redacted before the attempt is reported; the error detail of the client is unchanged
+- [Phase 100]: 100-14: exchange rows of a push are written after the ledger record, also when the record is stale or throws; the drain waits at most 2 s
+- [Phase 100]: Plan 17: the list route sends p_test only for hide and only and retries once without it while migration 118 is not applied; the KPI cards always ask test=hide, so before the apply they still count test rows
+- [Phase 100]: 100-21: the trip sheet and the response page mark a test trip; the cancelled view of the old trip link is not marked (provisional, owner to confirm)
+- [Phase 100]: 100-23: one exchange viewer (GnetExchangeList, GnetExchangeEntry); a stored body reaches the page only as text in a pre; a body kept as a string is shown as received
+- [Phase 100]: 100-23: the exchange list takes bookingCreatedAt so a booking made since the log started is not called older than the log; 100-29 must pass it
+- [Phase 100]: Purge script: list by default; --delete needs the typed phrase with the count; exit 3 when the outcome of a delete is unknown. Run only against a fake curl so far
+- [Phase 100]: 100-15: a partner notice held back by the test-driver rule counts as handled (stamped, never re-sent) and the office 'Changed by partner' mail says the driver was not told
+- [Phase 100]: 100-15: the new GNet partner account mail is never prefixed with [TEST] (the account cannot be a test sender yet) - provisional owner choice
+- [Phase 100]: 100-18: a test calendar block carries the month-item aria-label of the UI contract; blocks that are not test stay without an aria-label. UI choices 5 and 6 are provisional (owner review).
+- [Phase 100]: 100-24: the Exchange log tab is read only, searches the whole transaction id on submit, drops the answer of a replaced load; the GNet section subtitle now names the log
+- [Phase 100]: 100-19: booking view note uses the TEST chip sentence; the Test sender chip follows the partner flag, the note follows the booking flag
+- [Phase 100]: 100-28: pickers offer only drivers that fit the Test driver rule (UI choice 10, provisional); the A-06 mismatch is read from every loaded driver, switched-off ones too
+- [Phase 100]: 100-28: BookingDetailPanel and DriverPickerDialog pass the booking test flag to DriverAssignmentSection (without it a test booking could not be assigned)
+- [Phase 100]: 100-29: the GNet evidence section adds the name sign to its notes from reservation.nameSign, reads the status before a partner cancel from the partner_cancel history row of the same instant, and sits closed under the change history (provisional owner choices D-26, UI choice 12)
+- [Phase 100]: Phase 100 migrations are 121 (test flag) and 122 (purge and exchange log), applied 116, 117, 121, 122 after the live 120; working numbers, re-checked on apply day
+- [Phase 100]: Migration 121 must not be applied before plan 100-43 rebuilds its section 8 from the 120 body
+- [Phase 100]: 100-43: admin_search_bookings in migration 121 is the live 120 body plus p_test; a later migration must start from the 121 text
+- [Phase 100]: 100-43: tests/migration-redefinition-guard.test.ts fails when a later re-creation drops the Phase 100 additions, including CREATE FUNCTION without OR REPLACE
+- [Phase 100]: A sender marked test by mistake is repaired by gnet_partner_restore_real (migration 121): sender off first, whole call refused while a test driver is assigned (provisional owner choice)
+- [Phase 100]: The test-sender switch locks its bookings in id order, marks booking_source gnet only and answers test_total next to marked
+- [Phase 100]: Purge guard reads every migration from 116 on against the last scan definition, and requires a treatment (scan or delete) for each table it finds (100-32)
+- [Phase 100]: Purge scan and listing answer sender_off_count: test GNet reservations of senders switched off are counted, not listed; 0 in a catalogue-blocked answer means not counted (100-32)
+- [Phase 100]: Purge script: delete only from a terminal (test-only switch needs a not-a-real-project- host); 408 and 5xx on delete are outcome unknown, exit 3
+- [Phase 100]: Purge listing prints sender_off_count; owner page must say never to restore gnettest reservations although the line mentions restore
+- [Phase 100]: 100-34: a request without a booking is stored by path and value shape only; addresses, flight fields, notes, person containers and unknown keys are not kept (provisional, owner review)
+- [Phase 100]: 100-34: transaction_id of an exchange row without a booking is stored only in id shape (safeExchangeId), else NULL; numeric counts are kept only below a million
+- [Phase 100]: 100-37: when the database cannot apply the test filter the list filters its page by the stored is_test, leaves totals unfiltered and answers testFilterFallback (provisional)
+- [Phase 100]: 100-37: a wrongly marked sender is restored only by POST restore true on the partner test route, operator id from the session (provisional)
+- [Phase 100]: 100-37: the Test driver switch reads the trips again after the write and writes the old value back, taken as the opposite of the sent one
+- [Phase 100]: 100-35: an answer of GNet is parsed before it is cut and redacted as text when it stays a text; strings inside a parsed JSON answer get only the key filter and the Basic/Bearer rule
+- [Phase 100]: 100-35: the too-large marker is stored under $prestigo_too_large and incoming $prestigo keys are renamed; an erased row is all NULL
+- [Phase 100]: 100-36: when bookings.anonymised_at cannot be read, exchange-log bodies are scrubbed (fail closed, provisional); one erased_check log line
+- [Phase 100]: 100-36: values of our own GNet credentials (8+ characters) are replaced in stored bodies and in the message; the transaction_id column is not searched
+- [Phase 100]: 100-38: admin list answers are checked element by element on receipt (guards in lib/gnet-exchange-log.ts); a render fault is held by AdminSectionBoundary around one section, no route-level error.tsx
+- [Phase 100]: 100-40: the restore of TEST reservations is offered after switching a sender off and from a partner that is off, behind the typed account number; leaving them TEST is the default (provisional)
+- [Phase 100]: 100-40: after an unknown switch outcome the screen reads the state once and reads the partner rows again when the window closes
+- [Phase 100]: 100-41: the assignment section passes 'driver list never read' to the dialog, which says so instead of 'no driver is marked Test driver' (two provisional sentences)
+- [Phase 100]: 100-41: after test_driver_required or test_driver_not_allowed the drivers are read again; a failed re-read keeps the list on screen
+- [Phase 100]: 100-39: the loaded-at line of the GNet evidence stands between item 5 and item 6, where 'the fields above follow the booking' is true; Reload stays top right
+- [Phase 100]: 100-39: a missing reservation or gnet object reads 'could not read'; items 6 to 8 are dated and reloaded by hand, no refetch on the poll
+- [Phase 100]: 100-42: the list shows 'Test filter unavailable' when the database could not apply the test filter; the admin-only scan walks the import graph from the four driver roots and pins the log table and route names (provisional owner copy)
+- [Phase 100]: 100-42 follow-up: a failed vehicle read is marked trip_vehicle_unread and the GNet evidence says could not read; list, board and push block still read it as no vehicle
+- [Phase 100]: Live apply of 121 and 122 is on hold (100-26 Task 1); the owner answers of 100-27 are provisional and the GNet support e-mail is not sent
+- [Phase 101]: 101-01: the position window has no condition on the ledger row state; once a later code was planned for GNet it stays closed (D-11)
+- [Phase 101]: 101-01: driver_position_report answers only {status, reason}, except accepted which carries ids for the server; a 1s lock timeout surfaces as an RPC error
+- [Phase 101]: A stored http_401 younger than 15 minutes is replaced only by another http_401 (driver_position_result)
+- [Phase 101]: Only http_4xx of a failed position send is a refusal; a delivery without a code keeps the last error
+- [Phase 101]: 101-03: positions sign in to GNet at most once per 15 minutes for the whole account (guard before the sign-in, never released), and not at all when Upstash cannot be read; the shared token is never cleared by this path
+- [Phase 101]: 101-03 open point for 101-14: sendPosition.renewed is also true after an empty-cache sign-in with no 401, which the 101-14 plan would record as http_401
+- [Phase 101]: 101-13: one account-wide slot per second (SET NX PX 1000) before every position; unreadable slot sends nothing
+- [Phase 101]: 101-13: the first request to GNet is not started more than 4 s after the position arrived; nothing is retried
+- [Phase 101]: 101-13: sendPosition writes no log line; its result field unauthorized is true only when GNet answered 401
+- [Phase 101]: 101-04: of GNet's answer to a driver position the log keeps only a status word and an error text with decimal numbers masked (200 chars); a position row has no coordinate input and needs no erased-booking read (provisional)
+- [Phase 101]: 101-14: a delivery is recorded with http_401 only when GNet answered 401 and a sign-in was made; a 401 repeat on a token the status push renewed is a plain delivery
+- [Phase 101]: 101-14: relayPosition writes at most one log line (codes and booking id) and an exchange row only for an answer of GNet that is the first of its kind
+- [Phase 101]: 101-05: the position route passes only the status word of the gate to the phone; an unknown gate answer is 500 update_failed
+- [Phase 101]: 101-05: towards the driver the route fails open (limiter 1.5 s, database 2 s answers wait); with the switch off it answers unavailable before any limiter or database call
+- [Phase 101]: 101-06: a fresh fix silent for 12 s counts as a timeout unless the page is hidden; after two errors in a row the held fix is dropped
+- [Phase 101]: 101-06: a state report lost to no connection is sent once more; an accepted position sent before the phone gave up does not set sharing
+- [Phase 101]: 101-07: sharing follows the answer to a step until the view moves off the old status, also after the 8 s settle timeout
+- [Phase 101]: 101-07: the position status line sits under the address list with no margin of its own; seven new sentences are provisional owner copy
+- [Phase 101]: 101-08: the position summary rides in attachGnetInfo; no list route changed
+- [Phase 101]: 101-08: a failed read of the delivery facts or of the ledger reads unknown, never none
+- [Phase 101]: 101-08: a booking with two GNet records is unknown only in en_route and on_location
+- [Phase 101]: 101-09: the booking view shows one Driver position line and the board a No position chip (none and not_shared only, after the push chips); without gnet.position nothing is rendered; all sentences are provisional owner copy
+- [Phase 101]: 101-10: owner position check (scripts/gnet-position-check.sh) signs in once, sends one fixed public point for a test reservation after the typed word test, and reads it back; only run against a fake curl
+- [Phase 101]: 101-10: the script accepts ids of 8 to 64 letters, digits and hyphens starting with a letter or digit; it shows the read-back code and time only in their expected form
+- [Phase 101]: 101-12: the owner page is written; all Phase 101 choices stay provisional (owner_choices=provisional, support_email=later), the owner was not asked
+- [Phase 101]: 101-12: six GNet questions (5 to 10) added to the unsent support e-mail in 99-OWNER-ACTIONS.md, FI-17 in its subject
+- [Phase 101]: 101-15: the token renewal pause is its own column (gps_renew_paused_until), starts on http_401 only when none runs and is never extended (provisional)
+- [Phase 101]: 101-15: gps_last_error always takes the newest code; migration 123 changed in place, ten gps_ columns, smoke has 37 steps
+- [Phase 101]: 101-16: the account slot is taken right before every request to the location service; a repeat after a 401 needs a slot of its own, else the send ends as http_401
+- [Phase 101]: 101-16: no redirect of the location service is followed; a 3xx is the failure code redirect, no refusal
+- [Phase 101]: 101-17: the position route refuses no request for a missing content-length (no 411); the body is counted while read, 413 past 1000 bytes, 408 after 2 seconds
+- [Phase 101]: 101-17: an accepted position without the gate's three ids is answered unavailable and relays nothing
+- [Phase 101]: 101-18: the phone gives up as unavailable after 60 s without a usable fix or with a held fix older than 60 s; errors of a hidden page are not counted
+- [Phase 101]: 101-18: a state report is repeated at the send pace until the route answers accepted; a usable fix or a later failure drops an out-of-date one
+- [Phase 101]: 101-19: new phone state waiting; two refused sends in a row leave sharing, and a wait after them reads waiting, not sharing (decision 3 conflicted with must-have 3)
+- [Phase 101]: 101-19: the first-fix minute runs again when the watch is registered again after a refusal (ordered addition); the permanent stop is kept per trip token
+- [Phase 101]: 101-20: not_shared follows gps_phone_state alone; the time of the phone state is no longer read by the office
+- [Phase 101]: 101-20: 'none for N min' counts from the latest of the last delivery, EN_ROUTE and the current assignment's start (provisional)
+- [Phase 101]: 101-21: the driver status region is mounted, empty, whenever position sharing is possible for the trip, so its first sentence is announced
+- [Phase 101]: 101-21 (orchestrator addition): after a refusal of Location a silent watch keeps denied; only a delivered fix turns it into unavailable
+- [Phase 101]: 101-22: the owner's check counts status OK in any letter case as accepted, like the site; secrets are blanked in any case, also in JSON form, longest first (provisional)
+- [Phase 101]: 101-22: --read-only asks for no typed word; the transaction id goes to GNet in the address of the read request, so only the id may be passed as the first argument (provisional)
+- [Phase 101]: 101-23: owner page follows the code after the review; deploy-day check of the position address is 200, not 408 or 413 (no 411)
+- [Phase 101]: 101-23: one new owner question (item 39): a sentence of its own about Precise Location; provisionally none. Plan 101-11 stays on hold (37 smoke steps, ten columns)
+- [Phase 102]: 102-01: run procedure frame and its consistency test; step 0 may set En Route from the office because the driver's On my way opens only about 2 h before pickup
+- [Phase 102]: 102-01: robot assumptions are RB-01..RB-18 in appendix A of the procedure; next free number RB-19
+- [Phase 102]: 102-02: the records of the live steps are empty templates with fixed key lines; the gate file 102-DEPLOY-GATE.md opens the first robot run and only Task 3 of plan 102-08 writes gate=open
+- [Phase 102]: 102-02: CERT-03 stays open until GNet's sign-off is quoted in 102-SIGNOFF.md (plan 102-12)
+- [Phase 102]: FI-17 can be shown on a robot reservation: the office status En Route starts position sharing on an open driver trip screen; only On my way is time-locked
+- [Phase 102]: A booking is Assigned as soon as the office assigns; the procedure does not ask the driver to Accept
+- [Phase 102]: FI-16 delivery is proven by the exchange log row Details update; the corrected CLOSE stays outside the graded robot case (RB-19)
+- [Phase 102]: 102-04: update and cancel cases need the test driver's Accept (else no change or cancel notice); a cancelled booking is hidden from the Future list, so the procedure uses the period All
+- [Phase 102]: 102-04: Phase 97 decline and step-skip checks run on separate robot reservations after the graded report; evidence for FI-13 (ASSIGNED block) and FI-17 (position line) exists only at that moment
+- [Phase 102]: 102-05: FI-8 proof is a second-sender row whose account number differs from every robot row; the robot already has two records
+- [Phase 102]: 102-05: a purge of more than 500 removable reservations is blocked as a whole, so the procedure says stop, not rerun; plan 102-13 step 6 is wrong
+- [Phase 102]: [102-06] The run procedure is complete (S0-S14); findings for the owner are F-01 to F-36, nothing built for any
+- [Phase 102]: [102-06] A real partner marked as test by mistake: stop and confirm the record first, then switch off and restore (S14); a restore blocked by an assigned test driver is F-36
+- [Phase 102]: 102-07: every choice on the Phase 102 owner page is provisional and no answer line is filled; the live steps wait for the owner's answers
+- [Phase 102]: 102-07: questions 11 to 19 for GNet stand on the Phase 102 owner page; where the Phase 98, 99 and 101 pages differ from the run procedure, the procedure wins
 
 ### Brownfield phases (pre-GSD, completed)
 
@@ -358,6 +561,7 @@ None yet.
 - [v6.0] GNet externals: FI-8 (second test sender) and LV-1 (pilot trip) wait on GNet; requested by email to support@grdd.net on 2026-12-14, no answer yet. Only Phase 102 depends on them.
 - [v6.0] The `gnettest` robot bookings stay in production data until certification passes (owner decision 2026-12-14); until the Phase 100 test flag lands nothing separates them from real bookings.
 - [v6.0] The GNet status push signs in with the Core login `legacy` token because getToken2 answers "Unauthorized" for the production GNET_UID/GNET_PW; an email 2FA on that login would break it, which is why STAT-10 (Phase 97) raises an operator alert on a sign-in failure.
+- Phase 99: plan 99-11 is open (decision=hold); migrations 116 and 117 are not applied, so the code is not deployed and every robot step and device check in 99-OWNER-ACTIONS.md waits
 
 ## Deferred Items
 
@@ -415,8 +619,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-18T06:22:22.134Z
-Stopped at: Phase 96 complete, ready to plan Phase 97
+Last session: 2026-12-23T18:41:11.881Z
+Stopped at: Completed 102-07-PLAN.md
 Resume file: None
 
 ## Performance Metrics
@@ -532,6 +736,130 @@ Resume file: None
 | Phase 96 P21 | 15min | 3 tasks | 8 files |
 | Phase 96 P22 | 12min | 2 tasks | 2 files |
 | Phase 96 P96-23 | 35min | 3 tasks | 8 files |
+| Phase 97 P01 | 45min | 3 tasks | 3 files |
+| Phase 97 P02 | 5min | 3 tasks | 6 files |
+| Phase 97 P12 | 15min | 2 tasks | 8 files |
+| Phase 97 P04 | 40min | 2 tasks | 4 files |
+| Phase 97 P05 | 25min | 3 tasks | 7 files |
+| Phase 97 P06 | 25min | 2 tasks | 8 files |
+| Phase 97 P11 | 20min | 2 tasks | 4 files |
+| Phase 97 P07 | 25min | 3 tasks | 7 files |
+| Phase 97 P08 | 25min | 3 tasks | 10 files |
+| Phase 97 P09 | 25min | 3 tasks | 7 files |
+| Phase 97 P10 | 20min | 3 tasks | 6 files |
+| Phase 97 P13 | 25min | 3 tasks | 6 files |
+| Phase 97 P14 | 30min | 3 tasks | 13 files |
+| Phase 97 P16 | 25min | 3 tasks | 9 files |
+| Phase 97 P17 | 30min | 3 tasks | 9 files |
+| Phase 98 P01 | 5 min | 3 tasks | 3 files |
+| Phase 98 P02 | 12min | 3 tasks | 5 files |
+| Phase 98 P03 | 7 min | 2 tasks | 4 files |
+| Phase 98 P04 | 14min | 3 tasks | 9 files |
+| Phase 98 P05 | 9 min | 3 tasks | 4 files |
+| Phase 98 P06 | 12min | 3 tasks | 8 files |
+| Phase 98 P07 | 12 min | 3 tasks | 11 files |
+| Phase 98 P08 | 21 min | 3 tasks | 15 files |
+| Phase 98 P09 | 6min | 2 tasks | 6 files |
+| Phase 98 P15 | 9 min | 2 tasks | 8 files |
+| Phase 98 P16 | 11 min | 3 tasks | 14 files |
+| Phase 98 P10 | 28min | 3 tasks | 11 files |
+| Phase 98 P11 | 25min | 3 tasks | 8 files |
+| Phase 98 P12 | 8 min | 3 tasks | 8 files |
+| Phase 98 P13 | 22min | 3 tasks | 9 files |
+| Phase 98 P14 | 12min | 3 tasks | 10 files |
+| Phase 98 P19 | 10min | 2 tasks | 4 files |
+| Phase 98 P20 | ~15min | 2 tasks | 10 files |
+| Phase 98 P21 | 10min | 2 tasks | 6 files |
+| Phase 99 P01 | 8 min | 3 tasks | 3 files |
+| Phase 99 P02 | 4 min | 3 tasks | 2 files |
+| Phase 99 P03 | 3min | 2 tasks | 4 files |
+| Phase 99 P04 | 8 min | 3 tasks | 3 files |
+| Phase 99 P05 | 9 min | 2 tasks | 6 files |
+| Phase 99 P06 | 6 min | 2 tasks | 6 files |
+| Phase 99 P07 | 4 min | 2 tasks | 3 files |
+| Phase 99 P08 | 6 min | 2 tasks | 7 files |
+| Phase 99 P09 | 6min | 2 tasks | 6 files |
+| Phase 99 P10 | 5min | 2 tasks | 5 files |
+| Phase 99 P12 | 2min | 3 tasks | 1 files |
+| Phase 99 P13 | 4min | 3 tasks | 3 files |
+| Phase 99 P18 | 4 min | 2 tasks | 11 files |
+| Phase 99 P14 | 5min | 2 tasks | 3 files |
+| Phase 99 P20 | 4min | 2 tasks | 5 files |
+| Phase 99 P15 | 5 min | 3 tasks | 7 files |
+| Phase 99 P16 | 6min | 2 tasks | 8 files |
+| Phase 99 P17 | 8 min | 3 tasks | 9 files |
+| Phase Phase 99 PP19 | 6min | 3 tasks | 11 files |
+| Phase 100 P01 | 5 min | 3 tasks | 2 files |
+| Phase 100 P03 | 4min | 3 tasks | 5 files |
+| Phase 100 P06 | 5 min | 3 tasks | 4 files |
+| Phase 100 P07 | 2min | 2 tasks | 5 files |
+| Phase 100 P08 | 4 min | 3 tasks | 4 files |
+| Phase 100 P02 | 5 min | 3 tasks | 3 files |
+| Phase 100 P04 | 5 min | 3 tasks | 2 files |
+| Phase 100 P09 | 4 min | 3 tasks | 9 files |
+| Phase 100 P10 | 5 min | 3 tasks | 6 files |
+| Phase 100 P13 | 5min | 3 tasks | 4 files |
+| Phase 100 P16 | 7 min | 3 tasks | 8 files |
+| Phase 100 P20 | 3 min | 3 tasks | 9 files |
+| Phase 100 P22 | 5 min | 3 tasks | 6 files |
+| Phase 100 P05 | 7min | 3 tasks | 3 files |
+| Phase 100 P11 | 4min | 3 tasks | 7 files |
+| Phase 100 P12 | 5 min | 3 tasks | 6 files |
+| Phase 100 P14 | 8 min | 3 tasks | 6 files |
+| Phase 100 P17 | 6 min | 3 tasks | 9 files |
+| Phase 100 P21 | 5 min | 3 tasks | 7 files |
+| Phase 100 P23 | 4 min | 2 tasks | 3 files |
+| Phase 100 P25 | 8 min | 3 tasks | 2 files |
+| Phase 100 P15 | 9min | 3 tasks | 7 files |
+| Phase 100 P18 | 5 min | 3 tasks | 7 files |
+| Phase 100 P24 | 6 min | 2 tasks | 7 files |
+| Phase 100 P19 | 3min | 2 tasks | 5 files |
+| Phase 100 P28 | 4 min | 2 tasks | 7 files |
+| Phase 100 P29 | 6min | 3 tasks | 4 files |
+| Phase 100 P30 | 4 min | 2 tasks | 31 files |
+| Phase 100 P43 | 4 min | 2 tasks | 5 files |
+| Phase 100 P31 | 5 min | 3 tasks | 3 files |
+| Phase 100 P32 | 7min | 3 tasks | 3 files |
+| Phase 100 P33 | 7 min | 3 tasks | 2 files |
+| Phase 100 P34 | 5min | 2 tasks | 3 files |
+| Phase 100 P37 | 8 min | 3 tasks | 8 files |
+| Phase 100 P35 | 9 min | 3 tasks | 6 files |
+| Phase 100 P36 | 8 min | 3 tasks | 6 files |
+| Phase 100 P38 | 13 min | 3 tasks | 8 files |
+| Phase 100 P40 | 9 min | 3 tasks | 3 files |
+| Phase 100 P41 | 5min | 2 tasks | 6 files |
+| Phase 100 P39 | 5min | 3 tasks | 4 files |
+| Phase 100 P42 | 8 min | 2 tasks | 9 files |
+| Phase 100 P27 | 6min | 3 tasks | 2 files |
+| Phase 101 P01 | 3 min | 2 tasks | 2 files |
+| Phase 101 P02 | 6 min | 3 tasks | 3 files |
+| Phase 101 P03 | 8 min | 3 tasks | 5 files |
+| Phase 101 P13 | 6min | 2 tasks | 2 files |
+| Phase 101 P04 | 4 min | 2 tasks | 4 files |
+| Phase 101 P14 | 5min | 2 tasks | 2 files |
+| Phase 101 P05 | 8 min | 2 tasks | 4 files |
+| Phase 101 P06 | 10 min | 3 tasks | 2 files |
+| Phase 101 P07 | 6 min | 3 tasks | 5 files |
+| Phase 101 P08 | 6 min | 3 tasks | 3 files |
+| Phase 101 P09 | 4min | 3 tasks | 4 files |
+| Phase 101 P10 | 8 min | 3 tasks | 2 files |
+| Phase 101 P12 | 5min | 3 tasks | 2 files |
+| Phase 101 P15 | 5min | 2 tasks | 3 files |
+| Phase 101 P16 | 5 min | 2 tasks | 2 files |
+| Phase 101 P17 | 3min | 2 tasks | 2 files |
+| Phase 101 P18 | 5min | 3 tasks | 2 files |
+| Phase 101 P19 | 9 min | 4 tasks | 4 files |
+| Phase 101 P20 | 4min | 3 tasks | 6 files |
+| Phase 101 P21 | 5 min | 3 tasks | 5 files |
+| Phase 101 P22 | 6 min | 2 tasks | 2 files |
+| Phase 101 P23 | 5 min | 3 tasks | 3 files |
+| Phase 102 P01 | not recorded | 2 tasks | 3 files |
+| Phase 102 P02 | 2 min | 2 tasks | 4 files |
+| Phase 102 P03 | 7min | 2 tasks | 1 files |
+| Phase 102 P04 | 6 min | 3 tasks | 1 files |
+| Phase 102 P05 | 7min | 3 tasks | 1 files |
+| Phase 102 P06 | 8 min | 3 tasks | 5 files |
+| Phase 102 P07 | 6 min | 3 tasks | 3 files |
 
 ## Operator Next Steps
 

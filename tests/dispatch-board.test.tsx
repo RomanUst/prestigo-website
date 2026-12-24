@@ -15,7 +15,8 @@ import {
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import { UI_TRANSITIONS } from '@/lib/booking-transitions'
 import { overCapacityHelper } from '@/lib/reservation-display'
-import { FlagRow, flagsOf, type CardFlag } from '@/components/admin/dispatch/BoardCard'
+import { BoardCardOverlay, FlagRow, flagsOf, type CardFlag } from '@/components/admin/dispatch/BoardCard'
+import { TEST_MARK_TITLE } from '@/lib/gnet-test-flag'
 
 interface BoardOpts {
   truncated?: boolean
@@ -977,5 +978,198 @@ describe('DispatchBoard - reservation passengers and seat limit (Phase 96 plan 1
     expect(more.textContent).toBe('+1')
     expect(more.getAttribute('title')).toBe('Over seat limit')
     expect(within(c).queryByTestId('board-gnet-over-capacity-g1')).toBeNull()
+  })
+})
+
+// Phase 98 plan 16 (D-02, D-06): the driver line names the car and the amber chip marks a driver with no car.
+describe('DispatchBoard - assigned vehicle (Phase 98 plan 16)', () => {
+  const card = (reference: string) => {
+    const found = screen.getAllByTestId('board-card').find(el => el.getAttribute('data-reference') === reference)
+    if (!found) throw new Error(`no card ${reference}`)
+    return found
+  }
+  const eClass = {
+    id: 'v1',
+    make: 'Mercedes-Benz',
+    model: 'E-Class',
+    color: 'Black',
+    plate: '1AB 2345',
+    year: 2024,
+    vehicle_class: 'business',
+    active: true,
+  }
+  const drivers = [{ id: 'd1', name: 'Jan' }]
+  const NO_VEHICLE_TITLE = 'Vehicle not chosen. Open the booking and choose one.'
+
+  it('reads "{Driver} · {Short label}" when the assignment carries a vehicle, with no chip', async () => {
+    await renderBoard(
+      [makeBooking({ id: 'v1', booking_reference: 'PRE-V1', status: 'assigned', driver_id: 'd1', trip_vehicle: eClass })],
+      { drivers },
+    )
+    const c = card('PRE-V1')
+    expect(within(c).getByTestId('board-driver-line').textContent).toBe('Jan · E-Class · 1AB 2345')
+    expect(within(c).queryByTestId('board-no-vehicle-v1')).toBeNull()
+  })
+
+  it('reads "{Driver} · {Class label}" with the amber No vehicle chip when a driver has no vehicle', async () => {
+    await renderBoard(
+      [makeBooking({ id: 'v2', booking_reference: 'PRE-V2', status: 'assigned', driver_id: 'd1', trip_vehicle: null })],
+      { drivers },
+    )
+    const c = card('PRE-V2')
+    expect(within(c).getByTestId('board-driver-line').textContent).toBe('Jan · Business')
+    const chip = within(c).getByTestId('board-no-vehicle-v2')
+    expect(chip.textContent).toBe('No vehicle')
+    expect(chip.getAttribute('title')).toBe(NO_VEHICLE_TITLE)
+  })
+
+  it('says "Vehicle not read", not "No vehicle", when the vehicle read failed', async () => {
+    await renderBoard(
+      [
+        makeBooking({
+          id: 'v7',
+          booking_reference: 'PRE-V7',
+          status: 'assigned',
+          driver_id: 'd1',
+          trip_vehicle: null,
+          trip_vehicle_unread: true,
+        }),
+        makeBooking({
+          id: 'v8',
+          booking_reference: 'PRE-V8',
+          status: 'completed',
+          driver_id: 'd1',
+          trip_vehicle: null,
+          trip_vehicle_unread: true,
+        }),
+      ],
+      { drivers },
+    )
+    const c = card('PRE-V7')
+    const chip = within(c).getByTestId('board-vehicle-unread-v7')
+    expect(chip.textContent).toBe('Vehicle not read')
+    expect(chip.getAttribute('title')).toBe('Could not read the assigned vehicle. Reload the bookings list.')
+    expect(within(c).queryByTestId('board-no-vehicle-v7')).toBeNull()
+    expect(c.textContent).not.toContain('No vehicle')
+    // A trip that is over showed no chip before and shows none now.
+    expect(screen.queryByTestId('board-vehicle-unread-v8')).toBeNull()
+  })
+
+  it('shows no chip on a terminal card, an unassigned card, or a row whose list read carried no trip_vehicle', async () => {
+    await renderBoard(
+      [
+        makeBooking({ id: 'v3', booking_reference: 'PRE-V3', status: 'completed', driver_id: 'd1', trip_vehicle: null }),
+        makeBooking({ id: 'v4', booking_reference: 'PRE-V4', status: 'confirmed', driver_id: null, trip_vehicle: null }),
+        makeBooking({ id: 'v5', booking_reference: 'PRE-V5', status: 'assigned', driver_id: 'd1' }),
+      ],
+      { drivers },
+    )
+    expect(screen.queryByTestId('board-no-vehicle-v3')).toBeNull()
+    expect(screen.queryByTestId('board-no-vehicle-v4')).toBeNull()
+    expect(screen.queryByTestId('board-no-vehicle-v5')).toBeNull()
+    expect(within(card('PRE-V4')).getByTestId('board-driver-line').textContent).toBe('Not assigned · Business')
+  })
+
+  it('flagsOf appends no-vehicle after the GNet flags', () => {
+    const b = makeBooking({ id: 'g9', status: 'assigned', booking_source: 'gnet', driver_id: 'd1', trip_vehicle: null })
+    expect(flagsOf(b).map(f => f.key)).toEqual(['gnet', 'no-vehicle'])
+  })
+
+  // UI-SPEC S9 populated backstop: choosing a vehicle clears the chip on the next read of the board.
+  it('removes the chip when a refetch brings the vehicle the office just chose', async () => {
+    const stub = await renderBoard(
+      [makeBooking({ id: 'v6', booking_reference: 'PRE-V6', status: 'assigned', driver_id: 'd1', trip_vehicle: null })],
+      { drivers },
+    )
+    expect(screen.getByTestId('board-no-vehicle-v6')).toBeDefined()
+
+    stub.setRows([makeBooking({ id: 'v6', booking_reference: 'PRE-V6', status: 'assigned', driver_id: 'd1', trip_vehicle: eClass })])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31_000)
+    })
+
+    expect(screen.queryByTestId('board-no-vehicle-v6')).toBeNull()
+    expect(within(card('PRE-V6')).getByTestId('board-driver-line').textContent).toBe('Jan · E-Class · 1AB 2345')
+  })
+})
+
+// Phase 100 plan 18 (D-12, A-12, T8): a test reservation says TEST on a row of its own, outside the flag budget.
+describe('DispatchBoard - TEST mark (Phase 100 plan 18)', () => {
+  const card = (reference: string) => {
+    const found = screen.getAllByTestId('board-card').find(el => el.getAttribute('data-reference') === reference)
+    if (!found) throw new Error(`no card ${reference}`)
+    return found
+  }
+  // no-show, cash, gnet, substitution and no-vehicle: five flags.
+  const fiveFlags = (over: Partial<AdminBooking> = {}) =>
+    makeBooking({
+      id: 't5',
+      booking_reference: 'PRE-T5',
+      booking_source: 'gnet',
+      status: 'on_location',
+      no_show_requested_at: '2027-10-31T07:00:00Z',
+      payment_mode: 'cash_guarantee',
+      payment_state: 'card_saved',
+      driver_id: 'd1',
+      trip_vehicle: null,
+      vehicle_class: 'business_van',
+      gnet: {
+        requested_vehicle_type: 'SUV',
+        mapped_vehicle_class: 'business_van',
+        mapping_exact: false,
+        price_calc_state: 'done',
+        partner: { id: 'p1', name: 'Acme', account_number: 'A-1', review_state: 'to_review', is_service_record: false },
+      },
+      ...over,
+    })
+
+  it('puts TEST on its own row directly under the reference, above the route line and the flags', async () => {
+    await renderBoard([makeBooking({ id: 't1', booking_reference: 'PRE-T1', is_test: true, booking_source: 'gnet' })])
+    const c = card('PRE-T1')
+    const mark = within(c).getByTestId('board-test-t1')
+    expect(mark.textContent).toBe('TEST')
+    expect(mark.querySelector('[title]')?.getAttribute('title')).toBe(TEST_MARK_TITLE)
+    // A direct child of the card, between the header block (time, reference) and the route line.
+    expect(mark.parentElement).toBe(c)
+    expect(mark.previousElementSibling?.textContent).toContain('PRE-T1')
+    expect(mark.nextElementSibling?.textContent).toBe('Prague Airport to Old Town Square')
+    const flags = within(c).getByTestId('board-flags')
+    expect(mark.compareDocumentPosition(flags) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(flags.textContent).not.toContain('TEST')
+  })
+
+  it('flagsOf has no key for the mark (T8)', () => {
+    const keys = flagsOf(fiveFlags()).map(f => f.key)
+    expect(keys).toHaveLength(5)
+    expect(flagsOf(fiveFlags({ is_test: true })).map(f => f.key)).toEqual(keys)
+    expect(flagsOf(makeBooking({ is_test: true }))).toEqual([])
+  })
+
+  it('a card with five flags still shows the mark, three flags and one +N (T8)', async () => {
+    await renderBoard([fiveFlags({ is_test: true })])
+    const c = card('PRE-T5')
+    expect(within(c).getByTestId('board-test-t5').textContent).toBe('TEST')
+    const more = within(c).getAllByTestId('board-flag-more')
+    expect(more).toHaveLength(1)
+    expect(more[0].textContent).toBe('+2')
+    expect(more[0].getAttribute('title')).not.toContain('TEST')
+    // Three flags and the +N chip.
+    expect(within(c).getByTestId('board-flags').children).toHaveLength(4)
+  })
+
+  it('renders a booking that is not test exactly like one without the field', async () => {
+    await renderBoard([fiveFlags()])
+    const without = card('PRE-T5').innerHTML
+    expect(screen.queryByTestId('board-test-t5')).toBeNull()
+    cleanup()
+    await renderBoard([fiveFlags({ is_test: false })])
+    expect(screen.queryByTestId('board-test-t5')).toBeNull()
+    expect(card('PRE-T5').innerHTML).toBe(without)
+    expect(card('PRE-T5').textContent).not.toContain('TEST')
+  })
+
+  it('the drag overlay copy carries the mark too', () => {
+    render(<BoardCardOverlay booking={makeBooking({ id: 't2', is_test: true })} driverName={null} />)
+    expect(within(screen.getByTestId('board-card-overlay')).getByTestId('board-test-t2').textContent).toBe('TEST')
   })
 })

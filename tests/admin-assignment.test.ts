@@ -9,8 +9,7 @@ const {
   stubSendDriverAssignmentEmail,
   stubSendDriverDeclineNotification,
   stubSendDriverAcceptedTripEmail,
-  stubPushGnetStatus,
-  stubPrestigoToGnetStatus,
+  stubPushGnetForTransition,
   supabaseAuthStub,
 } = vi.hoisted(() => {
   const supabaseAuthStub = {
@@ -26,18 +25,7 @@ const {
   const stubSendDriverAssignmentEmail = vi.fn().mockResolvedValue(undefined)
   const stubSendDriverDeclineNotification = vi.fn().mockResolvedValue(undefined)
   const stubSendDriverAcceptedTripEmail = vi.fn().mockResolvedValue('sent')
-  const stubPushGnetStatus = vi.fn().mockResolvedValue(undefined)
-  const stubPrestigoToGnetStatus = vi.fn().mockImplementation((status: string) => {
-    const map: Record<string, string> = {
-      confirmed: 'CONFIRMED',
-      assigned: 'ASSIGNED',
-      en_route: 'EN_ROUTE',
-      on_location: 'ON_LOCATION',
-      completed: 'COMPLETE',
-      cancelled: 'CANCEL',
-    }
-    return map[status] ?? null
-  })
+  const stubPushGnetForTransition = vi.fn().mockResolvedValue(undefined)
 
   return {
     stubGetAdminUser,
@@ -47,8 +35,7 @@ const {
     stubSendDriverAssignmentEmail,
     stubSendDriverDeclineNotification,
     stubSendDriverAcceptedTripEmail,
-    stubPushGnetStatus,
-    stubPrestigoToGnetStatus,
+    stubPushGnetForTransition,
     supabaseAuthStub,
   }
 })
@@ -87,9 +74,10 @@ vi.mock('@/lib/driver-accept-email', () => ({
   sendDriverAcceptedTripEmail: stubSendDriverAcceptedTripEmail,
 }))
 
-vi.mock('@/lib/gnet-client', () => ({
-  pushGnetStatus: stubPushGnetStatus,
-  prestigoToGnetStatus: stubPrestigoToGnetStatus,
+// The push helper is asserted at its seam (plan 97-12): how it talks to GNet is covered by
+// tests/gnet-push.test.ts and, after plan 97-04, tests/gnet-push-engine.test.ts.
+vi.mock('@/lib/gnet-push', () => ({
+  pushGnetForTransition: stubPushGnetForTransition,
 }))
 
 import { POST as assignPost } from '@/app/api/admin/bookings/[id]/assign/route'
@@ -135,18 +123,7 @@ beforeEach(() => {
   stubSendDriverAssignmentEmail.mockResolvedValue(undefined)
   stubSendDriverDeclineNotification.mockResolvedValue(undefined)
   stubSendDriverAcceptedTripEmail.mockResolvedValue('sent')
-  stubPushGnetStatus.mockResolvedValue(undefined)
-  stubPrestigoToGnetStatus.mockImplementation((status: string) => {
-    const map: Record<string, string> = {
-      confirmed: 'CONFIRMED',
-      assigned: 'ASSIGNED',
-      en_route: 'EN_ROUTE',
-      on_location: 'ON_LOCATION',
-      completed: 'COMPLETE',
-      cancelled: 'CANCEL',
-    }
-    return map[status] ?? null
-  })
+  stubPushGnetForTransition.mockResolvedValue(undefined)
 })
 
 describe('DRIVER-02: POST /api/admin/bookings/[id]/assign', () => {
@@ -202,6 +179,12 @@ describe('DRIVER-02: POST /api/admin/bookings/[id]/assign', () => {
         const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
         return { select: selectFn }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        const eqFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
+        const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
+        return { select: selectFn }
+      } else if (callCount === 4) {
         // insert assignment
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         const selectFn = vi.fn().mockReturnValue({ single: singleFn })
@@ -280,6 +263,12 @@ describe('DRIVER-02: POST /api/admin/bookings/[id]/assign', () => {
         })
         return { select: selectFn }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        const eqFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
+        const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
+        return { select: selectFn }
+      } else if (callCount === 4) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         const selectFn = vi.fn().mockReturnValue({ single: singleFn })
         const insertFn = vi.fn().mockReturnValue({ select: selectFn })
@@ -334,6 +323,35 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
     expect(res.status).toBe(401)
   })
 
+  // Phase 98 (98-07): the read now has two queries (the newest assignment and the booking facts), so the mock is
+  // table-based.
+  function installAssignmentRead(assignment: Record<string, unknown> | null, booking: Record<string, unknown> | null) {
+    const selects: Record<string, string> = {}
+    stubSupabaseFrom.mockImplementation((table: string) => {
+      if (table === 'driver_assignments') {
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: assignment, error: null })
+        const limitFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
+        const orderFn = vi.fn().mockReturnValue({ limit: limitFn })
+        const eqFn = vi.fn().mockReturnValue({ order: orderFn })
+        const selectFn = vi.fn().mockImplementation((cols: string) => {
+          selects[table] = cols
+          return { eq: eqFn }
+        })
+        return { select: selectFn }
+      }
+      if (table === 'bookings') {
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: booking, error: null })
+        const selectFn = vi.fn().mockImplementation((cols: string) => {
+          selects[table] = cols
+          return { eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }
+        })
+        return { select: selectFn }
+      }
+      throw new Error(`unexpected table ${table}`)
+    })
+    return selects
+  }
+
   it('Test 7: returns 200 with latest assignment (driver name joined)', async () => {
     const mockAssignment = {
       id: 'a1a2a3a4-0000-0000-0000-000000000001',
@@ -344,15 +362,11 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
       trip_progress: 'on_board',
       trip_note: null,
       trip_progress_updated_at: '2026-05-01T11:00:00Z',
+      vehicle_id: null,
       drivers: { name: 'John Driver', email: 'driver@example.com' },
+      fleet_vehicles: null,
     }
-
-    const maybeSingleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
-    const limitFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
-    const orderFn = vi.fn().mockReturnValue({ limit: limitFn })
-    const eqFn = vi.fn().mockReturnValue({ order: orderFn })
-    const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-    stubSupabaseFrom.mockReturnValue({ select: selectFn })
+    installAssignmentRead(mockAssignment, { vehicle_class: 'business', booking_source: 'website', status: 'assigned', driver_id: driverId })
 
     const res = await assignmentGet(makeAssignmentGetRequest(), {
       params: Promise.resolve({ id: bookingId }),
@@ -366,13 +380,88 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
     expect(json.assignment.trip_progress).toBe('on_board')
   })
 
+  it('Test 7b (98-07): the answer carries vehicle_id, the embedded fleet vehicle and the booking facts', async () => {
+    const vehicle = {
+      id: 'b0000001-0000-4000-8000-000000000001',
+      make: 'Mercedes-Benz',
+      model: 'S-Class',
+      color: 'Black',
+      plate: '1AB 2345',
+      year: 2024,
+      vehicle_class: 'first_class',
+      active: true,
+    }
+    const selects = installAssignmentRead(
+      {
+        id: 'a1a2a3a4-0000-0000-0000-000000000001',
+        driver_id: driverId,
+        status: 'accepted',
+        created_at: '2026-05-01T10:00:00Z',
+        vehicle_id: vehicle.id,
+        drivers: { name: 'John Driver', email: 'driver@example.com' },
+        fleet_vehicles: vehicle,
+      },
+      { vehicle_class: 'business', booking_source: 'gnet', status: 'assigned', driver_id: driverId },
+    )
+
+    const res = await assignmentGet(makeAssignmentGetRequest(), { params: Promise.resolve({ id: bookingId }) })
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.assignment.vehicle_id).toBe(vehicle.id)
+    expect(json.assignment.fleet_vehicles).toEqual(vehicle)
+    expect(json.booking).toEqual({ vehicle_class: 'business', booking_source: 'gnet', status: 'assigned', driver_id: driverId })
+    expect(selects['driver_assignments']).toContain('vehicle_id')
+    expect(selects['driver_assignments']).toContain('fleet_vehicles(')
+    expect(selects['bookings']).toBe('vehicle_class, booking_source, status, driver_id')
+  })
+
+  it('Test 7c (98-20, WR-01): a released newest row (vehicle switch-off) answers assignment null with the booking facts unchanged', async () => {
+    const selects = installAssignmentRead(
+      {
+        id: 'a1a2a3a4-0000-0000-0000-000000000001',
+        driver_id: driverId,
+        status: 'declined',
+        created_at: '2026-05-01T10:00:00Z',
+        released_at: '2026-12-20T10:00:00Z',
+        vehicle_id: 'b0000001-0000-4000-8000-000000000001',
+        drivers: { name: 'John Driver', email: 'driver@example.com' },
+        fleet_vehicles: { id: 'b0000001-0000-4000-8000-000000000001', active: false },
+      },
+      { vehicle_class: 'business', booking_source: 'gnet', status: 'confirmed', driver_id: null },
+    )
+
+    const res = await assignmentGet(makeAssignmentGetRequest(), { params: Promise.resolve({ id: bookingId }) })
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.assignment).toBeNull()
+    expect(json.booking).toEqual({ vehicle_class: 'business', booking_source: 'gnet', status: 'confirmed', driver_id: null })
+    expect(selects['driver_assignments']).toContain('released_at')
+  })
+
+  it('Test 7d (98-20): a driver-declined newest row (released_at empty) is still returned', async () => {
+    installAssignmentRead(
+      {
+        id: 'a1a2a3a4-0000-0000-0000-000000000001',
+        driver_id: driverId,
+        status: 'declined',
+        created_at: '2026-05-01T10:00:00Z',
+        released_at: null,
+        vehicle_id: null,
+        drivers: { name: 'John Driver', email: 'driver@example.com' },
+        fleet_vehicles: null,
+      },
+      { vehicle_class: 'business', booking_source: 'website', status: 'confirmed', driver_id: null },
+    )
+
+    const res = await assignmentGet(makeAssignmentGetRequest(), { params: Promise.resolve({ id: bookingId }) })
+    const json = await res.json()
+    expect(json.assignment).not.toBeNull()
+    expect(json.assignment.status).toBe('declined')
+    expect(json.assignment.drivers.name).toBe('John Driver')
+  })
+
   it('Test 8: returns 200 with null when no assignment exists', async () => {
-    const maybeSingleFn = vi.fn().mockResolvedValue({ data: null, error: null })
-    const limitFn = vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn })
-    const orderFn = vi.fn().mockReturnValue({ limit: limitFn })
-    const eqFn = vi.fn().mockReturnValue({ order: orderFn })
-    const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-    stubSupabaseFrom.mockReturnValue({ select: selectFn })
+    installAssignmentRead(null, { vehicle_class: 'business', booking_source: 'website', status: 'confirmed', driver_id: null })
 
     const res = await assignmentGet(makeAssignmentGetRequest(), {
       params: Promise.resolve({ id: bookingId }),
@@ -381,6 +470,7 @@ describe('DRIVER-02/05: GET /api/admin/bookings/[id]/assignment', () => {
     const json = await res.json()
     expect(json).toHaveProperty('assignment')
     expect(json.assignment).toBeNull()
+    expect(json.booking.vehicle_class).toBe('business')
   })
 })
 
@@ -407,7 +497,7 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
       } else {
         // update assignment
         const singleFn = vi.fn().mockResolvedValue({ data: { ...mockAssignment, status: 'accepted', token_used_at: new Date().toISOString() }, error: null })
-        const gtFn = vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) })
+        const gtFn = vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }) })
         const eqFn = vi.fn().mockReturnValue({ gt: gtFn })
         const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
         return { update: updateFn }
@@ -423,6 +513,34 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(stubSendDriverAcceptedTripEmail).toHaveBeenCalledTimes(1)
     expect(stubSendDriverAcceptedTripEmail).toHaveBeenCalledWith('a1a2a3a4-0000-0000-0000-000000000001')
+  })
+
+  it('Test 9b (98-20, WR-03): a released row (vehicle switch-off) answers 400 invalid_token for accept and decline, with no update and no email', async () => {
+    const mockAssignment = {
+      id: 'a1a2a3a4-0000-0000-0000-000000000001',
+      booking_id: bookingId,
+      driver_id: driverId,
+      status: 'declined',
+      released_at: '2026-12-20T10:00:00Z',
+      token_used_at: null,
+      token_expires_at: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+    }
+    const updateFn = vi.fn()
+    stubSupabaseFrom.mockImplementation(() => {
+      const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
+      const eqFn = vi.fn().mockReturnValue({ single: singleFn })
+      return { select: vi.fn().mockReturnValue({ eq: eqFn }), update: updateFn }
+    })
+
+    for (const action of ['accepted', 'declined'] as const) {
+      const res = await respondPost(makeRespondRequest({ token: assignmentToken, action }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_token' })
+    }
+    await new Promise((r) => setTimeout(r, 10))
+    expect(updateFn).not.toHaveBeenCalled()
+    expect(stubSendDriverAcceptedTripEmail).not.toHaveBeenCalled()
+    expect(stubSendDriverDeclineNotification).not.toHaveBeenCalled()
   })
 
   it('Test 10: returns 200 with ok:true for valid token + action=declined', async () => {
@@ -448,7 +566,7 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
       } else if (callCount === 2) {
         // update assignment
         const singleFn = vi.fn().mockResolvedValue({ data: { ...mockAssignment, status: 'declined', token_used_at: new Date().toISOString() }, error: null })
-        const isFn = vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) })
+        const isFn = vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) })
         const gtFn = vi.fn().mockReturnValue({ is: isFn })
         const eqFn = vi.fn().mockReturnValue({ gt: gtFn })
         const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
@@ -558,7 +676,7 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
         return { select: selectFn }
       } else if (callCount === 2) {
         const singleFn = vi.fn().mockResolvedValue({ data: { ...mockAssignment, status: 'declined', token_used_at: new Date().toISOString() }, error: null })
-        const isFn = vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) })
+        const isFn = vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) })
         const gtFn = vi.fn().mockReturnValue({ is: isFn })
         const eqFn = vi.fn().mockReturnValue({ gt: gtFn })
         const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
@@ -598,12 +716,24 @@ describe('DRIVER-04: POST /api/driver/respond', () => {
 //    status write is the advance_booking_status RPC (Phase 87-03) and is not a from() call.
 // 4+: notification_flags select (5d) + async after() gnet calls
 
-// Helper for assign tests
+// Helper for assign tests. Phase 98: table-based, because the route now also reads fleet_vehicles and (on a partner
+// first assign) the gnet_status_pushes ledger; the driver carries a phone and a default vehicle for partner bookings.
+const defaultVehicleId = 'b0000001-0000-4000-8000-000000000001'
+let lastAssignmentInsert: Record<string, unknown> | null = null
+
 function makeFullAssignMock(
   bookingOverrides: Record<string, unknown>,
   opts: { includeBookingsUpdate?: boolean } = {}
 ) {
-  const mockDriver = { id: driverId, name: 'John Driver', email: 'driver@example.com' }
+  void opts
+  lastAssignmentInsert = null
+  const mockDriver = {
+    id: driverId,
+    name: 'John Driver',
+    email: 'driver@example.com',
+    phone: '+420111222333',
+    default_vehicle_id: defaultVehicleId,
+  }
   const mockBooking = {
     id: bookingId,
     booking_reference: 'PRG-001',
@@ -616,51 +746,58 @@ function makeFullAssignMock(
     client_phone: '+420123456789',
     status: 'confirmed',
     booking_source: 'website',
+    vehicle_class: 'business',
     ...bookingOverrides,
   }
   const mockAssignment = { id: 'a1a2a3a4-0000-0000-0000-000000000001', driver_id: driverId, status: 'pending', token: assignmentToken, trip_token: tripToken }
   const mockNotificationFlags = { notification_flags: { driver_assigned: false } }
 
-  let callCount = 0
-  stubSupabaseFrom.mockImplementation(() => {
-    callCount++
-    if (callCount === 1) {
-      // drivers lookup (5a)
+  stubSupabaseFrom.mockImplementation((table: string) => {
+    if (table === 'drivers') {
       const singleFn = vi.fn().mockResolvedValue({ data: mockDriver, error: null })
-      const eqFn = vi.fn().mockReturnValue({ single: singleFn })
-      const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-      return { select: selectFn }
-    } else if (callCount === 2) {
-      // bookings lookup for email + status (5b)
+      // drivers.is_test, read on its own (100-09)
+      const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+      return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn, maybeSingle: maybeSingleFn }) }) }
+    }
+    if (table === 'bookings') {
       const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
-      const eqFn = vi.fn().mockReturnValue({ single: singleFn })
-      const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-      return { select: selectFn }
-    } else if (callCount === 3) {
-      // insert assignment (5c)
+      return {
+        select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }),
+        update: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ data: null, error: null }) }),
+      }
+    }
+    if (table === 'fleet_vehicles') {
+      const maybeSingleFn = vi.fn().mockResolvedValue({ data: { id: defaultVehicleId, vehicle_class: 'business', active: true }, error: null })
+      return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }) }
+    }
+    if (table === 'gnet_status_pushes') {
+      // no ASSIGNED status row delivered yet
+      const chain: Record<string, unknown> = {}
+      chain.select = () => chain
+      chain.eq = () => chain
+      chain.in = () => chain
+      chain.limit = async () => ({ data: [], error: null })
+      return chain
+    }
+    if (table === 'driver_assignments') {
       const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
       const selectFn = vi.fn().mockReturnValue({ single: singleFn })
-      const insertFn = vi.fn().mockReturnValue({ select: selectFn })
+      const insertFn = vi.fn().mockImplementation((row: Record<string, unknown>) => {
+        lastAssignmentInsert = row
+        return { select: selectFn }
+      })
       return { insert: insertFn }
-    } else if (opts.includeBookingsUpdate && callCount === 4) {
-      // bookings update (5c-bis)
-      const eqFn = vi.fn().mockResolvedValue({ data: null, error: null })
-      const updateFn = vi.fn().mockReturnValue({ eq: eqFn })
-      return { update: updateFn }
-    } else {
-      // notification_flags lookup (5d)
-      const singleFn = vi.fn().mockResolvedValue({ data: mockNotificationFlags, error: null })
-      const eqFn = vi.fn().mockReturnValue({ single: singleFn })
-      const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-      return { select: selectFn }
     }
+    // pricing_globals (notification_flags)
+    const singleFn = vi.fn().mockResolvedValue({ data: mockNotificationFlags, error: null })
+    return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
   })
 
   return { mockDriver, mockBooking, mockAssignment }
 }
 
 describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, D-07)', () => {
-  // Call order: 1=drivers(5a) 2=bookings-email+status(5b) 3=insert(5c) 4=bookings-update(5c-bis) 5+=nf/gnet
+  // Call order: 1=drivers(5a) 2=bookings-email+status(5b) 3=drivers.is_test 4=insert(5c) 5=bookings-update(5c-bis) 6+=nf/gnet
 
   it('Test A: confirmed → assigned transition writes driver_id + status through the compare-and-set RPC', async () => {
     const mockDriver = { id: driverId, name: 'John Driver', email: 'driver@example.com' }
@@ -683,6 +820,10 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
         const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
         return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }) }
+      } else if (callCount === 4) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         return { insert: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else {
@@ -704,7 +845,7 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
       p_source: 'admin_assign',
       p_patch: { driver_id: driverId },
     })
-    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+    expect(stubPushGnetForTransition).not.toHaveBeenCalled()
     const json = await res.json()
     expect(json.booking_status).toBe('assigned')
   })
@@ -731,9 +872,13 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
         const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
         return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }) }
+      } else if (callCount === 4) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         return { insert: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }
-      } else if (callCount === 4) {
+      } else if (callCount === 5) {
         // 5c-bis: bookings update for reassign — capture args
         const eqFn = vi.fn().mockResolvedValue({ data: null, error: null })
         const updateFn = vi.fn().mockImplementation((args) => { updateArgs = [args]; return { eq: eqFn } })
@@ -750,56 +895,11 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     expect(res.status).toBe(201)
     expect(updateArgs[0]).toMatchObject({ driver_id: driverId })
     expect((updateArgs[0] as Record<string, unknown>).status).toBeUndefined()
-    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+    expect(stubPushGnetForTransition).not.toHaveBeenCalled()
   })
 
-  it('Test C: GNet first-assign push (D-05) — fires pushGnetStatus for gnet booking on first assign', async () => {
-    const mockDriver = { id: driverId, name: 'John Driver', email: 'driver@example.com' }
-    const mockBooking = {
-      id: bookingId, booking_reference: 'PRG-001', pickup_date: '2026-05-01', pickup_time: '10:00',
-      origin_address: 'Prague Airport', destination_address: 'Wenceslas Square',
-      client_first_name: 'Alice', client_last_name: 'Smith', client_phone: '+420123456789',
-      status: 'confirmed', booking_source: 'gnet',
-    }
-    const mockAssignment = { id: 'a1a2a3a4-0000-0000-0000-000000000001', driver_id: driverId, status: 'pending', token: assignmentToken, trip_token: tripToken }
-    const mockNotificationFlags = { notification_flags: { driver_assigned: false } }
-    const mockGnetRow = { id: 'g0000001-0000-4000-8000-000000000001', gnet_res_no: 'GR-123' }
-
-    // 87-07: the push claims the gnet_bookings row with update().eq().or().select()
-    const mockGnetClaimSelectFn = vi.fn().mockResolvedValue({ data: [mockGnetRow], error: null })
-    const mockNfSingleFn = vi.fn().mockResolvedValue({ data: mockNotificationFlags, error: null })
-    let callCount = 0
-    stubSupabaseFrom.mockImplementation((table: string) => {
-      callCount++
-      // The push runs in after() next to the handler, so its queries are matched by table.
-      if (callCount > 3 && table === 'pricing_globals') {
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: mockNfSingleFn }) }) }
-      }
-      if (callCount > 4 && (table === 'bookings' || table === 'drivers')) {
-        const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle }) }) }
-      }
-      if (callCount === 1) {
-        const singleFn = vi.fn().mockResolvedValue({ data: mockDriver, error: null })
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
-      } else if (callCount === 2) {
-        const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
-      } else if (callCount === 3) {
-        const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
-        return { insert: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }
-      } else if (callCount === 4) {
-        // after() starts sync execution: gnet_bookings claim update called before first await
-        return { update: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ or: vi.fn().mockReturnValue({ select: mockGnetClaimSelectFn }) }) }) }
-      } else if (callCount === 5) {
-        // notification_flags select (5d, main handler continues after after() suspends at first await)
-        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: mockNfSingleFn }) }) }
-      } else {
-        // callCount=6+: gnet_bookings update (after() continuation after pushGnetStatus resolves)
-        const eqFnUpdate = vi.fn().mockResolvedValue({ data: null, error: null })
-        return { update: vi.fn().mockReturnValue({ eq: eqFnUpdate }) }
-      }
-    })
+  it('Test C: GNet first-assign push (D-05) — schedules the push for assigned on a gnet booking, assign log prefix', async () => {
+    makeFullAssignMock({ status: 'confirmed', booking_source: 'gnet', amount_eur: 150 })
 
     const res = await assignPost(makeAssignRequest({ driver_id: driverId }), {
       params: Promise.resolve({ id: bookingId }),
@@ -807,8 +907,18 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     expect(res.status).toBe(201)
     // after() mock runs synchronously in test env — wait a tick
     await new Promise((r) => setTimeout(r, 10))
-    // GNet push MUST be called with gnet_res_no and 'ASSIGNED'
-    expect(stubPushGnetStatus).toHaveBeenCalledWith('GR-123', 'ASSIGNED', null, expect.any(Object))
+    expect(stubPushGnetForTransition).toHaveBeenCalledTimes(1)
+    expect(stubPushGnetForTransition).toHaveBeenCalledWith({
+      bookingId,
+      bookingSource: 'gnet',
+      status: 'assigned',
+      amountEur: 150,
+      logTag: '[assign:gnet-push]',
+    })
+    // a status transition, not a driver update
+    expect(stubPushGnetForTransition.mock.calls[0][0].kind).not.toBe('update')
+    // Phase 98 (D-01, D-09): the driver's default vehicle is written in the same insert
+    expect(lastAssignmentInsert).toEqual({ booking_id: bookingId, driver_id: driverId, vehicle_id: defaultVehicleId })
   })
 
   it('87-03: first assign loses the compare-and-set — assignment kept, no GNet push, logged, 201 with the current status', async () => {
@@ -824,7 +934,7 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     const json = await res.json()
     expect(json.booking_status).toBe('cancelled')
     expect(json.assignment.driver_id).toBe(driverId)
-    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+    expect(stubPushGnetForTransition).not.toHaveBeenCalled()
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining('[assign] status changed concurrently'),
       expect.anything(),
@@ -832,17 +942,24 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
     errorSpy.mockRestore()
   })
 
-  it('Test D: GNet reassign no push (D-07) — pushGnetStatus NOT called on reassign', async () => {
-    // booking status: 'assigned', booking_source: 'gnet' → reassign, no GNet push
-    // makeFullAssignMock handles the 5b-bis status fetch now
-    makeFullAssignMock({ status: 'assigned', booking_source: 'gnet' }, { includeBookingsUpdate: true })
+  it('Test D: GNet reassign (D-07) — one push of the current status as an update, assign reassign log prefix', async () => {
+    // booking status: 'assigned', booking_source: 'gnet' → reassign: the partner must see the new chauffeur
+    makeFullAssignMock({ status: 'assigned', booking_source: 'gnet', amount_eur: 150 }, { includeBookingsUpdate: true })
 
     const res = await assignPost(makeAssignRequest({ driver_id: driverId }), {
       params: Promise.resolve({ id: bookingId }),
     })
     expect(res.status).toBe(201)
     await new Promise((r) => setTimeout(r, 10))
-    expect(stubPushGnetStatus).not.toHaveBeenCalled()
+    expect(stubPushGnetForTransition).toHaveBeenCalledTimes(1)
+    expect(stubPushGnetForTransition).toHaveBeenCalledWith({
+      bookingId,
+      bookingSource: 'gnet',
+      status: 'assigned',
+      amountEur: 150,
+      logTag: '[assign:gnet-reassign]',
+      kind: 'update',
+    })
   })
 
   it('Test E: disallowed transition — pending booking, assignment insert succeeds, status untouched', async () => {
@@ -869,6 +986,10 @@ describe('DRIVER-ASSIGN-02: bookings.driver_id + status transition (D-04, D-05, 
         const singleFn = vi.fn().mockResolvedValue({ data: mockBooking, error: null })
         return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else if (callCount === 3) {
+        // drivers.is_test, read on its own (100-09)
+        const maybeSingleFn = vi.fn().mockResolvedValue({ data: { is_test: false }, error: null })
+        return { select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: maybeSingleFn }) }) }
+      } else if (callCount === 4) {
         const singleFn = vi.fn().mockResolvedValue({ data: mockAssignment, error: null })
         return { insert: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: singleFn }) }) }
       } else {

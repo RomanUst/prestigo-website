@@ -4,6 +4,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
  * Phase 94 plan 94-09 (D-09, D-11, D-12, D-18; DCAB-11, DCAB-12).
  * Part 1: the cabinet offer email and the offer push payload (real lib/email.ts, resend mocked).
  * Part 2: the admin assign route branch on drivers.cabinet_enabled.
+ *
+ * Phase 100 plan 100-09 (D-08, D-09): the offer path asks the test-flag rule before it sends, and the test driver on a
+ * test reservation gets the same notices a real driver gets on a real booking.
  */
 
 const h = vi.hoisted(() => ({
@@ -15,7 +18,15 @@ const h = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
   logEmail: vi.fn(),
+  canNotify: vi.fn(),
 }))
+
+// The real rules; canNotifyDriver is wrapped so a test can see its input and make it answer no.
+vi.mock('@/lib/gnet-test-flag', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/gnet-test-flag')>()
+  h.canNotify.mockImplementation(actual.canNotifyDriver)
+  return { ...actual, canNotifyDriver: h.canNotify }
+})
 
 vi.mock('resend', () => ({
   Resend: function MockResend() {
@@ -289,6 +300,34 @@ describe('notifyCabinetDriverOfOffer (never rejects)', () => {
     spy.mockRestore()
   })
 
+  it('D-08: a test driver on a test reservation gets the offer email and the push as a real driver does', async () => {
+    const { notifyCabinetDriverOfOffer } = await loadActual()
+    const offer = { supabase, driverId: 'd1', assignmentId: ASSIGNMENT_ID, email: offerData() }
+
+    await notifyCabinetDriverOfOffer({ ...offer, testFlags: { bookingIsTest: false, driverIsTest: false } })
+    await notifyCabinetDriverOfOffer({ ...offer, testFlags: { bookingIsTest: true, driverIsTest: true } })
+
+    expect(h.resendSend).toHaveBeenCalledTimes(2)
+    expect(h.resendSend.mock.calls[1][0]).toEqual(h.resendSend.mock.calls[0][0])
+    expect(h.pushSend).toHaveBeenCalledTimes(2)
+    expect(h.pushSend.mock.calls[1][2]).toEqual(h.pushSend.mock.calls[0][2])
+  })
+
+  it('D-09: a driver who is not a test driver gets neither email nor push about a test reservation', async () => {
+    const { notifyCabinetDriverOfOffer } = await loadActual()
+    await expect(
+      notifyCabinetDriverOfOffer({
+        supabase,
+        driverId: 'd1',
+        assignmentId: ASSIGNMENT_ID,
+        email: offerData(),
+        testFlags: { bookingIsTest: true, driverIsTest: false },
+      }),
+    ).resolves.toBeUndefined()
+    expect(h.resendSend).not.toHaveBeenCalled()
+    expect(h.pushSend).not.toHaveBeenCalled()
+  })
+
   it('swallows a throwing push', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     h.pushSend.mockRejectedValue(new Error('push down'))
@@ -330,7 +369,12 @@ const booking = {
   pickup_offset_min: null,
 }
 
-function setupRoute(opts: { driver: Record<string, unknown>; flags?: unknown }) {
+function setupRoute(opts: {
+  driver: Record<string, unknown>
+  flags?: unknown
+  bookingIsTest?: boolean
+  driverIsTest?: boolean
+}) {
   const assignment = { id: ASSIGNMENT_ID, driver_id: driverId, status: 'pending', token: assignmentToken, trip_token: tripToken }
   let n = 0
   h.from.mockImplementation(() => {
@@ -339,9 +383,15 @@ function setupRoute(opts: { driver: Record<string, unknown>; flags?: unknown }) 
       return { select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: opts.driver, error: null }) }) }) }
     }
     if (n === 2) {
-      return { select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: booking, error: null }) }) }) }
+      const row = { ...booking, is_test: opts.bookingIsTest ?? false }
+      return { select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: row, error: null }) }) }) }
     }
     if (n === 3) {
+      // drivers.is_test, read on its own (100-09)
+      const row = { is_test: opts.driverIsTest ?? false }
+      return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: row, error: null }) }) }) }
+    }
+    if (n === 4) {
       return { insert: () => ({ select: () => ({ single: () => Promise.resolve({ data: assignment, error: null }) }) }) }
     }
     return {
@@ -427,6 +477,47 @@ describe('assign route: cabinet branch (D-18, D-15, D-09)', () => {
     })
   })
 
+  it.each([
+    ['a test driver on a test reservation', true],
+    ['a real driver on a real booking', false],
+  ])('%s: the cabinet notice goes out with the two flags', async (_label, isTest) => {
+    setupRoute({
+      driver: { id: driverId, name: 'John', email: 'driver@example.com', cabinet_enabled: true },
+      bookingIsTest: isTest,
+      driverIsTest: isTest,
+    })
+    const res = await runAssign()
+    expect(res.status).toBe(201)
+    expect(h.canNotify).toHaveBeenCalledWith({ bookingIsTest: isTest, driverIsTest: isTest })
+    expect(h.notifyStub).toHaveBeenCalledTimes(1)
+    expect(h.notifyStub.mock.calls[0][0].testFlags).toEqual({ bookingIsTest: isTest, driverIsTest: isTest })
+  })
+
+  it('a test driver without a cabinet gets the token email on a test reservation (D-08)', async () => {
+    setupRoute({
+      driver: { id: driverId, name: 'John', email: 'driver@example.com', cabinet_enabled: false },
+      bookingIsTest: true,
+      driverIsTest: true,
+    })
+    const res = await runAssign()
+    expect(res.status).toBe(201)
+    expect(h.assignmentEmail).toHaveBeenCalledTimes(1)
+    expect(h.assignmentEmail.mock.calls[0][0]).toMatchObject({ driverEmail: 'driver@example.com', bookingId })
+  })
+
+  it.each([
+    ['a cabinet driver', true],
+    ['a driver without a cabinet', false],
+  ])('the rule says no for %s: nothing is sent and no email is logged', async (_label, cabinet) => {
+    h.canNotify.mockReturnValueOnce(false)
+    setupRoute({ driver: { id: driverId, name: 'John', email: 'driver@example.com', cabinet_enabled: cabinet } })
+    const res = await runAssign()
+    expect(res.status).toBe(201)
+    expect(h.logEmail).not.toHaveBeenCalled()
+    expect(h.notifyStub).not.toHaveBeenCalled()
+    expect(h.assignmentEmail).not.toHaveBeenCalled()
+  })
+
   it('notification_flags.driver_assigned === false suppresses both', async () => {
     setupRoute({
       driver: { id: driverId, name: 'John', email: 'driver@example.com', cabinet_enabled: true },
@@ -453,7 +544,8 @@ describe('assign route: cabinet branch (D-18, D-15, D-09)', () => {
     const res = await runAssign()
     expect(res.status).toBe(201)
     const json = await res.json()
-    expect(json.assignment).toEqual({ id: ASSIGNMENT_ID, driver_id: driverId, status: 'pending' })
+    // Phase 98: the answer also names the vehicle of the assignment (none on this site booking)
+    expect(json.assignment).toEqual({ id: ASSIGNMENT_ID, driver_id: driverId, status: 'pending', vehicle_id: null })
     expect(json.booking_status).toBe('pending')
     spy.mockRestore()
   })

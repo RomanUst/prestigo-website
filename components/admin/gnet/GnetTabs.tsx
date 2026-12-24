@@ -4,11 +4,12 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
 // Tab links of the admin "GNet" section. These are route links (nav + aria-current), not an ARIA tablist:
-// each tab is its own page, and later phases append more links here.
+// each tab is its own page.
 
 const TABS = [
   { href: '/admin/gnet/partners', label: 'Partners' },
   { href: '/admin/gnet/vehicle-types', label: 'Vehicle types' },
+  { href: '/admin/gnet/exchange-log', label: 'Exchange log' },
 ] as const
 
 export default function GnetTabs() {

@@ -83,7 +83,7 @@ const BOOKING = 'b1'
 const PHONE_A = '+420 111 222 333'
 const PHONE_B = '+420 444 555 666'
 
-function seed(opts: { bookingStatus?: string; bookingDriverId?: string | null; gnet?: boolean; clientPhone?: string; notes?: Row[]; passengers?: Row[] } = {}) {
+function seed(opts: { bookingStatus?: string; bookingDriverId?: string | null; gnet?: boolean; clientPhone?: string; notes?: Row[]; passengers?: Row[]; isTest?: boolean } = {}) {
   const gnet = opts.gnet ?? true
   h.tables = {
     driver_assignments: [
@@ -116,6 +116,8 @@ function seed(opts: { bookingStatus?: string; bookingDriverId?: string | null; g
         client_last_name: gnet ? 'Partner' : 'Novak',
         client_phone: opts.clientPhone ?? (gnet ? 'unknown' : PHONE_A),
         special_requests: 'OFFICE ONLY LINE: account A-100',
+        // A row without the column is not a test trip.
+        ...(opts.isTest === undefined ? {} : { is_test: opts.isTest }),
       },
     ],
     booking_passengers:
@@ -448,5 +450,40 @@ describe('unchanged parts', () => {
     expect(getByTestId('accept-decline')).toBeTruthy()
     const price = labelValuePairs(container).find(([l]) => l === 'Price')
     expect(price?.[1]).toMatch(/Kč|CZK/)
+  })
+})
+
+// Phase 100 plan 100-21 (CERT-01, D-10, S9): a driver without the cabinet sees the test mark on the accept page.
+describe('test trip mark (D-10)', () => {
+  it('the booking select of the page reads is_test', async () => {
+    seed()
+    await renderPage()
+    const own = h.selects.filter((s) => s.table === 'bookings')[0].select ?? ''
+    expect(own.split(',').map((c) => c.trim())).toContain('is_test')
+  })
+
+  it("a test trip has 'Booking / Test trip' as the first row and the rest of the grid unchanged", async () => {
+    seed({ isTest: false })
+    const plain = await renderPage()
+    const plainRows = labelValuePairs(plain.container)
+    plain.unmount()
+
+    seed({ isTest: true })
+    const test = await renderPage()
+    const testRows = labelValuePairs(test.container)
+    expect(testRows[0]).toEqual(['Booking', 'Test trip'])
+    expect(testRows.slice(1)).toEqual(plainRows)
+  })
+
+  it.each([
+    ['is_test false', { isTest: false }],
+    ['no column', {}],
+  ])('a trip that is not test has no such row (%s)', async (_name, opts) => {
+    seed(opts)
+    const { container } = await renderPage()
+    const rows = labelValuePairs(container)
+    expect(rows[0][0]).toBe('Date')
+    expect(rows.map(([label]) => label)).not.toContain('Booking')
+    expect(container.textContent ?? '').not.toContain('Test trip')
   })
 })

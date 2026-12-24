@@ -20,6 +20,7 @@ import {
   sortNotesForDisplay,
   type DisplayNoteScope,
 } from '@/lib/reservation-display'
+import { TEST_SENDER_LABEL } from '@/lib/gnet-test-flag'
 
 // Phase 95 (MAP-01, MAP-02, D-15): the GNet-only pieces of a booking, shared by the detail panel, the list and the
 // board. Presentational only. Partner-supplied text (type, account name, account number) is rendered as React text
@@ -30,6 +31,9 @@ const mutedLabel: React.CSSProperties = { fontSize: 'var(--admin-fs-label)', col
 
 /** A price still counts as "calculating" for this long after intake (UI-SPEC price marker). */
 const CALCULATING_WINDOW_MS = 120_000
+
+/** Open statuses from the confirmation on: the database writes no calculated price any more (Phase 99, D-18). */
+const PRICE_LOCKED_STATUSES: ReadonlySet<string> = new Set(['confirmed', 'assigned', 'en_route', 'on_location', 'on_board'])
 
 /** True for a GNet booking with no price yet: amount_eur null and amount_czk 0 (D-15). Strict, so a real 0 never matches. */
 export function gnetHasNoPrice(
@@ -550,7 +554,8 @@ export function GnetNotesBlock({
 
 /**
  * The partner of a GNet booking: name (account number when the name is empty), the account number beneath in
- * monospace, the New partner chip and the review link while the partner is in review. Renders nothing without a partner.
+ * monospace, the Test sender chip for a test sender, the New partner chip and the review link while the partner is in
+ * review. Renders nothing without a partner.
  */
 export function GnetPartnerValue({ booking }: { booking: Pick<AdminBooking, 'id' | 'gnet'> }) {
   const partner = booking.gnet?.partner
@@ -568,6 +573,11 @@ export function GnetPartnerValue({ booking }: { booking: Pick<AdminBooking, 'id'
         </span>
       )}
       {partner.is_service_record && <BadgeShell family="neutral" label="Service record" />}
+      {partner.is_test && (
+        <span data-testid={`gnet-test-sender-${booking.id}`}>
+          <BadgeShell family="neutral" label={TEST_SENDER_LABEL} />
+        </span>
+      )}
       {inReview && (
         <>
           <span data-testid={`gnet-new-partner-${booking.id}`}>
@@ -597,7 +607,7 @@ export function GnetPriceMarker({
   now,
   withHelper = false,
 }: {
-  booking: Pick<AdminBooking, 'id' | 'booking_source' | 'amount_eur' | 'amount_czk' | 'created_at' | 'gnet'>
+  booking: Pick<AdminBooking, 'id' | 'booking_source' | 'amount_eur' | 'amount_czk' | 'created_at' | 'gnet' | 'status'>
   now?: number
   withHelper?: boolean
 }) {
@@ -620,6 +630,8 @@ export function GnetPriceMarker({
 
   if (!hasNoPrice) return null
   const label = calculating ? 'Calculating...' : 'Price not calculated'
+  // A calculation that ended after the confirmation is not retried, whatever stopped it.
+  const locked = booking.gnet?.price_calc_state === 'failed' && PRICE_LOCKED_STATUSES.has(booking.status)
   return (
     <div style={{ marginBottom: '8px' }}>
       <span data-testid={`gnet-price-marker-${booking.id}`} title={label}>
@@ -627,7 +639,9 @@ export function GnetPriceMarker({
       </span>
       {withHelper && (
         <div style={{ ...mutedLabel, marginTop: '4px', ...wrapText }}>
-          The distance service did not answer. It is retried automatically. You can also enter the partner price below.
+          {locked
+            ? 'No price is calculated automatically once a booking is confirmed. Enter the partner price below.'
+            : 'The distance service did not answer. It is retried automatically. You can also enter the partner price below.'}
         </div>
       )}
     </div>

@@ -18,6 +18,9 @@ const { world, mockResendSend, mockAlert, emailLog, deferred } = vi.hoisted(() =
     stripe: null as unknown,
     assignments: [] as Array<Record<string, unknown>>,
     assignmentsError: false,
+    assignmentSelects: [] as string[],
+    driverFlag: { isTest: false, readFails: false },
+    driverFlagReads: [] as string[],
     openFeeCaseFails: false,
   },
   mockResendSend: vi.fn(),
@@ -40,12 +43,31 @@ async function advanceRpc(args: Record<string, unknown>) {
 /** driver_assignments is not part of the payments fake: a minimal select().eq().eq() chain over world.assignments. */
 function assignmentsQuery() {
   const chain = {
-    select: () => chain,
+    select: (cols?: string) => {
+      world.assignmentSelects.push(String(cols ?? ''))
+      return chain
+    },
     eq: () => chain,
     then: (resolve: (v: unknown) => unknown) =>
       Promise.resolve(
         world.assignmentsError ? { data: null, error: { message: 'down' } } : { data: world.assignments, error: null },
       ).then(resolve),
+  }
+  return chain
+}
+
+/** Phase 100 (D-09): the one-column drivers.is_test read of the send-time rule. */
+function driverFlagQuery() {
+  const chain = {
+    select: () => chain,
+    eq: (_column: string, id: string) => {
+      world.driverFlagReads.push(id)
+      return chain
+    },
+    maybeSingle: async () =>
+      world.driverFlag.readFails
+        ? { data: null, error: { code: '42703' } }
+        : { data: { is_test: world.driverFlag.isTest }, error: null },
   }
   return chain
 }
@@ -58,7 +80,11 @@ vi.mock('next/server', async (importActual) => ({
 }))
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: () => ({
-    from: (table: string) => (table === 'driver_assignments' ? assignmentsQuery() : world.db.client.from(table)),
+    from: (table: string) => {
+      if (table === 'driver_assignments') return assignmentsQuery()
+      if (table === 'drivers') return driverFlagQuery()
+      return world.db.client.from(table)
+    },
     rpc: (name: string, args?: Record<string, unknown>) =>
       name === 'advance_booking_status' ? advanceRpc(args ?? {}) : world.db.client.rpc(name, args),
   }),
@@ -194,8 +220,9 @@ async function paidPi(amount = 10000): Promise<string> {
 const ACCEPTED_DRIVER = [
   {
     status: 'accepted',
+    driver_id: 'drv-1',
     trip_token: 'tok-1234',
-    drivers: { name: 'Petr Novak', email: DRIVER_EMAIL, vehicle_info: 'Mercedes V-Class' },
+    drivers: { name: 'Petr Novak', email: DRIVER_EMAIL },
   },
 ]
 
@@ -208,6 +235,9 @@ beforeEach(() => {
   world.stripe = fake.stripe
   world.assignments = []
   world.assignmentsError = false
+  world.assignmentSelects = []
+  world.driverFlag = { isTest: false, readFails: false }
+  world.driverFlagReads = []
   world.openFeeCaseFails = false
   emailLog.clear()
   deferred.length = 0
@@ -350,6 +380,9 @@ describe('the assigned driver (D-03, T-89-29)', () => {
     expect(mail.html).not.toContain('Anna')
     expect(mail.html).not.toContain('Ivanova')
     expect(mail.html).not.toMatch(/€|EUR|CZK|Kč|\bfee\b|amount/i)
+    // Phase 98 (D-02, 96 D-06): the driver lookup reads no vehicle column and the cancel mail prints no vehicle.
+    expect(world.assignmentSelects).toEqual(['status, driver_id, trip_token, drivers!inner(name, email)'])
+    expect(mail.html).not.toMatch(/Vehicle|V-Class|E-Class|plate/i)
     expect(mail.replyTo).toBeUndefined()
   })
 
@@ -369,7 +402,7 @@ describe('the assigned driver (D-03, T-89-29)', () => {
   })
 
   it('a driver who only has a pending offer gets none', async () => {
-    world.assignments = [{ status: 'pending', trip_token: 'tok-x', drivers: { name: 'P', email: DRIVER_EMAIL, vehicle_info: '' } }]
+    world.assignments = [{ status: 'pending', trip_token: 'tok-x', drivers: { name: 'P', email: DRIVER_EMAIL } }]
     await run('admin_client', LATE_NOW)
     await drain()
     expect(sentTo(DRIVER_EMAIL)).toHaveLength(0)
@@ -401,6 +434,58 @@ describe('the assigned driver (D-03, T-89-29)', () => {
     expect(again).toMatchObject({ kind: 'ok', money: 'kept' })
     await expect(drain()).resolves.toBeUndefined()
     expect(row().status).toBe('cancelled')
+  })
+})
+
+// ── The driver and the test flags (Phase 100 plan 100-12, D-08, D-09) ──────────────────────────────────────────────
+
+describe('D-09: the driver cancel mail and the test flags', () => {
+  const cancel = async () => {
+    world.assignments = ACCEPTED_DRIVER
+    const result = await run('admin_client', LATE_NOW)
+    await drain()
+    return result
+  }
+  const driverLogged = () => emailLog.has(`${ID}|driver_cancelled|${DRIVER_EMAIL}`)
+
+  it('a test booking with a real driver: no driver mail, everything else of the cancel as before', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    seed({ is_test: true })
+
+    const result = await cancel()
+
+    expect(result).toMatchObject({ kind: 'ok', outcome: 'late', money: 'kept' })
+    expect(row().status).toBe('cancelled')
+    expect(sentTo(DRIVER_EMAIL)).toHaveLength(0)
+    expect(driverLogged()).toBe(false)
+    expect(world.driverFlagReads).toEqual(['drv-1'])
+    expect(sentTo(CLIENT_EMAIL)).toHaveLength(1)
+    expect(mockAlert).toHaveBeenCalledTimes(1)
+    expect(mockAlert.mock.calls[0][0]).toBe('fee_decision_needed')
+    expect(log).toHaveBeenCalledWith(`[cancel] driver notice skipped booking=${ID} code=test_booking_real_driver`)
+    log.mockRestore()
+  })
+
+  it('D-08: a test driver on a test booking is told as usual', async () => {
+    seed({ is_test: true })
+    world.driverFlag.isTest = true
+    await cancel()
+    expect(sentTo(DRIVER_EMAIL)).toHaveLength(1)
+    expect(driverLogged()).toBe(true)
+  })
+
+  it('a real booking with a real driver is told as before, with no driver flag read', async () => {
+    seed({ is_test: false })
+    await cancel()
+    expect(sentTo(DRIVER_EMAIL)).toHaveLength(1)
+    expect(world.driverFlagReads).toEqual([])
+  })
+
+  it('a failed driver flag read allows the mail', async () => {
+    seed({ is_test: true })
+    world.driverFlag.readFails = true
+    await cancel()
+    expect(sentTo(DRIVER_EMAIL)).toHaveLength(1)
   })
 })
 

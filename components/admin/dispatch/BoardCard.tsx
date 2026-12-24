@@ -3,14 +3,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import { useBookingPanel } from '../BookingPanelProvider'
-import { STATUS_LABELS, gnetDisplay, showsPaymentBadge, tourDisplay, vehicleClassMap, type AdminBooking } from '../bookingTypes'
+import { NO_VEHICLE_HELPER, STATUS_LABELS, VEHICLE_UNREAD_TEXT, gnetDisplay, lacksVehicle, showsPaymentBadge, tourDisplay, vehicleClassMap, vehicleUnread, type AdminBooking } from '../bookingTypes'
 import { GnetPriceMarker, gnetHasNoPrice } from '../gnet/GnetBookingBits'
+import { GnetPushMarker } from '../gnet/GnetPushMarker'
+import { GnetPartnerChangeMarker } from '../gnet/GnetPartnerChangeMarker'
+import { GnetPositionMarker, positionNeedsMarker } from '../gnet/GnetPositionLine'
+import { GnetTestBadge } from '../gnet/GnetTestBadge'
 import { STATUS_CONFLICT_STYLE } from '../statusConflict'
 import { BadgeShell } from '../StatusBadge'
 import { PaymentStateBadge } from '../PaymentStateBadge'
 import { FeeCaseBadge, CashChip, hasPendingFeeCase } from '../FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from '../NoShowBanner'
-import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { uiTransitionsFor } from '@/lib/booking-transitions'
+import { vehicleShortLabel } from '@/lib/fleet'
+import { GNET_PUSH_MARKER_LABELS, gnetPushMarkers } from '@/lib/gnet-push-state'
+import { PARTNER_CHANGE_MARKER_LABELS, partnerChangeMarkers } from '@/lib/gnet-partner-change'
 import { collapseFlags, pickupLabel } from './boardModel'
 import {
   OVER_CAPACITY_LABEL,
@@ -21,6 +28,7 @@ import {
   overCapacityHelper,
   passengerDisplayName,
 } from '@/lib/reservation-display'
+import { isTestBooking } from '@/lib/gnet-test-flag'
 
 // Phase 90 plan 07 (D-06, D-09): one booking on the board. The card opens the shared side panel on a click, and its
 // "..." menu is the keyboard and touch path to every move the drag gesture offers. Moves are never applied here:
@@ -46,7 +54,7 @@ function CardMenu({ booking }: { booking: AdminBooking }) {
   const menuRef = useRef<HTMLDivElement>(null)
 
   // Only the targets UI_TRANSITIONS offers for this status, in its order; terminal statuses get "Open" only.
-  const targets = UI_TRANSITIONS[booking.status] ?? []
+  const targets = uiTransitionsFor(booking)
 
   const close = useCallback((returnFocus: boolean) => {
     setOpen(false)
@@ -246,6 +254,14 @@ function leadLabelOf(b: AdminBooking): string {
   })
 }
 
+// Phase 99: the partner-change marks that are also board flags, with their flag keys, in marker order.
+const PARTNER_BOARD_FLAGS = [
+  ['partner_cancel_refused', 'gnet-partner-cancel-refused'],
+  ['partner_update_refused', 'gnet-partner-update-refused'],
+  ['partner_changed', 'gnet-partner-changed'],
+  ['driver_not_seen', 'gnet-driver-not-seen'],
+] as const
+
 /** D-06 attention flags in their fixed order; the Fee decision badge is never shown for a GNet (partner) booking. */
 export function flagsOf(b: AdminBooking): CardFlag[] {
   const flags: CardFlag[] = []
@@ -264,6 +280,33 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
         </span>
       ),
     })
+    // Phase 97 (D-09, D-19): a failed push or a refused cancel is red on the board. Awaiting close and declined (D-15, D-03)
+    // show in the bookings list and the booking view only.
+    const pushMarkers = gnetPushMarkers(b.gnet?.push)
+    for (const marker of ['push_failed', 'cancel_refused'] as const) {
+      if (!pushMarkers.includes(marker)) continue
+      flags.push({
+        key: marker === 'push_failed' ? 'gnet-push-failed' : 'gnet-cancel-refused',
+        label: GNET_PUSH_MARKER_LABELS[marker],
+        node: <GnetPushMarker booking={b} only={[marker]} />,
+      })
+    }
+    // Phase 101 (D-31): no driver position at GNet for two minutes, or the phone does not share it. It sits with the
+    // other delivery problems, after the push chips.
+    if (positionNeedsMarker(b.gnet?.position)) {
+      flags.push({ key: 'gnet-no-position', label: 'No position', node: <GnetPositionMarker booking={b} /> })
+    }
+    // Phase 99 (D-05, D-07, D-13, D-16): a refused partner cancel or change, a change not reviewed yet and a change the
+    // driver has not seen. Check the price and Cancelled by partner stay on the list and the booking view.
+    const partnerMarkers = partnerChangeMarkers(b.gnet?.partner_changes)
+    for (const [marker, key] of PARTNER_BOARD_FLAGS) {
+      if (!partnerMarkers.includes(marker)) continue
+      flags.push({
+        key,
+        label: PARTNER_CHANGE_MARKER_LABELS[marker],
+        node: <GnetPartnerChangeMarker booking={b} only={[marker]} />,
+      })
+    }
     // Phase 95 (MAP-01, D-08): a dispatched class that differs from what the partner asked for.
     if (gnetDisplay(b).substitution) {
       flags.push({
@@ -291,6 +334,30 @@ export function flagsOf(b: AdminBooking): CardFlag[] {
         ),
       })
     }
+  }
+  // Phase 98 (D-06): appended last, after the GNet chips, so the 3-shown + "+N" collapse keeps the older flags in front.
+  if (lacksVehicle(b)) {
+    flags.push({
+      key: 'no-vehicle',
+      label: 'No vehicle',
+      node: (
+        <span data-testid={`board-no-vehicle-${b.id}`} title={NO_VEHICLE_HELPER}>
+          <BadgeShell family="amber" label="No vehicle" />
+        </span>
+      ),
+    })
+  }
+  // Phase 100: the same place when the car could not be read, so the card does not claim there is none.
+  if (vehicleUnread(b)) {
+    flags.push({
+      key: 'vehicle-unread',
+      label: 'Vehicle not read',
+      node: (
+        <span data-testid={`board-vehicle-unread-${b.id}`} title={VEHICLE_UNREAD_TEXT}>
+          <BadgeShell family="neutral" label="Vehicle not read" />
+        </span>
+      ),
+    })
   }
   return flags
 }
@@ -350,6 +417,12 @@ function CardContent({
         </div>
         {menu && <CardMenu booking={booking} />}
       </div>
+      {/* Phase 100 (D-12, A-12): its own row, not a flag, so it uses none of the three places and never hides in +N. */}
+      {isTestBooking(booking) && (
+        <div data-testid={`board-test-${booking.id}`}>
+          <GnetTestBadge booking={booking} testId={`board-test-badge-${booking.id}`} style={{ marginLeft: 0 }} />
+        </div>
+      )}
       <div style={{ overflowWrap: 'anywhere' }}>
         {booking.origin_address} to {booking.destination_address}
       </div>
@@ -363,7 +436,8 @@ function CardContent({
         {/* Pitfall 8: the name comes from driver_id; a driver id the list does not know still reads as assigned. */}
         {booking.driver_id ? (driverName ?? 'Assigned driver') : 'Not assigned'}
         {' · '}
-        {vehicleClassMap[booking.vehicle_class] ?? booking.vehicle_class}
+        {/* Phase 98 (D-02): the assigned car when there is one, else the booked class. */}
+        {booking.trip_vehicle ? vehicleShortLabel(booking.trip_vehicle) : (vehicleClassMap[booking.vehicle_class] ?? booking.vehicle_class)}
       </div>
       {showsPaymentBadge(booking) && (
         <div>

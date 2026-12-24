@@ -11,10 +11,15 @@
 //
 // Env: GOOGLE_CALENDAR_ID, GOOGLE_CALENDAR_SA_EMAIL, GOOGLE_CALENDAR_SA_KEY
 // (PEM private key; literal "\n" sequences are accepted).
+// Optional: GOOGLE_CALENDAR_TEST_ID, a second calendar shared with the same
+// service account. A test reservation (bookings.is_test) is never an event in
+// the operator's calendar; it is mirrored to this one when set, else nowhere.
+// A missing booking row is removed from both, since it may have been a test one.
 
 import { createSign } from 'crypto'
 import { createSupabaseServiceClient } from '@/lib/supabase'
-import { formatVehicleLabel, getAcceptedDriver } from '@/lib/email'
+import { formatVehicleLabel } from '@/lib/email'
+import { pickTripAssignment, vehicleLabel } from '@/lib/fleet'
 import { loadStopsSafe } from '@/lib/booking-stops'
 import { loadReservationContentSafe, type OfficeReservationContent } from '@/lib/reservation-content'
 import {
@@ -43,6 +48,8 @@ const TIME_ZONE = 'Europe/Prague'
 
 interface CalendarConfig {
   calendarId: string
+  /** Phase 100 (D-07): the calendar of test reservations; null when not set, blank, or the office calendar itself. */
+  testCalendarId: string | null
   email: string
   privateKey: string
 }
@@ -52,7 +59,10 @@ function getConfig(): CalendarConfig | null {
   const email = process.env.GOOGLE_CALENDAR_SA_EMAIL
   const key = process.env.GOOGLE_CALENDAR_SA_KEY
   if (!calendarId || !email || !key) return null
-  return { calendarId, email, privateKey: key.replace(/\\n/g, '\n') }
+  const testId = process.env.GOOGLE_CALENDAR_TEST_ID?.trim() || null
+  // The office calendar named as the test calendar would put robot bookings into it, so it counts as not set.
+  const testCalendarId = testId && testId.toLowerCase() !== calendarId.trim().toLowerCase() ? testId : null
+  return { calendarId, testCalendarId, email, privateKey: key.replace(/\\n/g, '\n') }
 }
 
 export function isCalendarSyncConfigured(): boolean {
@@ -126,6 +136,8 @@ export interface CalendarBooking {
   extra_child_seat: boolean | null
   extra_meet_greet: boolean | null
   driver_name?: string
+  /** Phase 98 (D-02, D-07): the full label of the fleet vehicle on the current assignment; absent when the trip has none. Office only. */
+  car_label?: string
   /** Phase 91 (STOP-05): the airport landing kept beside the pickup; null / absent for a booking without one. */
   landing?: { date: string; time: string; offsetMin: number } | null
   /** Phase 91 (STOP-04): the stored stops in order; absent or empty for a booking without stops. */
@@ -270,6 +282,7 @@ export function buildCalendarEvent(b: CalendarBooking) {
         `Stop ${s.position}: ${s.address ? indentLines(s.address) : 'pinned on the map'}${s.waitMinutes > 0 ? ` (wait ${s.waitMinutes} min)` : ''}`,
     ),
     `Vehicle: ${formatVehicleLabel(b.vehicle_class)}`,
+    b.car_label ? `Car: ${indentLines(b.car_label)}` : null,
     `Passengers: ${b.passengers ?? '-'} · Luggage: ${b.luggage ?? '-'}`,
     b.flight_number ? `Flight: ${indentLines(b.flight_number)}${b.terminal ? ` (T${indentLines(b.terminal)})` : ''}` : null,
     extras ? `Extras: ${extras}` : null,
@@ -302,6 +315,15 @@ export function buildCalendarEvent(b: CalendarBooking) {
 export type CalendarSyncResult =
   | { action: 'upserted' | 'deleted' | 'skipped'; reason?: string }
 
+/** Deletes one event. 404 (never created) and 410 (already deleted) count as done, and give false. */
+async function deleteEvent(url: string, headers: Record<string, string>): Promise<boolean> {
+  const res = await fetch(url, { method: 'DELETE', headers })
+  if (!res.ok && res.status !== 404 && res.status !== 410) {
+    throw new Error(`Calendar delete failed: ${res.status}`)
+  }
+  return res.ok
+}
+
 export async function syncBookingToCalendar(bookingId: string): Promise<CalendarSyncResult> {
   const cfg = getConfig()
   if (!cfg) return { action: 'skipped', reason: 'not_configured' }
@@ -315,7 +337,8 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
       client_first_name, client_last_name, client_phone, client_email,
       flight_number, terminal, special_requests, operator_notes,
       extra_child_seat, extra_meet_greet, landing_date, landing_time, pickup_offset_min,
-      driver_assignments!left(status, drivers(name, email, vehicle_info))
+      driver_id, is_test,
+      driver_assignments!left(id, status, driver_id, created_at, released_at, drivers(name, email), fleet_vehicles(make, model, color, plate))
     `)
     .eq('id', bookingId)
     .maybeSingle()
@@ -323,30 +346,65 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
   if (error) throw new Error(`Booking lookup failed: ${error.message}`)
 
   const token = await getAccessToken(cfg)
-  const eventUrl = `${API_BASE}/calendars/${encodeURIComponent(cfg.calendarId)}/events`
+  const eventsUrlOf = (calendarId: string) => `${API_BASE}/calendars/${encodeURIComponent(calendarId)}/events`
+  const officeEventsUrl = eventsUrlOf(cfg.calendarId)
+  const testEventsUrl = cfg.testCalendarId ? eventsUrlOf(cfg.testCalendarId) : null
   const eventId = calendarEventId(bookingId)
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
 
+  // D-07: a test reservation never has an office event, whatever its status. Only the stored boolean decides.
+  const isTest = (row as { is_test?: boolean | null } | null)?.is_test === true
   const isActive =
     row && CALENDAR_ACTIVE_STATUSES.has(row.status as BookingStatus) && row.pickup_utc
 
-  if (!isActive) {
-    const res = await fetch(`${eventUrl}/${eventId}`, { method: 'DELETE', headers })
-    // 404 = never created, 410 = already deleted
-    if (!res.ok && res.status !== 404 && res.status !== 410) {
-      throw new Error(`Calendar delete failed: ${res.status}`)
-    }
-    return { action: res.ok ? 'deleted' : 'skipped', reason: res.ok ? undefined : 'no_event' }
+  // The calendar this booking's event lives in. For a test reservation the office event is removed first, and the rest
+  // of the sync works on the test calendar only, or ends here when there is none.
+  let eventUrl = officeEventsUrl
+  let removed = false
+  if (isTest) {
+    removed = await deleteEvent(`${officeEventsUrl}/${eventId}`, headers)
+    if (!testEventsUrl) return { action: removed ? 'deleted' : 'skipped', reason: 'test_booking' }
+    eventUrl = testEventsUrl
   }
 
-  const assignments = (row.driver_assignments ?? []) as Array<{ status: string; drivers?: unknown }>
-  const accepted = getAcceptedDriver(assignments)
-  const pending = assignments.find((a) => a.status === 'pending')?.drivers as { name?: string } | undefined
-  const driverName = accepted?.name
-    ? `${accepted.name} (accepted)`
-    : pending?.name
-      ? `${pending.name} (awaiting acceptance)`
-      : undefined
+  if (!isActive) {
+    if (await deleteEvent(`${eventUrl}/${eventId}`, headers)) removed = true
+    // A missing row (purged) may have been a test reservation, so the test calendar is cleaned too.
+    if (!row && testEventsUrl && (await deleteEvent(`${testEventsUrl}/${eventId}`, headers))) removed = true
+    const reason = isTest ? 'test_booking' : removed ? undefined : 'no_event'
+    return { action: removed ? 'deleted' : 'skipped', reason }
+  }
+
+  const assignments = (row.driver_assignments ?? []) as Array<{
+    id: string
+    status: string
+    driver_id: string
+    created_at: string
+    released_at?: string | null
+    drivers?: unknown
+    fleet_vehicles?: unknown
+  }>
+  // Phase 98 (D-02, D-05; 98-21 WR-04): one current assignment feeds the driver line AND the car line, so the event
+  // never names driver A with the car of driver B, and after a switch-off it names neither the released driver nor an
+  // older driver's row. A vehicle change re-syncs through the booking trigger.
+  const currentAssignment = pickTripAssignment(assignments, (row as unknown as { driver_id?: string | null }).driver_id)
+  const currentDriver = currentAssignment?.drivers as { name?: string } | null | undefined
+  const driverName = currentDriver?.name
+    ? currentAssignment?.status === 'accepted'
+      ? `${currentDriver.name} (accepted)`
+      : currentAssignment?.status === 'pending'
+        ? `${currentDriver.name} (awaiting acceptance)`
+        : undefined
+    : undefined
+
+  // The office event names the fleet vehicle of the current assignment (any status: the office sees the car the moment
+  // it is chosen).
+  const embeddedCar = currentAssignment?.fleet_vehicles
+  const car = (Array.isArray(embeddedCar) ? embeddedCar[0] : embeddedCar) as
+    | { make: string; model: string; color: string | null; plate: string }
+    | undefined
+    | null
+  const carLabel = car ? vehicleLabel(car) || undefined : undefined
 
   // Phase 91 (STOP-04, STOP-05): the landing and the stops go into the description. A stops read that fails never blocks
   // the sync: the event is written without the stop lines.
@@ -399,11 +457,14 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
   const body = buildCalendarEvent({
     ...(row as unknown as CalendarBooking),
     driver_name: driverName,
+    car_label: carLabel,
     landing,
     stops,
     drive_minutes_each_way: driveMinutes,
     reservation,
   })
+
+  const upserted: CalendarSyncResult = isTest ? { action: 'upserted', reason: 'test_calendar' } : { action: 'upserted' }
 
   // PUT restores a previously deleted (cancelled) event with the same ID too.
   const put = await fetch(`${eventUrl}/${eventId}`, {
@@ -411,7 +472,7 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
     headers,
     body: JSON.stringify(body),
   })
-  if (put.ok) return { action: 'upserted' }
+  if (put.ok) return upserted
   if (put.status !== 404) throw new Error(`Calendar update failed: ${put.status}`)
 
   const insert = await fetch(eventUrl, {
@@ -420,5 +481,5 @@ export async function syncBookingToCalendar(bookingId: string): Promise<Calendar
     body: JSON.stringify({ id: eventId, ...body }),
   })
   if (!insert.ok) throw new Error(`Calendar insert failed: ${insert.status}`)
-  return { action: 'upserted' }
+  return upserted
 }

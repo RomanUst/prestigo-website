@@ -204,9 +204,14 @@ const nextConfig: NextConfig = {
       // Phase 87 review WR-01: the driver trip URL carries the bearer trip token, so no
       // driver page sends a Referer (the Help page, Chatwoot and analytics never see it).
       // Listed after the global entry, so this Referrer-Policy wins for /driver/*.
+      // Phase 98 (D-16): stop marks store the phone position; same origin only. Listed after the
+      // global entry, so the Permissions-Policy below wins for /driver/* and no other path changes.
       {
         source: "/driver/:path*",
-        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
+        ],
       },
       // Phase 94 (D-09, DCAB-12, T-94-38/40): the cabinet service worker is never served stale (a fix ships on the
       // next load) and has the JavaScript content type. No Service-Worker-Allowed header: the scope stays /driver/.

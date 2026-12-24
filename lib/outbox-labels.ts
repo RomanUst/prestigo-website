@@ -35,6 +35,8 @@ export function outboxEventLabel(eventType: string): string {
       return 'Change request to Chatwoot'
     case 'gnet.price':
       return 'GNet price'
+    case 'gnet.push':
+      return 'GNet push'
     default:
       return eventType
   }
@@ -68,6 +70,21 @@ export function outboxErrorHint(code: string | null): string | null {
   }
   if (code === 'no_waypoint') {
     return 'The partner sent no usable pickup or drop-off place, so no distance could be measured; enter the partner price in the booking.'
+  }
+  if (code === 'price_locked') {
+    return 'The price was already agreed or confirmed, so nothing was changed. If the booking has no price, enter the partner price in the booking.'
+  }
+  if (code === 'reference_superseded') {
+    return 'A newer partner change replaced this calculation. Nothing to do.'
+  }
+  if (code === 'push_exhausted') {
+    return 'GNet did not accept the status after the first try and five retries. Use the re-send button on the booking.'
+  }
+  if (code === 'push_refused') {
+    return 'GNet refused the cancellation. It will not be retried; check the reservation with GNet.'
+  }
+  if (code === 'push_failed' || code === 'push_busy') {
+    return 'The status is retried automatically every minute.'
   }
   if (code === 'unsupported_event') {
     return 'This event type is not handled. Ask for a code fix.'

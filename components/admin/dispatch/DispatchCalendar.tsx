@@ -6,6 +6,7 @@ import { useBookingEvents, useBookingPanel } from '@/components/admin/BookingPan
 import { STATUS_FAMILY, type StatusBadgeVariant } from '@/components/admin/StatusBadge'
 import type { AdminBooking } from '@/components/admin/bookingTypes'
 import { BOOKING_STATUS_LABELS, isBookingStatus } from '@/lib/booking-status'
+import { TEST_BOOKING_LABEL, TEST_MARK, isTestBooking } from '@/lib/gnet-test-flag'
 import { MIN_BLOCK_MIN, calendarWindow, monthGrid, type CalendarView, type Placed } from '@/lib/prague-calendar'
 import { getPragueTodayISO, shiftIsoDate } from '@/lib/prague-date'
 import { serializeCalendarViewCookie, type AdminCalendarView } from '@/lib/admin-shell-prefs'
@@ -73,6 +74,25 @@ function statusLabel(status: string): string {
 
 function routeTitle(b: AdminBooking): string {
   return [b.origin_address, b.destination_address].filter(Boolean).join(' → ')
+}
+
+/**
+ * The texts and the mark of one calendar block or month item. Phase 100 (D-12, A-12): colour already means status and a
+ * block has no room for a chip, so a test reservation is the word TEST before the reference (the ellipsis then cuts the
+ * reference, not the word), a dashed border in the status colour, and the longer title and label. A booking that is not
+ * test reads exactly as before.
+ */
+function calendarMark(b: AdminBooking, startMin: number) {
+  const test = isTestBooking(b)
+  const time = formatMinute(startMin)
+  const status = statusLabel(b.status)
+  return {
+    test,
+    text: `${time} ${test ? `${TEST_MARK} ` : ''}${b.booking_reference}`,
+    title: `${time} ${b.booking_reference} · ${status}${test ? ` · ${TEST_BOOKING_LABEL}` : ''}\n${routeTitle(b)}`,
+    ariaLabel: `${time} ${b.booking_reference}, ${status}${test ? `, ${TEST_BOOKING_LABEL.toLowerCase()}` : ''}`,
+    border: `1px ${test ? 'dashed' : 'solid'} var(--status-${statusFamily(b.status)}-border)`,
+  }
 }
 
 /** The days a day or week view draws, from the fetch window. */
@@ -413,6 +433,7 @@ function CalendarBlock({
   const b = ci.item
   const family = statusFamily(b.status)
   const label = statusLabel(b.status)
+  const mark = calendarMark(b, startMin)
   const height = Math.max(endMin - startMin, MIN_BLOCK_MIN) * PX_PER_MIN
 
   return (
@@ -421,7 +442,10 @@ function CalendarBlock({
       data-testid={`calendar-block-${b.id}`}
       data-start-min={startMin}
       data-end-min={endMin}
-      title={`${formatMinute(startMin)} ${b.booking_reference} · ${label}\n${routeTitle(b)}`}
+      data-test-booking={mark.test ? 'true' : undefined}
+      title={mark.title}
+      // A block is named by its own text; only a test one gets a label that says so in words.
+      aria-label={mark.test ? mark.ariaLabel : undefined}
       onClick={e => onOpen(b, e.currentTarget)}
       style={{
         position: 'absolute',
@@ -439,13 +463,13 @@ function CalendarBlock({
         cursor: 'pointer',
         background: `var(--status-${family}-bg)`,
         color: `var(--status-${family}-fg)`,
-        border: `1px solid var(--status-${family}-border)`,
+        border: mark.border,
         borderRadius: 'var(--admin-radius-sm)',
         opacity: ci.faded ? 0.55 : 1,
       }}
     >
       <span style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 'var(--admin-fw-strong)' }}>
-        {formatMinute(startMin)} {b.booking_reference}
+        {mark.text}
       </span>
       <span style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
         {label}
@@ -577,13 +601,14 @@ function MonthItem({
 }) {
   const b = ci.item
   const family = statusFamily(b.status)
-  const label = statusLabel(b.status)
+  const mark = calendarMark(b, ci.startMin)
   return (
     <button
       type="button"
       data-testid={`calendar-item-${b.id}`}
-      title={`${formatMinute(ci.startMin)} ${b.booking_reference} · ${label}\n${routeTitle(b)}`}
-      aria-label={`${formatMinute(ci.startMin)} ${b.booking_reference}, ${label}`}
+      data-test-booking={mark.test ? 'true' : undefined}
+      title={mark.title}
+      aria-label={mark.ariaLabel}
       onClick={e => onOpen(b, e.currentTarget)}
       style={{
         width: '100%',
@@ -598,12 +623,12 @@ function MonthItem({
         cursor: 'pointer',
         backgroundColor: `var(--status-${family}-bg)`,
         color: `var(--status-${family}-fg)`,
-        border: `1px solid var(--status-${family}-border)`,
+        border: mark.border,
         borderRadius: 'var(--admin-radius-sm)',
         opacity: ci.faded ? 0.55 : 1,
       }}
     >
-      {formatMinute(ci.startMin)} {b.booking_reference}
+      {mark.text}
     </button>
   )
 }

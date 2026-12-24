@@ -80,6 +80,8 @@ beforeEach(() => {
   vi.stubEnv('GOOGLE_CALENDAR_ID', 'ops@group.calendar.google.com')
   vi.stubEnv('GOOGLE_CALENDAR_SA_EMAIL', 'sync@proj.iam.gserviceaccount.com')
   vi.stubEnv('GOOGLE_CALENDAR_SA_KEY', PEM.replace(/\n/g, '\\n'))
+  // Phase 100-08: the optional test calendar is off unless a case sets it.
+  vi.stubEnv('GOOGLE_CALENDAR_TEST_ID', '')
   vi.stubEnv('GCAL_SYNC_SECRET', 'test-secret')
   mockMaybeSingle.mockReset()
   mockSelect.mockReset()
@@ -211,6 +213,133 @@ describe('syncBookingToCalendar', () => {
     expect(JSON.parse(apiCalls()[0].body!).description).toContain('Driver: Petr (awaiting acceptance)')
   })
 
+  // ── Phase 98 plan 98-14: the Car line (D-02, D-07, UI-SPEC S14) ──────────────────────────────────────────────
+  const FLEET_CAR = { make: 'Mercedes-Benz', model: 'E-Class', color: 'Black', plate: '1AB 2345' }
+  const withAssignments = (assignments: unknown[], driverId: string | null = 'drv-1') => ({
+    ...BOOKING,
+    status: 'assigned',
+    driver_id: driverId,
+    driver_assignments: assignments,
+  })
+  const asg = (over: Record<string, unknown> = {}) => ({
+    id: 'asg-1',
+    status: 'accepted',
+    driver_id: 'drv-1',
+    created_at: '2026-10-04T08:00:00Z',
+    released_at: null,
+    drivers: { name: 'Petr', email: 'petr@example.com' },
+    fleet_vehicles: FLEET_CAR,
+    ...over,
+  })
+
+  it('reads the embedded fleet assignment and no free-text vehicle column', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const cols = mockSelect.mock.calls[0][0] as string
+    expect(cols).toContain('fleet_vehicles(make, model, color, plate)')
+    expect(cols).toContain('driver_id')
+    expect(cols).not.toContain('vehicle_info')
+  })
+
+  it('writes "Car: ..." right after the Vehicle line when the current assignment has a vehicle', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([asg()]), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    const lines = description.split('\n')
+    const at = lines.findIndex((l) => l.startsWith('Vehicle:'))
+    expect(lines[at + 1]).toBe('Car: Mercedes-Benz E-Class, Black, 1AB 2345')
+    expect(description).toContain('Driver: Petr (accepted)')
+  })
+
+  it('shows the car of a pending current assignment too, and reads a one-element array embed', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([asg({ status: 'pending', fleet_vehicles: [FLEET_CAR] })]), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Car: Mercedes-Benz E-Class, Black, 1AB 2345')
+    expect(description).toContain('Driver: Petr (awaiting acceptance)')
+  })
+
+  it('writes no Car line without a vehicle, without a driver, or when the vehicle belongs to a replaced driver', async () => {
+    for (const data of [
+      withAssignments([asg({ fleet_vehicles: null })]),
+      withAssignments([], null),
+      withAssignments([asg({ driver_id: 'drv-old', released_at: '2026-10-04T09:00:00Z' })], 'drv-2'),
+    ]) {
+      mockMaybeSingle.mockResolvedValue({ data, error: null })
+      calls.length = 0
+      await syncBookingToCalendar(BOOKING_ID)
+      const description = JSON.parse(apiCalls()[0].body!).description as string
+      expect(description).not.toContain('Car:')
+    }
+  })
+
+  // ── Phase 98 plan 98-21 (WR-04): the driver line and the Car line come from the one current assignment ──────────
+  const CAR_S = { make: 'Mercedes-Benz', model: 'S-Class', color: 'Black', plate: '3EF 4567' }
+  const rowA = (over: Record<string, unknown> = {}) =>
+    asg({ id: 'asg-a', driver_id: 'drv-1', status: 'accepted', created_at: '2026-10-04T08:00:00Z', drivers: { name: 'Petr', email: 'p@example.com' }, fleet_vehicles: FLEET_CAR, ...over })
+  const rowB = (over: Record<string, unknown> = {}) =>
+    asg({ id: 'asg-b', driver_id: 'drv-2', status: 'pending', created_at: '2026-10-04T09:00:00Z', drivers: { name: 'Boris', email: 'b@example.com' }, fleet_vehicles: CAR_S, ...over })
+
+  it('after a driver change names the new driver with the new driver car, never the old driver', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([rowA(), rowB()], 'drv-2'), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: Boris (awaiting acceptance)')
+    expect(description).toContain('Car: Mercedes-Benz S-Class, Black, 3EF 4567')
+    expect(description).not.toContain('Petr')
+    expect(description).not.toContain('E-Class')
+  })
+
+  it('after a driver change with the new driver accepted reads "Boris (accepted)" with his car', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([rowA(), rowB({ status: 'accepted' })], 'drv-2'), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: Boris (accepted)')
+    expect(description).toContain('Car: Mercedes-Benz S-Class, Black, 3EF 4567')
+    expect(description).not.toContain('Petr')
+  })
+
+  it('after a switch-off (newest row declined and released, no booking driver) reads "Driver: not assigned" and has no Car line', async () => {
+    mockMaybeSingle.mockResolvedValue({
+      data: {
+        ...withAssignments(
+          [rowA(), rowB({ status: 'declined', released_at: '2026-10-04T10:00:00Z' })],
+          null,
+        ),
+        status: 'confirmed',
+      },
+      error: null,
+    })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: not assigned')
+    expect(description).not.toContain('Car:')
+    expect(description).not.toContain('Petr')
+  })
+
+  it('a declined current driver reads "Driver: not assigned" and has no Car line', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([rowB({ status: 'declined' })], 'drv-2'), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: not assigned')
+    expect(description).not.toContain('Boris')
+    expect(description).not.toContain('Car:')
+  })
+
+  it('a booking without bookings.driver_id whose only row is live still shows that driver and car (assigned while pending)', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: withAssignments([rowB()], null), error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    const description = JSON.parse(apiCalls()[0].body!).description as string
+    expect(description).toContain('Driver: Boris (awaiting acceptance)')
+    expect(description).toContain('Car: Mercedes-Benz S-Class, Black, 3EF 4567')
+  })
+
+  it('buildCalendarEvent escapes markup in the car label and omits the line without one', () => {
+    const withCar = buildCalendarEvent({ ...BOOKING, car_label: 'Audi <b>A8</b>, Grey, 2AB 3456' })
+    expect(withCar.description).toContain('Car: Audi &lt;b&gt;A8&lt;/b&gt;, Grey, 2AB 3456')
+    expect(buildCalendarEvent(BOOKING).description).not.toContain('Car:')
+  })
+
   it('selects the landing columns and puts the landing and the stops into the event (STOP-04, STOP-05)', async () => {
     mockMaybeSingle.mockResolvedValue({
       data: { ...BOOKING, landing_date: '2026-10-05', landing_time: '09:30', pickup_offset_min: 30 },
@@ -267,6 +396,153 @@ describe('syncBookingToCalendar', () => {
     mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
     responder = () => new Response('', { status: 403 })
     await expect(syncBookingToCalendar(BOOKING_ID)).rejects.toThrow('403')
+  })
+})
+
+// ── Phase 100-08: test reservations (D-07) ──────────────────────────────────
+
+const eventsUrlOf = (calendarId: string) =>
+  `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
+const OFFICE_EVENT_URL = `${eventsUrlOf('ops@group.calendar.google.com')}/${calendarEventId(BOOKING_ID)}`
+const requests = () => apiCalls().map((c) => [c.method, c.url])
+
+describe('a test reservation and the office calendar (100-08)', () => {
+  it('selects is_test in the booking read', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: BOOKING, error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    expect(mockSelect.mock.calls[0][0]).toMatch(/\bis_test\b/)
+  })
+
+  it('only deletes the office event of an active test booking, and never writes one', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, is_test: true }, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted', reason: 'test_booking' })
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+    expect(mockLoadStopsSafe).not.toHaveBeenCalled()
+  })
+
+  it.each([404, 410])('counts a %s answer to that delete as done', async (status) => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, is_test: true }, error: null })
+    responder = () => new Response('', { status })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'skipped', reason: 'test_booking' })
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+
+  it('reports a failed delete of a test booking event', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, is_test: true }, error: null })
+    responder = () => new Response('', { status: 403 })
+    await expect(syncBookingToCalendar(BOOKING_ID)).rejects.toThrow('Calendar delete failed: 403')
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+
+  it.each([
+    ['is_test false', { ...BOOKING, is_test: false }],
+    ['no is_test field', { ...BOOKING }],
+    ['is_test null', { ...BOOKING, is_test: null }],
+  ])('writes a booking with %s to the office calendar as before', async (_label, data) => {
+    mockMaybeSingle.mockResolvedValue({ data, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted' })
+    expect(requests()).toEqual([['PUT', OFFICE_EVENT_URL]])
+    expect(JSON.parse(apiCalls()[0].body!)).toEqual(
+      JSON.parse(JSON.stringify(buildCalendarEvent({ ...BOOKING, stops: [], landing: null }))),
+    )
+  })
+})
+
+const TEST_CALENDAR_ID = 'robot@group.calendar.google.com'
+const TEST_EVENTS_URL = eventsUrlOf(TEST_CALENDAR_ID)
+const TEST_EVENT_URL = `${TEST_EVENTS_URL}/${calendarEventId(BOOKING_ID)}`
+const testRow = (over: Record<string, unknown> = {}) => ({ data: { ...BOOKING, is_test: true, ...over }, error: null })
+
+describe('the optional test calendar (100-08)', () => {
+  beforeEach(() => {
+    vi.stubEnv('GOOGLE_CALENDAR_TEST_ID', TEST_CALENDAR_ID)
+  })
+
+  it('removes an active test booking from the office calendar, then writes the same event to the test calendar', async () => {
+    mockMaybeSingle.mockResolvedValue(testRow())
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'upserted', reason: 'test_calendar' })
+    expect(requests()).toEqual([
+      ['DELETE', OFFICE_EVENT_URL],
+      ['PUT', TEST_EVENT_URL],
+    ])
+    expect(JSON.parse(apiCalls()[1].body!)).toEqual(
+      JSON.parse(JSON.stringify(buildCalendarEvent({ ...BOOKING, stops: [], landing: null }))),
+    )
+  })
+
+  it('inserts into the test calendar with the same event id when the event is not there yet', async () => {
+    mockMaybeSingle.mockResolvedValue(testRow())
+    responder = (c) => new Response('{}', { status: c.method === 'PUT' ? 404 : 200 })
+    await syncBookingToCalendar(BOOKING_ID)
+    expect(requests()[2]).toEqual(['POST', TEST_EVENTS_URL])
+    expect(JSON.parse(apiCalls()[2].body!).id).toBe(calendarEventId(BOOKING_ID))
+  })
+
+  it('removes a test booking that is not active from both calendars', async () => {
+    mockMaybeSingle.mockResolvedValue(testRow({ status: 'cancelled' }))
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted', reason: 'test_booking' })
+    expect(requests()).toEqual([
+      ['DELETE', OFFICE_EVENT_URL],
+      ['DELETE', TEST_EVENT_URL],
+    ])
+  })
+
+  it('removes a missing booking row from both calendars', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted' })
+    expect(requests()).toEqual([
+      ['DELETE', OFFICE_EVENT_URL],
+      ['DELETE', TEST_EVENT_URL],
+    ])
+  })
+
+  it('reports a missing row with no event anywhere as nothing to delete', async () => {
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    responder = () => new Response('', { status: 404 })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'skipped', reason: 'no_event' })
+  })
+
+  it('removes a missing row from the office calendar only without the setting', async () => {
+    vi.stubEnv('GOOGLE_CALENDAR_TEST_ID', '')
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted' })
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+
+  it.each([
+    ['confirmed', 'PUT'],
+    ['cancelled', 'DELETE'],
+  ])('sends nothing to the test calendar for a %s booking that is not test', async (status, method) => {
+    mockMaybeSingle.mockResolvedValue({ data: { ...BOOKING, status, is_test: false }, error: null })
+    await syncBookingToCalendar(BOOKING_ID)
+    expect(requests()).toEqual([[method, OFFICE_EVENT_URL]])
+  })
+
+  it.each([
+    ['empty', ''],
+    ['blank', '  \n '],
+    // The office calendar named as the test calendar would put robot bookings into it.
+    ['the office calendar itself', ' OPS@group.calendar.google.com\n'],
+  ])('treats a setting that is %s as absent', async (_label, value) => {
+    vi.stubEnv('GOOGLE_CALENDAR_TEST_ID', value)
+    mockMaybeSingle.mockResolvedValue(testRow())
+    expect(await syncBookingToCalendar(BOOKING_ID)).toEqual({ action: 'deleted', reason: 'test_booking' })
+    expect(requests()).toEqual([['DELETE', OFFICE_EVENT_URL]])
+  })
+
+  it.each([
+    ['update', 'confirmed', 'PUT'],
+    ['insert', 'confirmed', 'POST'],
+    ['delete', 'cancelled', 'DELETE'],
+  ])('throws on a failed test calendar %s and writes nothing to the office calendar', async (word, status, failing) => {
+    mockMaybeSingle.mockResolvedValue(testRow({ status }))
+    responder = (c) => {
+      if (!c.url.startsWith(TEST_EVENTS_URL)) return new Response('{}', { status: 200 })
+      if (c.method === failing) return new Response('', { status: 403 })
+      return new Response('{}', { status: c.method === 'PUT' ? 404 : 200 })
+    }
+    await expect(syncBookingToCalendar(BOOKING_ID)).rejects.toThrow(`Calendar ${word} failed: 403`)
+    expect(requests().filter(([, url]) => !url.startsWith(TEST_EVENTS_URL))).toEqual([['DELETE', OFFICE_EVENT_URL]])
   })
 })
 

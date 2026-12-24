@@ -197,6 +197,7 @@ function makeErasure(
         audit_values_scrubbed: 0,
         email_log_scrubbed: 0,
         gnet_payloads_scrubbed: 0,
+        exchange_log_scrubbed: 0,
         trip_notes_scrubbed: 0,
         identity_deleted: req?.identity ? 1 : 0,
         consents_scrubbed: 0,
@@ -878,6 +879,16 @@ describe('erasure store wrappers', () => {
       p_counts: { a: 1 },
       p_status: 'completed',
     })
+  })
+
+  it('anonymisePerson reports the blanked exchange-log rows (migration 122)', async () => {
+    const counts = await anonymisePerson(REQ, rpcClient({ exchange_log_scrubbed: 3 }).client)
+    expect(counts.exchange_log_scrubbed).toBe(3)
+  })
+
+  it('anonymisePerson reads the 115 answer, without exchange_log_scrubbed, as 0 and no error', async () => {
+    const counts = await anonymisePerson(REQ, rpcClient({ bookings_anonymised: 1, gnet_payloads_scrubbed: 1 }).client)
+    expect(counts.exchange_log_scrubbed).toBe(0)
   })
 
   it('deleteAuthUser: deleted, already gone (404) and a real failure', async () => {

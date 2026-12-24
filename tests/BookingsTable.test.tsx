@@ -63,6 +63,8 @@ type PartialBooking = {
   cancel_policy?: unknown
   payment_amount_minor?: number | null
   payment_currency?: string | null
+  // Phase 97 plan 10: the GNet snapshot of a partner row (only the push summary matters here)
+  gnet?: Record<string, unknown> | null
   // Phase 96 plan 15: the office view of a partner reservation, attached to GNet rows only
   reservation?: {
     passengers: Array<{
@@ -525,8 +527,45 @@ describe('Phase 51 — GNet UI', () => {
     })
   })
 
+  // Phase 97 plan 10 (D-09, STAT-10): a failed push shows a red marker beside the status on desktop and on the mobile card.
+  const failedPushSummary = {
+    furthestDelivered: null, lastDelivered: null, refusedCancel: null, waiting: 1, exchangeClosed: null, declined: null,
+    awaitingClose: false, closeRequested: false, closePrefillEur: null, canResend: true,
+    failed: { code: 'ASSIGNED', at: null, error: 'boom', nextAttemptAt: null, retriesLeft: 1, exhausted: false },
+  }
+
+  it('desktop: a failed push shows the red marker beside the status; a row without push shows none', async () => {
+    stubFetchWithBookings([
+      { ...gnetBooking, gnet: { push: failedPushSummary } },
+      { ...gnetBooking, id: 'gnet-test-2', booking_reference: 'PRE-GNET-2', gnet: { push: null } },
+    ])
+    const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
+    renderWithPanel(<BookingsTable />)
+    await waitFor(() => {
+      expect(screen.getByTestId('gnet-push-marker-push_failed-gnet-test-1')).toBeDefined()
+    })
+    expect(screen.getByTestId('gnet-push-marker-push_failed-gnet-test-1').textContent).toBe('GNet push failed')
+    expect(screen.queryByTestId('gnet-push-marker-push_failed-gnet-test-2')).toBeNull()
+  })
+
+  it('mobile: a failed push shows the red marker on the card', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 375, writable: true })
+    window.dispatchEvent(new Event('resize'))
+    stubFetchWithBookings([{ ...gnetBooking, gnet: { push: failedPushSummary } }])
+    const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
+    renderWithPanel(<BookingsTable />)
+    // The table and the card list are both in the DOM (CSS picks one), so the marker appears once in each.
+    await waitFor(() => {
+      expect(screen.getAllByTestId('gnet-push-marker-push_failed-gnet-test-1').length).toBe(2)
+    })
+  })
+
+  // Phase 97: a pending partner reservation is declined, not cancelled (Decline reservation replaces Cancel Booking), so the
+  // cancel dialog is exercised on a confirmed partner booking.
+  const confirmedGnetBooking: PartialBooking = { ...gnetBooking, status: 'confirmed' }
+
   it('cancel modal for GNet row does NOT contain "refund" text', async () => {
-    stubFetchWithBookings([gnetBooking])
+    stubFetchWithBookings([confirmedGnetBooking])
     const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
     renderWithPanel(<BookingsTable />)
 
@@ -556,7 +595,7 @@ describe('Phase 51 — GNet UI', () => {
   })
 
   it('cancel modal for GNet row contains "GNet partner" copy', async () => {
-    stubFetchWithBookings([gnetBooking])
+    stubFetchWithBookings([confirmedGnetBooking])
     const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
     renderWithPanel(<BookingsTable />)
 
@@ -579,7 +618,7 @@ describe('Phase 51 — GNet UI', () => {
   })
 
   it('cancel modal confirm button for GNet row reads "Cancel booking" and never offers a refund', async () => {
-    stubFetchWithBookings([gnetBooking])
+    stubFetchWithBookings([confirmedGnetBooking])
     const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
     renderWithPanel(<BookingsTable />)
 
@@ -2179,5 +2218,59 @@ describe('BookingsTable lead passenger (Phase 96 plan 15)', () => {
     await renderList([makeBooking({ id: 's96', booking_reference: 'PRE-S96', passengers: 4 })], 1024)
     const table = within(await screen.findByTestId('desktop-table'))
     await waitFor(() => expect(table.getByText('Ivan Petrov')).toBeDefined())
+  })
+})
+
+describe('BookingsTable assigned vehicle line (Phase 98 plan 16, D-02, D-06)', () => {
+  const eClass = {
+    id: 'v1',
+    make: 'Mercedes-Benz',
+    model: 'E-Class',
+    color: 'Black',
+    plate: '1AB 2345',
+    year: 2024,
+    vehicle_class: 'business',
+    active: true,
+  }
+
+  async function renderList(rows: Array<PartialBooking & Record<string, unknown>>, width = 1024) {
+    Object.defineProperty(window, 'innerWidth', { value: width, writable: true })
+    window.dispatchEvent(new Event('resize'))
+    stubFetchWithBookings(rows as PartialBooking[])
+    const { default: BookingsTable } = await import('@/components/admin/BookingsTable')
+    return renderWithPanel(<BookingsTable />)
+  }
+
+  const row = (over: Record<string, unknown>) =>
+    ({ ...makeBooking({ id: 'p98', booking_reference: 'PRE-P98', status: 'assigned', payment_intent_id: null }), ...over }) as PartialBooking & Record<string, unknown>
+
+  it('desktop: a muted second line names the short label under the class label', async () => {
+    await renderList([row({ driver_id: 'd1', trip_vehicle: eClass })])
+    const table = within(await screen.findByTestId('desktop-table'))
+    const line = await table.findByTestId('trip-vehicle-line-p98')
+    expect(line.textContent).toBe('E-Class · 1AB 2345')
+    expect((line.closest('td') as HTMLElement).textContent).toContain('Business')
+  })
+
+  it('desktop: a driver without a vehicle reads muted "No vehicle" and no chip is added', async () => {
+    await renderList([row({ driver_id: 'd1', trip_vehicle: null })])
+    const table = within(await screen.findByTestId('desktop-table'))
+    const line = await table.findByTestId('trip-vehicle-line-p98')
+    expect(line.textContent).toBe('No vehicle')
+    expect(line.getAttribute('title')).toBe('Vehicle not chosen. Open the booking and choose one.')
+    expect(table.queryByTestId('board-no-vehicle-p98')).toBeNull()
+  })
+
+  it('desktop: an unassigned row shows no second line', async () => {
+    await renderList([row({ driver_id: null, trip_vehicle: null })])
+    const table = within(await screen.findByTestId('desktop-table'))
+    await table.findByText('Business')
+    expect(table.queryByTestId('trip-vehicle-line-p98')).toBeNull()
+  })
+
+  it('mobile: the card carries the same line', async () => {
+    await renderList([row({ driver_id: 'd1', trip_vehicle: eClass })], 375)
+    const cards = within(await screen.findByTestId('mobile-cards'))
+    expect((await cards.findByTestId('trip-vehicle-line-p98')).textContent).toBe('E-Class · 1AB 2345')
   })
 })

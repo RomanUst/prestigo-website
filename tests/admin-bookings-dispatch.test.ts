@@ -1,13 +1,15 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { getAdminUserMock, rpcMock, stopsState, gnetInfoMock, reservationMock } = vi.hoisted(() => ({
+const { getAdminUserMock, rpcMock, stopsState, gnetInfoMock, reservationMock, tripVehicleMock } = vi.hoisted(() => ({
   getAdminUserMock: vi.fn(),
   rpcMock: vi.fn(),
   // Phase 95 plan 11: lib/gnet-booking-info is mocked; the default passes rows through untouched.
   gnetInfoMock: vi.fn(),
   // Phase 96 plan 10: lib/reservation-content is mocked; the default passes rows through untouched.
   reservationMock: vi.fn(),
+  // Phase 98 plan 16: lib/fleet-vehicle is mocked; the default adds trip_vehicle: null to every row.
+  tripVehicleMock: vi.fn(),
   // The booking_stops table as the service client sees it: rows to return and an optional read error.
   stopsState: {
     rows: [] as Array<Record<string, unknown>>,
@@ -47,6 +49,10 @@ vi.mock('@/lib/reservation-content', () => ({
   attachReservationContent: reservationMock,
 }))
 
+vi.mock('@/lib/fleet-vehicle', () => ({
+  attachTripVehicles: tripVehicleMock,
+}))
+
 import { GET } from '@/app/api/admin/bookings/dispatch/route'
 
 function req(qs: string) {
@@ -61,6 +67,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   gnetInfoMock.mockImplementation(async (rows: unknown[]) => rows)
   reservationMock.mockImplementation(async (rows: unknown[]) => rows)
+  tripVehicleMock.mockImplementation(async (rows: Array<Record<string, unknown>>) =>
+    rows.map((row) => ({ ...row, trip_vehicle: null })),
+  )
   getAdminUserMock.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
   stopsState.rows = []
   stopsState.error = null
@@ -78,7 +87,7 @@ describe('GET /api/admin/bookings/dispatch - tracer', () => {
     expect(res.headers.get('Cache-Control')).toContain('no-store')
     // Phase 91: every row carries its stops; a booking without stops gets [].
     expect(await res.json()).toEqual({
-      bookings: rows.map((row) => ({ ...row, stops: [] })),
+      bookings: rows.map((row) => ({ ...row, stops: [], trip_vehicle: null })),
       truncated: false,
     })
     expect(rpcMock).toHaveBeenCalledTimes(1)
@@ -352,7 +361,10 @@ describe('GET /api/admin/bookings/dispatch - GNet enrichment (Phase 95 plan 11)'
       { id: 'g1', booking_source: 'gnet', stops: [] },
       { id: 's1', booking_source: 'online', stops: [] },
     ])
-    expect(await res.json()).toEqual({ bookings: enriched, truncated: false })
+    expect(await res.json()).toEqual({
+      bookings: enriched.map((row) => ({ ...row, trip_vehicle: null })),
+      truncated: false,
+    })
   })
 
   it('still answers 401 without enriching for an unauthenticated request', async () => {
@@ -360,5 +372,45 @@ describe('GET /api/admin/bookings/dispatch - GNet enrichment (Phase 95 plan 11)'
     const res = await GET(req('startDate=2027-10-31&endDate=2027-10-31'))
     expect(res.status).toBe(401)
     expect(gnetInfoMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /api/admin/bookings/dispatch - assigned vehicle (Phase 98 plan 16, D-02)', () => {
+  const eClass = {
+    id: 'v1',
+    make: 'Mercedes-Benz',
+    model: 'E-Class',
+    color: 'Black',
+    plate: '1AB 2345',
+    year: 2024,
+    vehicle_class: 'business',
+    active: true,
+  }
+
+  it('hands the fully enriched rows to attachTripVehicles last and returns its trip_vehicle', async () => {
+    rpcMock.mockResolvedValueOnce(page([{ id: 'b1', driver_id: 'd1' }, { id: 'b2', driver_id: null }], 2))
+    tripVehicleMock.mockImplementationOnce(async (rows: Array<Record<string, unknown>>) =>
+      rows.map((row) => ({ ...row, trip_vehicle: row.id === 'b1' ? eClass : null })),
+    )
+
+    const res = await GET(req('startDate=2027-10-31&endDate=2027-10-31'))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(tripVehicleMock).toHaveBeenCalledTimes(1)
+    // the earlier enrichments ran first: every row already carries its stops
+    expect(tripVehicleMock.mock.calls[0][0]).toEqual([
+      { id: 'b1', driver_id: 'd1', stops: [] },
+      { id: 'b2', driver_id: null, stops: [] },
+    ])
+    expect(body.bookings[0].trip_vehicle).toEqual(eClass)
+    expect(body.bookings[1].trip_vehicle).toBeNull()
+  })
+
+  it('never attaches vehicles for a non-admin caller', async () => {
+    getAdminUserMock.mockResolvedValue({ user: null, error: '403' })
+    const res = await GET(req('startDate=2027-10-31&endDate=2027-10-31'))
+    expect(res.status).toBe(403)
+    expect(tripVehicleMock).not.toHaveBeenCalled()
   })
 })

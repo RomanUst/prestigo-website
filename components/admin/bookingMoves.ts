@@ -1,5 +1,5 @@
 import { isPartnerBooking } from '@/lib/booking-status'
-import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { uiTransitionsFor } from '@/lib/booking-transitions'
 import type { PaymentCurrency } from '@/lib/payments/money'
 
 // Phase 90 plan 04 (DISP-02): the one pure planner that decides what a status move means.
@@ -65,7 +65,8 @@ export function completeEffect(b: MoveBooking): CompleteEffect | null {
 
 export function planMove(b: MoveBooking, to: string, surface: MoveSurface): MovePlan {
   if (to === b.status) return { kind: 'rejected' }
-  if (!(UI_TRANSITIONS[b.status] ?? []).includes(to)) return { kind: 'rejected' }
+  // uiTransitionsFor also drops pending -> cancelled for a partner reservation (F-37: it is declined, not cancelled).
+  if (!uiTransitionsFor(b).includes(to)) return { kind: 'rejected' }
 
   // D-11: assignment goes through the assign route (writes driver_id, sends the offer).
   if (to === 'assigned') return { kind: 'assign_picker' }

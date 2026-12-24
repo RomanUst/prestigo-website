@@ -10,22 +10,37 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
 import { StatusBadge, BadgeShell } from './StatusBadge'
 import { GnetPriceMarker, gnetHasNoPrice } from './gnet/GnetBookingBits'
+import { GnetPushMarker } from './gnet/GnetPushMarker'
+import { GnetPartnerChangeMarker } from './gnet/GnetPartnerChangeMarker'
+import { GnetTestBadge } from './gnet/GnetTestBadge'
 import { PaymentStateBadge } from './PaymentStateBadge'
 import { FeeCaseBadge, CashChip, hasPendingFeeCase } from './FeeCaseBadge'
 import { NoShowChip, hasOpenNoShowRequest } from './NoShowBanner'
 import { STATUS_CONFLICT_STYLE } from './statusConflict'
 import { useBookingPanel, useBookingEvents } from './BookingPanelProvider'
 import { useVisiblePoll } from './useVisiblePoll'
-import { UI_TRANSITIONS } from '@/lib/booking-transitions'
+import { uiTransitionsFor } from '@/lib/booking-transitions'
 import type { BookingStatus } from '@/lib/booking-status'
 import {
   showsPaymentBadge,
   vehicleClassMap,
   STATUS_LABELS,
   gnetDisplay,
+  lacksVehicle,
+  NO_VEHICLE_HELPER,
+  VEHICLE_UNREAD_TEXT,
+  vehicleUnread,
   type AdminBooking,
 } from './bookingTypes'
+import { vehicleShortLabel } from '@/lib/fleet'
 import { clientNameDisplay, leadPassengerLabel, passengerDisplayName } from '@/lib/reservation-display'
+import {
+  TEST_FILTER_CHIPS,
+  TEST_FILTER_EMPTY,
+  TEST_FILTER_GROUP_LABEL,
+  TEST_FILTER_UNAVAILABLE,
+  type TestFilter,
+} from '@/lib/gnet-test-flag'
 
 type Booking = AdminBooking
 
@@ -47,6 +62,30 @@ function leadNameOf(b: Booking): string {
     passengerCount: b.passengers,
     fallbackName: fallback,
   })
+}
+
+// Phase 98 (D-02, D-06): muted second line under the class label. The short label of the assigned car when there is
+// one; muted "No vehicle" when a driver is set on a trip that is not over and no car was chosen; nothing otherwise.
+// Phase 100: when that car could not be read, the line says so instead of "No vehicle".
+// Text only, no chip (the Phase 95 rule against chip stacks in the class cell).
+function TripVehicleLine({ booking }: { booking: Booking }) {
+  const text = booking.trip_vehicle
+    ? vehicleShortLabel(booking.trip_vehicle)
+    : lacksVehicle(booking)
+      ? 'No vehicle'
+      : vehicleUnread(booking)
+        ? VEHICLE_UNREAD_TEXT
+        : null
+  if (!text) return null
+  return (
+    <div
+      data-testid={`trip-vehicle-line-${booking.id}`}
+      title={lacksVehicle(booking) ? NO_VEHICLE_HELPER : undefined}
+      style={{ fontSize: 'var(--admin-fs-label)', color: 'var(--admin-text-muted)', overflowWrap: 'anywhere' }}
+    >
+      {text}
+    </div>
+  )
 }
 
 // Phase 95 plan 11 (MAP-01, D-08): second line of the Vehicle cell for a GNet booking, `Requested: {TYPE}` plus the
@@ -87,6 +126,23 @@ function GnetNewPartnerChip({ booking, marginLeft }: { booking: Booking; marginL
       <BadgeShell family="amber" label="New partner" />
     </span>
   )
+}
+
+/** The one look of the 32px chips of the filter bar (the Unpaid chip keeps its own warning colours). */
+function filterChipStyle(isActive: boolean): React.CSSProperties {
+  return {
+    height: '32px',
+    padding: '0 12px',
+    fontFamily: 'var(--font-montserrat)',
+    fontSize: '11px',
+    letterSpacing: '0.06em',
+    borderRadius: '2px',
+    cursor: 'pointer',
+    background: isActive ? 'var(--admin-accent-tint)' : 'transparent',
+    border: isActive ? '1px solid var(--copper)' : '1px solid var(--anthracite-light)',
+    color: isActive ? 'var(--offwhite)' : 'var(--warmgrey)',
+    transition: 'border-color 150ms ease, color 150ms ease',
+  }
 }
 
 interface BookingsTableProps {
@@ -159,6 +215,11 @@ export default function BookingsTable({
   // D-08: a SEPARATE status dimension from tripType — the 'Unpaid' chip
   // coexists with the trip-type chips rather than replacing them.
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  // Phase 100 (D-13): test reservations are listed unless hidden or isolated. The list's own state, like 'Unpaid': not
+  // in the URL and not shared with the Board and the Calendar. null is 'With test' and sends nothing.
+  const [testFilter, setTestFilter] = useState<TestFilter | null>(null)
+  // SWR-04: the last answer said the database could not apply the filter (its page count includes every booking).
+  const [testFilterUnavailable, setTestFilterUnavailable] = useState(false)
   const [search, setSearch] = useState(deepLinkSearch || initialSearch)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -271,6 +332,7 @@ export default function BookingsTable({
       if (endDate) params.set('endDate', endDate)
       if (tripType !== 'all') params.set('tripType', tripType)
       if (statusFilter !== 'all') params.set('status', statusFilter)
+      if (testFilter) params.set('test', testFilter)
       if (debouncedSearch) params.set('search', debouncedSearch)
       // Cancelled bookings are not part of the working list; the server keeps them in the history views
       // (Past, All, a past date range, a search).
@@ -297,6 +359,7 @@ export default function BookingsTable({
       setFetchFailed(false)
       setBookings(data.bookings ?? [])
       setTotal(data.total ?? 0)
+      setTestFilterUnavailable(data.testFilterFallback === true)
     } catch (err) {
       if (seq !== fetchSeqRef.current || silent) return
       console.error('fetchBookings error', err)
@@ -307,7 +370,7 @@ export default function BookingsTable({
         setLoading(false)
       }
     }
-  }, [page, tripType, statusFilter, debouncedSearch, startDate, endDate, horizon, horizonDays])
+  }, [page, tripType, statusFilter, testFilter, debouncedSearch, startDate, endDate, horizon, horizonDays])
 
   useEffect(() => {
     fetchBookings()
@@ -337,7 +400,8 @@ export default function BookingsTable({
       header: 'Ref',
       size: 160,
       cell: ({ row }) => (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 0 }}>
+        // Phase 100 (D-12): the cell wraps, so the chips drop under the reference in a tight column.
+        <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', rowGap: '4px' }}>
           <span style={{
             fontFamily: 'monospace',
             fontSize: '13px',
@@ -402,6 +466,7 @@ export default function BookingsTable({
               GNet
             </span>
           )}
+          <GnetTestBadge booking={row.original} testId={`test-badge-${row.original.id}`} />
           <GnetNewPartnerChip booking={row.original} marginLeft="8px" />
         </span>
       ),
@@ -437,10 +502,18 @@ export default function BookingsTable({
       size: 120,
       cell: ({ row, getValue }) => {
         const v = getValue<string>()
-        if (row.original.booking_source !== 'gnet') return <span>{vehicleClassMap[v] ?? v}</span>
+        if (row.original.booking_source !== 'gnet') {
+          return (
+            <span style={{ display: 'block', minWidth: 0 }}>
+              <span style={{ display: 'block' }}>{vehicleClassMap[v] ?? v}</span>
+              <TripVehicleLine booking={row.original} />
+            </span>
+          )
+        }
         return (
           <span style={{ display: 'block', minWidth: 0 }}>
             <span style={{ display: 'block' }}>{vehicleClassMap[v] ?? v}</span>
+            <TripVehicleLine booking={row.original} />
             <GnetRequestedLine booking={row.original} />
           </span>
         )
@@ -479,6 +552,8 @@ export default function BookingsTable({
               label={STATUS_LABELS[row.original.status] ?? row.original.status}
             />
             {hasOpenNoShowRequest(row.original) && <NoShowChip />}
+            <GnetPushMarker booking={row.original} />
+            <GnetPartnerChangeMarker booking={row.original} />
           </span>
           {hasPendingFeeCase(row.original) && <FeeCaseBadge />}
           {showsPaymentBadge(row.original) && (
@@ -546,6 +621,14 @@ export default function BookingsTable({
   // future-only query.
   const isFutureEmpty = displayHorizon === 'future' && !dateRangeActive
 
+  // Shown when no row is loaded, in the table and in the cards. 'Only test' has its own words, which win.
+  const [emptyHeading, emptyBody] =
+    testFilter === 'only'
+      ? [TEST_FILTER_EMPTY.heading, TEST_FILTER_EMPTY.body]
+      : isFutureEmpty
+        ? ['No upcoming trips', 'Every confirmed booking has passed. Switch to Past or All to see historical trips.']
+        : ['No bookings found.', 'Adjust your filters or check back later.']
+
   return (
     <div>
       {/* Filter bar */}
@@ -565,19 +648,7 @@ export default function BookingsTable({
             <button
               key={seg.value}
               onClick={() => handleFilterChange(setHorizon)(seg.value)}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                fontFamily: 'var(--font-montserrat)',
-                fontSize: '11px',
-                letterSpacing: '0.06em',
-                borderRadius: '2px',
-                cursor: 'pointer',
-                background: isActive ? 'var(--admin-accent-tint)' : 'transparent',
-                border: isActive ? '1px solid var(--copper)' : '1px solid var(--anthracite-light)',
-                color: isActive ? 'var(--offwhite)' : 'var(--warmgrey)',
-                transition: 'border-color 150ms ease, color 150ms ease',
-              }}
+              style={filterChipStyle(isActive)}
             >
               {seg.label}
             </button>
@@ -626,19 +697,7 @@ export default function BookingsTable({
         {/* Date range button */}
         <button
           onClick={() => setShowDateFilter(v => !v)}
-          style={{
-            height: '32px',
-            padding: '0 12px',
-            fontFamily: 'var(--font-montserrat)',
-            fontSize: '11px',
-            letterSpacing: '0.06em',
-            borderRadius: '2px',
-            cursor: 'pointer',
-            background: showDateFilter ? 'var(--admin-accent-tint)' : 'transparent',
-            border: showDateFilter ? '1px solid var(--copper)' : '1px solid var(--anthracite-light)',
-            color: showDateFilter ? 'var(--offwhite)' : 'var(--warmgrey)',
-            transition: 'border-color 150ms ease, color 150ms ease',
-          }}
+          style={filterChipStyle(showDateFilter)}
         >
           Date Range
         </button>
@@ -717,19 +776,7 @@ export default function BookingsTable({
             <button
               key={chip.value}
               onClick={() => handleFilterChange(setTripType)(chip.value)}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                fontFamily: 'var(--font-montserrat)',
-                fontSize: '11px',
-                letterSpacing: '0.06em',
-                borderRadius: '2px',
-                cursor: 'pointer',
-                background: isActive ? 'var(--admin-accent-tint)' : 'transparent',
-                border: isActive ? '1px solid var(--copper)' : '1px solid var(--anthracite-light)',
-                color: isActive ? 'var(--offwhite)' : 'var(--warmgrey)',
-                transition: 'border-color 150ms ease, color 150ms ease',
-              }}
+              style={filterChipStyle(isActive)}
             >
               {chip.label}
             </button>
@@ -755,7 +802,46 @@ export default function BookingsTable({
         >
           Unpaid
         </button>
+
+        <div style={{ width: '1px', height: '20px', background: 'var(--anthracite-light)' }} />
+
+        {/* The 'Test bookings' group (D-13): 'With test' is the default and sends nothing */}
+        <div
+          role="group"
+          aria-label={TEST_FILTER_GROUP_LABEL}
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}
+        >
+          {TEST_FILTER_CHIPS.map(chip => {
+            const isActive = testFilter === chip.value
+            return (
+              <button
+                key={chip.label}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => {
+                  setTestFilter(chip.value)
+                  setPage(0)
+                  if (chip.value === null) setTestFilterUnavailable(false)
+                }}
+                style={filterChipStyle(isActive)}
+              >
+                {chip.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
+
+      {/* SWR-04: the chip must not claim more than the database did. Once, for both layouts; not a live region. */}
+      {testFilterUnavailable && (
+        <div
+          data-testid="test-filter-unavailable"
+          style={{ marginBottom: '16px', fontFamily: 'var(--font-montserrat)', fontSize: '13px', lineHeight: 1.5 }}
+        >
+          <div style={{ fontWeight: 600, color: 'var(--status-warn-fg)' }}>{TEST_FILTER_UNAVAILABLE.heading}</div>
+          <div style={{ color: 'var(--warmgrey)' }}>{TEST_FILTER_UNAVAILABLE.body}</div>
+        </div>
+      )}
 
       {/* Mobile card layout */}
       {!isMobile ? null : (
@@ -786,22 +872,14 @@ export default function BookingsTable({
               fontSize: '13px',
               color: 'var(--warmgrey)',
             }}>
-              {isFutureEmpty ? (
-                <>
-                  <div>No upcoming trips</div>
-                  <div style={{ marginTop: '8px' }}>Every confirmed booking has passed. Switch to Past or All to see historical trips.</div>
-                </>
-              ) : (
-                <>
-                  <div>No bookings found.</div>
-                  <div style={{ marginTop: '8px' }}>Adjust your filters or check back later.</div>
-                </>
-              )}
+              <div>{emptyHeading}</div>
+              <div style={{ marginTop: '8px' }}>{emptyBody}</div>
             </div>
           ) : (
             bookings.map((booking) => {
               const isSelected = selected?.id === booking.id
-              const transitions = UI_TRANSITIONS[booking.status] ?? []
+              // F-37: a pending partner reservation offers no 'cancelled' here either; it is declined in the booking card.
+              const transitions = uiTransitionsFor(booking)
               return (
                 <div
                   key={booking.id}
@@ -890,6 +968,7 @@ export default function BookingsTable({
                           GNet
                         </span>
                       )}
+                      <GnetTestBadge booking={booking} testId={`test-badge-mobile-${booking.id}`} />
                       <GnetNewPartnerChip booking={booking} marginLeft="8px" />
                     </span>
                     <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', maxWidth: '100%' }}>
@@ -899,6 +978,8 @@ export default function BookingsTable({
                           label={STATUS_LABELS[booking.status] ?? booking.status}
                         />
                         {hasOpenNoShowRequest(booking) && <NoShowChip />}
+                        <GnetPushMarker booking={booking} />
+                        <GnetPartnerChangeMarker booking={booking} />
                       </span>
                       {hasPendingFeeCase(booking) && <FeeCaseBadge />}
                       {showsPaymentBadge(booking) && (
@@ -932,6 +1013,7 @@ export default function BookingsTable({
                     <span>{booking.pickup_date} · {booking.pickup_time}</span>
                     <span>{vehicleClassMap[booking.vehicle_class] ?? booking.vehicle_class}</span>
                   </div>
+                  <TripVehicleLine booking={booking} />
                   <GnetRequestedLine booking={booking} />
 
                   {/* Amount */}
@@ -1072,17 +1154,8 @@ export default function BookingsTable({
                     color: 'var(--warmgrey)',
                   }}
                 >
-                  {isFutureEmpty ? (
-                    <>
-                      <div>No upcoming trips</div>
-                      <div style={{ marginTop: '8px' }}>Every confirmed booking has passed. Switch to Past or All to see historical trips.</div>
-                    </>
-                  ) : (
-                    <>
-                      <div>No bookings found.</div>
-                      <div style={{ marginTop: '8px' }}>Adjust your filters or check back later.</div>
-                    </>
-                  )}
+                  <div>{emptyHeading}</div>
+                  <div style={{ marginTop: '8px' }}>{emptyBody}</div>
                 </td>
               </tr>
             ) : (

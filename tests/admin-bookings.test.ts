@@ -570,6 +570,179 @@ describe('/api/admin/bookings', () => {
   })
 })
 
+// Phase 100 plan 17 (D-13, A-01): test=hide | test=only reaches admin_search_bookings as p_test. The key is sent only
+// for those two words, so the default call keeps its nine arguments and resolves before migration 121. The KPI cards
+// send test=hide on every load, so a database without p_test must still answer.
+describe('GET /api/admin/bookings — the test filter', () => {
+  const EMPTY = { data: [{ rows: [], total_count: 0 }], error: null }
+  const notFound = (code: string) => ({ data: null, error: { code, message: 'function not found' } })
+  const get = (query: string) => GET(makeRequest(`http://localhost/api/admin/bookings?${query}`))
+  const rpcArgs = (call: number) => supabaseServiceStub.rpc.mock.calls[call][1] as Record<string, unknown>
+  const BASE = 'page=1&limit=20&tripType=hourly&status=confirmed&horizon=all&search=PRG'
+  const BASE_ARGS = {
+    p_query: 'PRG',
+    p_start_date: null,
+    p_end_date: null,
+    p_trip_type: 'hourly',
+    p_status: 'confirmed',
+    p_sort: 'pickup_desc',
+    p_offset: 20,
+    p_limit: 20,
+    p_hide_cancelled: false,
+  }
+
+  it.each(['hide', 'only'])('test=%s passes p_test and leaves every other argument alone', async (value) => {
+    supabaseServiceStub.rpc.mockResolvedValue(EMPTY)
+
+    const res = await get(`${BASE}&test=${value}`)
+
+    expect(res.status).toBe(200)
+    expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(1)
+    expect(supabaseServiceStub.rpc.mock.calls[0][0]).toBe('admin_search_bookings')
+    expect(rpcArgs(0)).toStrictEqual({ ...BASE_ARGS, p_test: value })
+  })
+
+  it.each([
+    '',
+    '&test=',
+    '&test=all',
+    '&test=HIDE',
+    '&test=Only',
+    '&test=hide%20',
+    '&test=1',
+    "&test=only'%3B--",
+  ])('sends no p_test key at all for "%s"', async (suffix) => {
+    supabaseServiceStub.rpc.mockResolvedValue(EMPTY)
+
+    const res = await get(`${BASE}${suffix}`)
+
+    expect(res.status).toBe(200)
+    expect(rpcArgs(0)).toStrictEqual(BASE_ARGS)
+    expect(Object.keys(rpcArgs(0))).not.toContain('p_test')
+  })
+
+  // SWR-04: the second answer is not filtered by the database. The route filters the page itself by the stored flag
+  // and says so, because the total and the paging still count every booking.
+  const MIXED = [{ id: 'real-1', is_test: false }, { id: 'test-1', is_test: true }, { id: 'real-2' }]
+  const fallBack = (code: string) => {
+    supabaseServiceStub.rpc
+      .mockResolvedValueOnce(notFound(code))
+      .mockResolvedValueOnce({ data: [{ rows: MIXED, total_count: 7 }], error: null })
+  }
+  const ids = (json: { bookings: Array<{ id: string }> }) => json.bookings.map((b) => b.id)
+
+  it.each(['PGRST202', '42883'])(
+    'calls once more without p_test, hides the test rows itself and says so (%s)',
+    async (code) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      fallBack(code)
+
+      const res = await get(`${BASE}&test=hide`)
+
+      expect(res.status).toBe(200)
+      const json = await res.json()
+      // A row without the field counts as not test.
+      expect(ids(json)).toEqual(['real-1', 'real-2'])
+      expect(json.testFilterFallback).toBe(true)
+      expect(json.total).toBe(7)
+      expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(2)
+      expect(supabaseServiceStub.rpc.mock.calls[1][0]).toBe('admin_search_bookings')
+      expect(rpcArgs(0)).toStrictEqual({ ...BASE_ARGS, p_test: 'hide' })
+      expect(rpcArgs(1)).toStrictEqual(BASE_ARGS)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(`[admin/bookings] p_test unavailable code=${code}`)
+      warn.mockRestore()
+    },
+  )
+
+  it.each(['PGRST202', '42883'])('"Only test" never shows a real booking in the fallback (%s)', async (code) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fallBack(code)
+
+    const res = await get(`${BASE}&test=only`)
+
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(ids(json)).toEqual(['test-1'])
+    expect(json.testFilterFallback).toBe(true)
+    expect(json.total).toBe(7)
+    warn.mockRestore()
+  })
+
+  it.each(['hide', 'only'])('returns the database rows and no fallback key when test=%s works', async (value) => {
+    supabaseServiceStub.rpc.mockResolvedValue({ data: [{ rows: MIXED, total_count: 3 }], error: null })
+
+    const res = await get(`${BASE}&test=${value}`)
+
+    const json = await res.json()
+    expect(ids(json)).toEqual(['real-1', 'test-1', 'real-2'])
+    expect(Object.keys(json)).not.toContain('testFilterFallback')
+  })
+
+  it('leaves the rows alone and adds no key without a test filter', async () => {
+    supabaseServiceStub.rpc.mockResolvedValue({ data: [{ rows: MIXED, total_count: 3 }], error: null })
+
+    const res = await get(BASE)
+
+    const json = await res.json()
+    expect(ids(json)).toEqual(['real-1', 'test-1', 'real-2'])
+    expect(Object.keys(json)).not.toContain('testFilterFallback')
+    expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries at most once: a second failure is a 500', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    supabaseServiceStub.rpc.mockResolvedValue(notFound('PGRST202'))
+
+    const res = await get('test=only')
+
+    expect(res.status).toBe(500)
+    expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
+    error.mockRestore()
+  })
+
+  // SIN-11: the log of a failed RPC carries the code of the database answer, never its message.
+  it.each([
+    [{ code: '57014', message: 'canceling statement for jane@example.com' }, '57014'],
+    [{ code: '', message: 'fetch failed for jane@example.com' }, 'unknown'],
+    [{ message: 'fetch failed for jane@example.com' }, 'unknown'],
+  ])('logs only the code of a failed RPC (%#)', async (dbError, logged) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    supabaseServiceStub.rpc.mockResolvedValue({ data: null, error: dbError })
+
+    const res = await get('page=0')
+
+    expect(res.status).toBe(500)
+    expect(error.mock.calls).toEqual([[`[admin/bookings.GET] RPC failed: code=${logged}`]])
+    error.mockRestore()
+  })
+
+  it.each(['57014', 'PGRST203', '42501'])('does not retry another error (%s)', async (code) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    supabaseServiceStub.rpc.mockResolvedValue(notFound(code))
+
+    const res = await get('test=hide')
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'DB read failed' })
+    expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(1)
+    error.mockRestore()
+  })
+
+  it.each(['PGRST202', '42883'])('does not retry "%s" on a call that carried no p_test', async (code) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    supabaseServiceStub.rpc.mockResolvedValue(notFound(code))
+
+    const res = await get('page=0')
+
+    expect(res.status).toBe(500)
+    expect(supabaseServiceStub.rpc).toHaveBeenCalledTimes(1)
+    error.mockRestore()
+  })
+})
+
 describe('PATCH /api/admin/bookings', () => {
   it('Test 1: returns 401 when no session', async () => {
     supabaseAuthStub.auth.getUser.mockResolvedValue({
@@ -1688,6 +1861,47 @@ describe('GET /api/admin/bookings/[id]/audit-log', () => {
     )
 
     expect(res.status).toBe(500)
+  })
+
+  it('Test 6: answers 400 to an id that is not a uuid, before any read', async () => {
+    supabaseServiceStub.from.mockClear()
+
+    const res = await AUDIT_LOG_GET(makeAuditLogRequest('1 or 1=1'), makeAuditLogCtx('1 or 1=1'))
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'Invalid booking id' })
+    expect(supabaseServiceStub.from).not.toHaveBeenCalled()
+  })
+
+  it('Test 7: the session is checked before the id (401 and 403)', async () => {
+    supabaseAuthStub.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { message: 'No session' } })
+    expect((await AUDIT_LOG_GET(makeAuditLogRequest('x'), makeAuditLogCtx('x'))).status).toBe(401)
+
+    supabaseAuthStub.auth.getUser.mockResolvedValueOnce({
+      data: { user: { id: '2', app_metadata: { is_admin: false } } },
+      error: null,
+    })
+    expect((await AUDIT_LOG_GET(makeAuditLogRequest('x'), makeAuditLogCtx('x'))).status).toBe(403)
+  })
+
+  it.each([
+    [{ code: '57014', message: 'canceling statement: Ivan Petrov' }, '57014'],
+    [{ message: 'connection to Ivan Petrov lost' }, 'unknown'],
+  ])('Test 8: logs the database error code only (%o)', async (dbError, code) => {
+    const orderFn = vi.fn().mockResolvedValue({ data: null, error: dbError })
+    const eqFn = vi.fn().mockReturnValue({ order: orderFn })
+    supabaseServiceStub.from.mockReturnValueOnce({ select: vi.fn().mockReturnValue({ eq: eqFn }) })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const res = await AUDIT_LOG_GET(
+      makeAuditLogRequest(mockCurrentTripEditBooking.id as string),
+      makeAuditLogCtx(mockCurrentTripEditBooking.id as string),
+    )
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'DB read failed' })
+    expect(log.mock.calls).toEqual([['[admin/bookings/audit-log.GET] DB read failed:', code]])
+    log.mockRestore()
   })
 })
 

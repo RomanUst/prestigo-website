@@ -129,6 +129,22 @@ describe('GnetPriceMarker', () => {
     expect(screen.getByText('The distance service did not answer. It is retried automatically. You can also enter the partner price below.')).toBeDefined()
   })
 
+  it.each(['confirmed', 'assigned', 'en_route', 'on_location', 'on_board'])(
+    'a %s booking without a price: says no price is calculated any more, not that the distance service is retried',
+    (status) => {
+      render(<GnetPriceMarker booking={noPrice({ status, gnet: gnetSnap({ price_calc_state: 'failed' }) })} now={NOW} withHelper />)
+      expect(
+        screen.getByText('No price is calculated automatically once a booking is confirmed. Enter the partner price below.'),
+      ).toBeDefined()
+      expect(screen.queryByText(/distance service|retried/)).toBeNull()
+    },
+  )
+
+  it.each(['pending', 'unpaid'])('a %s booking whose calculation failed keeps the distance service sentence', (status) => {
+    render(<GnetPriceMarker booking={noPrice({ status, gnet: gnetSnap({ price_calc_state: 'failed' }) })} now={NOW} withHelper />)
+    expect(screen.getByText(/The distance service did not answer/)).toBeDefined()
+  })
+
   it('renders nothing when a price exists', () => {
     const { container } = render(<GnetPriceMarker booking={booking({ amount_eur: 120, amount_czk: 0 } as Partial<AdminBooking>)} now={NOW} />)
     expect(container.textContent).toBe('')

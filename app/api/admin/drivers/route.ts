@@ -8,8 +8,10 @@ const driverCreateSchema = z.object({
   name: safeString(200).min(1),
   email: safeEmail(200),
   phone: safeString(200).optional(),
-  vehicle_info: safeString(200).optional(),
-  vehicle_plate: safeString(16).optional().nullable(),
+  // Phase 98 (D-01, D-02): the driver's usual car is a fleet vehicle, not free text.
+  default_vehicle_id: z.string().uuid().nullable().optional(),
+  // Phase 100 (D-08): the Test driver mark. A new driver holds no trip, so creating one needs no trip check.
+  is_test: z.boolean().optional(),
 })
 
 export async function GET(_request: Request) {
@@ -45,14 +47,29 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseServiceClient()
+
+  // A default vehicle must exist and be switched on (T-98-18).
+  const defaultVehicleId = parsed.data.default_vehicle_id ?? null
+  if (defaultVehicleId) {
+    const { data: vehicle, error: vehicleError } = await supabase
+      .from('fleet_vehicles')
+      .select('id, active')
+      .eq('id', defaultVehicleId)
+      .maybeSingle()
+    if (vehicleError) return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
+    if (!vehicle) return NextResponse.json({ error: 'vehicle_not_found' }, { status: 422 })
+    if (vehicle.active !== true) return NextResponse.json({ error: 'vehicle_inactive' }, { status: 422 })
+  }
+
   const { data, error: dbError } = await supabase
     .from('drivers')
     .insert({
       name: parsed.data.name,
       email: parsed.data.email,
       phone: parsed.data.phone ?? '',   // NOT NULL in schema — send '' when omitted (Pitfall 5)
-      vehicle_info: parsed.data.vehicle_info ?? null,
-      vehicle_plate: parsed.data.vehicle_plate?.trim() || null,
+      default_vehicle_id: defaultVehicleId,
+      // drivers.is_test exists only after migration 121, so the key is left out unless the office asked for it.
+      ...(parsed.data.is_test === true ? { is_test: true } : {}),
     })
     .select()
 

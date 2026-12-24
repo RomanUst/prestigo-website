@@ -1,12 +1,14 @@
 import Link from 'next/link'
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
-import { StatusBadge, type StatusBadgeVariant } from '@/components/admin/StatusBadge'
+import { BadgeShell, StatusBadge, type StatusBadgeVariant } from '@/components/admin/StatusBadge'
 import { formatCZK } from '@/lib/currency'
+import { DRIVER_SCREEN_TEXT } from '@/lib/gnet-test-flag'
 import type { RideBadge, RideRowView } from '@/lib/driver-cabinet/rides'
 
 // Phase 94 plans 94-06 / 94-10 (D-03, D-11, UI-SPEC "Ride row", "Past", E4, E5, E7): server components for the ride
 // lists. No per-row fee is printed (the only money on screen is the Past month total card, in CZK); no client data
-// beyond the first name.
+// beyond the first name. A test trip (Phase 100 D-10) has the TEST chip in the badge line, and its link name starts
+// with 'Test trip, ' because aria-label replaces the row's content for a screen reader.
 
 const BADGE_LABEL: Record<RideBadge, string> = {
   en_route: 'En route',
@@ -63,7 +65,7 @@ export function RideRow({ row }: { row: RideRowView }) {
       href={`/driver/rides/${row.assignmentId}`}
       className="driver-ride-row"
       data-driver-focus
-      aria-label={row.accessibleName}
+      aria-label={row.isTest ? `${DRIVER_SCREEN_TEXT.rideRowNamePrefix}${row.accessibleName}` : row.accessibleName}
       style={{
         boxSizing: 'border-box',
         display: 'flex',
@@ -93,9 +95,10 @@ export function RideRow({ row }: { row: RideRowView }) {
         {row.time}
       </span>
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-        {row.badge && (
-          <span style={{ display: 'flex' }}>
-            <StatusBadge variant={row.badge as StatusBadgeVariant} label={BADGE_LABEL[row.badge]} />
+        {(row.badge || row.isTest) && (
+          <span style={row.isTest ? { display: 'flex', flexWrap: 'wrap', gap: '4px' } : { display: 'flex' }}>
+            {row.badge && <StatusBadge variant={row.badge as StatusBadgeVariant} label={BADGE_LABEL[row.badge]} />}
+            {row.isTest && <BadgeShell family="neutral" label={DRIVER_SCREEN_TEXT.chip} />}
           </span>
         )}
         <span style={{ ...ellipsis, fontSize: 'var(--driver-fs-body)', fontWeight: 500 }}>{row.pickup}</span>

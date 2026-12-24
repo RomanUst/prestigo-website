@@ -52,6 +52,39 @@ export function latestFunctionBody(name: string): string {
 }
 
 /**
+ * The last `CREATE [OR REPLACE] FUNCTION [public.]<name>(` in filename order, whatever dollar tag quotes its body
+ * (`$$`, `$function$`, any other), from the CREATE keyword to the closing tag and its semicolon, with the file that
+ * holds it. `later` adds texts that sort after every file, so a guard can be tried on a migration that does not exist.
+ * Throws when no migration defines the function, and when a definition has no dollar-quoted body it can read.
+ */
+export function latestFunctionDefinition(
+  name: string,
+  later: ReadonlyArray<{ file: string; sql: string }> = [],
+): { file: string; text: string } {
+  const head = new RegExp(`CREATE\\s+(?:OR\\s+REPLACE\\s+)?FUNCTION\\s+(?:public\\.)?${name}\\s*\\(`, 'gi')
+  const sources = [
+    ...migrationFiles().map((file) => ({ file, sql: loadMigration(file) })),
+    ...later.map(({ file, sql }) => ({ file, sql: stripComments(sql) })),
+  ]
+  let found: { file: string; text: string } | null = null
+  for (const { file, sql } of sources) {
+    for (const match of sql.matchAll(head)) {
+      const rest = sql.slice(match.index)
+      const open = /\bAS\s+(\$(?:[A-Za-z_]\w*)?\$)/i.exec(rest)
+      const next = rest.slice(match[0].length).search(/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s/i)
+      // An opening tag that belongs to the next function is not this one's body.
+      const own = open && (next === -1 || open.index < match[0].length + next) ? open : null
+      const close = own ? rest.indexOf(own[1], own.index + own[0].length) : -1
+      const end = own && close !== -1 ? rest.indexOf(';', close + own[1].length) : -1
+      if (end === -1) throw new Error(`cannot read the body of public.${name} in ${file}`)
+      found = { file, text: rest.slice(0, end + 1) }
+    }
+  }
+  if (found === null) throw new Error(`function public.${name} is not defined in any migration`)
+  return found
+}
+
+/**
  * Values of the last `<constraintName> CHECK (<column> IN (...))` in filename order (Phase 88:
  * payment_state, payment_mode and ledger kind lists are pinned to TypeScript the same way as the
  * booking status list). Quoted lowercase literals only (letters, underscore and hyphen, so 'zh-hant' is read). Throws when no migration defines it.

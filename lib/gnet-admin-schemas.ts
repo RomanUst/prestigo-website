@@ -36,6 +36,8 @@ export interface GnetPartnerRow {
   note: string | null
   review_state: 'to_review' | 'reviewed'
   source: 'auto' | 'admin' | 'migration'
+  /** Test sender (Phase 100, D-03). Read only here: it is set through the partner's own test route. */
+  is_test?: boolean
   created_at: string
   updated_at: string
 }
@@ -85,6 +87,53 @@ export const partnerPatchSchema = z
   })
   .strict()
   .refine((o) => Object.keys(o).length > 0, { message: 'At least one field is required' })
+
+// The Test sender switch (Phase 100, D-03) has its own route and body. It is never part of partnerPatchSchema.
+export const partnerTestSwitchSchema = z.object({ is_test: z.boolean() }).strict()
+// WR-02: the same route gives a wrongly marked sender its reservations back as real. Only `true` means anything, and
+// the operator sends the partner's account number with it: the route compares it with the stored one. A body without
+// it reads as '', which matches no partner.
+export const partnerTestRestoreSchema = z
+  .object({
+    restore: z.literal(true),
+    accountNumber: z.string().trim().max(PARTNER_LIMITS.accountNumber).default(''),
+  })
+  .strict()
+// Both bodies are strict, so a body with the keys of both is neither.
+export const partnerTestActionSchema = z.union([partnerTestSwitchSchema, partnerTestRestoreSchema])
+
+const previewText = z.string().catch('')
+const previewCount = z.number().int().nonnegative().catch(0)
+const previewFlag = z.boolean().catch(false)
+const previewTrip = z
+  .object({ reference: previewText, status: previewText, pickup_date: previewText })
+  .catch({ reference: '', status: '', pickup_date: '' })
+
+/** The 'ok' answer of public.gnet_partner_test_preview (migration 121). Unknown keys are dropped. */
+export const partnerTestPreviewSchema = z.object({
+  is_service_record: previewFlag,
+  is_test: previewFlag,
+  reservations_total: previewCount,
+  reservations_to_mark: previewCount,
+  with_real_driver_count: previewCount,
+  with_real_driver: z.array(previewTrip).catch([]),
+  reservations_to_restore: previewCount,
+  with_test_driver_count: previewCount,
+})
+
+/** What GET /api/admin/gnet/partners/[id]/test answers. */
+export interface GnetPartnerTestPreview {
+  isServiceRecord: boolean
+  isTest: boolean
+  reservationsTotal: number
+  reservationsToMark: number
+  withRealDriverCount: number
+  withRealDriver: Array<{ reference: string; status: string; pickupDate: string }>
+  /** How many reservations a restore would give back as real. */
+  reservationsToRestore: number
+  /** How many of those have a test driver assigned; a restore is refused while this is above 0. */
+  withTestDriverCount: number
+}
 
 export const vehicleTypeCreateSchema = z
   .object({

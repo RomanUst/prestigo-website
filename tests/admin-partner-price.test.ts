@@ -79,11 +79,11 @@ describe('PATCH /api/admin/bookings/[id]/partner-price', () => {
     expect(writes).toEqual([])
   })
 
-  it('stores the agreed price with cents, keeps the whole-number amounts in step and re-sends the status', async () => {
+  it('stores the agreed price with cents, keeps the whole-number amounts in step and repeats the furthest code', async () => {
     install({ id: ID, status: 'confirmed', booking_source: 'gnet', amount_eur: 76 })
     const res = await PATCH(req({ amount_eur: 72.89 }), params)
     expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ ok: true, agreed_amount_eur: 72.89, amount_eur: 73 })
+    expect(await res.json()).toMatchObject({ ok: true, agreed_amount_eur: 72.89, amount_eur: 73, gnet_update: 'queued' })
     expect(writes[0]).toEqual({ table: 'gnet_bookings', payload: { agreed_amount_eur: 72.89 } })
     expect(writes[1].table).toBe('bookings')
     expect(writes[1].payload).toMatchObject({ amount_eur: 73 })
@@ -94,15 +94,49 @@ describe('PATCH /api/admin/bookings/[id]/partner-price', () => {
     expect(afterCallbacks).toHaveLength(1)
     await afterCallbacks[0]()
     expect(mockPush).toHaveBeenCalledWith(
-      expect.objectContaining({ bookingId: ID, bookingSource: 'gnet', status: 'confirmed', force: true }),
+      expect.objectContaining({ bookingId: ID, bookingSource: 'gnet', status: 'confirmed', kind: 'update' }),
     )
   })
 
-  it('a completed partner booking can still get its agreed price, and COMPLETE goes out again', async () => {
+  it('an assigned booking: queued as an update for assigned, never a CONFIRMED re-send (D-21)', async () => {
+    install({ id: ID, status: 'assigned', booking_source: 'gnet', amount_eur: 76 })
+    const res = await PATCH(req({ amount_eur: 80 }), params)
+    expect((await res.json()).gnet_update).toBe('queued')
+    await afterCallbacks[0]()
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ status: 'assigned', kind: 'update' }))
+    expect(mockPush).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'confirmed' }))
+  })
+
+  it('a pending booking: stored, goes out with CONFIRMED, nothing pushed now', async () => {
+    install({ id: ID, status: 'pending', booking_source: 'gnet', amount_eur: 76 })
+    const res = await PATCH(req({ amount_eur: 80 }), params)
+    expect(res.status).toBe(200)
+    expect((await res.json()).gnet_update).toBe('with_confirm')
+    expect(writes[0]).toEqual({ table: 'gnet_bookings', payload: { agreed_amount_eur: 80 } })
+    expect(afterCallbacks).toHaveLength(0)
+    expect(mockPush).not.toHaveBeenCalled()
+  })
+
+  it('a completed booking: price stored only, nothing sent (D-21)', async () => {
     install({ id: ID, status: 'completed', booking_source: 'gnet', amount_eur: 76 })
     const res = await PATCH(req({ amount_eur: 88.84 }), params)
     expect(res.status).toBe(200)
-    await afterCallbacks[0]()
-    expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed', force: true }))
+    expect(await res.json()).toMatchObject({ ok: true, agreed_amount_eur: 88.84, gnet_update: 'not_sent_completed' })
+    expect(writes[0]).toEqual({ table: 'gnet_bookings', payload: { agreed_amount_eur: 88.84 } })
+    expect(afterCallbacks).toHaveLength(0)
+    expect(mockPush).not.toHaveBeenCalled()
+  })
+
+  it('a closed exchange: stored, nothing sent (D-17)', async () => {
+    install(
+      { id: ID, status: 'en_route', booking_source: 'gnet', amount_eur: 76 },
+      [{ id: 'g1', exchange_closed_at: '2026-12-18T10:00:00Z' }],
+    )
+    const res = await PATCH(req({ amount_eur: 80 }), params)
+    expect(res.status).toBe(200)
+    expect((await res.json()).gnet_update).toBe('not_sent_closed')
+    expect(afterCallbacks).toHaveLength(0)
+    expect(mockPush).not.toHaveBeenCalled()
   })
 })

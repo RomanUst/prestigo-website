@@ -257,6 +257,7 @@ describe('outbox labels', () => {
     expect(outboxEventLabel('erase.person')).toBe('Erasure')
     expect(outboxEventLabel('lead.purge')).toBe('Lead')
     expect(outboxEventLabel('lead.booking')).toBe('Lead')
+    expect(outboxEventLabel('gnet.push')).toBe('GNet push')
     expect(outboxEventLabel('mystery.type')).toBe('mystery.type')
   })
 
@@ -279,6 +280,13 @@ describe('outbox labels', () => {
     expect(outboxEventLabel('hook.chat_contact')).toBe('Chatwoot contact edit')
     expect(outboxEventLabel('hook.espo_contact')).toBe('EspoCRM contact edit')
     expect(outboxEventLabel('hook.unknown')).toBe('hook.unknown')
+  })
+
+  it('explains the two price job codes of Phase 99 that need no retry', () => {
+    expect(outboxErrorHint('price_locked')).toBe(
+      'The price was already agreed or confirmed, so nothing was changed. If the booking has no price, enter the partner price in the booking.',
+    )
+    expect(outboxErrorHint('reference_superseded')).toBe('A newer partner change replaced this calculation. Nothing to do.')
   })
 
   it('gives the operator a hint for the webhook codes (Phase 83)', () => {
