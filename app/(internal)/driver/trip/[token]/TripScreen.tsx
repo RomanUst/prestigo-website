@@ -56,6 +56,8 @@ export interface TripScreenProps {
     destination: { lat: number; lng: number } | null
     /** The card label computed on the server: the lead passenger and ' +N', or 'Name not given'. Never a phone number. */
     passengerName: string
+    /** Backlog 999.15: the read-only link token of the name sign; absent = no button. */
+    signToken?: string | null
     /** Phase 96 (D-05): the one gated driver view; the `phones` key of a passenger does not exist before pickup - 60 min. */
     reservation: DriverReservationView
     vehicleLabel: string
@@ -938,7 +940,7 @@ export default function TripScreen({
         ) : null}
 
         {expanded ? (
-          <PassengerList reservation={trip.reservation} leadName={trip.passengerName} />
+          <PassengerList reservation={trip.reservation} leadName={trip.passengerName} signToken={trip.signToken ?? null} />
         ) : null}
 
         {expanded ? (
@@ -1182,7 +1184,7 @@ const mutedBodyStyle: CSSProperties = {
 // Phase 96 (D-01, D-02, D-04, D-05): every passenger by name, the exact name sign, and one call / SMS pair per number.
 // A number exists in this markup only when the server loader put a `phones` array on the passenger (pickup - 60 min on);
 // before that the muted hint stands in for it. Partner text is React text only, never markup.
-function PassengerList({ reservation, leadName }: { reservation: DriverReservationView; leadName: string }) {
+function PassengerList({ reservation, leadName, signToken }: { reservation: DriverReservationView; leadName: string; signToken: string | null }) {
   const passengers = reservation.ok ? reservation.passengers : []
   const nameSign = reservation.ok ? reservation.nameSign : null
   return (
@@ -1224,6 +1226,33 @@ function PassengerList({ reservation, leadName }: { reservation: DriverReservati
             {nameSign}
           </p>
         </div>
+      ) : null}
+
+      {signToken ? (
+        <a
+          href={`/driver/sign/${signToken}`}
+          target="_blank"
+          rel="noopener"
+          data-driver-focus=""
+          data-testid="driver-name-sign-open"
+          style={{
+            boxSizing: 'border-box',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            alignSelf: 'flex-start',
+            minHeight: 44,
+            padding: '10px 16px',
+            border: '1px solid var(--admin-border-strong)',
+            borderRadius: 'var(--admin-radius-md)',
+            color: 'var(--admin-text)',
+            textDecoration: 'none',
+            fontSize: 'var(--driver-fs-label)',
+            fontWeight: 500,
+          }}
+        >
+          Show name sign
+        </a>
       ) : null}
 
       {reservation.ok ? (

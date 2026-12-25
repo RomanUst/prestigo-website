@@ -7,6 +7,7 @@ import { GnetPushBlock } from './gnet/GnetPushBlock'
 import { GnetPartnerChangesBlock, hasPartnerChangeContent } from './gnet/GnetPartnerChangesBlock'
 import { GnetDeclineDialog } from './gnet/GnetDeclineDialog'
 import { GnetEvidenceSection } from './gnet/GnetEvidenceSection'
+import { NameSignEditor } from './NameSignEditor'
 import AdminSectionBoundary from './AdminSectionBoundary'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
@@ -540,6 +541,9 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             ? <StatusBadge variant="active" label="Yes" />
             : '—'}
         />
+        <div style={{ gridColumn: '1 / -1' }}>
+          <DetailField label="Sign for the driver" value={<NameSignEditor key={booking.id} bookingId={booking.id} />} />
+        </div>
         <DetailField label="Flight" value={booking.flight_number ?? '—'} />
         <DetailField label="Terminal" value={booking.terminal ?? '—'} />
         <DetailField label="Return" value={booking.return_date ?? '—'} />

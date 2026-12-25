@@ -91,6 +91,8 @@ interface TripSheetAssignmentRow {
   driver_id: string
   status: string | null
   trip_note: string | null
+  // Backlog 999.15: the read-only link to this assignment's name sign.
+  sign_token?: string | null
   bookings: TripSheetBookingRow | null
   drivers: TripSheetDriverRow | null
   vehicle_id?: string | null
@@ -101,7 +103,7 @@ interface TripSheetAssignmentRow {
 // (Phase 89, D-11, D-12) is a cash_guarantee booking: its payment_amount_minor / payment_currency are turned into a
 // formatted label on the server (buildDriverCash), only while the cash is unsettled or just settled.
 const TRIP_SELECT =
-  'id, driver_id, status, trip_note, ' +
+  'id, driver_id, status, trip_note, sign_token, ' +
   'bookings!inner(id, booking_reference, booking_source, pickup_utc, pickup_date, pickup_time, ' +
   'origin_address, destination_address, origin_lat, origin_lng, destination_lat, destination_lng, ' +
   'client_first_name, client_last_name, flight_number, flight_iata, ' +
@@ -302,6 +304,7 @@ export default async function TripScreenForToken({
         origin: coords(booking.origin_lat, booking.origin_lng),
         destination: coords(booking.destination_lat, booking.destination_lng),
         passengerName: leadLabel,
+        signToken: assignment.sign_token ?? null,
         reservation,
         vehicleLabel: formatVehicleLabel(booking.vehicle_class),
         vehicle: tripVehicle(assignment.fleet_vehicles),
