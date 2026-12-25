@@ -8,6 +8,7 @@ import { BadgeShell } from '@/components/admin/StatusBadge'
 import { DRIVER_SCREEN_TEXT } from '@/lib/gnet-test-flag'
 import type { DriverNoteScope } from '@/lib/reservation-content'
 import { noteCaption } from '@/lib/reservation-display'
+import { NoteText } from '@/components/NoteText'
 
 /** The fleet vehicle as the driver sheet shows it (colour is null when the office left it empty). */
 export interface DriverVehicle {
@@ -234,7 +235,7 @@ export default function TripDetails({
       ))}
       {partnerNotes.map((note, index) => (
         <DetailRow key={`${note.scope}-${note.stopPosition ?? 'x'}-${index}`} caption={noteCaption(note.scope, note.stopPosition, 'driver')}>
-          <p style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{note.body}</p>
+          <p style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}><NoteText body={note.body} /></p>
         </DetailRow>
       ))}
 

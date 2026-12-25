@@ -40,6 +40,8 @@ const nextConfig: NextConfig = {
     '/api/quote/pdf': ['./lib/quotes/pdf-fonts/**'],
     '/api/admin/quotes/[id]/send': ['./lib/quotes/pdf-fonts/**'],
     '/api/admin/quotes/pdf-check': ['./lib/quotes/pdf-fonts/**'],
+    '/api/admin/invoices/[id]/pdf': ['./lib/quotes/pdf-fonts/**'],
+    '/api/admin/invoices/[id]/send': ['./lib/quotes/pdf-fonts/**'],
   },
   async redirects() {
     // 20 long-distance route pages removed 2026-04-09 per SEO strategy

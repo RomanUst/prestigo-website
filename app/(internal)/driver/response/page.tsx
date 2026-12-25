@@ -13,6 +13,7 @@ import {
   noteCaption,
   phoneHintText,
 } from '@/lib/reservation-display'
+import { NoteText } from '@/components/NoteText'
 import DriverResponseClient from './DriverResponseClient'
 
 export const metadata: Metadata = {
@@ -349,7 +350,7 @@ export default async function DriverResponsePage({ searchParams }: PageProps) {
               ? reservation.notes.map((note, index) => (
                   <Fragment key={`note-${index}`}>
                     <span style={labelStyle}>{noteCaption(note.scope, note.stopPosition, 'driver')}</span>
-                    <span style={{ ...valueStyle, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{note.body}</span>
+                    <span style={{ ...valueStyle, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><NoteText body={note.body} /></span>
                   </Fragment>
                 ))
               : null}

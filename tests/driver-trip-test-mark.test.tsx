@@ -143,7 +143,8 @@ describe('trip sheet loader (S9)', () => {
     await loaderElement({ backHref: '/driver/rides', showDriverFee: true })
     expect(selects).toHaveLength(2)
     expect(selects[0].match(/\bis_test\b/g)).toHaveLength(1)
-    expect(selects[0].replace(', is_test', '')).toBe(SELECT_BEFORE)
+    // Backlog 999.15 added the read-only sign link of the assignment, nothing of the booking.
+    expect(selects[0].replace(', is_test', '').replace('sign_token, ', '')).toBe(SELECT_BEFORE)
     expect(selects[1].replace(', driver_price_czk', '')).toBe(selects[0])
     expect(selects[0]).not.toMatch(/client_phone|client_email|deposit|amount_eur|price/i)
   })

@@ -7,6 +7,7 @@ import { GnetPushBlock } from './gnet/GnetPushBlock'
 import { GnetPartnerChangesBlock, hasPartnerChangeContent } from './gnet/GnetPartnerChangesBlock'
 import { GnetDeclineDialog } from './gnet/GnetDeclineDialog'
 import { GnetEvidenceSection } from './gnet/GnetEvidenceSection'
+import { NameSignEditor } from './NameSignEditor'
 import AdminSectionBoundary from './AdminSectionBoundary'
 import PaymentPanel from './PaymentPanel'
 import { NoShowBanner, hasOpenNoShowRequest } from './NoShowBanner'
@@ -525,18 +526,24 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             ? <StatusBadge variant="active" label="Yes" />
             : '—'}
         />
-        <DetailField
-          label="Meet & greet"
-          value={booking.extra_meet_greet
-            ? <StatusBadge variant="active" label="Yes" />
-            : '—'}
-        />
+        {/* A GNet reservation has no site extra: its meet and greet is the first line of the pickup note. */}
+        {booking.booking_source !== 'gnet' && (
+          <DetailField
+            label="Meet & greet"
+            value={booking.extra_meet_greet
+              ? <StatusBadge variant="active" label="Yes" />
+              : '—'}
+          />
+        )}
         <DetailField
           label="Extra luggage"
           value={booking.extra_luggage
             ? <StatusBadge variant="active" label="Yes" />
             : '—'}
         />
+        <div style={{ gridColumn: '1 / -1' }}>
+          <DetailField label="Sign for the driver" value={<NameSignEditor key={booking.id} bookingId={booking.id} />} />
+        </div>
         <DetailField label="Flight" value={booking.flight_number ?? '—'} />
         <DetailField label="Terminal" value={booking.terminal ?? '—'} />
         <DetailField label="Return" value={booking.return_date ?? '—'} />
@@ -795,6 +802,25 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
       )}
 
       {/* Trip-edit mode (Phase 63 Plan 05) */}
+      <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 16 }}>
+        <a
+          href={`/admin/invoices?booking=${encodeURIComponent(booking.booking_reference)}`}
+          data-testid="issue-invoice-link"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            minHeight: 44,
+            padding: '0 16px',
+            border: '1px solid var(--admin-border-strong)',
+            borderRadius: 'var(--admin-radius-md)',
+            color: 'var(--admin-text)',
+            textDecoration: 'none',
+            fontSize: 'var(--admin-fs-label)',
+          }}
+        >
+          {booking.invoice_number ? `Invoice ${booking.invoice_number} · issue another` : 'Issue invoice'}
+        </a>
+      </div>
       <TripEditPanel booking={booking} patchBooking={patchBooking} onUpdated={handleTripUpdated} onEditOpenChange={setTripEditOpen} />
 
       {/* Send the confirmation again with the current details (after a date/time change at the client's request) */}

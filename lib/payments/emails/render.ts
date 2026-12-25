@@ -208,7 +208,7 @@ const AUTO_DIR_PARAMS: ReadonlySet<string> = new Set(['holdDate', 'freeUntil', '
  * The contact pair of "Need assistance?" with a localized "or" (88 deferred item: the shared EMAIL_CONTACT_LINE says
  * an English "or" in every language). Each link is isolated ltr; the word between them sets the direction of the pair.
  */
-const CONTACT_LINK_STYLE = 'color: #BFA06A; text-decoration: none;'
+const CONTACT_LINK_STYLE = 'color: #16202A; text-decoration: underline;'
 export function contactLine(t: Translator): string {
   const mail = `<bdi dir="ltr"><a href="mailto:info@rideprestigo.com" style="${CONTACT_LINK_STYLE}">info@rideprestigo.com</a></bdi>`
   const phone = `<bdi dir="ltr"><a href="${BUSINESS_TEL_URL}" style="${CONTACT_LINK_STYLE}">${BUSINESS_PHONE_DISPLAY}</a></bdi>`
@@ -617,15 +617,15 @@ export function shellStyle(locale: AppLocale): ShellStyle {
     align: rtl ? 'right' : 'left',
     lead: rtl ? 'right' : 'left',
     dirAttr: rtl ? ' dir="rtl"' : '',
-    goldLabel: `${labelBase} color: #BFA06A;`,
-    greyLabel: `${labelBase} color: #A9AEB0;`,
+    goldLabel: `${labelBase} color: #6F5224;`,
+    greyLabel: `${labelBase} color: #4F5B64;`,
   }
 }
 
-/** The kind-specific box recipe: #17293B, 3px gold leading border, padding 24px. */
+/** The kind-specific box recipe: #EFE8DA, 3px gold leading border, padding 24px. */
 export function boxHtml(st: ShellStyle, label: string, body: string): string {
   return `
-      <div style="background-color: #17293B; border-${st.lead}: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px; text-align: ${st.align};">
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px; text-align: ${st.align};">
         <div style="${st.goldLabel} margin-bottom: 8px;">${label}</div>
         ${body}
       </div>`
@@ -651,13 +651,13 @@ function policyBoxHtml(
   // Cash booking (UI-SPEC 8.1): one more sentence, the card is only a guarantee.
   const cash =
     typeof args.cashAmountMinor === 'number'
-      ? `<div style="font-size: 14px; font-weight: 400; color: #F3EEE3; line-height: 1.6; margin-top: 8px;">${html(t, 'policyBox.cash', { amount: formatMinor(args.cashAmountMinor, args.currency) })}</div>`
+      ? `<div style="font-size: 14px; font-weight: 400; color: #16202A; line-height: 1.6; margin-top: 8px;">${html(t, 'policyBox.cash', { amount: formatMinor(args.cashAmountMinor, args.currency) })}</div>`
       : ''
   const label = args.reference ? html(t, 'policyBox.labelFor', { reference: args.reference }) : html(t, 'policyBox.label')
   return boxHtml(
     st,
     label,
-    `<div style="font-size: 14px; font-weight: 400; color: #F3EEE3; line-height: 1.6;">${body}</div>${cash}`,
+    `<div style="font-size: 14px; font-weight: 400; color: #16202A; line-height: 1.6;">${body}</div>${cash}`,
   )
 }
 
@@ -666,8 +666,8 @@ function manageButtonHtml(t: Translator, href: string, topPadding: string, refer
   const label = reference ? html(t, 'manage.ctaFor', { reference }) : html(t, 'manage.cta')
   return `
       <div style="text-align: center; padding: ${topPadding} 32px 24px;">
-        <a href="${href}" style="display: inline-block; border: 1px solid #BFA06A; color: #E6D6B0; padding: 16px 32px; text-decoration: none; font-size: 14px; font-weight: 400; letter-spacing: normal; font-family: 'Inter', Arial, sans-serif;">${label}</a>
-        <div style="font-size: 11px; font-weight: 400; color: #A9AEB0; line-height: 1.6; margin-top: 8px;">${html(t, 'manage.note')}</div>
+        <a href="${href}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 16px 32px; text-decoration: none; font-size: 14px; font-weight: 400; letter-spacing: normal; font-family: 'Inter', Arial, sans-serif;">${label}</a>
+        <div style="font-size: 11px; font-weight: 400; color: #4F5B64; line-height: 1.6; margin-top: 8px;">${html(t, 'manage.note')}</div>
       </div>`
 }
 
@@ -691,7 +691,7 @@ function buildShell(args: {
   const row = (label: string, value: string) => `
           <tr>
             <td style="${greyLabel} padding: 8px 16px 8px 0; width: 40%; vertical-align: top; text-align: ${align};">${label}</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0; vertical-align: top; text-align: ${align}; word-break: break-word; overflow-wrap: anywhere;">${value}</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0; vertical-align: top; text-align: ${align}; word-break: break-word; overflow-wrap: anywhere;">${value}</td>
           </tr>`
 
   // Phase 91 (STOP-04): every stop in driving order with its wait; the client never sees a waiting amount here.
@@ -726,7 +726,7 @@ function buildShell(args: {
 
   const referenceBox = box(
     html(t, 'common.referenceLabel'),
-    `<div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${reference}</div>`,
+    `<div style="font-size: 22px; font-weight: 600; color: #16202A;">${reference}</div>`,
   )
   const highlightBox =
     tpl.lines.length === 0
@@ -736,7 +736,7 @@ function buildShell(args: {
           tpl.lines
             .map(
               (line, i) =>
-                `<div style="font-size: 14px; font-weight: 400; color: #F3EEE3; line-height: 1.6;${i > 0 ? ' margin-top: 8px;' : ''}">${line}</div>`,
+                `<div style="font-size: 14px; font-weight: 400; color: #16202A; line-height: 1.6;${i > 0 ? ' margin-top: 8px;' : ''}">${line}</div>`,
             )
             .join(''),
         )
@@ -761,7 +761,7 @@ function buildShell(args: {
     const href = escapeHtml(safeHttpsUrl(vars.calendarUrl, 'calendarUrl'))
     cta = `
       <div style="text-align: center; padding: 8px 32px ${manageHref ? '16px' : '24px'};">
-        <a href="${href}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 12px 24px; text-decoration: none; font-size: 11px; font-weight: 400; ${upper ? 'letter-spacing: 2px; text-transform: uppercase;' : 'letter-spacing: normal;'} font-family: 'Inter', Arial, sans-serif;">${html(t, 'common.calendarCta')}</a>
+        <a href="${href}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 12px 24px; text-decoration: none; font-size: 11px; font-weight: 400; ${upper ? 'letter-spacing: 2px; text-transform: uppercase;' : 'letter-spacing: normal;'} font-family: 'Inter', Arial, sans-serif;">${html(t, 'common.calendarCta')}</a>
       </div>`
   } else if (tpl.cta === 'book') {
     // "Book another ride": outlined like Manage booking, so payment_failed stays the only filled button.
@@ -769,7 +769,7 @@ function buildShell(args: {
       const href = escapeHtml(safeHttpsUrl(vars.bookAgainUrl, 'bookAgainUrl'))
       cta = `
       <div style="text-align: center; padding: 8px 32px 24px;">
-        <a href="${href}" style="display: inline-block; border: 1px solid #BFA06A; color: #E6D6B0; padding: 16px 32px; text-decoration: none; font-size: 14px; font-weight: 400; letter-spacing: normal; font-family: 'Inter', Arial, sans-serif;">${html(t, 'common.bookAgainCta')}</a>
+        <a href="${href}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 16px 32px; text-decoration: none; font-size: 14px; font-weight: 400; letter-spacing: normal; font-family: 'Inter', Arial, sans-serif;">${html(t, 'common.bookAgainCta')}</a>
       </div>`
     }
   } else if (tpl.cta === 'pay') {
@@ -778,14 +778,14 @@ function buildShell(args: {
     const label = html(t, 'paymentFailed.cta', { amount: formatMinor(tpl.payAmountMinor ?? vars.amountMinor, vars.currency) })
     cta = `
       <div style="text-align: center; padding: 8px 32px 24px;">
-        <a href="${href}" style="display: inline-block; background-color: #BFA06A; color: #0F1D2C; padding: 16px 32px; text-decoration: none; font-size: 14px; font-weight: 600; font-family: 'Inter', Arial, sans-serif;">${label}</a>
+        <a href="${href}" style="display: inline-block; background-color: #16202A; color: #F7F4EF; padding: 16px 32px; text-decoration: none; font-size: 14px; font-weight: 600; font-family: 'Inter', Arial, sans-serif;">${label}</a>
       </div>`
   }
 
   const assistance = `
       <div style="padding: 24px 32px; text-align: ${align};">
         <div style="${goldLabel} margin-bottom: 8px;">${html(t, 'common.assistanceLabel')}</div>
-        <div style="font-size: 14px; font-weight: 400; color: ${tpl.emphasiseContact ? '#F3EEE3' : '#A9AEB0'}; line-height: 1.6;">${html(t, 'common.assistanceText', {}, { contact: contactLine(t) })}</div>
+        <div style="font-size: 14px; font-weight: 400; color: ${tpl.emphasiseContact ? '#16202A' : '#4F5B64'}; line-height: 1.6;">${html(t, 'common.assistanceText', {}, { contact: contactLine(t) })}</div>
       </div>`
 
   return `<!DOCTYPE html>
@@ -796,20 +796,18 @@ function buildShell(args: {
   <title>${escapeHtml(subject)}</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body${dirAttr} style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body${dirAttr} style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <div style="padding: 32px 32px 16px; text-align: center;">
         ${emailLogoImg(28)}
       </div>
 
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 16px; padding: 0 32px;">${tpl.h1}</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 16px; padding: 0 32px;">${tpl.h1}</h1>
 
       <!-- A div, not a p: some mail apps close a p at the first bdi and leave the rest unstyled (black, no padding). -->
-      <div style="font-size: 14px; font-weight: 400; color: #F3EEE3; line-height: 1.6; padding: 0 32px; margin: 0 0 24px; text-align: ${align};">${tpl.intro}</div>
+      <div style="font-size: 14px; font-weight: 400; color: #16202A; line-height: 1.6; padding: 0 32px; margin: 0 0 24px; text-align: ${align};">${tpl.intro}</div>
 ${referenceBox}
 ${highlightBox}
 
@@ -823,11 +821,11 @@ ${cta}${manage}
 ${assistance}
 
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="border-top: 1px solid #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="border-top: 1px solid #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 11px; font-weight: 400; letter-spacing: 3px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">${escapeHtml(t('common.tagline'))}</div>
+        <div style="text-align: center; font-size: 11px; font-weight: 400; letter-spacing: 3px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">${escapeHtml(t('common.tagline'))}</div>
       </div>
 
     </div>

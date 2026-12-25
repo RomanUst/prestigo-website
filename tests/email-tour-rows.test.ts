@@ -18,6 +18,10 @@ process.env.RESEND_API_KEY = 're_test'
 process.env.MANAGER_EMAIL = 'owner@example.com'
 process.env.NEXT_PUBLIC_SITE_URL = 'https://rideprestigo.com'
 
+// These checks compare the letter as the builders write it. The last step, tables for mail apps (lib/email-layout.ts),
+// has its own suite: tests/email-layout.test.ts.
+vi.mock('@/lib/email-layout', () => ({ withEmailLayout: <T,>(client: T) => client, tableizeEmailHtml: (html: string) => html }))
+
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: () => ({
     from: (table: string) => world.db!.client.from(table),

@@ -16,6 +16,7 @@ will overwrite it for every resource listed below. The VPS side of Chatwoot
 | `custom-attributes.json` | Conversation and contact attribute definitions |
 | `canned-responses/*.json` | Canned responses, one short code per `<topic>-<locale>` |
 | `inboxes.json` | The Website widget inbox (full config) and the owner-made inboxes (non-secret settings only) |
+| `email-layouts/signature.html` | Template that adds the operator's signature to every reply from the info@ and bookings@ inboxes |
 | `automation-rules.json` | Channel rules, one keyword rule per keyword, label routing |
 | `telegram/` | Telegram bot profile (name, description) helper |
 | `lib/client.mjs` | Shared API client (token handling, redaction) |
@@ -45,6 +46,35 @@ summary. A second run right after a real run must show `create=0 update=0`. The
 after the owner creates each inbox (the two email inboxes, later channels).
 Only automation rules named `topic:*` are ever deleted; rules made by hand in the
 UI are never touched.
+
+## Email signature
+
+The Chatwoot mobile app cannot add a signature, so the server does it. Sync takes the message signature from the
+profile of the API token owner, puts it into `email-layouts/signature.html` and stores the result as the `branded_email_layout` of each managed inbox that names it in `email_layout` (info@ and bookings@). It is a
+built-in Chatwoot feature: no patched files, nothing to redo on an upgrade. WhatsApp, Telegram and the website chat
+are not affected.
+
+The account feature flag `branded_email_templates` is off by default. Turn it on once; the command must print `true`:
+
+```bash
+ssh prestigo-vps "cd /opt/prestigo/chatwoot && sudo docker compose exec -T rails bundle exec rails runner 'puts Account.find(1).enable_features!(:branded_email_templates)'"
+```
+
+Then, from the workstation:
+
+```bash
+node infra/chatwoot/sync.mjs --dry-run --only inboxes
+node infra/chatwoot/sync.mjs --only inboxes
+```
+
+- While the flag is off, sync prints `skipped: inbox ... email layout` and writes nothing.
+- Replies from the browser already carry the signature. The layout recognises its image and does not add a second one.
+- After changing the signature in the Chatwoot profile, run sync again. The signature must contain an image.
+- Replies from the phone show without the signature inside Chatwoot; it is added when the email is sent.
+- Conversation transcripts emailed from these inboxes carry it too.
+- `{{ content_for_layout }}` must stay in the file: Chatwoot puts the reply there and rejects a layout without it.
+- To remove it: save an empty `branded_email_layout` on the inbox through the API, or turn the flag off with
+  `disable_features!`. Deleting `email_layout` from `inboxes.json` alone leaves the live signature in place.
 
 ## Dashboard Apps
 

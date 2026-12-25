@@ -10,6 +10,7 @@ const TOGGLE_ROWS = [
   { key: 'confirmed', label: 'Booking confirmed' },
   { key: 'cancelled', label: 'Booking cancelled' },
   { key: 'driver_assigned', label: 'Driver assigned' },
+  { key: 'client_chauffeur_assigned', label: 'Chauffeur assigned (client email)' },
   { key: 'reminder_24h', label: '24h reminder' },
   { key: 'reminder_2h', label: '2h reminder' },
   { key: 'review_request', label: 'Review request' },
@@ -19,6 +20,7 @@ const DEFAULT_FLAGS: Record<string, boolean> = {
   confirmed: true,
   cancelled: true,
   driver_assigned: true,
+  client_chauffeur_assigned: true,
   reminder_24h: true,
   reminder_2h: true,
   review_request: true,
@@ -31,7 +33,8 @@ export default function NotificationToggles({ initialFlags }: Props) {
   const [feedback, setFeedback] = useState<Record<string, { type: 'success' | 'error'; message: string }>>({})
 
   async function handleToggle(key: string) {
-    const prev = flags[key]
+    // A switch the stored settings do not know yet counts as on, the same way the server reads it.
+    const prev = flags[key] ?? true
     const next = !prev
 
     // Optimistic update

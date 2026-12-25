@@ -19,6 +19,10 @@ const { world, stripeStub, mockResendSend, renderSpy } = vi.hoisted(() => ({
   renderSpy: vi.fn(),
 }))
 
+// These checks compare the letter as the builders write it. The last step, tables for mail apps (lib/email-layout.ts),
+// has its own suite: tests/email-layout.test.ts.
+vi.mock('@/lib/email-layout', () => ({ withEmailLayout: <T,>(client: T) => client, tableizeEmailHtml: (html: string) => html }))
+
 vi.mock('next/server', async () => {
   const actual = await vi.importActual<typeof import('next/server')>('next/server')
   return {
