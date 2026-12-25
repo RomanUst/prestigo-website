@@ -302,3 +302,14 @@ clean-up).
 - PR #202 (`feat/gnet-name-sign-link`, commit `823512cf`), not merged: the partner's name sign file line is a link on
   the office card, the driver trip screen and the driver offer page; the site's own "Meet & greet" row is hidden on a
   GNet booking. 1083 tests pass, type check at the baseline, lint clean.
+
+## PR 202 live, and the `fra1` question closed (2026-12-25, about 19:30)
+
+- PR #202 merged (`1111c327`). The first production build failed on the known Google Fonts download flake; a redeploy
+  of the same commit went READY (`dpl_CmHT5GXiyS4rZsWrJzqykSvBfS9B`). Checked in the admin on
+  `PRG-20261225-2C7719`: the name sign file line is a link (new tab, `noopener noreferrer nofollow`), no site
+  "Meet & greet" row, the pickup note line is there. The driver trip screen could not be checked: a closed trip shows
+  only "Trip completed". It will be seen on the next scenario run.
+- `fra1` in the runtime logs is the entry point nearest the caller, not where the function runs. The response header
+  of live requests reads `x-vercel-id: fra1::dub1::…` for `/api/gnet/farmin`, `/api/csp-report` and `/admin/login`:
+  functions run in `dub1`, as `vercel.json` says. Nothing to fix.
