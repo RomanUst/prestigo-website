@@ -1,364 +1,207 @@
 # Project Research Summary
 
-**Project:** Prestigo — milestone v5.0 "Payments, Quotes & Day Trips"
-**Researched:** 2026-11-02
+**Project:** Prestigo, milestone v7.0 "Mobile App" (driver app for iOS and Android, published in the App Store and Google Play)
+**Domain:** Store-published native client added to a shipped Next.js + Supabase chauffeur platform
+**Researched:** 2026-12-25
 **Confidence:** MEDIUM-HIGH
+
+Details: `STACK.md`, `FEATURES.md`, `ARCHITECTURE.md`, `PITFALLS.md` in this folder. Scope and owner decisions: `.planning/milestones/v7.0-DRAFT-CONTEXT.md`.
 
 ## Executive Summary
 
-v5.0 is an integration milestone on a shipped Next.js + Supabase + Stripe + Vercel Hobby codebase and needs **zero new runtime npm dependencies**. The work is:
+This is a native driver app over the existing web cabinet, which stays as the fallback. Build it with Expo (React Native) and TypeScript in its own folder of this repo, fed by a new bearer-token API (`/api/driver/v1/*`) that calls the same `lib/` rules as the cabinet. Do not wrap the web pages in a shell: Apple guideline 4.2 rejects repackaged websites, the cabinet lists are server-rendered, and release 2 needs native position and a local queue anyway. The server decides every gate (start time, phone visibility, no-show, money); the app renders what it is told.
 
-- New Stripe flows: SetupIntent + Customer, off-session manual-capture holds, capture, and the no-show charge.
-- One signed scheduler endpoint.
-- A second state machine for money (`payment_state`) that runs alongside `bookings.status`.
-- One shared status-mutation service used by both admin and driver.
-- Hand-built kanban, calendar and theme on top of the existing `.theme-light` CSS variables.
+Most of the work and risk is on the server and in store process, not in the screens. There is no JSON API yet, the trip screen's data assembly sits inside a server component, the cabinet routes reject native requests (no `Origin` header), reviewers cannot receive the email sign-in code, and the only alert channel a phone gets today is web push. Three things must be designed now although they look like later work: the reviewer demo account, the idempotency key and tap time on the step endpoint, and a minimum-version gate (installed apps cannot be rolled back).
 
-Quotes and day trips reuse the payment engine, the `route_prices`/`live-prices` pattern and the v4.0 lead outbox.
-
-### The blocker: a hold ~5 days before the trip does not work
-
-All four researchers independently reached the same conclusion: **the owner's "hold ~5 days before" cannot work as stated.**
-
-- A scheduled hold, placed with the customer absent, is merchant-initiated. Visa holds last 4 d 18 h in that case; Mastercard, Amex and Discover holds last 7 d.
-- A Visa hold placed at T-5d therefore expires about 6 h before pickup.
-- Extended and incremental authorization do not fix this:
-  - Both require IC+ pricing.
-  - Visa extended authorization applies to customer-initiated payments only (+0.08%).
-  - Discover excludes limousines.
-
-### Recommendation (unanimous)
-
-1. Make the hold lead time configurable (`payment_hold_lead_hours`), defaulting to 72 h and never set to 120 h.
-2. When pickup is already inside the lead window, place an on-session manual-capture hold at checkout (customer-initiated, 3DS, 7-day window).
-3. Store Stripe's `capture_before` and alert on it.
-4. Always implement a capture-time fallback:
-   - If the PaymentIntent is no longer `requires_capture`, create a fresh off-session automatic-capture charge on the saved card under the SetupIntent mandate.
-   - If that charge fails, send a payment link and alert the operator.
-
-The real guarantee is the saved card plus the mandate; the hold is a convenience and a trust signal.
-
-### Other top risks
-
-- The webhook creates bookings from `payment_intent.succeeded` and will mishandle hold, capture and no-show events.
-- The driver link becomes a trigger that moves money.
-- Mandate wording, and Czech/EU consumer law on a 100% no-show fee.
-- Vercel Hobby cron runs only once a day.
-- There is no usable local Stripe test key.
+The main schedule risks are a first-submission rejection (no reviewer access, public listing for an invite-only app) and late discovery of device behaviour. Mitigate by putting signed builds with push on real phones by the end of phase 103, asking Apple for unlisted distribution, submitting by about 1 March with room for two rejection rounds, and keeping release 2 native code off the release branch until release 1 is approved. The May event must not depend on any store approval.
 
 ## Key Findings
 
-### Stack
+### Recommended Stack
 
-Keep everything that is installed: `stripe` stays at 21.0.1, with no major bumps mid-milestone.
+See `STACK.md`. No Capacitor, no npm workspaces (the app needs React 19.3, the site pins 19.2.3, and merge to `main` is a production deploy). Builds run in the cloud: this Mac cannot build with the current Xcode.
 
-**Card on file and holds**
-- SetupIntent + Customer with `usage: off_session`, using a deferred-intent PaymentElement and `confirmSetup`.
-- Payment methods: `card` only. This covers Apple Pay and Google Pay.
-- The scheduled hold is an off-session PaymentIntent with `capture_method: manual` and the idempotency key `hold:<bookingId>:<attempt>`.
-- Cancelling the PaymentIntent releases the hold at no fee; capture uses `amount_to_capture`.
+**Core technologies:**
+- **Expo SDK 59** (beta today, stable expected early January 2027), fallback **58.1.5**: start on 59 if it is stable and EAS has a build image for it when phase 103 starts; otherwise start on 58 and upgrade once after release 1, before August 2027 (Android API 37).
+- **expo-router, expo-secure-store, expo-sqlite, expo-notifications, expo-location**: screens, session token, offline cache and later the queue, push, position. Token storage uses "after first unlock" so release 2 can read it with the screen locked.
+- **EAS Build + Submit + Update**: signing and upload; over-the-air updates for bug fixes only. Free tier queues are slow; budget the paid plan for the submission month.
+- **Expo Push Service + `expo-server-sdk` 8.1.0**: the only new web dependency. Receipts checked through the existing QStash.
+- **Sentry** (crash reporting, no PII, scrub trip tokens from URLs), **zod 4.3.6** on both sides.
+- Help chat is a WebView of the existing Chatwoot widget. No in-app map in release 1; navigation hands off to Google Maps, Waze or Apple Maps.
 
-**Quotes**
-- Use our own `/quote/[token]` page and Supabase tables, not Stripe Quotes or Invoicing.
-- The deposit is taken one of two ways: an on-page PaymentElement PaymentIntent with `setup_future_usage`, or a Checkout Session created per attempt. Either way, the deposit is paid and the card saved in a single 3DS step.
+### Expected Features
 
-**Scheduler**
-- One endpoint, `/api/cron/payment-tick`, accepting either a `CRON_SECRET` bearer or a QStash signature.
-- The primary trigger is a QStash Schedule every 15–30 min; the daily Vercel cron is the backstop.
-- Rejected: pg_cron, and per-booking delayed QStash messages (the free plan caps delays at 7 days).
+See `FEATURES.md`.
 
-**Admin shell**
-- Theme uses the existing `.theme-light` class plus cookies (`admin_theme`, `admin_sidebar`). No `next-themes`, because of the CSP nonce problem.
-- Kanban is hand-built and moves cards through menus only (no drag-and-drop).
-- Calendar is a CSS grid built on `lib/prague-date.ts`.
-- Live updates use polling with `router.refresh()`.
+**Must have (release 1):**
+- Parity: email-code sign-in that stays signed in, offers, rides, trip screen with all six writes (`step`, `note`, `request_no_show`, `ack_partner_change`, `confirm_cash`, `stop_mark`), passengers and phones, navigation, name sign that works offline, help chat, profile.
+- Native push for offers, changes, cancellations and reminders. Office cancel of a direct booking and the 24 h / 2 h reminders send no push today.
+- Tracking of sent / accepted / seen / opened, with an office warning when an offer or change is not seen in time.
+- Cached rides readable offline; a failed step is visible with Retry, never silently lost.
+- Foreground position for partner (GNet) trips, pending the owner decision below. Without it release 1 is a step back from the web cabinet.
+- Forced-update screen, crash reporting, test alert, driver privacy text, account deletion request, reviewer demo account.
 
-**Routing**
-- Google Routes `computeRoutes` with `intermediates`, which the codebase already uses.
-- Do not set `routingPreference`, so requests stay on the Essentials SKU. Cap the number of stops.
+**Should have:** email links that open the app (universal / app links), notification health check (permission off, channel muted, maker battery killer).
 
-**Webhook events to subscribe** (via an owner-run script):
-- `setup_intent.succeeded`, `setup_intent.setup_failed`
-- `payment_intent.amount_capturable_updated`, `.payment_failed`, `.canceled`
-- `charge.expired`, `charge.dispute.created`
-- `payment_method.detached`
+**Release 2:** position with the screen locked during an active trip, offline step queue, accept from the notification, Live Activity.
 
-### Features
+**Defer / do not build:** background "Always" location, critical alerts, full-screen offer, self-registration or social sign-in, geofence auto-steps, built-in turn-by-turn, analytics or ad SDKs, tablet / CarPlay / watch, shifts and event jobs (v8.0).
 
-**Must have**
-- **Card on file:**
-  - an unticked consent checkbox with a stored consent record
-  - a visible, tiered cancellation policy
-- **Holds:**
-  - a scheduled hold, released free of charge on cancellation and captured on completion
-  - a recovery link plus an operator alert when a hold fails
-  - payment status badges
-- **Cash:** cash payment backed by a card guarantee, with a 100% no-show charge that an operator must confirm.
-- **Driver flow:** a single "next step" flow that writes `booking.status`.
-- **Multi-stop pricing:**
-  - priced across all legs and recomputed on the server
-  - pre-selected waiting time per stop, with the first 15 min free
-- **Airport pickup offset:** the free wait is counted from the pickup time.
-- **Quotes:**
-  - a token page with an itemised body and an expiry
-  - a lifecycle that includes "viewed"
-  - acceptance recorded with logged evidence
-  - a deposit, plus a remainder collected by card, link, cash or invoice
-  - versions
-- **Admin:** a date-scoped kanban, a day/week/month calendar, a collapsible sidebar and a light theme.
-- **Day trips:**
-  - a catalogue priced per car (E/S/V) in admin
-  - trip pages with online booking
-  - a custom-tour form that feeds the lead pipeline and then a quote
+**Cut order if March gets tight:** notification health screen, universal links, automated office warning (keep recording and show it in admin).
 
-**Differentiators**
-- the capture-time fallback charge
-- cash backed by a card guarantee
-- pre-priced waiting time
-- airport timeline wording
-- the quote "viewed" signal
-- prefill for "customise this trip"
+### Architecture Approach
 
-**Defer**
-- an overstay overage charge
-- a calendar showing drivers as resources
-- Supabase Realtime
-- drag-and-drop
-- quote PDF or e-signature
-- live GPS
-- per-slot inventory
-- per-person pricing
-- a self-service cancellation portal
+See `ARCHITECTURE.md`. Two thin adapters (web cookie, app bearer) over one rule set, into one `driver_sessions` table. No booking-status flow changes; only `advance_booking_status` writes status. Every write answers success when the wanted state already holds.
 
-### Architecture
+**Major components:**
+1. **App folder** (`apps/driver/`): native screens, secure token, offline cache; imports only from `shared/`, never from `lib/`.
+2. **`shared/driver-api/`**: zod contracts and constants used by both sides.
+3. **`app/api/driver/v1/*`**: bearer-only (never reads or sets a cookie), validated, rate limited by session. Every route needs a `LIMITS` key, because a missing key allows everything.
+4. **Extracted `lib/` loaders and handlers**: trip view loader (from `TripScreenForToken.tsx`, the largest refactor), trip action dispatcher, position handler.
+5. **Push fan-out inside `sendDriverPush`**: web and device, plus `driver_devices` (tied to the session, cascade delete) and `driver_push_deliveries`.
 
-**Data model**
-- `payment_state`, `payment_mode`, `hold_at` and `capture_before` are independent of `status`.
-- A ledger table, `booking_payment_events`, records money events.
-- Only `lib/payments/state.ts` writes `payment_state`, using compare-and-set transitions.
-- `bookings.status` gains just two values: `on_board` and `no_show`. The driver's `arrived` step maps to the existing `on_location`.
-- `payment_intent_id` is set only at capture; the hold's PaymentIntent lives in `hold_payment_intent_id`. This keeps cancel, stats and erasure correct.
-
-**Status service**
-- The inline PATCH logic in `app/api/admin/bookings/route.ts` is extracted into `advanceBookingStatus()`.
-- It becomes the single status writer for admin, driver, cancel and payments.
-
-**Quotes and day trips**
-- Quotes turn into bookings when the deposit is paid, with `payment_mode='quote'`, so the hold engine ignores them.
-- Day trips copy the `route_prices` shape (3 price columns, edited in admin); prose lives in `content/day-trips/<locale>/`.
-
-**Main components**
-- `lib/stripe.ts` and `lib/stripe-webhook/*`
-- `lib/booking-status-service.ts`
-- `lib/payments/*` and `/api/cron/payment-tick`
-- `lib/checkout/compute.ts` and `lib/route-distance.ts`
-- `lib/quotes/*` and `lib/day-trips.ts`
-- the admin shell, plus an extracted `BookingDetailPanel`
+Next migration is 126. New tables that reference bookings or assignments must be handled by the GNet test purge functions.
 
 ### Critical Pitfalls
 
-1. **Hold window vs Visa's 4 d 18 h limit.**
-   - Use a configurable 72 h lead and an on-session hold for near-term trips.
-   - Track `capture_before` and implement the fallback charge.
-2. **The webhook assumes pay-now.**
-   - Route on `metadata.kind` first, and make `setup_intent.succeeded` the booking trigger.
-   - Status-guard `charge.refunded` so that a partial refund cannot cancel a completed trip.
-   - The cancel route branches on `payment_state`, choosing between `cancel` and `refund`.
-   - Never put `bookingId` in a hold PaymentIntent's metadata.
-3. **Failed or double holds.**
-   - Write the attempt row before calling Stripe, and use one idempotency key per attempt.
-   - Allow only one active hold per booking and leg, and never retry blindly.
-   - The recovery link and operator alert must not depend on the VPS.
-4. **The driver link moves money.**
-   - Use one status writer with compare-and-set.
-   - The server enforces step order: skipping a step returns 409, replaying one returns 200.
-   - Completing the trip requires confirmation.
-   - Capture is retried by the tick and is visible in admin.
-   - The driver never sets an amount, and there is no automatic no-show charge.
-   - Rewrite the v2.2 isolation grep-gates rather than deleting them.
-5. **Consent and legal exposure.**
-   - An unticked mandate checkbox in all 7 locales, with a stored hash of the text.
-   - A tiered cancellation schedule; a flat 100% fee is a trap under unfair-terms law.
-   - Sign-off from Czech counsel or ČOI before payments ship.
-   - Quote tokens:
-     - hashed and 256-bit
-     - immutable versions
-     - side-effect-free GET
-     - no-referrer, no-store and noindex
-6. **Scheduler and time.**
-   - Hobby cron runs only once a day, so the tick uses catch-up semantics.
-   - Do all scheduling math on `pickup_utc` instants, with DST fixtures for 2027-03-28 and 2027-10-31.
-   - Keep `landing_at` separate from `pickup_at`.
-   - Recompute `hold_at` whenever admin edits the pickup.
+See `PITFALLS.md`.
+
+1. **Reviewer cannot get in or has nothing to do**: fixed code for one test driver, self-renewing demo rides, dry run on a clean phone.
+2. **Native client hits web-only security**: new bearer-only prefix; do not loosen CSRF lists, do not fake `Origin`, do not accept cookie and bearer on one route.
+3. **Push treated as delivery**: APNs keeps one stored notification for an offline phone. Server state is the truth, the app re-reads on every open, "seen" drives escalation, email stays.
+4. **Offline flush writes wrong money and partner data**: all times are server-stamped at arrival, so queued taps would give zero waiting minutes and bunched GNet statuses. Fix the contract in release 1.
+5. **Website 404s the app link files**: the `middleware.ts` matcher does not exclude `.well-known/`. Exclude it and test.
+
+Also: keep web and app from drifting (shared view models, additive API, parity rule in `CLAUDE.md`); sessions expire after a fixed 30 days today and `sendDriverPush` does not check that a driver is still enabled; keep account and signing keys inventoried.
 
 ## Implications for Roadmap
 
-Numbering continues from v4.0, which ended at phase 85: the next phase is 86 and the next migration is 084.
+The draft phases 103-105 and 107 hold. **Draft phase 106 must be split** (all four researchers): push belongs to release 1; position with the screen locked and the offline step queue belong to release 2, after the release 1 beta and review phase (107).
 
-- **Phase 86: Admin shell.**
-  - Scope:
-    - theme stored in a cookie and a collapsible sidebar
-    - a codemod converting about 234 hex literals to tokens
-    - a test that bans new hex values
-  - Why first: it is mechanical and low-risk.
-  - Prevents:
-    - merge conflicts, and new hex debt piling up in later phases
-    - theme flash and CSP nonce issues
-    - the theme leaking onto public pages
-- **Phase 87: Status vocabulary, status service, driver sync** (migration 084).
-  - Scope:
-    - a behaviour-preserving extraction of `advanceBookingStatus()`
-    - the `on_board` and `no_show` statuses, and a `booking_status_log` table
-    - the driver's single-step flow, with idempotent GNet pushes
-    - rewritten DTRIP-04 gates, and parity tests
-  - Why before payments: capture and no-show hooks need one trusted status writer.
-- **Phase 88: Payments** (migration 085), with a legal checkpoint before launch.
-  - **Code and plumbing:**
-    - consolidate `lib/stripe.ts` and extract the compute module
-    - `create-setup-intent`
-    - the `payment_state` machine and its ledger
-    - split the webhook and add the new events
-    - `payment-tick` with its QStash schedule
-    - the capture fallback, and cancel-route branching
-  - **Admin and operations:**
-    - an admin payment panel
-    - the recovery link and alerts
-    - a feature flag, rolled out with an owner canary
-  - **Customer-facing:**
-    - consent storage
-    - 7-locale mandate and terms copy
-    - 3 localized payment emails
-  - Highest value and highest risk; quotes, extras and day trips all reuse it.
-- **Phase 89: Dispatch views.**
-  - Scope: extract `BookingDetailPanel` from the 2886-line `BookingsTable`, then build the kanban and the calendar.
-  - Depends on the final status set and the payment badges.
-  - Avoid:
-    - a kanban that bypasses transitions; it should offer `UI_TRANSITIONS` only, with confirm dialogs that state the money effect
-    - grouping by the browser's timezone
-  - Can swap or overlap with Phase 90 once 88 is done.
-- **Phase 90: Multi-stop, airport offset, waiting fees** (migration 086).
-  - Scope:
-    - `booking_stops`
-    - server-side distance recompute, which also closes the current gap where `distanceKm` is trusted from the client
-    - pre-selected waiting per stop
-    - airport offset, with the free wait counted from pickup
-    - delay handling that notifies the operator
-  - Extras above the hold are charged separately, with operator approval.
-- **Phase 91: Quotes** (migration 087).
-  - Scope:
-    - the quote builder and `/quote/[token]`
-    - versions
-    - the deposit, taken through a per-attempt session
-    - remainder methods, including a minimal invoice method (a record plus an email)
-    - turning a quote into bookings
-  - Needs the payment machinery from 88 and the stop semantics from 90.
-- **Phase 92: Day trips + custom tour** (migrations 088–089).
-  - Why last:
-    - it carries the largest 7-locale batch
-    - it benefits from every payment mode
-    - the custom-tour loop needs quotes
-  - The catalogue and booking can ship before the quote loop.
-  - Avoid:
-    - thin per-locale pages
-    - cannibalising `/routes/*`
-    - stale JSON-LD prices (use ISR with revalidation)
-    - missing places where the `trip_type` enum is used
-- **In parallel with 86–87:** Stripe test-mode setup (owner-run scripts) and the legal review.
+### Phase 103: Store Accounts and App Foundation
+**Rationale:** account, signing and device surprises must appear in January, not in March.
+**Delivers:** account checks (agreements, DSA trader status, seller name, app name, membership expiry); distribution decision; app folder with **repo isolation in the same commit**; `shared/` contract proven through Metro in one cloud build; signed builds with push and crash reporting on real iPhone and Android phones in TestFlight and Play internal testing; key inventory; data inventory; `.well-known` matcher exclusion; staging decision.
+**Spikes:** push token on a real phone, help chat in a WebView, short locked-screen position test (throwaway build, informs release 2).
+**Repo isolation (required):** exclude the app folder in `tsconfig.json`, `vitest.config.ts`, `eslint.config.mjs` and `.vercelignore` (never `shared/`), or `next build` type-checks the app and the production deploy fails. Add a Vercel "Ignored Build Step". Build the app from a clean checkout (this checkout holds untracked scripts).
+**Avoids:** pitfalls on distribution, keys, timeline.
+
+### Phase 104: Driver API
+**Rationale:** everything depends on it, and the trip loader extraction carries the most regression risk for the web cabinet.
+**Delivers:**
+- `/api/driver/v1/*`, **bearer-only**, because `/api/driver/cabinet/*` is in the strict-Origin CSRF list and answers 403 to a native client.
+- Migration 126: session columns (`client`, `app_version`, `last_seen_at`), `driver_devices`, step event record. Sliding expiry for app sessions.
+- Reads, writes with replay (including "Accept" retried after a lost response), `config` with minimum version, rate limit keys, source-gate tests, web cabinet regression.
+- **Step endpoint takes an idempotency key (`action_id`) and the tap time from release 1.** The request schema is strict, so fields cannot be added later without breaking installed apps.
+- **Reviewer demo account:** fixed sign-in code (server secret, one address, only an `is_test` driver, off when unset, `security:` commit) and **self-renewing demo rides that trigger no client email, card hold or GNet push**. Verify which side effects a test booking still has (not traced). Demo rides always offer one pending offer, one upcoming ride and one ride with an open start gate.
+- Foreground position route, if the owner says yes.
+**Avoids:** CSRF weakening, web/app drift, reviewer lock-out, breaking API change for release 2.
+
+### Phase 105: Driver App Core
+**Rationale:** needs the API; can start on sign-in while reads finish.
+**Delivers:** native sign-in, offers, rides, trip screen, stops, no-show, passengers, navigation, offline name sign, cached rides, help chat, forced update, foreground position with disclosure and purpose string (if yes), privacy and deletion entries in the app and on the site, universal links. Early external TestFlight build.
+**Avoids:** 4.2 wrapper rejection, parity gaps (check the list against route and component files).
+
+### Phase 106: Alerts (release 1 only)
+**Rationale:** tap routing needs screens; the server half can run beside 105.
+**Delivers:** device registration, fan-out in `sendDriverPush`, delivery ledger and receipts, tap routing, seen/opened acknowledgement, office warning, Android channels (fix sound and importance before first beta), missing pushes (office cancel, reminders).
+**Avoids:** push treated as delivery, pushes to disabled drivers, personal data on lock screens.
+
+### Phase 107: Beta, Review and Release 1
+**Delivers:** own drivers' test builds 1-2 weeks before submission; manifest and `Info.plist` audit (no background location permission or mode); privacy labels and Data safety form from the data inventory; screenshots with demo data and no prices; unlisted request; submit about 1 March, iOS and Android a few days apart; written go/no-go date after which the May event uses the web cabinet.
+
+### New phase after 107: Position with Screen Locked and Offline Queue (release 2)
+**Rationale:** must not delay or endanger release 1. Plan it small, since v8.0 starts at first submission and competes for time.
+**Delivers:** trip-scoped foreground-service position started by "On the way" and stopped at trip end; persisted FIFO step queue per assignment with conflict handling; server-side "no position" signal; store declarations (Play foreground service type with video, Apple background mode notes); update built with the SDK required at that date. Road test two hours locked on each driver phone model. Ship at least six weeks before the event, or decide the event runs on release 1 plus web.
+
+### Phase Ordering Rationale
+- Isolation first, or the next merge to `main` can break the production build.
+- API before screens and push.
+- Contract fields and reviewer account in the API phase, because both are expensive to retrofit.
+- Release 2 after approval, so its permissions and native code never reach a release 1 build.
+
+### Owner Decisions Needed (before phase 104 freezes the API)
+
+| Decision | Recommendation |
+|----------|----------------|
+| Foreground-only position in release 1: yes or no? | **Yes** (app open, screen awake, partner trips only). If no, tell drivers to run GNet trips from the web until release 2 |
+| Unlisted App Store distribution (drivers install from a link we send)? | **Yes.** Apple decides on approval. Google Play: ordinary listing |
+| How are offline tap times treated? | **Evidence only.** Server times stay authoritative; the tap time is stored and shown to the office, large gaps flagged; it does not drive fees or waiting charges |
+| Which phones do drivers and subcontractors use? | Needed in phase 103 to pick test devices and maker-specific battery guides |
+| Who gets the "offer not seen" warning, how, after how many minutes; which reminder times? | Needed for phase 106 |
+| Do subcontractor drivers install the app? | Decides who needs cabinet access |
+| Release 2 position: partner trips only, or all trips? | Partner trips only; all trips is new data collection with staff-monitoring questions |
+
+### Where the Researchers Disagree
+
+| Topic | Positions | Recommendation |
+|-------|-----------|----------------|
+| App folder | `mobile/` + `shared/` (STACK) vs `apps/driver/` + `shared/driver-api/` (ARCHITECTURE) | `apps/driver/` + `shared/driver-api/`: names the app, leaves room for a client app. Where STACK says `mobile`, read `apps/driver` (and `../../shared` in Metro) |
+| SDK | 59, fallback 58 (STACK only) | As under Recommended Stack; decide at the start of 103 |
+| API prefix | `/api/driver/v1` (STACK, ARCHITECTURE) vs `/api/driver/app/v1` (PITFALLS, as an example) | `/api/driver/v1` |
+| Tap time on the wire | Client timestamp `occurred_at` (STACK, FEATURES, PITFALLS) vs elapsed `ageMs`, never the phone clock (ARCHITECTURE) | Send `ageMs`; server derives and stores `occurred_at`, with bounds |
+| Idempotency | De-duplicate on the key (STACK, PITFALLS) vs replay by state, key as evidence only (ARCHITECTURE) | Accept and record the key from release 1, de-duplicate in the v1 adapter; no second mechanism in the status writer |
+| Position route | In release 1 if foreground position ships (STACK, FEATURES, PITFALLS) vs release 2 (ARCHITECTURE) | Move the route and handler extraction into 104 if the owner says yes |
+| Delivery proof | On-device receipt required, iOS notification extension (PITFALLS) vs not in scope, rely on "seen" (STACK, ARCHITECTURE) | "Seen/opened" plus escalation for release 1; call it that, and have the owner confirm it meets "delivery tracking" |
+| Web push plus app push | Stop web push (FEATURES), skip when a recent device receipt exists (PITFALLS), no suppression (ARCHITECTURE) | No automatic suppression in beta; driver turns web push off; revisit with data |
+| Account deletion | Not required (STACK) vs add a request anyway (FEATURES, PITFALLS) | Add it; low cost |
 
 ### Research Flags
 
-Need research before planning:
-- **Phase 88:**
-  - `confirmSetup` inside the existing PaymentElement
-  - Stripe Customer handling for guest checkouts
-  - decline and 3DS recovery, and SCA test cards
-  - blended vs IC+ pricing and the merchant category code
-  - legal wording
-  - the QStash schedule quota
-- **Phase 87:** GNet semantics for `on_board` and `no_show` (LOW confidence).
-- **Phase 90:** Routes API behaviour with many intermediates, airport detection, and the waiting-fee policy.
-- **Phase 91:**
-  - the invoice remainder method
-  - VAT documents for deposits
-  - Payment Link vs Checkout Session restriction parameters
-- **Phase 92:** the JSON-LD type, package-travel classification, and a GSC keyword map.
+Phases likely needing deeper research during planning:
+- **103:** SDK 59 and EAS image availability, Metro with `shared/`, staging (the migrations cannot build a database from zero; needs a schema dump), unlisted distribution, 16 KB page support.
+- **104:** side effects of test bookings; demo location screen (position is only shared on GNet trips, but demo rides must not reach GNet).
+- **106:** Expo receipts, Android channels, per-maker behaviour.
+- **Release 2:** whether "While in use" is enough on iOS with `expo-location` (docs and source disagree), how Google classifies a trip-scoped location service, offline time rules against GNet and money.
 
-Standard patterns: Phases 86 and 89.
+Standard patterns (skip research):
+- **105:** ordinary Expo screens over a defined API.
+- **107:** store requirements are already collected in `FEATURES.md` and `PITFALLS.md`; re-read the official pages before filling forms.
 
-## Owner Decisions Still Open
+### Dates That Bear on the Plan
 
-1. **Hold lead time.**
-   - Confirm a configurable 72 h lead instead of "~5 days", with an on-session hold at checkout for near-term trips and the capture-time fallback.
-   - Confirm the cutoff for the on-session hold (about 6 days out).
-   - Confirm that multi-day quotes use per-day holds or a deposit plus remainder, never one long hold.
-2. **`on_board`.**
-   - Decide whether it is a real `bookings.status` (recommended) or progress-only, mapped to `on_location`.
-   - Decide whether `no_show` is terminal, and how it maps in:
-     - leads (`converted` vs `dead`)
-     - stats (count revenue only when charged)
-     - Chatwoot
-3. **No-show charge.**
-   - Operator-confirmed (recommended) or automatic.
-   - Wait thresholds: Blacklane's benchmark is 30 min in the city and 60 min at the airport, counted from the pickup time.
-4. **GNet.**
-   - Which statuses are pushed for `on_board` and `no_show`.
-   - Whether changes the driver makes are pushed automatically.
-   - Partner (`gnet`) bookings must skip the hold, capture and no-show charge.
-5. **Legal wording** — needs Czech counsel or ČOI before Phase 88 ships:
-   - mandate and consent text
-   - the tiered cancellation schedule and the no-show clause
-   - the withdrawal-exemption disclosure
-   - VAT documents for deposits
-   - how day trips are classified
-   - Stripe PII erasure vs accounting retention
-6. **Lower priority:**
-   - booked vs collected revenue in stats
-   - waiting-fee collection (operator-approved recommended)
-   - localizing the payment-critical emails now
-   - the driver UI language
-   - kanban drag-and-drop (deferred)
+- 2027-01-27: Google precise-location declaration for apps requesting fine location (release 1, if it has position).
+- 2027-02-01: Google updates without 16 KB page support are blocked.
+- April 2027: Apple uploads must use the iOS 27 SDK (hits release 2 and every update).
+- August 2027: Google target API 37 (MEDIUM).
 
 ## Confidence Assessment
 
 | Area | Confidence | Notes |
 |------|------------|-------|
-| Stack | HIGH | Official docs read 2026-11-02; UI build-vs-buy MEDIUM |
-| Features | MEDIUM-HIGH | Stripe rules HIGH; competitor policies/structured-data MEDIUM |
-| Architecture | HIGH | Read from source; GNet no-show semantics LOW |
-| Pitfalls | MEDIUM-HIGH | Stripe HIGH; Czech/EU law MEDIUM-LOW |
+| Stack | HIGH for versions and store rules; MEDIUM for locked-screen position and shared folder | npm registry and official pages; device behaviour unproven |
+| Features | MEDIUM-HIGH | Official store pages, read through a summarising fetch tool; competitor evidence thin |
+| Architecture | HIGH for codebase integration points; LOW for external claims | Read from source in this worktree |
+| Pitfalls | MEDIUM-HIGH | Official pages and repo; risk levels and device effects are inference |
 
-**Overall confidence:** MEDIUM-HIGH
+**Overall confidence:** MEDIUM-HIGH. Re-open any store rule at its source before quoting it in a form. Context7 was not used by the stack researcher.
 
 ### Gaps to Address
 
-- **Stripe pricing plan and MCC:** confirm in the Dashboard.
-- **QStash free-plan schedule count:** sources conflict, so verify in the Upstash console. If the schedule is unavailable, the daily backstop must still place holds, just later.
-- **Stripe test key:** the current key is a dead placeholder, so use owner-run scripts and a canary. Hold expiry cannot be simulated with test cards; mock the `canceled` branch instead.
-- **GNet:** the semantics for `on_board` and `no_show` are unknown.
-- **Legal:** the Czech/EU specifics are unverified.
-- **Existing debts found:**
-  - the QStash 2 h reminder silently skips bookings more than 7 days out
-  - CZK/EUR rate drift (WR-03)
-  - stale payment-link deactivation (CR-02)
-  - `charge.refunded` has no status guard; fix this one in Phase 88 and backlog the others
-- **Day-trip content volume** (N trips × 7 locales): publish a locale only when it is complete, and translate in-session.
+- Locked-screen position without "Always" / background permission: probable, not proven. Spike on real phones; prepare the background declaration material as a fallback.
+- Apple's unlisted approval and review turnaround: unknown; buffer in the schedule.
+- Play Console testing requirement for this organisation account: confirm the production button is enabled.
+- Supabase and Vercel plans: decide how staging is built.
+- Employee and contractor location monitoring under Czech law: ask a lawyer or DPO.
+- Czech or Russian UI: no stated need; ship English with strings in one file.
 
 ## Sources
 
-**HIGH:**
-- Stripe docs: hold, extended and incremental authorization, overcapture, save-and-reuse, testing
-- Vercel cron and function-duration docs
-- Upstash QStash docs
-- Google Routes docs
-- reading the repo source
+Full lists are in the four research files; all were read on 2026-12-25.
 
-**MEDIUM:** Blacklane, Limo Anywhere, Daytrip, Quoter/HubSpot, schema.org TouristTrip.
+### Primary (HIGH confidence)
+- Repository code in worktree `Prestigo-wt-phase97` (`middleware.ts`, `lib/driver-cabinet/`, `lib/driver-trip-step.ts`, `app/api/driver/`, migrations, build configs)
+- npm registry and Expo package sources (versions, `expo-location` permission checks)
 
-**LOW:**
-- Czech/EU consumer law (from recollection)
-- GetYourGuide/Viator summaries
-- remarks on card-network misuse fees
+### Secondary (MEDIUM confidence)
+- Apple App Review Guidelines, unlisted distribution, account deletion, upcoming requirements
+- Google Play Help: review sign-in details, location and foreground service declarations, testing requirement, target API
+- Expo docs: push, location, monorepos, updates
+
+### Tertiary (LOW confidence)
+- Developer forum reports on 3.2 rejections and unlisted timing
+- dontkillmyapp.com on Android maker battery behaviour
+- Competitor app store listings (Blacklane for Chauffeurs, DriverAnywhere)
 
 ---
-*Research completed: 2026-11-02*
+*Research completed: 2026-12-25*
 *Ready for roadmap: yes*
