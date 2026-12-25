@@ -131,3 +131,53 @@ would have been a real one (CRM, office calendar). Decide how to handle this bef
 The owner keeps refusing vehicle type SPRINTER: it is not mapped to any class. A scenario in which the robot picks
 SPRINTER therefore fails on our refusal and is re-run until the robot picks a type we offer; if the robot keeps
 picking it, GNet is asked how a provider that does not offer the type passes those scenarios.
+
+## Re-runs of 2026-12-25
+
+Before the re-runs the colour `Black` was written on all five Fleet cards (owner's answer: all black).
+
+1. `Re-run 8 scenarios that failed or did not run` on report `44db28c6…`: new report `498a81f3-ba5e-4257-9fd2-10039743c5a0`,
+   started 12:07:08. Result Not certified: blocking 90 pass, 5 fail, 13 need review, 14 not run. All five failures
+   (FI-1, FI-2, FI-13, FI-14, FI-18) came from one scenario, "Airport pickup through the full lifecycle": the robot got
+   no reservation number, although the site accepted the reservation and answered with one (`PRG-20261225-E7FE06`).
+   The other six scenarios passed; this time the robot picked vehicle types we offer for the stop and the
+   several-passengers trips. The scenario "Trip from a newly connected partner" is GNet's side and did not run. The
+   unknown-account scenario was not started in this re-run.
+2. `Re-run this scenario` for the airport pickup only: new report `d3cf1e39-175e-45b3-9e69-df9d7c528ae0`, started
+   12:28:55. **Result: Needs review. Blocking 97 pass, 0 fail, 11 need review, 14 not run. Warning 34 pass, 3 warnings,
+   4 need review, 3 not run.** The three warnings are FI-17 (no driver position: position sharing is off).
+
+A re-run of one scenario makes a new report that carries the other scenarios over as graded.
+
+### The late answer (seen twice)
+
+Twice the robot ended a scenario seconds after it started with "No reservation number came back", while our exchange
+log holds the same reservation as accepted with HTTP 200 and a reservation number: airport drop-off on 2026-12-24
+(log time 20:16:00, robot's last activity 20:15:58) and airport pickup on 2026-12-25 (log time 12:12:20). Both times
+one of our own status calls to GNet had failed or timed out within the two minutes before (CONFIRMED retried at 20:12
+on the 24th; COMPLETE "fetch failed" after about ten seconds at 12:10 on the 25th). So either GNet's API was slow in both
+directions at those moments, or our intake answered too slowly; the server log read did not show the intake line, so
+the cause is not established. Two of about thirty reservations. To do: find the intake duration of these two requests
+and ask GNet for its timeout. Functions ran in region `fra1` according to the log lines, not `dub1`.
+
+Left over on our side: two test bookings in Pending that the robot gave up on, `PRG-20261224-1DDD1B` and
+`PRG-20261225-E7FE06`. They are marked TEST and GNet does not know them as accepted.
+
+### Small things seen in the admin
+
+- Right after a status change the delivery block can still read "Nothing sent to GNet yet." with a `Send again` button
+  although the code was already delivered; pressing it then shows the raw word `nothing_to_send`.
+- `Close trip` appears a few seconds after the status becomes Completed.
+
+### State after the re-runs (read-only check)
+
+27 status rows of the re-runs delivered, no failed attempt left open; no GNet booking of these two days is non-test; no
+identity row was created for them; partner records: service record, `chauffeurservices` (real), `gnettest`,
+`CERT-TEST-A`, `CERT-TEST-B` (the last three are Test senders).
+
+### What is still open on report `d3cf1e39…`
+
+- 11 blocking and 4 warning checks "need review": our notes and screenshots are to be attached on the report (FI-3,
+  FI-4, FI-5, FI-6, FI-7, FI-20, FI-23, FI-31, FI-32, FI-34), FI-30 is graded by GNet by hand.
+- 14 blocking checks "not run": the newly connected partner (GNet's second sender) and the real pilot trip.
+- FI-17 stays a warning until position sharing is switched on.
