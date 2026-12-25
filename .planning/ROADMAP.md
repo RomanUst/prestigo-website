@@ -10,6 +10,8 @@
 - ✅ **v4.0 Helpdesk + CRM** — Phases 76-85 (shipped 2026-11-02; 78/79 parked in backlog)
 - ✅ **v5.0 Payments, Quotes & Day Trips** — Phases 86-94 (shipped 2026-12-03)
 - ✅ **v6.0 GNet Farm In Certification** — Phases 95-102 (closed 2026-12-25 by owner override; 102 parked in backlog 999.16)
+- 🚧 **v7.0 Mobile App (App Store + Google Play)** — Phases 103-107 (in progress)
+- 📋 **v8.0 Events: Fleet Coordination for Conferences** — Phases 108-118 (planned; starts once the first v7.0 app version is submitted; draft scope: `milestones/v8.0-DRAFT-CONTEXT.md`)
 
 ## Phases
 

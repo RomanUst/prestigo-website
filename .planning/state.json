@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v6.0 — GNet Farm In Certification",
+  "milestone": "v7.0 — Mobile App (App Store + Google Play)",
   "phases": [
     {
       "number": "54",
@@ -211,48 +211,48 @@
     {
       "number": "95",
       "name": "Reliable Intake & Partner Mapping",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "96",
       "name": "Reservation Content — Passengers, Addresses, Stops & Notes",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "97",
       "name": "Reliable Status Delivery",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "98",
       "name": "Chauffeur, Vehicle & Closing Charges",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "99",
       "name": "Partner Updates & Cancellations",
-      "status": "in_progress"
+      "status": "pending"
     },
     {
       "number": "100",
       "name": "Certification Tooling & Evidence",
-      "status": "in_progress"
+      "status": "pending"
     },
     {
       "number": "101",
       "name": "Driver GPS to GNet",
-      "status": "in_progress"
+      "status": "pending"
     },
     {
       "number": "102",
       "name": "Certification Run & Pilot",
-      "status": "in_progress"
+      "status": "pending"
     }
   ],
   "next": {
-    "command": "/gsd:progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "/gsd:discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-12-25T21:08:43.356Z"
+  "updated_at": "2026-12-25T21:24:07.044Z"
 }
