@@ -71,6 +71,7 @@ covered_files:
   - "lib/partner-notice-email.ts"
   - "supabase/migrations/116_gnet_partner_changes.sql"
   - "supabase/migrations/117_gnet_partner_update.sql"
+
 covered_digest: "v2:sha256:7effa355d46d83dd704b2313a63bca3246672679d997e1aa9451dc89028fe23a"
 behavior_unverified: 5
 overrides_applied: 0
@@ -135,6 +136,10 @@ human_verification:
   - test: "Send the GNet support e-mail (99-OWNER-ACTIONS section 1) and review the provisional owner choices 1-19 and reminder_decision=follow_up. Choices that live in SQL (7, 8, 15, 17) can be reversed in 116/117 only before the apply"
     expected: "Owner answers recorded"
     why_human: "Owner decisions"
+audit_acknowledged:
+  milestone: v6.0
+  at: 2026-12-25
+  status: human_needed
 ---
 
 # Phase 99: Partner Updates & Cancellations Verification Report

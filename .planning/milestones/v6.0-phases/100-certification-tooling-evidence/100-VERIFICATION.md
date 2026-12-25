@@ -175,6 +175,7 @@ covered_files:
   - "supabase/migrations/044_content_media_bucket.sql"
   - "supabase/migrations/121_gnet_test_flag.sql"
   - "supabase/migrations/122_gnet_purge_exchange_log.sql"
+
 covered_digest: "v2:sha256:b82012d575ca8de1af6be09ea1dcd250715d3bcc3a17c6f6d3480d53311c84b6"
 decision_coverage:
   honored: 31
@@ -226,6 +227,10 @@ human_verification:
   - test: "Evidence of one real GNet booking with an applied change and an accepted cancel"
     expected: "Items 6 to 8 are lists, not 'could not read'; old and new values shown; 'Status before the cancel' shown"
     why_human: "Depends on rows written by the SQL of 116 and 117, never executed"
+audit_acknowledged:
+  milestone: v6.0
+  at: 2026-12-25
+  status: human_needed
 ---
 
 # Phase 100: Certification Tooling & Evidence Verification Report
@@ -266,12 +271,15 @@ No code gap was found. The status is not `passed` because plan 100-26 is open by
 **Score:** 12/17 verified (5 present, behavior-unverified)
 
 ### (a) Verified in code and tests
+
 Rows 3 to 9, 11 and 14 to 17 above.
 
 ### (b) Unverifiable until the live apply and deploy
+
 Rows 1, 2, 10, 12, 13, and every item in `human_verification`. Plan 100-26 is open; its own "while the hold lasts nothing is applied" condition holds.
 
 ### (c) Code gaps
+
 None found.
 
 ## Purge safety trace

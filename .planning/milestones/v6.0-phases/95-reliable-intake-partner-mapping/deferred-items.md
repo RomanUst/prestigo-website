@@ -8,3 +8,4 @@
   `VPS_ASYNC_ALLOWLIST` with a reason, or move the shared piece out of `lib/lead-sync.ts`.
 - Under full-suite load these tests time out but pass alone: `tests/seo-volume-pages.test.ts`, `tests/sitemap.test.ts`,
   `tests/tour-sitemap.test.ts`, `tests/quote-builder.test.tsx`.
+  status: acknowledged

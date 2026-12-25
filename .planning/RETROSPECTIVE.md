@@ -249,6 +249,38 @@ A Hostinger VPS with Chatwoot and EspoCRM in pinned Docker stacks behind Caddy, 
 
 ---
 
+## Milestone: v6.0 — GNet Farm In Certification
+
+**Closed:** 2026-12-25 (override close by the owner, Phase 102 unfinished)
+**Phases:** 8 (95-102) | **Plans:** 176
+
+### What Was Built
+A full GNet Farm In provider: idempotent intake with every passenger, address part, stop and note; a per-code delivery ledger for status pushes; a fleet directory with the chauffeur and vehicle on ASSIGNED and charge lines on CLOSE; partner UPDATE and CANCEL; test senders, the exchange log and the evidence view; the driver's position to GNet. The Integration Robot report reached 97 blocking checks passed and 0 failed.
+
+### What Worked
+- Running the robot from the owner's own browser, with the assistant driving the admin: every scenario was graded against production, and each gap (meet and greet, name sign link, driver change) was found, fixed and re-run the same day.
+- Recording what the robot really does in one facts file, then rewriting the procedure from it. Of 22 guesses about the robot, 4 were wrong.
+- Migrations checked as text plus a rolled-back dry run on production before applying.
+
+### What Was Inefficient
+- Phases 99-101 were built before anyone had seen the robot, so their human checks (21 UAT scenarios) were written against guesses and never run.
+- The procedure (1900 lines) was written before the first live run and had to be rewritten.
+- Planning docs lived on an unpushed side branch for days while code shipped from other branches.
+
+### Patterns Established
+- "Done" for an integration is the other side's own report, not our tests.
+- One facts file per external system, written from what was observed; documents are derived from it.
+- Anything a mail app may flatten goes in tables: `lib/email-layout.ts` converts every email right before sending.
+
+### Key Lessons
+- See the external grader first, plan second.
+- A milestone whose last step depends on a third party (GNet's reviewer, a second test sender) should name that dependency as its own parked item from day one instead of holding the milestone open.
+- The owner's mail app, not the browser, is the test for email layout.
+
+### Cost Observations
+- Model mix: not measured.
+- Notable: the largest single saving was delegating the rewrite of the procedure to a subagent with one source-of-truth file.
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -262,6 +294,7 @@ A Hostinger VPS with Chatwoot and EspoCRM in pinned Docker stacks behind Caddy, 
 | v3.0 Site i18n | 8 (68-75) | 85 | Byte-parity EN safety net + production leak-scanning harness |
 | v4.0 Helpdesk + CRM | 8 of 10 (76-85; 78/79 parked) | 110 | Outbox + config-as-code + structural write guards |
 | v5.0 Payments, Quotes & Day Trips | 9 (86-94) | 185 | Single CAS status writer + idempotent money engine + owner-gated rollout |
+| v6.0 GNet Farm In Certification | 8 (95-102) | 176 | External grader as the definition of done; facts file first, procedure second; override close with the third-party step parked |
 
 ### Recurring Issues
 

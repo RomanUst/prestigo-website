@@ -246,13 +246,13 @@
     {
       "number": "102",
       "name": "Certification Run & Pilot",
-      "status": "pending"
+      "status": "in_progress"
     }
   ],
   "next": {
-    "command": "/gsd:progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 101 of 8 · 13% · executing"
+    "command": "/gsd:progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-12-23T00:37:52.963Z"
+  "updated_at": "2026-12-25T21:08:43.356Z"
 }
