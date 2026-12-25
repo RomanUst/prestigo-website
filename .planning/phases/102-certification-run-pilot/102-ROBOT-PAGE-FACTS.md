@@ -181,3 +181,31 @@ identity row was created for them; partner records: service record, `chauffeurse
   FI-4, FI-5, FI-6, FI-7, FI-20, FI-23, FI-31, FI-32, FI-34), FI-30 is graded by GNet by hand.
 - 14 blocking checks "not run": the newly connected partner (GNet's second sender) and the real pilot trip.
 - FI-17 stays a warning until position sharing is switched on.
+
+### The late answer: what the timestamps show (read 2026-12-25)
+
+The exchange-log row of an inbound request takes its time from the moment our handler starts (`receivedAt`, set first
+thing in the route), not from the end. Read that way:
+
+| Case | Robot "NEW sent" | Our handler started | Booking written | Our handling |
+|---|---|---|---|---|
+| 2026-12-25 airport pickup | 12:12:05 | 12:12:20.435 | 12:12:20.563 | about 0.13 s |
+| 2026-12-24 airport drop-off | (robot gave up 20:15:58) | 20:16:00.435 | 20:16:00.563 | about 0.13 s |
+| normal case, 2026-12-24 first scenario | 20:03:43 | about 20:03:45 | 20:03:45 | under 1 s |
+
+So in both late cases the fifteen (or about twelve) seconds passed **before our code ran**. Our handling took about
+130 ms each time. Also ruled out: the database (the slowest GNet statement on record is under one second) and Google
+(a NEW never calls it; only a QUOTE does).
+
+What is left: GNet's own delivery of the request to us, or the hosting platform before the handler (cold start or
+routing). A cold start is unlikely: the first request of the day, after fifteen idle hours, arrived on time. Both late
+cases came within about two minutes after one of our own calls to GNet's API had timed out or failed, which points at
+slow moments on GNet's side in both directions. This is a reading of timestamps, not a proof.
+
+Question for GNet (to add to the support e-mail): "Twice the Integration robot recorded 'No reservation number came
+back' for a NEW that our endpoint received about 12-15 seconds after the robot's 'NEW sent' time and answered within
+0.2 seconds with success and a reservation number (robot run 498a81f3, airport pickup, NEW sent 25/12/2026 12:12:05;
+run 44db28c6, airport drop-off, 24/12/2026 about 20:15:50). What is the robot's timeout for the NEW answer, and can
+you see on your side when the request left and how long the delivery took?"
+
+Not changed: no code was changed for this.
