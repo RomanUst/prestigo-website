@@ -21,6 +21,7 @@ import {
   type DisplayNoteScope,
 } from '@/lib/reservation-display'
 import { TEST_SENDER_LABEL } from '@/lib/gnet-test-flag'
+import { NoteText } from '@/components/NoteText'
 
 // Phase 95 (MAP-01, MAP-02, D-15): the GNet-only pieces of a booking, shared by the detail panel, the list and the
 // board. Presentational only. Partner-supplied text (type, account name, account number) is rendered as React text
@@ -513,7 +514,7 @@ export function GnetNotesBlock({
                 noteCaption(row.scope, row.stopPosition, 'office', row.context)
               )}
             </span>
-            <span style={{ color: 'var(--admin-text)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.body}</span>
+            <span style={{ color: 'var(--admin-text)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><NoteText body={row.body} /></span>
             {row.scope === 'affiliate' ? (
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
                 <BadgeShell family="neutral" label="Office only" />
