@@ -8,12 +8,16 @@ Prestigo is a premium chauffeur service based in Prague, Czech Republic. The sit
 
 Every page — booking, content, or service — must convert a visitor into a confirmed booking or a qualified lead without friction.
 
-## Current State: v5.0 shipped — Payments, Quotes & Day Trips
+## Current State: v6.0 closed — GNet Farm In Certification
 
-v5.0 (shipped 2026-12-03, Phases 86–94) changed how money and trips flow. Clients save a card at checkout (3DS SetupIntent); a full-amount hold is placed off-session before the trip (lead time configurable, default 72 h) and captured when the driver completes the trip, so a free cancellation costs no Stripe fee; failures produce a recovery payment link and an operator alert. Cash bookings keep a saved card as a guarantee; the cancellation policy and operator-confirmed no-show fee are live for all clients. One status service (`advance_booking_status` compare-and-set) is the only writer of `bookings.status` — admin, kanban, driver steps, no-show, cancel and the cabinet all go through it. The admin has a collapsible sidebar, light/dark theme, List / Board / Calendar dispatch views and a payment panel. Transfers take multiple stops with per-stop waiting fees and an airport pickup offset; extras can be charged to the saved card. Operators build multi-trip quotes with a secret link, deposit and remainder method that convert into bookings through the hold engine. Day trips are a bookable catalogue in 7 locales with a custom-tour request answered by a quote. Drivers have a PWA cabinet (email-code login, offers, rides, push). After the milestone, functions moved to Vercel dub1 next to Supabase and the home page reached mobile PageSpeed 100. Closed with tech debt: Phase 89 live checks D2–D13 and several human UAT items deferred by owner; GNet push has no tour mapping.
+v6.0 (closed 2026-12-25 by the owner's override, Phases 95–102) made the site a full GNet Farm In provider. A partner reservation is accepted exactly once and answered fast, with every passenger, structured addresses, ordered stops, the booked duration and each partner note in its own field. Every dispatch step reaches GNet once and in order through a delivery ledger with retries; ASSIGNED carries the chauffeur and a vehicle from the new fleet directory; CLOSE carries charge lines that add up. A partner UPDATE is applied to every field and a CANCEL is answered honestly. Test senders and test drivers keep robot traffic out of statistics, the calendar and real drivers' phones; every booking shows the exchange log and the evidence GNet asks for. The driver's position goes to GNet during the trip (switched on 2026-12-25). The GNet Integration Robot report stands at 97 blocking checks passed, 0 failed, 11 awaiting GNet's reviewer and 14 not run. **Not finished:** GNet's sign-off itself. The e-mail to GNet, the second test sender, the pilot trip and FI-17 are parked in Backlog 999.16.
+
+Shipped the same day, outside the milestone (owner priorities): the client's "Your chauffeur is assigned" email once the driver accepts; every styled email in the light look with a table layout that survives mail apps; a full-screen name sign for every booking with a read-only link for a tablet; invoices issued from the admin (one invoice for several bookings, VAT typed per line, series P2026-0001, PDF and send by button). Migrations 104–125 are live.
 
 <details>
 <summary>Earlier milestones</summary>
+
+v5.0 (shipped 2026-12-03, Phases 86–94) changed how money and trips flow. Clients save a card at checkout (3DS SetupIntent); a full-amount hold is placed off-session before the trip (lead time configurable, default 72 h) and captured when the driver completes the trip, so a free cancellation costs no Stripe fee; failures produce a recovery payment link and an operator alert. Cash bookings keep a saved card as a guarantee; the cancellation policy and operator-confirmed no-show fee are live for all clients. One status service (`advance_booking_status` compare-and-set) is the only writer of `bookings.status` — admin, kanban, driver steps, no-show, cancel and the cabinet all go through it. The admin has a collapsible sidebar, light/dark theme, List / Board / Calendar dispatch views and a payment panel. Transfers take multiple stops with per-stop waiting fees and an airport pickup offset; extras can be charged to the saved card. Operators build multi-trip quotes with a secret link, deposit and remainder method that convert into bookings through the hold engine. Day trips are a bookable catalogue in 7 locales with a custom-tour request answered by a quote. Drivers have a PWA cabinet (email-code login, offers, rides, push). After the milestone, functions moved to Vercel dub1 next to Supabase and the home page reached mobile PageSpeed 100. Closed with tech debt: Phase 89 live checks D2–D13 and several human UAT items deferred by owner; GNet push has no tour mapping.
 
 v4.0 (shipped 2026-11-02) added a self-hosted helpdesk and CRM next to the site without making the site depend on them. A Hostinger VPS runs Chatwoot (`chat.rideprestigo.com`) and EspoCRM (`crm.rideprestigo.com`) in Docker behind Caddy TLS, with nightly encrypted restic backups to Backblaze B2 (restore drill proven on a throwaway host), UptimeRobot + Healthchecks alerts and a real full-outage test showing the site, booking and Stripe keep working with the VPS down. Chatwoot is one inbox for info@/bookings@ email, a consent-gated website widget (HMAC identity for signed-in customers, all 7 locales) and Telegram, with canned responses, labels, teams and automation as code (`infra/chatwoot/sync.mjs`). EspoCRM holds Accounts/Contacts, a B2B Opportunity pipeline, read-only booking history and the sales mailbox. Every lead (contact, corporate, multi-day, abandoned checkout, site booking) is stored in Supabase and reaches EspoCRM through a Supabase outbox + QStash; HMAC-verified webhooks bring chat conversations back as Contacts/Leads and history Notes with echo-loop protection; GDPR erasure covers all three systems; a read-only Chatwoot Dashboard App shows the customer's bookings; `/admin/stats` reports conversion, repeat customers and B2B revenue. Closed with overrides: WhatsApp (Phase 78, 10/17 plans) and Instagram/Facebook (Phase 79, not started) parked in Backlog 999.9 / 999.12 by owner — the site still shows the personal WhatsApp number.
 
@@ -23,18 +27,9 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 
 </details>
 
-## Current Milestone: v6.0 GNet Farm In Certification
+## Next Milestone
 
-**Goal:** GNet signs off the Farm In direction — the Integration Robot report carries no failure, warning or "needs review" item that is ours to fix, and a real partner trip is graded.
-
-**Target features:**
-- Receive every reservation intact: idempotent NEW, fast answer, local pickup time, all passengers, structured addresses and stops, notes in their own fields
-- Vehicle-type mapping and partner accounts managed from the admin
-- Status updates with full detail: chauffeur and vehicle from a fleet directory, closing charge lines, driver/vehicle change, GPS during the trip, provider reject, visible and retried push failures
-- Partner UPDATE and CANCEL applied, answered and reflected in dispatch and for the driver
-- Certification tooling: test-booking flag, exchange log and evidence view, run procedure through to the pilot trip
-
-**Baseline (2026-12-14):** report 0494892c — 79 blocking checks passed, 0 failed, 11 need review, 14 not run; warnings FI-16 (driver change) ×3, FI-17 (GPS) and FI-13/FI-7 reviews. Status push works through the Core login `legacy` token (PRs #170–#177, migration 103).
+Not defined yet. To be set with the owner through `/gsd-new-milestone`.
 
 ## Requirements
 
@@ -92,16 +87,22 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 - ✓ TRIP-*: day-trip catalogue in 7 locales, online booking, custom-tour request → quote — v5.0 (Phase 93)
 - ✓ DCAB-*: driver cabinet PWA with email-code login, offers, rides, push, trip screen — v5.0 (Phase 94)
 
+- ✓ RECV-01..07: partner reservations received intact (idempotent NEW, fast answer, local pickup time, all passengers, structured addresses, stops, booked duration) — v6.0 (Phases 95, 96)
+- ✓ NOTE-01..02: each partner note in its own field; the driver note reaches the driver — v6.0 (Phase 96)
+- ✓ MAP-01..02: vehicle-type mapping and partner accounts managed from the admin — v6.0 (Phase 95)
+- ✓ STAT-01..07, 09, 10: status updates with chauffeur, vehicle from the fleet directory, charge lines, driver change, reject, visible and retried failures — v6.0 (Phases 97, 98)
+- ✓ Client email once the driver accepts; all styled emails in one light look with table layout — 2026-12-25 (backlog 999.14)
+- ✓ Name sign for every booking with a read-only link for a tablet — 2026-12-25 (backlog 999.15)
+- ✓ Invoices from the admin: one invoice for several bookings, VAT per line, own number series, PDF and send by button — 2026-12-25 (backlog 999.13)
+
 ### Active
 
-<!-- v6.0 GNet Farm In Certification — full list with REQ-IDs in .planning/REQUIREMENTS.md -->
+<!-- v6.0 leftovers: code is live, the human checks and GNet's sign-off are not done (Backlog 999.16) -->
 
-- [ ] RECV-01..07: reservations received intact (idempotent NEW, answer within 3 s, local pickup time, all passengers, structured addresses, stops, hourly duration)
-- [ ] NOTE-01..02: each partner note in its own field; driver note reaches the driver
-- [ ] MAP-01..02: vehicle-type mapping and partner account records managed from the admin
-- [ ] STAT-01..10: status updates with chauffeur, vehicle, charge lines, driver change, GPS, reject, visible and retried failures
-- [ ] CHG-01..03: partner UPDATE and CANCEL applied, answered, and reflected for dispatch and driver
-- [ ] CERT-01..03: test-booking flag, exchange log and evidence view, certification run through to the pilot
+- [ ] STAT-08: driver position to GNet (live and switched on; the robot check FI-17 still needs a run with a phone)
+- [ ] CHG-01..03: partner UPDATE and CANCEL (live; 99-UAT human checks not run)
+- [ ] CERT-01..02: test flag, exchange log and evidence view (live; 100-UAT human checks not run)
+- [ ] CERT-03: certification run through to the pilot trip and GNet's sign-off (Phase 102, parked)
 
 <!-- carried forward -->
 
@@ -238,4 +239,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-14 — milestone v6.0 GNet Farm In Certification started.*
+*Last updated: 2026-12-25 after v6.0 milestone (override close)*

@@ -603,7 +603,7 @@ describe('111 task 3: the rolled-back smoke', () => {
   const smoke = (() => {
     try {
       return readFileSync(
-        join(process.cwd(), '.planning', 'phases', '97-reliable-status-delivery', '97-01-smoke-111.sql'),
+        join(process.cwd(), '.planning', 'milestones', 'v6.0-phases', '97-reliable-status-delivery', '97-01-smoke-111.sql'),
         'utf8',
       )
     } catch {

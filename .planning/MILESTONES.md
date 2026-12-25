@@ -1,5 +1,34 @@
 # Milestones
 
+## v6.0 GNet Farm In Certification (Closed: 2026-12-25, override close)
+
+**Phases:** 95-102 (8 phases, 176 plans, 290 tasks). **Closeout type:** override_closeout, by the owner's decision of 2026-12-25 ("закрой милистоун с незакрытыми фазами").
+
+**Delivered and live:**
+
+- Phase 95: a partner reservation is accepted exactly once, answered inside the limit, kept at the pickup's local time and tied to the right vehicle class and partner account.
+- Phase 96: every passenger, structured addresses, ordered stops, the booked duration and each partner note in its own field, for the office and, gated, for the driver.
+- Phase 97: every dispatch step reaches GNet once and in order through a per-code delivery ledger with retries, decline and manual re-send.
+- Phase 98: the fleet directory, the chauffeur and vehicle on ASSIGNED, and CLOSE with charge lines that add up, correctable for 30 days.
+- Phase 99: a partner UPDATE applied to every field and a CANCEL answered honestly, with driver and office notices.
+- Phase 100: test senders and test drivers, the exchange log, the GNet evidence section and the test purge tooling.
+- Phase 101: the driver's position to GNet from EN_ROUTE until PASSENGER_ON_BOARD, switched on in production on 2026-12-25.
+- Phase 102 (partly): the written run procedure brought in line with the live robot; the Integration Robot run by the assistant in the owner's browser. Report `33708f09-adbb-4a03-83e3-188769a34d6c`: blocking 97 pass, 0 fail, 11 awaiting GNet's reviewer, 14 not run (they need GNet's second test sender); proof attached to 14 checks.
+
+**Migrations live:** 104 to 123.
+
+### Known Gaps
+
+- **Phase 102 is not finished (7 of 13 plans).** Open: the e-mail to GNet, FI-17 (needs a scenario run with a phone sharing its position), the second test sender (FI-8, FI-33), the "newly connected partner" scenario, the pilot trip with a real partner (LV-1), GNet's sign-off and the purge of the test bookings. Parked in Backlog 999.16.
+- **Requirements not checked off (7 of 27):** STAT-08, CHG-01, CHG-02, CHG-03, CERT-01, CERT-02, CERT-03. The code for all seven is live; what is missing is the human checks of Phases 99-101 and, for CERT-03, GNet's sign-off.
+- **Human checks never run:** 99-UAT (13 scenarios), 100-UAT (8 scenarios), and the `human_needed` verifications of Phases 99, 100 and 101.
+
+Known verification overrides: 10 newly acknowledged, 14 carried forward.
+
+**Archive:** `milestones/v6.0-ROADMAP.md`, `milestones/v6.0-REQUIREMENTS.md`, `milestones/v6.0-phases/`.
+
+---
+
 ## v5.0 Payments, Quotes & Day Trips (Shipped: 2026-12-03)
 
 **Phases completed:** 86–94 (9 phases), 185 plans

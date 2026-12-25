@@ -7,7 +7,8 @@ import { join } from 'node:path'
 // Reads files only; starts nothing, calls nothing.
 
 const DOC_PATH = 'docs/gnet/GNET-ПРОЦЕДУРА-СЕРТИФИКАЦИИ.md'
-const REQUIREMENTS_PATH = '.planning/REQUIREMENTS.md'
+// v6.0 was closed and archived on 2026-12-25: the requirements of that milestone live in the archive.
+const REQUIREMENTS_PATH = '.planning/milestones/v6.0-REQUIREMENTS.md'
 const PURGE_SCRIPT = 'scripts/gnet-test-purge.sh'
 const POSITION_SCRIPT = 'scripts/gnet-position-check.sh'
 

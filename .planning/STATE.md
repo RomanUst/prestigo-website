@@ -2,39 +2,37 @@
 gsd_state_version: "1.0"
 milestone: v6.0
 milestone_name: GNet Farm In Certification
-current_phase: 101
-current_phase_name: Driver GPS to GNet
-status: executing
+status: Awaiting next milestone
 stopped_at: Completed 102-07-PLAN.md
-last_updated: "2026-12-23T18:41:12.279Z"
-last_activity: 2026-12-23
-last_activity_desc: Phase 101 execution started
-state_head: fcb1548807332d16e517ea18a4259d0559daf1ff
+last_updated: "2026-12-25T21:08:43.218Z"
+last_activity: 2026-12-25
+last_activity_desc: Milestone v6.0 completed and archived
+state_head: 4743371cd07fe6402952342eac3e1edd9449472a
 progress:
   total_phases: 8
   completed_phases: 1
   total_plans: 176
   completed_plans: 167
   percent: 13
+current_phase: 101
+current_phase_name: Driver GPS to GNet
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-14)
+See: .planning/PROJECT.md (updated 2026-12-25)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Phase 101 — Driver GPS to GNet
+**Current focus:** Planning the next milestone (v6.0 closed 2026-12-25 by owner override; Phase 102 parked in Backlog 999.16)
 
 ## Current Position
 
-Phase: 101 (Driver GPS to GNet) — EXECUTING
-Plan: 14 of 14
-Status: Ready to execute
-Last activity: 2026-12-23 — Phase 101 execution started
-
-Progress: [█░░░░░░░░░] 13%
+Phase: Milestone v6.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-25 — Milestone v6.0 completed and archived
 
 ## Accumulated Context
 
@@ -565,6 +563,23 @@ None yet.
 
 ## Deferred Items
 
+Items acknowledged and deferred at milestone v6.0 close on 2026-12-25 (override close by the owner: "закрой милистоун с незакрытыми фазами"):
+
+| Category | Item | Status | Deferred At | Milestone |
+|----------|------|--------|-------------|-----------|
+| uat_gap | Phase 99: 99-UAT.md | testing, 13 pending scenarios | 2026-12-25 | v6.0 |
+| uat_gap | Phase 100: 100-UAT.md | testing, 8 pending scenarios | 2026-12-25 | v6.0 |
+| verification_gap | Phase 99: 99-VERIFICATION.md | human_needed | 2026-12-25 | v6.0 |
+| verification_gap | Phase 100: 100-VERIFICATION.md | human_needed | 2026-12-25 | v6.0 |
+| verification_gap | Phase 101: 101-VERIFICATION.md | human_needed | 2026-12-25 | v6.0 |
+| deferred_item | Phase 95: plan 95-13, test timeouts under full-suite load | open | 2026-12-25 | v6.0 |
+| deferred_item | Phase 98: plan 98-16, two BookingsTable cancel-dialog tests | open | 2026-12-25 | v6.0 |
+| deferred_item | Phase 99: plan 99-01, booking-status-migration test cannot load | open | 2026-12-25 | v6.0 |
+| deferred_item | Phase 99: plan 99-05, six email-policy-block / stripe-webhook tests | open | 2026-12-25 | v6.0 |
+| deferred_item | Phase 99: plan 99-06, two BookingsTable cancel-dialog tests | open | 2026-12-25 | v6.0 |
+
+Phase 102 (Certification Run & Pilot) closed unfinished: 7 of 13 plans done, parked in Backlog 999.16.
+
 Items acknowledged and deferred at milestone v2.0 close on 2026-06-18:
 
 | Category | Item | Status | Reason |
@@ -863,4 +878,4 @@ Resume file: None
 
 ## Operator Next Steps
 
-- Discuss Phase 95 with /gsd-discuss-phase 95, then plan it with /gsd-plan-phase 95
+- Start the next milestone with /gsd-new-milestone

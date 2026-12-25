@@ -84,6 +84,7 @@ covered_files:
   - "tests/gnet-token.test.ts"
   - "tests/migration-123.test.ts"
   - "tests/use-driver-position.test.tsx"
+
 covered_digest: "v2:sha256:2cca9d8a150071f89b9f21f679e00ebcbf351c64c8bc3242065f4bf8fc9f01b4"
 decision_coverage:
   honored: 36
@@ -140,6 +141,10 @@ human_verification:
   - test: "Robot check FI-17 (Phase 102) with the test driver's trip screen open and Location allowed"
     expected: "FI-17 Pass"
     why_human: "External service; belongs to Phase 102"
+audit_acknowledged:
+  milestone: v6.0
+  at: 2026-12-25
+  status: human_needed
 ---
 
 # Phase 101: Driver GPS to GNet Verification Report
