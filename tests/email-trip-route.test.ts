@@ -124,12 +124,13 @@ const ASSIGN_DATA: DriverAssignmentEmailData = {
 // SHA-256 of the HTML produced by lib/email.ts BEFORE plan 91-14, for the inputs above (a booking without landing and
 // stops). A change here means a booking without stops no longer renders byte-identical mail.
 // `accepted` and `assign` were re-captured for plan 96-05 (D-06): the client rows are gone and the app line is added.
-// `status` and `client` are the client-facing mails and are unchanged.
+// All four were re-captured when every email moved to the light look (2026-12-25); the rule they guard is the same:
+// a booking without stops and landing renders the same mail with or without the stops read.
 const BASELINE = {
-  status: '1e31c6446661ec1c8acf324081d6e762044da2ba0acbef472224d42e9ae3035e',
-  client: '4a61a6ed990d273242bf080a9ebb10ad70f29aff3848047455921479041e333d',
-  accepted: 'b72d21c98e238ffeafebc74db31cde90ae1a0d9066d51c991b6c3876f8b71041',
-  assign: '0d22d3f79d7eca53826faa828aab8a1f6062db53230debec6feeaff27cdaac7d',
+  status: '48f899d1501b22840723f5369c733ba6ee802f1d3d80b51ff80ff3fbce6e00ba',
+  client: '01730381b6b6579437207676459139e1513b57d3fffe58073ebebf18fa8ef5f4',
+  accepted: '8336a9d4d8d12b74cfa8248107d6f2cba20a1e6a2dd3a7ac87d808d27be89831',
+  assign: 'df7564bd862f7bfb9c01d99a59dcee67ff55ae726bd084b1745e16429d7ac101',
 }
 
 // The manager alert text of EMAIL_DATA before plan 91-14.

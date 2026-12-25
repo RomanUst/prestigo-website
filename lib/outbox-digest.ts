@@ -109,26 +109,26 @@ export function buildOutboxDigest(
   const listHtml =
     shown.length > 0
       ? `<p style="margin: 16px 0 6px 0; color: #555555;">Failed by type:</p>
-      <ul style="margin: 0; padding-left: 20px; color: #1a1a1a;">
+      <ul style="margin: 0; padding-left: 20px; color: #1A1A1A;">
 ${shown.map((r) => `        <li style="${itemStyle}">${escapeHtml(r.label)}: ${r.count}</li>`).join('\n')}${
           more > 0 ? `\n        <li style="${itemStyle}">+${more} more</li>` : ''
         }
       </ul>`
       : ''
-  const stuckHtml = stuck > 0 ? `<p style="margin: 12px 0 0 0; color: #1a1a1a;">Stuck: ${stuck}</p>` : ''
+  const stuckHtml = stuck > 0 ? `<p style="margin: 12px 0 0 0; color: #1A1A1A;">Stuck: ${stuck}</p>` : ''
 
   const html = `<!DOCTYPE html>
 <html>
-<body style="margin: 0; padding: 24px; background-color: #f4f4f4; font-family: Arial, Helvetica, sans-serif;">
-  <div style="max-width: 560px; margin: 0 auto; background-color: #ffffff; padding: 28px; border: 1px solid #e2e2e2;">
-    <h1 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 500; color: #1a1a1a;">${escapeHtml(subject)}</h1>
-    <p style="margin: 0 0 8px 0; font-size: 15px; line-height: 1.5; color: #1a1a1a;">${escapeHtml(sentence)}</p>
-    <p style="margin: 0; font-size: 15px; line-height: 1.5; color: #1a1a1a;">${escapeHtml(advice)}</p>
+<body style="margin: 0; padding: 24px; background-color: #F4F4F4; font-family: Arial, Helvetica, sans-serif;">
+  <div style="max-width: 560px; margin: 0 auto; background-color: #FFFFFF; padding: 28px; border: 1px solid #E2E2E2;">
+    <h1 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 500; color: #1A1A1A;">${escapeHtml(subject)}</h1>
+    <p style="margin: 0 0 8px 0; font-size: 15px; line-height: 1.5; color: #1A1A1A;">${escapeHtml(sentence)}</p>
+    <p style="margin: 0; font-size: 15px; line-height: 1.5; color: #1A1A1A;">${escapeHtml(advice)}</p>
     <div style="font-size: 15px; line-height: 1.5;">
       ${listHtml}
       ${stuckHtml}
     </div>
-    <p style="margin: 24px 0 0 0;"><a href="${escapeHtml(link)}" style="display: inline-block; padding: 12px 20px; background-color: #0F1D2C; color: #E6D6B0; text-decoration: none; font-size: 15px;">Open Outbox &rarr;</a></p>
+    <p style="margin: 24px 0 0 0;"><a href="${escapeHtml(link)}" style="display: inline-block; padding: 12px 20px; background-color: #16202A; color: #F7F4EF; text-decoration: none; font-size: 15px;">Open Outbox &rarr;</a></p>
   </div>
 </body>
 </html>`

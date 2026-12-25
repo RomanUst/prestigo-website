@@ -90,7 +90,7 @@ export interface QuoteEmailShellInput {
   footnotes?: string[]
 }
 
-const BODY_TEXT = 'font-size: 14px; font-weight: 400; color: #F3EEE3; line-height: 1.6;'
+const BODY_TEXT = 'font-size: 14px; font-weight: 400; color: #16202A; line-height: 1.6;'
 
 /** The navy shell of a quote email: gold line, logo, h1, paragraphs, box, button, contact, sign-off, tagline. */
 export function renderQuoteEmailShell(input: QuoteEmailShellInput): string {
@@ -115,7 +115,7 @@ export function renderQuoteEmailShell(input: QuoteEmailShellInput): string {
   const button = input.button
     ? `
       <div style="text-align: center; padding: 8px 32px 24px;">
-        <a href="${safeLink(input.button.url)}" style="display: inline-block; background-color: #BFA06A; color: #0F1D2C; padding: 16px 32px; text-decoration: none; font-size: 14px; font-weight: 600; font-family: 'Inter', Arial, sans-serif;">${escapeHtml(input.button.label)}</a>
+        <a href="${safeLink(input.button.url)}" style="display: inline-block; background-color: #16202A; color: #F7F4EF; padding: 16px 32px; text-decoration: none; font-size: 14px; font-weight: 600; font-family: 'Inter', Arial, sans-serif;">${escapeHtml(input.button.label)}</a>
       </div>`
     : ''
 
@@ -129,7 +129,7 @@ export function renderQuoteEmailShell(input: QuoteEmailShellInput): string {
   const assistance = `
       <div style="padding: 0 32px 24px; text-align: ${st.align};">
         <div style="${st.goldLabel} margin-bottom: 8px;">${html(pay, 'common.assistanceLabel')}</div>
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; line-height: 1.6;">${joinLocaleSentences(locale, [escapeHtml(t('common.contact')), contactLine(pay)])}</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; line-height: 1.6;">${joinLocaleSentences(locale, [escapeHtml(t('common.contact')), contactLine(pay)])}</div>
       </div>`
 
   return `<!DOCTYPE html>
@@ -140,17 +140,15 @@ export function renderQuoteEmailShell(input: QuoteEmailShellInput): string {
   <title>${escapeHtml(subject)}</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body${st.dirAttr} style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body${st.dirAttr} style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <div style="padding: 32px 32px 16px; text-align: center;">
         ${emailLogoImg(28)}
       </div>
 
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 16px; padding: 0 32px;">${input.h1}</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 16px; padding: 0 32px;">${input.h1}</h1>
 
       <!-- Divs, not p: some mail apps close a p at the first bdi and leave the rest unstyled. -->
       ${paragraphs}
@@ -160,11 +158,11 @@ ${assistance}
       <div style="${BODY_TEXT} padding: 0 32px 24px; text-align: ${st.align};">${escapeHtml(t('common.signoff'))}</div>
 
       <div style="padding-top: 8px; padding-bottom: 32px;">
-        <div style="border-top: 1px solid #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="border-top: 1px solid #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 11px; font-weight: 400; letter-spacing: 3px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">${escapeHtml(pay('common.tagline'))}</div>
+        <div style="text-align: center; font-size: 11px; font-weight: 400; letter-spacing: 3px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">${escapeHtml(pay('common.tagline'))}</div>
       </div>
 
     </div>

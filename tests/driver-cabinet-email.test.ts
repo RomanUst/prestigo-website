@@ -24,7 +24,7 @@ describe('buildDriverLoginCodeHtml', () => {
     expect(html).toContain('042517')
     expect(html).toContain('font-size: 32px')
     expect(html).toContain('font-weight: 600')
-    expect(html).toContain('#E6D6B0')
+    expect(html).toContain('#16202A')
     expect(html).toContain('letter-spacing: 8px')
     expect(html).toContain('tabular-nums')
     expect(html).toContain('This code works for 10 minutes. If you did not ask for it, you can ignore this email.')

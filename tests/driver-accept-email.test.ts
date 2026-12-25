@@ -820,8 +820,8 @@ describe('96-05 driver reminder emails carry no client data', () => {
 
   // SHA-256 of the client reminder HTML captured before plan 96-05: only the driver reminder loses the passenger block.
   it.each([
-    ['24h', '78572da1a65513e5e9298550f19b0f51b4a675346552740cff08547bd9baab9b'],
-    ['2h', '2eb5350eaa8206e6ccf24242a0caf38df84d0f04b945b7a4783243e65116e659'],
+    ['24h', '6c7f80c9d216764cef9fce47fc9beeb5529073bdf61005e25be9f1671e436686'],
+    ['2h', '6f2191e7bbbddac7b868f454c559b44bfe25d82b181488b021b34ff55039f04e'],
   ] as const)('the client %s reminder is byte-identical to before this change', async (horizon, sha) => {
     sendStub.mockClear()
     await sendClientReminderEmail(REMINDER_BOOKING, horizon)
