@@ -802,6 +802,25 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
       )}
 
       {/* Trip-edit mode (Phase 63 Plan 05) */}
+      <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 16 }}>
+        <a
+          href={`/admin/invoices?booking=${encodeURIComponent(booking.booking_reference)}`}
+          data-testid="issue-invoice-link"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            minHeight: 44,
+            padding: '0 16px',
+            border: '1px solid var(--admin-border-strong)',
+            borderRadius: 'var(--admin-radius-md)',
+            color: 'var(--admin-text)',
+            textDecoration: 'none',
+            fontSize: 'var(--admin-fs-label)',
+          }}
+        >
+          {booking.invoice_number ? `Invoice ${booking.invoice_number} · issue another` : 'Issue invoice'}
+        </a>
+      </div>
       <TripEditPanel booking={booking} patchBooking={patchBooking} onUpdated={handleTripUpdated} onEditOpenChange={setTripEditOpen} />
 
       {/* Send the confirmation again with the current details (after a date/time change at the client's request) */}
