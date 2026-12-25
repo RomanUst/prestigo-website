@@ -262,3 +262,23 @@ file inputs stayed the same across saves.
   (no note, no proof). A new warning FI-16 "No driver change was made during the run" appeared because this re-run
   did not change the driver. The dispatch panel still shows the site's own "Meet & greet" extra as a dash above the
   note; a reviewer may read that row first.
+
+## Second FI-31 check and the driver change (2026-12-25, 16:20 to 16:35)
+
+Three more single-scenario re-runs, each a new report that carries the notes and files of the other checks over:
+
+| Report | Scenario | Booking | Result |
+|---|---|---|---|
+| `9fc09d63-759c-4dc1-96e2-f6055d246807` | FBO / private jet pickup | `PRG-20261225-25DD79` | confirmed, cancelled by the robot; `meetAndGreet` False shown as "Meet & greet: no. Curbside pickup, wait with the car." |
+| `8914b079-702d-4ad2-bb24-73f156a60d30` | Airport pickup, full lifecycle | none | the robot drew SPRINTER, refused by the owner's decision; report "Not certified", 6 blocking failures |
+| `33708f09-adbb-4a03-83e3-188769a34d6c` | Airport pickup, full lifecycle | `PRG-20261225-2C7719` | all statuses delivered, driver changed from Test Driver A to Test Driver B before EN_ROUTE, CLOSE 16:29 |
+
+- **The report to show GNet is `33708f09…`**: Needs review; blocking 97 pass / 0 fail / 11 review / 14 not run; warning
+  34 pass / 3 warnings (FI-17 position, three scenarios) / 4 review / 3 not run. FI-16 no longer warns.
+- Proof on that report, checked after a reload: 14 checks with a note and a file, among them both FI-31 checks, FI-32
+  (driver trip screen of Test Driver B) and FI-4 of the airport scenario. Empty on purpose: FI-30 (graded by GNet),
+  FI-33 and FI-8 (need the unknown-account / second-sender setup on GNet's side).
+- The robot draws the vehicle type at random; SPRINTER ends the scenario at once with a refusal. A re-run is the only
+  remedy while SPRINTER stays refused. Worth a line in the e-mail to GNet.
+- The robot's CANCEL for the FBO scenario arrived 14 s after the robot's own stated deadline (deadline 16:22:53,
+  our handler start 16:23:07) and was still graded as cancelled.
