@@ -10,6 +10,8 @@ import {
   buildReservationContent,
   clampText,
   leadPassengerColumns,
+  meetAndGreetLine,
+  nameSignUrlLine,
 } from '@/lib/gnet-reservation-content'
 import {
   FIXTURE_ACCOUNT_NAME,
@@ -449,6 +451,94 @@ describe('notes (NOTE-01, D-09, D-10)', () => {
     const stopNotes = buildReservationContent(payload).notes.filter((n) => n.scope === 'stop')
     expect(stopNotes).toHaveLength(20)
     expect(stopNotes[19]).toMatchObject({ stop_position: 20, body: 'note 20' })
+  })
+})
+
+describe('meet and greet and the name sign link (GNet FI-31, FI-32)', () => {
+  type Loose = {
+    namesignURL?: unknown
+    namesignInstructions?: string
+    locations: { pickup: Record<string, unknown>; dropOff: Record<string, unknown> }
+  }
+  const bare = (mutate: (p: Loose) => void) =>
+    buildReservationContent(
+      payloadWith((p) => {
+        p.specialInstructions = undefined
+        p.locations.pickup.specialInstructions = undefined
+        p.locations.dropOff.specialInstructions = undefined
+        p.locations.stops = []
+        p.notes = []
+        p.namesignInstructions = undefined
+        p.passengers = []
+        mutate(p as unknown as Loose)
+      }),
+    ).notes
+
+  it('meetAndGreetLine reads True, False and nothing else', () => {
+    expect(meetAndGreetLine('True', 'pickup')).toMatch(/^Meet & greet: yes\. Meet the passenger inside/)
+    expect(meetAndGreetLine(' true ', 'pickup')).toMatch(/^Meet & greet: yes/)
+    expect(meetAndGreetLine(true, 'pickup')).toMatch(/^Meet & greet: yes/)
+    expect(meetAndGreetLine('False', 'pickup')).toBe('Meet & greet: no. Curbside pickup, wait with the car.')
+    expect(meetAndGreetLine(false, 'dropoff')).toBe('Meet & greet: no. Curbside drop-off.')
+    for (const value of [undefined, null, '', ' ', 'yes', '1', 1, {}, []]) {
+      expect(meetAndGreetLine(value, 'pickup')).toBeNull()
+    }
+  })
+
+  it('nameSignUrlLine keeps one http(s) address and refuses anything else', () => {
+    expect(nameSignUrlLine(' https://partner.example/sign.html ')).toBe(
+      'Name sign file from the partner: https://partner.example/sign.html',
+    )
+    for (const value of [undefined, 42, '', 'javascript:alert(1)', 'ftp://x.example/a', 'https://a.example/x y',
+      'https://a.example/x\nBcc: z', 'https://a.example/<b>', `https://a.example/${'x'.repeat(500)}`]) {
+      expect(nameSignUrlLine(value)).toBeNull()
+    }
+  })
+
+  it('True on the pickup becomes the first line of the driver-visible pickup note', () => {
+    const notes = bare((p) => {
+      p.locations.pickup.meetAndGreet = 'True'
+      p.locations.pickup.specialInstructions = 'Door 4'
+    })
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatchObject({ scope: 'pickup', visible_to_driver: true })
+    expect(notes[0].body.split('\n')).toEqual([meetAndGreetLine('True', 'pickup'), 'Door 4'])
+  })
+
+  it('False on the pickup says curbside; False on the drop-off goes to the drop-off note', () => {
+    expect(bare((p) => { p.locations.pickup.meetAndGreet = 'False' }).map((n) => [n.scope, n.body])).toEqual([
+      ['pickup', 'Meet & greet: no. Curbside pickup, wait with the car.'],
+    ])
+    expect(bare((p) => { p.locations.dropOff.meetAndGreet = 'False' }).map((n) => [n.scope, n.body])).toEqual([
+      ['dropoff', 'Meet & greet: no. Curbside drop-off.'],
+    ])
+  })
+
+  it('no meetAndGreet and no link leave the notes as they were', () => {
+    expect(bare(() => {})).toEqual([])
+  })
+
+  it('namesignURL lands in the pickup note and leaves the name sign text alone', () => {
+    const notes = bare((p) => {
+      p.namesignURL = 'https://partner.example/sign.html'
+      p.namesignInstructions = 'Mr Novak'
+      p.locations.pickup.meetAndGreet = 'True'
+    })
+    expect(notes.map((n) => n.scope)).toEqual(['pickup', 'name_sign'])
+    expect(notes[0].body.split('\n')).toEqual([
+      meetAndGreetLine('True', 'pickup'),
+      'Name sign file from the partner: https://partner.example/sign.html',
+    ])
+    expect(notes[1].body).toBe('Mr Novak')
+  })
+
+  it('a long partner text never pushes the fixed lines out of the note', () => {
+    const notes = bare((p) => {
+      p.locations.pickup.meetAndGreet = 'False'
+      p.locations.pickup.specialInstructions = 's'.repeat(5000)
+    })
+    expect(notes[0].body.startsWith('Meet & greet: no.')).toBe(true)
+    expect(Array.from(notes[0].body).length).toBe(CONTENT_LIMITS.noteBody)
   })
 })
 

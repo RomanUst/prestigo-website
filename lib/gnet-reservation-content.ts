@@ -247,6 +247,35 @@ export function noteScopeOf(context: unknown): { scope: 'driver' | 'affiliate' |
 
 const NOTE_PART_MAX = 10_000
 
+/**
+ * GNet `meetAndGreet` of a leg, as the driver and the office read it. GNet sends the text 'True' (meet the passenger
+ * inside) or 'False' (curbside); a missing or any other value is no instruction and gives null.
+ */
+export function meetAndGreetLine(value: unknown, leg: 'pickup' | 'dropoff'): string | null {
+  const key = typeof value === 'boolean' ? asciiUpper(String(value)) : typeof value === 'string' ? asciiUpper(value.trim()) : ''
+  if (key === 'TRUE') {
+    return leg === 'pickup'
+      ? 'Meet & greet: yes. Meet the passenger inside (arrivals hall or baggage claim) with the name sign.'
+      : 'Meet & greet: yes. Walk the passenger inside at the drop-off.'
+  }
+  if (key === 'FALSE') {
+    return leg === 'pickup'
+      ? 'Meet & greet: no. Curbside pickup, wait with the car.'
+      : 'Meet & greet: no. Curbside drop-off.'
+  }
+  return null
+}
+
+const NAME_SIGN_URL_MAX = 500
+
+/** The partner's ready-made name sign (`namesignURL`): one http(s) address without spaces, else null. */
+export function nameSignUrlLine(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const url = value.trim()
+  if (url.length > NAME_SIGN_URL_MAX || !/^https?:\/\/[^\s<>"']+$/i.test(url)) return null
+  return `Name sign file from the partner: ${url}`
+}
+
 /** Scopes the partner's text is visible to the driver by default; the office can switch all but name_sign off. */
 const VISIBLE_SCOPES: ReadonlySet<NoteScope> = new Set(['trip', 'pickup', 'dropoff', 'stop', 'driver', 'name_sign'])
 
@@ -272,7 +301,11 @@ function notesOf(payload: GnetPayload): ContentNote[] {
   }
 
   add(trip, payload.specialInstructions)
+  // The fixed lines come first so a long partner text can never push them past the note limit.
+  add(pickupNotes, meetAndGreetLine(pickup?.meetAndGreet, 'pickup'))
+  add(pickupNotes, nameSignUrlLine(payload.namesignURL))
   add(pickupNotes, pickup?.specialInstructions)
+  add(dropoffNotes, meetAndGreetLine(dropOff?.meetAndGreet, 'dropoff'))
   add(dropoffNotes, dropOff?.specialInstructions)
   stops.forEach((stop, i) => add(stopNotes[i], asRecord(stop)?.specialInstructions))
 
