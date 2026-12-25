@@ -209,3 +209,38 @@ run 44db28c6, airport drop-off, 24/12/2026 about 20:15:50). What is the robot's 
 you see on your side when the request left and how long the delivery took?"
 
 Not changed: no code was changed for this.
+
+## Proof attached to report `d3cf1e39…` (2026-12-25)
+
+Done by the assistant in the owner's browser, at the owner's request. Each of these checks now carries a note and one
+screenshot of the booking's `GNet evidence` section (or its Partner block) in our admin; after a reload the report shows
+11 notes and 11 files. The checks stay "Needs review" until GNet's reviewer looks at them.
+
+| Check | Booking | What the screenshot shows |
+|---|---|---|
+| FI-7 | PRG-20261224-161A8A | every note in its own field; five shown to the driver, the affiliate note office only |
+| FI-34 | PRG-20261224-6D4D2A | partner block: Certification test customer A, CERT-TEST-A |
+| FI-34 | PRG-20261224-7F5407 | partner block: Certification test customer B, CERT-TEST-B |
+| FI-20 | PRG-20261224-6A74F8 | partner changes: pickup time and pickup address, before and after |
+| FI-3 | PRG-20261225-7536A3 | pickup 2026-12-26 03:07, stored as sent |
+| FI-6 | PRG-20261225-7536A3 | SUV_LUX dispatched as Business Van, marked Substitution, V-Class assigned |
+| FI-23 | PRG-20261225-267901 | partner cancel: cancelled, we answered cancelled, status before Confirmed |
+| FI-4 | PRG-20261225-6E8D0C | hourly: pickup and drop-off fields |
+| FI-4 | PRG-20261225-752FF3 | pickup, Stop 1, drop-off in order |
+| FI-5 | PRG-20261225-7019C0 | 3 passengers with names and phones, name sign |
+| FI-4 | PRG-20261225-408F0A | airport SFO with flight UA 1234, drop-off |
+
+Not attached, on purpose:
+
+- **FI-31 Meet and greet shown (warning grade, two checks).** GNet sends `meetAndGreet` on the airport leg with three
+  values: True (meet inside, in baggage claim), False (meet curbside), empty (no instruction). Our intake does not read
+  this field: the booking shows "Meet & greet —" for both test trips (one sent True, one sent False), and no code path
+  mentions the partner's `meetAndGreet`. This is a real gap, new since the report of 14 December. It needs code.
+- **FI-32 Name sign reaches the driver (warning grade).** The name-sign text is stored and marked "Shown to the driver",
+  but the partner's `namesignURL` is not read or stored, and the driver's screen was not opened to take the proof.
+  Partly a gap (the link), partly proof still to take (the driver's screen).
+- **FI-30 Lost NEW acknowledgement.** Graded by GNet by hand.
+
+Tooling notes for the next time: the report page has one notes field, one file input and one Save button per
+needs-review check, in page order; the note is saved with Save, the file is saved on upload; element references of the
+file inputs stayed the same across saves.
