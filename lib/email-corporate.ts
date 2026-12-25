@@ -9,6 +9,7 @@
  */
 import { Resend } from 'resend'
 import { CUSTOMER_REPLY_TO } from '@/lib/email'
+import { withEmailLayout } from '@/lib/email-layout'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -48,34 +49,34 @@ export function buildCorporateOperatorHtml(p: CorporateContactPayload): string {
 
   const metaRows = `
     <tr>
-      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;border-top:1px solid #2B4056">
+      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;border-top:1px solid #D6CAB4">
         Company
       </td>
-      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;border-top:1px solid #2B4056;text-align:right">
+      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;border-top:1px solid #D6CAB4;text-align:right">
         ${safeCompany}
       </td>
     </tr>
     <tr>
-      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;border-top:1px solid #2B4056">
+      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;border-top:1px solid #D6CAB4">
         Contact
       </td>
-      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;border-top:1px solid #2B4056;text-align:right">
+      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;border-top:1px solid #D6CAB4;text-align:right">
         ${safeName}
       </td>
     </tr>
     <tr>
-      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;border-top:1px solid #2B4056">
+      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;border-top:1px solid #D6CAB4">
         Email
       </td>
-      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;border-top:1px solid #2B4056;text-align:right">
-        <a href="mailto:${safeEmail}" style="color:#BFA06A;text-decoration:none">${safeEmail}</a>
+      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;border-top:1px solid #D6CAB4;text-align:right">
+        <a href="mailto:${safeEmail}" style="color:#6F5224;text-decoration:none">${safeEmail}</a>
       </td>
     </tr>
     <tr>
-      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;border-top:1px solid #2B4056">
+      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;border-top:1px solid #D6CAB4">
         Estimated monthly trips
       </td>
-      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;border-top:1px solid #2B4056;text-align:right">
+      <td style="padding:6px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;border-top:1px solid #D6CAB4;text-align:right">
         ${safeTrips}
       </td>
     </tr>
@@ -88,18 +89,16 @@ export function buildCorporateOperatorHtml(p: CorporateContactPayload): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Corporate Account Enquiry</title>
 </head>
-<body style="margin:0;padding:0;background:#0F1D2C;font-family:Arial,Helvetica,sans-serif">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#0F1D2C;padding:32px 16px">
+<body style="margin:0;padding:0;background:#EFE8DA;font-family:Arial,Helvetica,sans-serif">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px">
     <tr>
       <td align="center">
-        <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#17293B;border-radius:4px;padding:24px">
+        <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;padding:24px;word-break:break-word">
           <tr>
             <td>
               <!-- Header -->
-              <p style="margin:0 0 8px 0;font-family:'Fraunces',Georgia,serif;font-size:14px;color:#A9AEB0;letter-spacing:0.15em;text-transform:uppercase">
-                PRESTIGO
-              </p>
-              <h1 style="margin:0 0 24px 0;font-family:'Fraunces',Georgia,serif;font-size:28px;color:#BFA06A;font-weight:300;line-height:1.1">
+              <div style="font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:22px;line-height:1;letter-spacing:7px;padding-left:7px;color:#16202A;text-align:center;margin:8px 0 16px 0">PRESTIGO</div>
+              <h1 style="margin:0 0 24px 0;font-family:'Inter',Arial,sans-serif;font-size:24px;color:#16202A;font-weight:400;line-height:1.2;text-align:center">
                 Corporate Account Enquiry
               </h1>
 
@@ -110,10 +109,10 @@ export function buildCorporateOperatorHtml(p: CorporateContactPayload): string {
 
               <!-- Notes block -->
               <div style="margin-bottom:24px">
-                <p style="margin:0 0 8px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#A9AEB0;text-transform:uppercase;letter-spacing:0.1em">
+                <p style="margin:0 0 8px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#4F5B64;text-transform:uppercase;letter-spacing:0.1em">
                   Notes
                 </p>
-                <div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#A9AEB0;background:#0F1D2C;padding:12px;border-radius:2px;white-space:pre-wrap;line-height:1.6">
+                <div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#4F5B64;background:#EFE8DA;padding:12px;border-radius:2px;white-space:pre-wrap;line-height:1.6">
                   ${safeNotes}
                 </div>
               </div>
@@ -121,13 +120,13 @@ export function buildCorporateOperatorHtml(p: CorporateContactPayload): string {
               <!-- Reply link -->
               <div style="margin-bottom:24px">
                 <a href="mailto:${safeEmail}"
-                   style="display:inline-block;background:transparent;border:1px solid #BFA06A;color:#F3EEE3;padding:14px 32px;font-size:11px;letter-spacing:0.35em;text-transform:uppercase;text-decoration:none;font-family:Arial,Helvetica,sans-serif">
+                   style="display:inline-block;background:transparent;border:1px solid #6F5224;color:#16202A;padding:14px 32px;font-size:11px;letter-spacing:0.35em;text-transform:uppercase;text-decoration:none;font-family:Arial,Helvetica,sans-serif">
                   REPLY TO CLIENT &rarr;
                 </a>
               </div>
 
               <!-- Footer -->
-              <p style="color:#A9AEB0;font-size:12px;font-family:Arial,Helvetica,sans-serif;margin:0">
+              <p style="color:#4F5B64;font-size:12px;font-family:Arial,Helvetica,sans-serif;margin:0">
                 Prestigo &mdash; Premium Transfers &middot; bookings@rideprestigo.com
               </p>
             </td>
@@ -155,34 +154,32 @@ export function buildCorporateClientAckHtml(p: CorporateContactPayload): string 
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Your enquiry is received</title>
 </head>
-<body style="margin:0;padding:0;background:#0F1D2C;font-family:Arial,Helvetica,sans-serif">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#0F1D2C;padding:32px 16px">
+<body style="margin:0;padding:0;background:#EFE8DA;font-family:Arial,Helvetica,sans-serif">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px">
     <tr>
       <td align="center">
-        <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#17293B;border-radius:4px;padding:24px">
+        <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;padding:24px;word-break:break-word">
           <tr>
             <td>
               <!-- Header -->
-              <p style="margin:0 0 8px 0;font-family:'Fraunces',Georgia,serif;font-size:14px;color:#A9AEB0;letter-spacing:0.15em;text-transform:uppercase">
-                PRESTIGO
-              </p>
-              <h1 style="margin:0 0 24px 0;font-family:'Fraunces',Georgia,serif;font-size:28px;color:#BFA06A;font-weight:300;line-height:1.1">
+              <div style="font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:22px;line-height:1;letter-spacing:7px;padding-left:7px;color:#16202A;text-align:center;margin:8px 0 16px 0">PRESTIGO</div>
+              <h1 style="margin:0 0 24px 0;font-family:'Inter',Arial,sans-serif;font-size:24px;color:#16202A;font-weight:400;line-height:1.2;text-align:center">
                 Your enquiry is received
               </h1>
 
               <!-- Body -->
-              <p style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#A9AEB0;line-height:1.6;margin:0 0 16px 0">
+              <p style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#4F5B64;line-height:1.6;margin:0 0 16px 0">
                 Dear ${safeName},
               </p>
-              <p style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#A9AEB0;line-height:1.6;margin:0 0 16px 0">
-                Thank you for reaching out to PRESTIGO regarding a corporate account for <strong style="color:#F3EEE3">${safeCompany}</strong>. We have received your enquiry and our team will respond within 24 hours with next steps for setting up your account.
+              <p style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#4F5B64;line-height:1.6;margin:0 0 16px 0">
+                Thank you for reaching out to PRESTIGO regarding a corporate account for <strong style="color:#16202A">${safeCompany}</strong>. We have received your enquiry and our team will respond within 24 hours with next steps for setting up your account.
               </p>
-              <p style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#A9AEB0;line-height:1.6;margin:0 0 16px 0">
+              <p style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#4F5B64;line-height:1.6;margin:0 0 16px 0">
                 Most corporate accounts are live and taking bookings within 48 hours of the initial enquiry.
               </p>
 
               <!-- Footer -->
-              <p style="color:#A9AEB0;font-size:12px;font-family:Arial,Helvetica,sans-serif;margin:0">
+              <p style="color:#4F5B64;font-size:12px;font-family:Arial,Helvetica,sans-serif;margin:0">
                 Prestigo &mdash; Premium Transfers &middot; bookings@rideprestigo.com
               </p>
             </td>
@@ -204,7 +201,7 @@ function getResend(): Resend {
     if (!process.env.RESEND_API_KEY) {
       throw new Error('RESEND_API_KEY environment variable is not configured')
     }
-    _resend = new Resend(process.env.RESEND_API_KEY)
+    _resend = withEmailLayout(new Resend(process.env.RESEND_API_KEY))
   }
   return _resend
 }

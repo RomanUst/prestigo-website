@@ -8,6 +8,7 @@ import { pickupFromLanding } from '@/lib/airport-pickup'
 import { PARTNER_REFUSAL_REASON_LABELS, type PartnerRefusalReason } from '@/lib/gnet-partner-change'
 import { testSubject } from '@/lib/gnet-test-flag'
 import type { ReleaseReason } from '@/lib/fleet-release-notify'
+import { withEmailLayout } from '@/lib/email-layout'
 
 // D-11 (Phase 77-02): every customer-facing transactional email replies to the
 // bookings@ Chatwoot inbox, so a customer reply becomes an operator-visible
@@ -18,7 +19,7 @@ export const CUSTOMER_REPLY_TO = 'bookings@rideprestigo.com'
 // Footer contact pair shared by the transactional email templates (Phase 78 D-21):
 // the phone follows the single business-number constant.
 // HTML: explicit gold links, otherwise mail apps auto-link the address and the phone in dark blue on the navy background.
-const EMAIL_LINK_STYLE = 'color: #BFA06A; text-decoration: none;'
+const EMAIL_LINK_STYLE = 'color: #16202A; text-decoration: underline;'
 export const EMAIL_CONTACT_LINE = `<a href="mailto:info@rideprestigo.com" style="${EMAIL_LINK_STYLE}">info@rideprestigo.com</a> or <a href="${BUSINESS_TEL_URL}" style="${EMAIL_LINK_STYLE}">${BUSINESS_PHONE_DISPLAY}</a>`
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com'
@@ -28,9 +29,10 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com'
 // The host is read at call time (not frozen at module load) so the address is
 // always the one configured for the running environment.
 export function emailLogoImg(heightPx: number): string {
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com'
-  const width = Math.round(heightPx * (1112 / 224))
-  return `<img src="${base}/brand/wordmark-email-dark.png" alt="PRESTIGO" width="${width}" height="${heightPx}" style="display: block; margin: 0 auto; border: 0;" />`
+  // The wordmark as letter-spaced text in ink on the light panel (the look of "Your chauffeur is assigned").
+  const size = Math.max(12, Math.round(heightPx * 0.78))
+  const gap = Math.round(size * 0.3)
+  return `<div style="font-family: 'Fraunces', Georgia, 'Times New Roman', serif; font-size: ${size}px; line-height: 1; letter-spacing: ${gap}px; padding-left: ${gap}px; color: #16202A; text-align: center;">PRESTIGO</div>`
 }
 
 
@@ -42,7 +44,7 @@ function getResend(): Resend {
     if (!process.env.RESEND_API_KEY) {
       throw new Error('RESEND_API_KEY environment variable is not configured')
     }
-    _resend = new Resend(process.env.RESEND_API_KEY)
+    _resend = withEmailLayout(new Resend(process.env.RESEND_API_KEY))
   }
   return _resend
 }
@@ -165,8 +167,8 @@ function tourFactsOf(
 function emailLabelValueRow(label: string, valueHtml: string): string {
   return `
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">${label}</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${valueHtml}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">${label}</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${valueHtml}</td>
           </tr>`
 }
 
@@ -345,7 +347,7 @@ function buildExtrasRows(data: BookingEmailData): string {
   const items = selected
     .map(
       (extra) =>
-        `<li style="margin: 4px 0; font-size: 14px; color: #F3EEE3; font-family: 'Inter', Arial, sans-serif;">
+        `<li style="margin: 4px 0; font-size: 14px; color: #16202A; font-family: 'Inter', Arial, sans-serif;">
           ${extra.label} — CZK ${extra.price}
         </li>`
     )
@@ -353,7 +355,7 @@ function buildExtrasRows(data: BookingEmailData): string {
 
   return `
     <div style="padding: 0 32px 24px;">
-      <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">RIDE DETAILS</div>
+      <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">RIDE DETAILS</div>
       <ul style="list-style: disc; padding-left: 18px; margin: 0;">
         ${items}
       </ul>
@@ -371,8 +373,8 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
     ? tourDayTripRowHtml(tour)
     : `
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Route</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(data.originAddress)} &rarr; ${escapeHtml(data.destinationAddress)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Route</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(data.originAddress)} &rarr; ${escapeHtml(data.destinationAddress)}</td>
           </tr>`
 
   const rideDetailsRows: string[] = []
@@ -380,8 +382,8 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
   if (data.tripType === 'hourly' && data.hours) {
     rideDetailsRows.push(`
       <tr>
-        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Duration</td>
-        <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${data.hours} hour${data.hours !== 1 ? 's' : ''}</td>
+        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Duration</td>
+        <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${data.hours} hour${data.hours !== 1 ? 's' : ''}</td>
       </tr>
     `)
   }
@@ -389,8 +391,8 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
   if (data.tripType === 'daily' && data.returnDate) {
     rideDetailsRows.push(`
       <tr>
-        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Return Date</td>
-        <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formatPickupDate(data.returnDate)}</td>
+        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Return Date</td>
+        <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formatPickupDate(data.returnDate)}</td>
       </tr>
     `)
   }
@@ -398,8 +400,8 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
   if (data.flightNumber) {
     rideDetailsRows.push(`
       <tr>
-        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Flight Number</td>
-        <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(data.flightNumber)}</td>
+        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Flight Number</td>
+        <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(data.flightNumber)}</td>
       </tr>
     `)
   }
@@ -407,8 +409,8 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
   if (data.terminal) {
     rideDetailsRows.push(`
       <tr>
-        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Terminal</td>
-        <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(data.terminal)}</td>
+        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Terminal</td>
+        <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(data.terminal)}</td>
       </tr>
     `)
   }
@@ -416,8 +418,8 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
   if (data.specialRequests) {
     rideDetailsRows.push(`
       <tr>
-        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Special Requests</td>
-        <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(data.specialRequests)}</td>
+        <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Special Requests</td>
+        <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(data.specialRequests)}</td>
       </tr>
     `)
   }
@@ -426,7 +428,7 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
     rideDetailsRows.length > 0
       ? `
     <div style="padding: 0 32px 24px;">
-      <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">RIDE DETAILS</div>
+      <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">RIDE DETAILS</div>
       <table style="width: 100%; border-collapse: collapse;">
         ${rideDetailsRows.join('')}
       </table>
@@ -442,12 +444,9 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
   <title>Your PRESTIGO Booking Confirmation</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -455,29 +454,29 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
       </div>
 
       <!-- Confirmed heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">Your booking is confirmed.</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">Your booking is confirmed.</h1>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${data.bookingReference}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${data.bookingReference}</div>
       </div>
 
       <!-- YOUR JOURNEY section -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">YOUR JOURNEY</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">YOUR JOURNEY</div>
         <table style="width: 100%; border-collapse: collapse;">${routeRowHtml}
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Date</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formattedDate} at ${data.pickupTime}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Date</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formattedDate} at ${data.pickupTime}</td>
           </tr>${tour ? tourDetailRowsHtml(tour) : ''}${routeRowsHtml ? `\n          ${routeRowsHtml}` : ''}
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formatVehicleLabel(data.vehicleClass)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formatVehicleLabel(data.vehicleClass)}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Passengers</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${data.passengers}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Passengers</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${data.passengers}</td>
           </tr>
         </table>
       </div>
@@ -489,29 +488,29 @@ function buildConfirmationHtml(data: BookingEmailData, routeRowsHtml = ''): stri
       ${extrasRows}
 
       <!-- Total paid line -->
-      <div style="border-top: 1px solid #2B4056; padding: 16px 32px; margin-top: 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">TOTAL PAID</div>
-        <div style="font-size: 14px; font-weight: 600; color: #F3EEE3;">${formatCZK(data.amountCzk)} (${formatEUR(czkToEur(data.amountCzk))})</div>
+      <div style="border-top: 1px solid #D6CAB4; padding: 16px 32px; margin-top: 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">TOTAL PAID</div>
+        <div style="font-size: 14px; font-weight: 600; color: #16202A;">${formatCZK(data.amountCzk)} (${formatEUR(czkToEur(data.amountCzk))})</div>
       </div>
 
       <!-- Add to Calendar button -->
       <div style="text-align: center; padding: 24px 32px;">
-        <a href="${calendarUrl}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 12px 24px; text-decoration: none; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">ADD TO CALENDAR</a>
+        <a href="${calendarUrl}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 12px 24px; text-decoration: none; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">ADD TO CALENDAR</a>
       </div>
 
       <!-- Support contact -->
-      <div style="padding: 24px 32px; color: #A9AEB0; font-size: 14px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">NEED ASSISTANCE?</div>
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
+      <div style="padding: 24px 32px; color: #4F5B64; font-size: 14px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">NEED ASSISTANCE?</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -621,14 +620,14 @@ export function buildGroupConfirmationHtml(data: GroupPaymentEmailData): string 
         ? `${escapeHtml(leg.originAddress)} &rarr; ${escapeHtml(leg.destinationAddress)}`
         : escapeHtml(leg.originAddress)
       const flight = leg.flightNumber
-        ? `<div style="font-size: 12px; color: #A9AEB0; margin-top: 6px;">Flight ${escapeHtml(leg.flightNumber)}</div>`
+        ? `<div style="font-size: 12px; color: #4F5B64; margin-top: 6px;">Flight ${escapeHtml(leg.flightNumber)}</div>`
         : ''
       return `
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 20px 24px; margin: 0 32px 12px;">
-        <div style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A;">TRANSFER ${i + 1} OF ${data.legs.length} &middot; ${escapeHtml(leg.bookingReference)}</div>
-        <div style="font-size: 15px; font-weight: 600; color: #F3EEE3; margin-top: 8px;">${formatPickupDate(leg.pickupDate)} at ${escapeHtml(leg.pickupTime)}</div>
-        <div style="font-size: 14px; color: #F3EEE3; margin-top: 6px;">${route}</div>
-        <div style="font-size: 12px; color: #A9AEB0; margin-top: 6px;">${formatVehicleLabel(leg.vehicleClass)} &middot; ${leg.passengers} passenger${leg.passengers !== 1 ? 's' : ''}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 20px 24px; margin: 0 32px 12px;">
+        <div style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #6F5224;">TRANSFER ${i + 1} OF ${data.legs.length} &middot; ${escapeHtml(leg.bookingReference)}</div>
+        <div style="font-size: 15px; font-weight: 600; color: #16202A; margin-top: 8px;">${formatPickupDate(leg.pickupDate)} at ${escapeHtml(leg.pickupTime)}</div>
+        <div style="font-size: 14px; color: #16202A; margin-top: 6px;">${route}</div>
+        <div style="font-size: 12px; color: #4F5B64; margin-top: 6px;">${formatVehicleLabel(leg.vehicleClass)} &middot; ${leg.passengers} passenger${leg.passengers !== 1 ? 's' : ''}</div>
         ${flight}
       </div>`
     })
@@ -642,37 +641,35 @@ export function buildGroupConfirmationHtml(data: GroupPaymentEmailData): string 
   <title>Your PRESTIGO Booking Confirmation</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <div style="padding: 32px 32px 16px; text-align: center;">
         ${emailLogoImg(28)}
       </div>
 
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 12px;">Your bookings are confirmed.</h1>
-      <p style="font-size: 14px; color: #A9AEB0; text-align: center; margin: 0 32px 32px;">Payment received for ${data.legs.length} transfer${data.legs.length !== 1 ? 's' : ''}. Driver details will follow before each pickup.</p>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 12px;">Your bookings are confirmed.</h1>
+      <p style="font-size: 14px; color: #4F5B64; text-align: center; margin: 0 32px 32px;">Payment received for ${data.legs.length} transfer${data.legs.length !== 1 ? 's' : ''}. Driver details will follow before each pickup.</p>
 
       ${legRows}${data.policyBlockHtml ?? ''}
 
-      <div style="border-top: 1px solid #2B4056; padding: 16px 32px; margin-top: 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">TOTAL PAID</div>
-        <div style="font-size: 14px; font-weight: 600; color: #F3EEE3;">${formatEUR(data.amountEur)}</div>
+      <div style="border-top: 1px solid #D6CAB4; padding: 16px 32px; margin-top: 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">TOTAL PAID</div>
+        <div style="font-size: 14px; font-weight: 600; color: #16202A;">${formatEUR(data.amountEur)}</div>
       </div>
 
-      <div style="padding: 24px 32px; color: #A9AEB0; font-size: 14px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">NEED ASSISTANCE?</div>
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
+      <div style="padding: 24px 32px; color: #4F5B64; font-size: 14px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">NEED ASSISTANCE?</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
       </div>
 
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -1334,23 +1331,23 @@ export function buildRoundTripConfirmationHtml(data: RoundTripEmailData): string
     ? ''
     : `
           <div style="padding: 0 32px 24px;">
-            <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">EXTRAS (OUTBOUND)</div>
+            <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">EXTRAS (OUTBOUND)</div>
             <ul style="list-style: disc; padding-left: 18px; margin: 0;">
-              ${selectedExtras.map((e) => `<li style="margin: 4px 0; font-size: 14px; color: #F3EEE3; font-family: 'Inter', Arial, sans-serif;">${escapeHtml(e.label)} — CZK ${e.price}</li>`).join('')}
+              ${selectedExtras.map((e) => `<li style="margin: 4px 0; font-size: 14px; color: #16202A; font-family: 'Inter', Arial, sans-serif;">${escapeHtml(e.label)} — CZK ${e.price}</li>`).join('')}
             </ul>
           </div>
         `
 
   // Ride details (flight / terminal / special) — shared, shown once
   const rideDetailsRows: string[] = []
-  if (flightSafe) rideDetailsRows.push(`<tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Flight number</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${flightSafe}</td></tr>`)
-  if (terminalSafe) rideDetailsRows.push(`<tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Terminal</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${terminalSafe}</td></tr>`)
-  if (specialSafe) rideDetailsRows.push(`<tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Special requests</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${specialSafe}</td></tr>`)
+  if (flightSafe) rideDetailsRows.push(`<tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Flight number</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${flightSafe}</td></tr>`)
+  if (terminalSafe) rideDetailsRows.push(`<tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Terminal</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${terminalSafe}</td></tr>`)
+  if (specialSafe) rideDetailsRows.push(`<tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Special requests</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${specialSafe}</td></tr>`)
   const rideDetailsHtml = rideDetailsRows.length === 0
     ? ''
     : `
           <div style="padding: 0 32px 24px;">
-            <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">RIDE DETAILS</div>
+            <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">RIDE DETAILS</div>
             <table style="width: 100%; border-collapse: collapse;">
               ${rideDetailsRows.join('')}
             </table>
@@ -1361,13 +1358,13 @@ export function buildRoundTripConfirmationHtml(data: RoundTripEmailData): string
   const promoHtml = (data.promoCode && data.promoDiscountPct && data.promoDiscountPct > 0)
     ? `
           <div style="padding: 0 32px 8px; text-align: right;">
-            <span style="font-size: 12px; color: #BFA06A; font-family: 'Inter', Arial, sans-serif;">Promo ${escapeHtml(data.promoCode)} applied (−${data.promoDiscountPct}%)</span>
+            <span style="font-size: 12px; color: #6F5224; font-family: 'Inter', Arial, sans-serif;">Promo ${escapeHtml(data.promoCode)} applied (−${data.promoDiscountPct}%)</span>
           </div>
         `
     : ''
 
-  // Full HTML body — matches the PRESTIGO design tokens (#BFA06A champagne gold,
-  // #F3EEE3 offwhite, #17293B card background, Inter + Fraunces,
+  // Full HTML body — matches the PRESTIGO design tokens (#6F5224 champagne gold,
+  // #16202A offwhite, #EFE8DA card background, Inter + Fraunces,
   // 9px/3px letter-spacing labels)
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1375,29 +1372,28 @@ export function buildRoundTripConfirmationHtml(data: RoundTripEmailData): string
   <meta charset="utf-8" />
   <title>PRESTIGO Round-Trip Confirmation</title>
 </head>
-<body style="margin: 0; padding: 0; background: #0B1622; font-family: 'Inter', Arial, sans-serif;">
-  <div style="max-width: 640px; margin: 0 auto; background: #0B1622; padding: 48px 0;">
-    <div style="height: 2px; background: #BFA06A; margin: 0 32px 24px;"></div>
-    <div style="padding: 0 32px 32px;">
-      <span style="font-family: 'Fraunces', serif; font-size: 28px; color: #F3EEE3; letter-spacing: 4px;">PRESTIGO</span>
+<body style="margin: 0; padding: 0; background: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 640px; margin: 24px auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px; padding: 36px 0 24px;">
+    <div style="padding: 0 32px 20px; text-align: center;">
+      ${emailLogoImg(28)}
     </div>
 
     <div style="padding: 0 32px 24px;">
-      <h1 style="font-family: 'Fraunces', serif; font-weight: 300; font-size: 32px; color: #F3EEE3; margin: 0 0 8px;">Your round-trip booking is confirmed.</h1>
-      <p style="font-size: 14px; color: #8C949B; margin: 0;">Thank you, ${firstNameSafe}. Both legs are booked and paid.</p>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-weight: 500; font-size: 24px; color: #16202A; text-align: center; margin: 0 0 16px;">Your round-trip booking is confirmed.</h1>
+      <p style="font-size: 14px; color: #4F5B64; margin: 0;">Thank you, ${firstNameSafe}. Both legs are booked and paid.</p>
     </div>
 
     <!-- Two booking reference boxes -->
     <div style="padding: 0 32px 24px;">
       <table style="width: 100%; border-collapse: separate; border-spacing: 12px 0;">
         <tr>
-          <td style="width: 50%; padding: 16px; background: #17293B; border-left: 3px solid #BFA06A;">
-            <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">OUTBOUND</div>
-            <div style="font-family: 'Fraunces', serif; font-size: 18px; color: #F3EEE3;">${outboundRefSafe}</div>
+          <td style="width: 50%; padding: 16px; background: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px;">
+            <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">OUTBOUND</div>
+            <div style="font-size: 18px; font-weight: 600; color: #16202A;">${outboundRefSafe}</div>
           </td>
-          <td style="width: 50%; padding: 16px; background: #17293B; border-left: 3px solid #BFA06A;">
-            <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">RETURN</div>
-            <div style="font-family: 'Fraunces', serif; font-size: 18px; color: #F3EEE3;">${returnRefSafe}</div>
+          <td style="width: 50%; padding: 16px; background: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px;">
+            <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">RETURN</div>
+            <div style="font-size: 18px; font-weight: 600; color: #16202A;">${returnRefSafe}</div>
           </td>
         </tr>
       </table>
@@ -1405,25 +1401,25 @@ export function buildRoundTripConfirmationHtml(data: RoundTripEmailData): string
 
     <!-- YOUR OUTBOUND JOURNEY (stacked section 1) -->
     <div style="padding: 0 32px 24px;">
-      <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">YOUR OUTBOUND JOURNEY</div>
+      <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">YOUR OUTBOUND JOURNEY</div>
       <table style="width: 100%; border-collapse: collapse;">
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Route</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${originSafe} → ${destSafe}</td></tr>
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Date</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${outboundDateFmt} at ${outboundTimeSafe}</td></tr>
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Vehicle</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${vehicleLabel}</td></tr>
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Passengers</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${data.passengers}</td></tr>
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Leg price</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${outboundPriceCzk}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Route</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${originSafe} → ${destSafe}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Date</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${outboundDateFmt} at ${outboundTimeSafe}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Vehicle</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${vehicleLabel}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Passengers</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${data.passengers}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Leg price</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${outboundPriceCzk}</td></tr>
       </table>
     </div>
 
     <!-- YOUR RETURN JOURNEY (stacked section 2 — swapped route) -->
     <div style="padding: 0 32px 24px;">
-      <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">YOUR RETURN JOURNEY</div>
+      <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">YOUR RETURN JOURNEY</div>
       <table style="width: 100%; border-collapse: collapse;">
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Route</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${destSafe} → ${originSafe}</td></tr>
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Date</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${returnDateFmt} at ${returnTimeSafe}</td></tr>
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Vehicle</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${vehicleLabel}</td></tr>
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Passengers</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${data.passengers}</td></tr>
-        <tr><td style="padding: 4px 0; color: #8C949B; font-size: 12px;">Leg price</td><td style="padding: 4px 0; color: #F3EEE3; font-size: 14px; text-align: right;">${returnPriceCzk} <span style="color: #BFA06A;">(−${data.returnDiscountPct}%)</span></td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Route</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${destSafe} → ${originSafe}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Date</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${returnDateFmt} at ${returnTimeSafe}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Vehicle</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${vehicleLabel}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Passengers</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${data.passengers}</td></tr>
+        <tr><td style="padding: 4px 0; color: #4F5B64; font-size: 12px;">Leg price</td><td style="padding: 4px 0; color: #16202A; font-size: 14px; text-align: right;">${returnPriceCzk} <span style="color: #6F5224;">(−${data.returnDiscountPct}%)</span></td></tr>
       </table>
     </div>
 
@@ -1432,11 +1428,11 @@ export function buildRoundTripConfirmationHtml(data: RoundTripEmailData): string
     ${promoHtml}
 
     <!-- TOTAL PAID -->
-    <div style="padding: 16px 32px; border-top: 1px solid #2B4056; border-bottom: 1px solid #2B4056; margin-bottom: 24px;">
+    <div style="padding: 16px 32px; border-top: 1px solid #D6CAB4; border-bottom: 1px solid #D6CAB4; margin-bottom: 24px;">
       <table style="width: 100%; border-collapse: collapse;">
         <tr>
-          <td style="color: #F3EEE3; font-size: 14px; font-weight: 500; letter-spacing: 2px; text-transform: uppercase;">TOTAL PAID</td>
-          <td style="color: #F3EEE3; font-size: 18px; font-weight: 500; text-align: right;">${combinedPriceCzk} <span style="color: #8C949B; font-size: 13px;">(${combinedPriceEur})</span></td>
+          <td style="color: #16202A; font-size: 14px; font-weight: 500; letter-spacing: 2px; text-transform: uppercase;">TOTAL PAID</td>
+          <td style="color: #16202A; font-size: 18px; font-weight: 500; text-align: right;">${combinedPriceCzk} <span style="color: #4F5B64; font-size: 13px;">(${combinedPriceEur})</span></td>
         </tr>
       </table>
     </div>
@@ -1446,21 +1442,20 @@ export function buildRoundTripConfirmationHtml(data: RoundTripEmailData): string
       <table style="width: 100%; border-collapse: separate; border-spacing: 12px 0;">
         <tr>
           <td style="width: 50%; text-align: center;">
-            <a href="${calUrls.outbound}" style="display: inline-block; padding: 12px 24px; border: 1px solid #BFA06A; color: #BFA06A; font-family: 'Inter', Arial, sans-serif; font-size: 11px; font-weight: 500; letter-spacing: 3px; text-transform: uppercase; text-decoration: none;">ADD OUTBOUND</a>
+            <a href="${calUrls.outbound}" style="display: inline-block; padding: 12px 24px; border: 1px solid #16202A; color: #16202A; font-family: 'Inter', Arial, sans-serif; font-size: 11px; font-weight: 500; letter-spacing: 3px; text-transform: uppercase; text-decoration: none;">ADD OUTBOUND</a>
           </td>
           <td style="width: 50%; text-align: center;">
-            <a href="${calUrls.return}" style="display: inline-block; padding: 12px 24px; border: 1px solid #BFA06A; color: #BFA06A; font-family: 'Inter', Arial, sans-serif; font-size: 11px; font-weight: 500; letter-spacing: 3px; text-transform: uppercase; text-decoration: none;">ADD RETURN</a>
+            <a href="${calUrls.return}" style="display: inline-block; padding: 12px 24px; border: 1px solid #16202A; color: #16202A; font-family: 'Inter', Arial, sans-serif; font-size: 11px; font-weight: 500; letter-spacing: 3px; text-transform: uppercase; text-decoration: none;">ADD RETURN</a>
           </td>
         </tr>
       </table>
-      <p style="color: #8C949B; font-size: 11px; margin: 16px 0 0;">A calendar file with both trips is also attached to this email.</p>
+      <p style="color: #4F5B64; font-size: 11px; margin: 16px 0 0;">A calendar file with both trips is also attached to this email.</p>
     </div>
 
-    <div style="padding: 24px 32px; border-top: 1px solid #2B4056;">
-      <p style="color: #8C949B; font-size: 12px; margin: 0 0 4px;">Questions? Reply to this email or contact ${CUSTOMER_REPLY_TO}.</p>
-      <p style="color: #8C949B; font-size: 11px; margin: 0;">PRESTIGO Chauffeur Service · Prague</p>
+    <div style="padding: 24px 32px; border-top: 1px solid #D6CAB4;">
+      <p style="color: #4F5B64; font-size: 12px; margin: 0 0 4px;">Questions? Reply to this email or contact ${CUSTOMER_REPLY_TO}.</p>
+      <p style="color: #4F5B64; font-size: 11px; margin: 0;">PRESTIGO Chauffeur Service · Prague</p>
     </div>
-    <div style="height: 2px; background: #BFA06A; margin: 24px 32px 0;"></div>
   </div>
 </body>
 </html>`
@@ -1628,18 +1623,18 @@ function buildMultidayDayRowHtml(day: MultidayDaySummary): string {
     const stopCount = day.stops?.length ?? 0
     const stopsHtml =
       stopCount > 0
-        ? `<div style="color:#A9AEB0;font-size:12px;margin-top:4px;">Stops: ${day.stops!
+        ? `<div style="color:#4F5B64;font-size:12px;margin-top:4px;">Stops: ${day.stops!
             .map((s) => escapeHtml(s))
             .join(' · ')}</div>`
         : ''
     return `
       <tr>
-        <td style="padding:12px 16px;border-bottom:1px solid #2B4056;vertical-align:top;width:72px;">
-          <div style="font-family:'Inter',sans-serif;font-size:10px;letter-spacing:0.2em;color:#D4BB86;text-transform:uppercase;">${dayLabel}</div>
-          <div style="font-family:'Inter',sans-serif;font-size:11px;color:#A9AEB0;margin-top:4px;">${datetime}</div>
+        <td style="padding:12px 16px;border-bottom:1px solid #D6CAB4;vertical-align:top;width:72px;">
+          <div style="font-family:'Inter',sans-serif;font-size:10px;letter-spacing:0.2em;color:#6F5224;text-transform:uppercase;">${dayLabel}</div>
+          <div style="font-family:'Inter',sans-serif;font-size:11px;color:#4F5B64;margin-top:4px;">${datetime}</div>
         </td>
-        <td style="padding:12px 16px;border-bottom:1px solid #2B4056;color:#F3EEE3;">
-          <div style="font-family:'Inter',sans-serif;font-size:11px;letter-spacing:0.16em;color:#E6D6B0;text-transform:uppercase;margin-bottom:4px;">Transfer</div>
+        <td style="padding:12px 16px;border-bottom:1px solid #D6CAB4;color:#16202A;">
+          <div style="font-family:'Inter',sans-serif;font-size:11px;letter-spacing:0.16em;color:#16202A;text-transform:uppercase;margin-bottom:4px;">Transfer</div>
           <div style="font-size:14px;line-height:1.5;">${from} → ${to}</div>
           ${stopsHtml}
         </td>
@@ -1650,12 +1645,12 @@ function buildMultidayDayRowHtml(day: MultidayDaySummary): string {
   const hours = Number.isFinite(day.hours) ? day.hours : 0
   return `
     <tr>
-      <td style="padding:12px 16px;border-bottom:1px solid #2B4056;vertical-align:top;width:72px;">
-        <div style="font-family:'Inter',sans-serif;font-size:10px;letter-spacing:0.2em;color:#D4BB86;text-transform:uppercase;">${dayLabel}</div>
-        <div style="font-family:'Inter',sans-serif;font-size:11px;color:#A9AEB0;margin-top:4px;">${datetime}</div>
+      <td style="padding:12px 16px;border-bottom:1px solid #D6CAB4;vertical-align:top;width:72px;">
+        <div style="font-family:'Inter',sans-serif;font-size:10px;letter-spacing:0.2em;color:#6F5224;text-transform:uppercase;">${dayLabel}</div>
+        <div style="font-family:'Inter',sans-serif;font-size:11px;color:#4F5B64;margin-top:4px;">${datetime}</div>
       </td>
-      <td style="padding:12px 16px;border-bottom:1px solid #2B4056;color:#F3EEE3;">
-        <div style="font-family:'Inter',sans-serif;font-size:11px;letter-spacing:0.16em;color:#E6D6B0;text-transform:uppercase;margin-bottom:4px;">Hourly hire</div>
+      <td style="padding:12px 16px;border-bottom:1px solid #D6CAB4;color:#16202A;">
+        <div style="font-family:'Inter',sans-serif;font-size:11px;letter-spacing:0.16em;color:#16202A;text-transform:uppercase;margin-bottom:4px;">Hourly hire</div>
         <div style="font-size:14px;line-height:1.5;">${city} — ${hours} ${hours === 1 ? 'hour' : 'hours'}</div>
       </td>
     </tr>
@@ -1673,26 +1668,26 @@ function buildMultidayOperatorHtml(data: MultidayEmailData): string {
   const rowsHtml = data.days.map(buildMultidayDayRowHtml).join('')
 
   return `<!doctype html>
-<html><body style="margin:0;padding:0;background:#0F1D2C;font-family:'Inter',Helvetica,Arial,sans-serif;color:#F3EEE3;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0F1D2C;padding:32px 0;">
+<html><body style="margin:0;padding:0;background:#EFE8DA;font-family:'Inter',Helvetica,Arial,sans-serif;color:#16202A;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px;">
     <tr><td align="center">
-      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#0B1622;border:1px solid #2B4056;">
-        <tr><td style="padding:32px 24px;border-bottom:1px solid #2B4056;background:linear-gradient(180deg,#0B1622,#0F1D2C);">
-          <div style="font-size:10px;letter-spacing:0.32em;color:#D4BB86;text-transform:uppercase;">PRESTIGO · Multi-day quote request</div>
-          <h1 style="margin:12px 0 0;font-family:'Fraunces',Georgia,serif;font-size:28px;color:#F3EEE3;">New multi-day quote</h1>
-          <div style="margin-top:8px;font-size:12px;color:#A9AEB0;">Reference ${reference}</div>
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;overflow:hidden;word-break:break-word;">
+        <tr><td style="padding:32px 24px;border-bottom:1px solid #D6CAB4;">
+          ${emailLogoImg(28)}
+          <h1 style="margin:16px 0 0;font-family:'Inter',Arial,sans-serif;font-size:24px;font-weight:400;color:#16202A;text-align:center;">New multi-day quote</h1>
+          <div style="margin-top:8px;font-size:12px;color:#4F5B64;text-align:center;">Reference ${reference}</div>
         </td></tr>
 
         <tr><td style="padding:24px;">
-          <div style="font-size:10px;letter-spacing:0.32em;color:#D4BB86;text-transform:uppercase;margin-bottom:12px;">Client</div>
+          <div style="font-size:10px;letter-spacing:0.32em;color:#6F5224;text-transform:uppercase;margin-bottom:12px;">Client</div>
           <div style="font-size:14px;line-height:1.6;">${first} ${last}</div>
-          <div style="font-size:13px;color:#A9AEB0;line-height:1.6;">${email} · ${phone}</div>
-          <div style="font-size:13px;color:#A9AEB0;margin-top:8px;">Start date: ${startDate}</div>
+          <div style="font-size:13px;color:#4F5B64;line-height:1.6;">${email} · ${phone}</div>
+          <div style="font-size:13px;color:#4F5B64;margin-top:8px;">Start date: ${startDate}</div>
         </td></tr>
 
         <tr><td style="padding:0 24px 24px;">
-          <div style="font-size:10px;letter-spacing:0.32em;color:#D4BB86;text-transform:uppercase;margin:16px 0 12px;">Itinerary (${data.days.length} ${data.days.length === 1 ? 'day' : 'days'})</div>
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #2B4056;">
+          <div style="font-size:10px;letter-spacing:0.32em;color:#6F5224;text-transform:uppercase;margin:16px 0 12px;">Itinerary (${data.days.length} ${data.days.length === 1 ? 'day' : 'days'})</div>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #D6CAB4;">
             ${rowsHtml}
           </table>
         </td></tr>
@@ -1700,13 +1695,13 @@ function buildMultidayOperatorHtml(data: MultidayEmailData): string {
         ${
           specialRequests
             ? `<tr><td style="padding:0 24px 24px;">
-                 <div style="font-size:10px;letter-spacing:0.32em;color:#D4BB86;text-transform:uppercase;margin-bottom:8px;">Special requests</div>
-                 <div style="font-size:13px;color:#F3EEE3;line-height:1.6;white-space:pre-wrap;">${specialRequests}</div>
+                 <div style="font-size:10px;letter-spacing:0.32em;color:#6F5224;text-transform:uppercase;margin-bottom:8px;">Special requests</div>
+                 <div style="font-size:13px;color:#16202A;line-height:1.6;white-space:pre-wrap;">${specialRequests}</div>
                </td></tr>`
             : ''
         }
 
-        <tr><td style="padding:20px 24px;border-top:1px solid #2B4056;font-size:11px;color:#A9AEB0;">
+        <tr><td style="padding:20px 24px;border-top:1px solid #D6CAB4;font-size:11px;color:#4F5B64;">
           Respond within 24 hours · Reference ${reference}
         </td></tr>
       </table>
@@ -1719,23 +1714,23 @@ function buildMultidayClientAckHtml(data: MultidayEmailData): string {
   const first = escapeHtml(data.firstName)
   const reference = escapeHtml(data.quoteReference)
   return `<!doctype html>
-<html><body style="margin:0;padding:0;background:#0F1D2C;font-family:'Inter',Helvetica,Arial,sans-serif;color:#F3EEE3;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0F1D2C;padding:40px 0;">
+<html><body style="margin:0;padding:0;background:#EFE8DA;font-family:'Inter',Helvetica,Arial,sans-serif;color:#16202A;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px;">
     <tr><td align="center">
-      <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#0B1622;border:1px solid #2B4056;">
-        <tr><td style="padding:40px 32px;text-align:center;background:linear-gradient(180deg,#0B1622,#0F1D2C);border-bottom:1px solid #2B4056;">
-          <div style="font-size:10px;letter-spacing:0.32em;color:#D4BB86;text-transform:uppercase;">PRESTIGO</div>
-          <h1 style="margin:16px 0 0;font-family:'Fraunces',Georgia,serif;font-size:32px;color:#F3EEE3;font-weight:400;">Your request is in our hands.</h1>
+      <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:100%;max-width:560px;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;overflow:hidden;word-break:break-word;">
+        <tr><td style="padding:40px 32px;text-align:center;border-bottom:1px solid #D6CAB4;">
+          ${emailLogoImg(28)}
+          <h1 style="margin:16px 0 0;font-family:'Inter',Arial,sans-serif;font-size:24px;font-weight:400;color:#16202A;text-align:center;">Your request is in our hands.</h1>
         </td></tr>
         <tr><td style="padding:32px;">
-          <p style="font-size:14px;line-height:1.7;color:#F3EEE3;margin:0 0 16px;">Dear ${first},</p>
-          <p style="font-size:14px;line-height:1.7;color:#F3EEE3;margin:0 0 16px;">Thank you for your multi-day chauffeur request. We have received your itinerary and our team will review it personally.</p>
-          <p style="font-size:14px;line-height:1.7;color:#F3EEE3;margin:0 0 16px;">You can expect a tailored quote by email <strong style="color:#E6D6B0;">within 24 hours</strong>. If anything is urgent, please reply to this email and we&rsquo;ll respond immediately.</p>
-          <div style="margin:24px 0;padding:16px;border:1px solid #2B4056;background:#0F1D2C;text-align:center;">
-            <div style="font-size:10px;letter-spacing:0.2em;color:#A9AEB0;text-transform:uppercase;">Reference</div>
-            <div style="font-size:18px;color:#E6D6B0;margin-top:4px;font-family:'Fraunces',Georgia,serif;">${reference}</div>
+          <p style="font-size:14px;line-height:1.7;color:#16202A;margin:0 0 16px;">Dear ${first},</p>
+          <p style="font-size:14px;line-height:1.7;color:#16202A;margin:0 0 16px;">Thank you for your multi-day chauffeur request. We have received your itinerary and our team will review it personally.</p>
+          <p style="font-size:14px;line-height:1.7;color:#16202A;margin:0 0 16px;">You can expect a tailored quote by email <strong style="color:#16202A;">within 24 hours</strong>. If anything is urgent, please reply to this email and we&rsquo;ll respond immediately.</p>
+          <div style="margin:24px 0;padding:16px;border:1px solid #D6CAB4;background:#EFE8DA;text-align:center;">
+            <div style="font-size:10px;letter-spacing:0.2em;color:#4F5B64;text-transform:uppercase;">Reference</div>
+            <div style="font-size:18px;color:#16202A;margin-top:4px;font-family:'Fraunces',Georgia,serif;">${reference}</div>
           </div>
-          <p style="font-size:13px;line-height:1.6;color:#A9AEB0;margin:0;">— The PRESTIGO team</p>
+          <p style="font-size:13px;line-height:1.6;color:#4F5B64;margin:0;">— The PRESTIGO team</p>
         </td></tr>
       </table>
     </td></tr>
@@ -1821,23 +1816,23 @@ function buildCustomTourOperatorHtml(data: CustomTourAlertData): string {
     minute: '2-digit',
   })
   const label = (text: string) =>
-    `<div style="font-size:10px;letter-spacing:0.32em;color:#D4BB86;text-transform:uppercase;margin:0 0 8px;">${text}</div>`
+    `<div style="font-size:10px;letter-spacing:0.32em;color:#6F5224;text-transform:uppercase;margin:0 0 8px;">${text}</div>`
   const line = (k: string, v: string) =>
-    `<div style="font-size:13px;line-height:1.7;color:#F3EEE3;"><span style="color:#A9AEB0;">${k}:</span> ${v}</div>`
+    `<div style="font-size:13px;line-height:1.7;color:#16202A;"><span style="color:#4F5B64;">${k}:</span> ${v}</div>`
 
   const adminUrl = data.inquiryId ? `${base}/admin/custom-tours/${encodeURIComponent(data.inquiryId)}` : null
   const adminBlock = adminUrl
-    ? `<div style="font-size:14px;line-height:1.7;"><a href="${escapeHtml(adminUrl)}" style="color:#E6D6B0;">${escapeHtml(adminUrl)}</a></div>`
-    : `<div style="font-size:13px;line-height:1.7;color:#A9AEB0;">The request could not be saved to the admin. Reply to this email to reach the client.</div>`
+    ? `<div style="font-size:14px;line-height:1.7;"><a href="${escapeHtml(adminUrl)}" style="color:#16202A;">${escapeHtml(adminUrl)}</a></div>`
+    : `<div style="font-size:13px;line-height:1.7;color:#4F5B64;">The request could not be saved to the admin. Reply to this email to reach the client.</div>`
 
   return `<!doctype html>
-<html><body style="margin:0;padding:0;background:#0F1D2C;font-family:'Inter',Helvetica,Arial,sans-serif;color:#F3EEE3;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0F1D2C;padding:32px 0;">
+<html><body style="margin:0;padding:0;background:#EFE8DA;font-family:'Inter',Helvetica,Arial,sans-serif;color:#16202A;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px;">
     <tr><td align="center">
-      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#0B1622;border:1px solid #2B4056;">
-        <tr><td style="padding:32px 24px;border-bottom:1px solid #2B4056;">
-          <div style="font-size:10px;letter-spacing:0.32em;color:#D4BB86;text-transform:uppercase;">PRESTIGO · Custom tour</div>
-          <h1 style="margin:12px 0 0;font-family:'Fraunces',Georgia,serif;font-size:26px;font-weight:400;color:#F3EEE3;">New custom tour request</h1>
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;overflow:hidden;word-break:break-word;">
+        <tr><td style="padding:32px 24px;border-bottom:1px solid #D6CAB4;">
+          ${emailLogoImg(28)}
+          <h1 style="margin:16px 0 0;font-family:'Inter',Arial,sans-serif;font-size:24px;font-weight:400;color:#16202A;text-align:center;">New custom tour request</h1>
         </td></tr>
         <tr><td style="padding:24px;">
           ${line('Received', escapeHtml(received) + ' (Prague)')}
@@ -1850,10 +1845,10 @@ function buildCustomTourOperatorHtml(data: CustomTourAlertData): string {
         </td></tr>
         <tr><td style="padding:0 24px 24px;">
           ${label('Request')}
-          <div style="font-size:13px;line-height:1.7;color:#F3EEE3;white-space:pre-wrap;"><span style="color:#A9AEB0;">Where:</span> ${escapeHtml(data.where)}</div>
+          <div style="font-size:13px;line-height:1.7;color:#16202A;white-space:pre-wrap;"><span style="color:#4F5B64;">Where:</span> ${escapeHtml(data.where)}</div>
           ${line('Date', escapeHtml(data.date))}
           ${line('People', escapeHtml(String(data.people)))}
-          ${data.wishes ? `<div style="font-size:13px;line-height:1.7;color:#F3EEE3;white-space:pre-wrap;"><span style="color:#A9AEB0;">Wishes:</span> ${escapeHtml(data.wishes)}</div>` : ''}
+          ${data.wishes ? `<div style="font-size:13px;line-height:1.7;color:#16202A;white-space:pre-wrap;"><span style="color:#4F5B64;">Wishes:</span> ${escapeHtml(data.wishes)}</div>` : ''}
         </td></tr>
         <tr><td style="padding:0 24px 24px;">
           ${label('Client')}
@@ -1956,7 +1951,7 @@ export async function renderCustomTourClientAck(
   const row = (k: string, v: string) => `
           <tr>
             <td style="${st.greyLabel} padding:8px 16px 8px 0;width:35%;vertical-align:top;text-align:${st.align};">${escapeHtml(k)}</td>
-            <td style="font-size:14px;font-weight:400;color:#F3EEE3;padding:8px 0;vertical-align:top;text-align:${st.align};word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap;">${v}</td>
+            <td style="font-size:14px;font-weight:400;color:#16202A;padding:8px 0;vertical-align:top;text-align:${st.align};word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap;">${v}</td>
           </tr>`
   const rows = [
     whereText ? row(t('where'), escapeHtml(whereText)) : '',
@@ -1977,16 +1972,15 @@ export async function renderCustomTourClientAck(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(subject)}</title>
 </head>
-<body${st.dirAttr} style="margin:0;padding:0;background-color:#0F1D2C;">
-  <div style="background-color:#0F1D2C;padding:0;margin:0;font-family:'Inter',Arial,sans-serif;">
-    <div style="max-width:600px;margin:0 auto;background-color:#0F1D2C;">
-      <div style="height:2px;background:linear-gradient(90deg,#BFA06A 0%,#E6D6B0 50%,transparent 100%);"></div>
+<body${st.dirAttr} style="margin:0;padding:0;background-color:#EFE8DA;">
+  <div style="background-color:#EFE8DA;padding:24px 12px;margin:0;font-family:'Inter',Arial,sans-serif;">
+    <div style="max-width:600px;margin:0 auto;background-color:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;">
       <div style="padding:32px 32px 16px;text-align:center;">${emailLogoImg(28)}</div>
-      <h1 style="font-family:'Inter',Arial,sans-serif;font-size:28px;font-weight:400;color:#F3EEE3;text-align:center;margin:0 0 16px;padding:0 32px;">${heading}</h1>
-      <div style="font-size:14px;font-weight:400;color:#F3EEE3;line-height:1.6;padding:0 32px;margin:0 0 24px;text-align:${st.align};">${body}</div>
+      <h1 style="font-family:'Inter',Arial,sans-serif;font-size:28px;font-weight:400;color:#16202A;text-align:center;margin:0 0 16px;padding:0 32px;">${heading}</h1>
+      <div style="font-size:14px;font-weight:400;color:#16202A;line-height:1.6;padding:0 32px;margin:0 0 24px;text-align:${st.align};">${body}</div>
 ${summary}
       <div style="padding-top:24px;padding-bottom:32px;">
-        <div style="border-top:1px solid #BFA06A;margin:0 32px 24px;"></div>
+        <div style="height:1px;background-color:#D6CAB4;margin:0 32px 24px;"></div>
         <div style="text-align:center;">${emailLogoImg(18)}</div>
       </div>
     </div>
@@ -2056,12 +2050,9 @@ function buildStatusEmailHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(heading)} — Prestigo</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -2069,65 +2060,65 @@ function buildStatusEmailHtml(
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">${escapeHtml(heading)}</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">${escapeHtml(heading)}</h1>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${escapeHtml(booking.booking_reference)}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${escapeHtml(booking.booking_reference)}</div>
       </div>
 
       <!-- Greeting -->
-      <div style="padding: 0 32px 16px; font-size: 14px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">
+      <div style="padding: 0 32px 16px; font-size: 14px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">
         Dear ${escapeHtml(booking.client_first_name)} ${escapeHtml(booking.client_last_name)},
       </div>
 
       <!-- Journey section -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">YOUR JOURNEY</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">YOUR JOURNEY</div>
         <table style="width: 100%; border-collapse: collapse;">
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Route</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${route}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Route</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${route}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Date</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formattedDate} at ${escapeHtml(booking.pickup_time)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Date</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formattedDate} at ${escapeHtml(booking.pickup_time)}</td>
           </tr>${routeRowsHtml ? `\n          ${routeRowsHtml}` : ''}
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formatVehicleLabel(booking.vehicle_class)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formatVehicleLabel(booking.vehicle_class)}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Total Price</td>
-            <td style="font-size: 14px; font-weight: 600; color: #F3EEE3; padding: 8px 0;">${formatCZK(booking.amount_czk)} (${formatEUR(czkToEur(booking.amount_czk))})</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Total Price</td>
+            <td style="font-size: 14px; font-weight: 600; color: #16202A; padding: 8px 0;">${formatCZK(booking.amount_czk)} (${formatEUR(czkToEur(booking.amount_czk))})</td>
           </tr>
           ${booking.special_requests ? `
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Special Requests</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.special_requests)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Special Requests</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(booking.special_requests)}</td>
           </tr>` : ''}
         </table>
       </div>
 
       ${policyBlockHtml}<!-- Closing line -->
-      <div style="padding: 0 32px 32px; font-size: 14px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">
+      <div style="padding: 0 32px 32px; font-size: 14px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">
         ${escapeHtml(closingLine)}
       </div>
 
       <!-- Support contact -->
-      <div style="padding: 0 32px 24px; color: #A9AEB0; font-size: 14px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">NEED ASSISTANCE?</div>
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">Contact us at ${EMAIL_CONTACT_LINE}</div>
+      <div style="padding: 0 32px 24px; color: #4F5B64; font-size: 14px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">NEED ASSISTANCE?</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">Contact us at ${EMAIL_CONTACT_LINE}</div>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -2221,11 +2212,11 @@ export function buildChangeEmailHtml(booking: StatusEmailBooking, changes: Booki
     .map(
       (change) => `
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%; vertical-align: top;">${escapeHtml(change.label)}</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">
-              <span style="color: #A9AEB0; text-decoration: line-through;">${escapeHtml(change.oldValue)}</span>
-              <span style="color: #A9AEB0;"> &rarr; </span>
-              <span style="color: #BFA06A; font-weight: 600;">${escapeHtml(change.newValue)}</span>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%; vertical-align: top;">${escapeHtml(change.label)}</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">
+              <span style="color: #4F5B64; text-decoration: line-through;">${escapeHtml(change.oldValue)}</span>
+              <span style="color: #4F5B64;"> &rarr; </span>
+              <span style="color: #6F5224; font-weight: 600;">${escapeHtml(change.newValue)}</span>
             </td>
           </tr>`
     )
@@ -2238,12 +2229,9 @@ export function buildChangeEmailHtml(booking: StatusEmailBooking, changes: Booki
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Booking Updated — Prestigo</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -2251,47 +2239,47 @@ export function buildChangeEmailHtml(booking: StatusEmailBooking, changes: Booki
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">Your Booking Was Updated</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">Your Booking Was Updated</h1>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${escapeHtml(booking.booking_reference)}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${escapeHtml(booking.booking_reference)}</div>
       </div>
 
       <!-- Greeting -->
-      <div style="padding: 0 32px 16px; font-size: 14px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">
+      <div style="padding: 0 32px 16px; font-size: 14px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">
         Dear ${escapeHtml(booking.client_first_name)} ${escapeHtml(booking.client_last_name)},
       </div>
-      <div style="padding: 0 32px 16px; font-size: 14px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">
+      <div style="padding: 0 32px 16px; font-size: 14px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">
         Our team has updated your booking. Here is exactly what changed:
       </div>
 
       <!-- What changed section (D-07 — changed fields only, never a full snapshot) -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">WHAT CHANGED</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">WHAT CHANGED</div>
         <table style="width: 100%; border-collapse: collapse;">${rows}
         </table>
       </div>
 
       <!-- Closing line -->
-      <div style="padding: 0 32px 32px; font-size: 14px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">
+      <div style="padding: 0 32px 32px; font-size: 14px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">
         If you have any questions about this change, please contact us.
       </div>
 
       <!-- Support contact -->
-      <div style="padding: 0 32px 24px; color: #A9AEB0; font-size: 14px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">NEED ASSISTANCE?</div>
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">Contact us at ${EMAIL_CONTACT_LINE}</div>
+      <div style="padding: 0 32px 24px; color: #4F5B64; font-size: 14px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">NEED ASSISTANCE?</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">Contact us at ${EMAIL_CONTACT_LINE}</div>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -2360,12 +2348,9 @@ export function buildPaymentRequestHtml(data: PaymentRequestEmailData): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Complete Your Payment — Prestigo</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -2373,46 +2358,46 @@ export function buildPaymentRequestHtml(data: PaymentRequestEmailData): string {
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">Complete Your Payment</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 28px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">Complete Your Payment</h1>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${escapeHtml(data.bookingReference)}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${escapeHtml(data.bookingReference)}</div>
       </div>
 
       <!-- Greeting -->
-      <div style="padding: 0 32px 16px; font-size: 14px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">
+      <div style="padding: 0 32px 16px; font-size: 14px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">
         Dear ${escapeHtml(data.clientFirstName)} ${escapeHtml(data.clientLastName)},
       </div>
-      <div style="padding: 0 32px 16px; font-size: 14px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">
+      <div style="padding: 0 32px 16px; font-size: 14px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">
         Please complete your payment below to confirm your trip.
       </div>
 
       <!-- TRIP DETAILS section -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">TRIP DETAILS</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">TRIP DETAILS</div>
         <table style="width: 100%; border-collapse: collapse;">
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Route</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${route}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Route</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${route}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Date</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Date</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formatVehicleLabel(data.vehicleClass)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formatVehicleLabel(data.vehicleClass)}</td>
           </tr>
           ${data.flightNumber ? `
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Flight</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(data.flightNumber)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Flight</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(data.flightNumber)}</td>
           </tr>` : ''}
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Amount Due</td>
-            <td style="font-size: 14px; font-weight: 600; color: #F3EEE3; padding: 8px 0;">${formatEUR(data.amountEur)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Amount Due</td>
+            <td style="font-size: 14px; font-weight: 600; color: #16202A; padding: 8px 0;">${formatEUR(data.amountEur)}</td>
           </tr>
         </table>
       </div>
@@ -2420,28 +2405,28 @@ export function buildPaymentRequestHtml(data: PaymentRequestEmailData): string {
       ${data.coversBothLegs ? `
       <!-- Round-trip combined-payment notice (UI-SPEC E4 zero-one-many): ONE
            payment covers both legs — never a many-item list. -->
-      <div style="padding: 0 32px 24px; font-size: 13px; font-style: italic; color: #BFA06A;">
+      <div style="padding: 0 32px 24px; font-size: 13px; font-style: italic; color: #6F5224;">
         This payment covers both legs of your round trip — one payment settles the outbound and return journey.
       </div>` : ''}
 
       <!-- CTA button -->
       <div style="text-align: center; padding: 8px 32px 24px;">
-        <a href="${escapeHtml(data.paymentLinkUrl)}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">PAY NOW</a>
+        <a href="${escapeHtml(data.paymentLinkUrl)}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">PAY NOW</a>
       </div>
 
       <!-- Support contact -->
-      <div style="padding: 0 32px 24px; color: #A9AEB0; font-size: 14px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">NEED ASSISTANCE?</div>
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">Contact us at ${EMAIL_CONTACT_LINE}</div>
+      <div style="padding: 0 32px 24px; color: #4F5B64; font-size: 14px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">NEED ASSISTANCE?</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">Contact us at ${EMAIL_CONTACT_LINE}</div>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -2512,12 +2497,9 @@ function buildDriverAssignmentHtml(data: DriverAssignmentEmailData, route?: Emai
   <title>Trip Assignment — PRESTIGO</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -2525,17 +2507,17 @@ function buildDriverAssignmentHtml(data: DriverAssignmentEmailData, route?: Emai
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">You have been assigned a trip.</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">You have been assigned a trip.</h1>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${escapeHtml(data.bookingReference)}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${escapeHtml(data.bookingReference)}</div>
       </div>
 
       <!-- TRIP DETAILS section -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">TRIP DETAILS</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">TRIP DETAILS</div>
         <table style="width: 100%; border-collapse: collapse;">
 ${driverTripDetailsRows({
   pickupDate: data.pickupDate,
@@ -2551,27 +2533,27 @@ ${driverTripDetailsRows({
 
       <!-- CTA buttons -->
       <div style="text-align: center; padding: 24px 32px; display: flex; gap: 16px; justify-content: center;">
-        <a href="${escapeHtml(data.acceptUrl)}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif; margin-right: 12px;">ACCEPT TRIP</a>
-        <a href="${escapeHtml(data.declineUrl)}" style="display: inline-block; border: 1px solid #CC3333; color: #CC3333; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">DECLINE TRIP</a>
+        <a href="${escapeHtml(data.acceptUrl)}" style="display: inline-block; margin: 0 6px 12px; border: 1px solid #16202A; color: #16202A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif; margin-right: 12px;">ACCEPT TRIP</a>
+        <a href="${escapeHtml(data.declineUrl)}" style="display: inline-block; margin: 0 6px 12px; border: 1px solid #CC3333; color: #CC3333; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">DECLINE TRIP</a>
       </div>
 
       <!-- View trip sheet link (permanent, DTRIP-01) -->
       <div style="text-align: center; padding: 0 32px 24px;">
-        <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">VIEW TRIP SHEET</a>
+        <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">VIEW TRIP SHEET</a>
       </div>
 
       <!-- Note about link expiry -->
       <div style="padding: 0 32px 24px; text-align: center;">
-        <p style="font-size: 12px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif; margin: 0;">These links are valid for 48 hours. Please respond as soon as possible.</p>
+        <p style="font-size: 12px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif; margin: 0;">These links are valid for 48 hours. Please respond as soon as possible.</p>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -2621,13 +2603,13 @@ interface DriverTripDetails {
 const DRIVER_APP_LINE = 'Passenger details are in the app. Phone numbers appear one hour before pickup.'
 
 function driverAppLineHtml(): string {
-  return `<p style="font-size: 12px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif; margin: 12px 0 0;">${DRIVER_APP_LINE}</p>`
+  return `<p style="font-size: 12px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif; margin: 12px 0 0;">${DRIVER_APP_LINE}</p>`
 }
 
 function driverTripRow(label: string, valueHtml: string, weight = 400): string {
   return `<tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">${label}</td>
-            <td style="font-size: 14px; font-weight: ${weight}; color: #F3EEE3; padding: 8px 0;">${valueHtml}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">${label}</td>
+            <td style="font-size: 14px; font-weight: ${weight}; color: #16202A; padding: 8px 0;">${valueHtml}</td>
           </tr>`
 }
 
@@ -2723,13 +2705,10 @@ export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): 
   <title>New ride offer — PRESTIGO</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; font-size: 1px; line-height: 1px; color: #0F1D2C;">Open Prestigo to accept or decline this ride.</div>
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; font-size: 1px; line-height: 1px; color: #EFE8DA;">Open Prestigo to accept or decline this ride.</div>
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -2737,11 +2716,11 @@ export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): 
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">You have a new ride offer</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">You have a new ride offer</h1>
 
       <!-- Ride details -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">Ride details</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">Ride details</div>
         <table style="width: 100%; border-collapse: collapse;">
           ${rows.join('\n          ')}
         </table>
@@ -2750,24 +2729,24 @@ export function buildDriverCabinetOfferHtml(data: DriverCabinetOfferEmailData): 
 
       <!-- CTA -->
       <div style="text-align: center; padding: 8px 32px 16px;">
-        <a href="${escapeHtml(cabinetUrl)}" style="display: inline-block; background-color: #BFA06A; color: #0F1D2C; padding: 16px 32px; min-height: 16px; text-decoration: none; font-size: 12px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">Open in cabinet</a>
+        <a href="${escapeHtml(cabinetUrl)}" style="display: inline-block; background-color: #16202A; color: #F7F4EF; padding: 16px 32px; min-height: 16px; text-decoration: none; font-size: 12px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">Open in cabinet</a>
       </div>
 
       <div style="padding: 0 32px 24px; text-align: center;">
-        <p style="font-size: 12px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif; margin: 0;">Accept or decline in the cabinet. If you are not signed in, we will ask for a code sent to this email.</p>
+        <p style="font-size: 12px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif; margin: 0;">Accept or decline in the cabinet. If you are not signed in, we will ask for a code sent to this email.</p>
       </div>
 
       <div style="padding: 0 32px 24px; text-align: center;">
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -2823,12 +2802,9 @@ export function buildDriverAcceptedEmailHtml(data: DriverAcceptedEmailData, rout
   <title>Trip Confirmed — PRESTIGO</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -2836,17 +2812,17 @@ export function buildDriverAcceptedEmailHtml(data: DriverAcceptedEmailData, rout
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">Thank you. You accepted this trip.</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">Thank you. You accepted this trip.</h1>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${escapeHtml(data.bookingReference)}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${escapeHtml(data.bookingReference)}</div>
       </div>
 
       <!-- TRIP DETAILS section -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">TRIP DETAILS</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">TRIP DETAILS</div>
         <table style="width: 100%; border-collapse: collapse;">
 ${driverTripDetailsRows({ ...data, route })}
         </table>
@@ -2855,25 +2831,25 @@ ${driverTripDetailsRows({ ...data, route })}
 
       <!-- Open trip (permanent trip link, DRV-01) -->
       <div style="text-align: center; padding: 8px 32px 24px;">
-        <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">OPEN TRIP</a>
+        <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">OPEN TRIP</a>
       </div>
 
       <div style="padding: 0 32px 24px; text-align: center;">
-        <p style="font-size: 12px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif; margin: 0;">Open this link on the day of the trip. It shows the route and one button for the next step: on my way, arrived, passenger on board, trip completed. The link stays the same for this trip.</p>
+        <p style="font-size: 12px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif; margin: 0;">Open this link on the day of the trip. It shows the route and one button for the next step: on my way, arrived, passenger on board, trip completed. The link stays the same for this trip.</p>
       </div>
 
       <!-- Help line -->
       <div style="padding: 0 32px 24px; text-align: center;">
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -2926,12 +2902,9 @@ export function buildDriverLoginCodeHtml(code: string): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Your sign-in code — PRESTIGO</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -2939,24 +2912,24 @@ export function buildDriverLoginCodeHtml(code: string): string {
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">Your sign-in code</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">Your sign-in code</h1>
 
       <!-- Code panel -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px; text-align: center;">
-        <div style="font-family: 'Inter', Arial, sans-serif; font-size: 32px; font-weight: 600; color: #E6D6B0; letter-spacing: 8px; font-variant-numeric: tabular-nums;">${code}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px; text-align: center;">
+        <div style="font-family: 'Inter', Arial, sans-serif; font-size: 32px; font-weight: 600; color: #16202A; letter-spacing: 8px; font-variant-numeric: tabular-nums;">${code}</div>
       </div>
 
       <div style="padding: 0 32px 24px; text-align: center;">
-        <p style="font-size: 14px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif; margin: 0;">This code works for 10 minutes. If you did not ask for it, you can ignore this email.</p>
+        <p style="font-size: 14px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif; margin: 0;">This code works for 10 minutes. If you did not ask for it, you can ignore this email.</p>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -3005,12 +2978,9 @@ export function buildDriverCabinetInviteHtml(data: { driverName: string; loginUr
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Your Prestigo driver cabinet is ready — PRESTIGO</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -3018,29 +2988,29 @@ export function buildDriverCabinetInviteHtml(data: { driverName: string; loginUr
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 24px;">Your driver cabinet is ready</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Your driver cabinet is ready</h1>
 
       <div style="padding: 0 32px 24px; text-align: center;">
-        <p style="font-size: 14px; color: #F3EEE3; font-family: 'Inter', Arial, sans-serif; margin: 0 0 12px;">Hello ${escapeHtml(data.driverName)},</p>
-        <p style="font-size: 14px; color: #F3EEE3; font-family: 'Inter', Arial, sans-serif; margin: 0;">See your rides and new offers in one place. Sign in with this email address: we send you a 6-digit code, no password needed.</p>
+        <p style="font-size: 14px; color: #16202A; font-family: 'Inter', Arial, sans-serif; margin: 0 0 12px;">Hello ${escapeHtml(data.driverName)},</p>
+        <p style="font-size: 14px; color: #16202A; font-family: 'Inter', Arial, sans-serif; margin: 0;">See your rides and new offers in one place. Sign in with this email address: we send you a 6-digit code, no password needed.</p>
       </div>
 
       <!-- Open the cabinet -->
       <div style="text-align: center; padding: 8px 32px 24px;">
-        <a href="${escapeHtml(data.loginUrl)}" style="display: inline-block; background-color: #BFA06A; color: #0F1D2C; padding: 16px 32px; min-height: 16px; text-decoration: none; font-size: 12px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">Open the cabinet</a>
+        <a href="${escapeHtml(data.loginUrl)}" style="display: inline-block; background-color: #16202A; color: #F7F4EF; padding: 16px 32px; min-height: 16px; text-decoration: none; font-size: 12px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">Open the cabinet</a>
       </div>
 
       <div style="padding: 0 32px 24px; text-align: center;">
-        <p style="font-size: 12px; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif; margin: 0;">Tip: add the page to your Home Screen to get notifications. On iPhone: tap Share, then Add to Home Screen.</p>
+        <p style="font-size: 12px; color: #4F5B64; font-family: 'Inter', Arial, sans-serif; margin: 0;">Tip: add the page to your Home Screen to get notifications. On iPhone: tap Share, then Add to Home Screen.</p>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -3094,30 +3064,30 @@ export async function sendDriverDeclineNotification(data: DriverDeclineNotificat
   <meta charset="UTF-8">
   <title>Driver Declined — ${escapeHtml(data.bookingReference)}</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C; font-family: 'Inter', Arial, sans-serif;">
-  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
-    <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
-    <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 24px;">Driver Declined Assignment</h1>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #16202A;">
+    <div style="padding: 4px 0 20px; text-align: center;">${emailLogoImg(28)}</div>
+    <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Driver Declined Assignment</h1>
     <table style="width: 100%; border-collapse: collapse;">
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
-        <td style="font-size: 14px; color: #BFA06A; padding: 8px 0; font-weight: 600;">${escapeHtml(data.bookingReference)}</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
+        <td style="font-size: 14px; color: #6F5224; padding: 8px 0; font-weight: 600;">${escapeHtml(data.bookingReference)}</td>
       </tr>
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Pickup Date</td>
-        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0;">Pickup Date</td>
+        <td style="font-size: 14px; color: #16202A; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}</td>
       </tr>
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Route</td>
-        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(data.originAddress)} &rarr; ${escapeHtml(data.destinationAddress)}</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0;">Route</td>
+        <td style="font-size: 14px; color: #16202A; padding: 8px 0;">${escapeHtml(data.originAddress)} &rarr; ${escapeHtml(data.destinationAddress)}</td>
       </tr>
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Declined By</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0;">Declined By</td>
         <td style="font-size: 14px; color: #CC3333; padding: 8px 0; font-weight: 600;">${escapeHtml(data.driverName)}</td>
       </tr>
     </table>
-    <p style="margin-top: 24px; font-size: 14px; color: #A9AEB0;">Please assign a different driver as soon as possible.</p>
-    <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
+    <p style="margin-top: 24px; font-size: 14px; color: #4F5B64;">Please assign a different driver as soon as possible.</p>
+    <div style="height: 1px; background-color: #D6CAB4; margin: 32px 0 16px;"></div>
     <div style="text-align: center;">
       ${emailLogoImg(16)}
     </div>
@@ -3169,7 +3139,7 @@ export function buildDriverCancelledEmailHtml(data: DriverCancelledEmailData): s
   const tripLink =
     typeof data.tripUrl === 'string' && data.tripUrl.startsWith('https://')
       ? `<div style="text-align: center; margin: 24px 0;">
-      <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">OPEN TRIP</a>
+      <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">OPEN TRIP</a>
     </div>`
       : ''
   return `<!DOCTYPE html>
@@ -3178,23 +3148,23 @@ export function buildDriverCancelledEmailHtml(data: DriverCancelledEmailData): s
   <meta charset="UTF-8">
   <title>Trip Cancelled — ${escapeHtml(data.bookingReference)}</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C; font-family: 'Inter', Arial, sans-serif;">
-  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
-    <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
-    <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 16px;">Trip Cancelled</h1>
-    <p style="margin: 0 0 24px; font-size: 14px; color: #F3EEE3;">${lead} You do not need to go.</p>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #16202A;">
+    <div style="padding: 4px 0 20px; text-align: center;">${emailLogoImg(28)}</div>
+    <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Trip Cancelled</h1>
+    <p style="margin: 0 0 24px; font-size: 14px; color: #16202A;">${lead} You do not need to go.</p>
     <table style="width: 100%; border-collapse: collapse;">
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
-        <td style="font-size: 14px; color: #BFA06A; padding: 8px 0; font-weight: 600;">${escapeHtml(data.bookingReference)}</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
+        <td style="font-size: 14px; color: #6F5224; padding: 8px 0; font-weight: 600;">${escapeHtml(data.bookingReference)}</td>
       </tr>
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Pickup</td>
-        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}${zoneLabel}</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0;">Pickup</td>
+        <td style="font-size: 14px; color: #16202A; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}${zoneLabel}</td>
       </tr>
     </table>
     ${tripLink}
-    <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
+    <div style="height: 1px; background-color: #D6CAB4; margin: 32px 0 16px;"></div>
     <div style="text-align: center;">
       ${emailLogoImg(16)}
     </div>
@@ -3255,22 +3225,22 @@ export function buildDriverTripRemovedEmailHtml(data: DriverTripRemovedEmailData
   <meta charset="UTF-8">
   <title>Trip removed — ${escapeHtml(data.bookingReference)}</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C; font-family: 'Inter', Arial, sans-serif;">
-  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
-    <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
-    <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 16px;">Trip removed from your list</h1>
-    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #F3EEE3; word-wrap: break-word; overflow-wrap: anywhere;">Booking ${escapeHtml(data.bookingReference)} on ${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} ${why}. You do not need to do anything.</p>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #16202A;">
+    <div style="padding: 4px 0 20px; text-align: center;">${emailLogoImg(28)}</div>
+    <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Trip removed from your list</h1>
+    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #16202A; word-wrap: break-word; overflow-wrap: anywhere;">Booking ${escapeHtml(data.bookingReference)} on ${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} ${why}. You do not need to do anything.</p>
     <table style="width: 100%; border-collapse: collapse;">
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
-        <td style="font-size: 14px; color: #BFA06A; padding: 8px 0; font-weight: 600;">${escapeHtml(data.bookingReference)}</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
+        <td style="font-size: 14px; color: #6F5224; padding: 8px 0; font-weight: 600;">${escapeHtml(data.bookingReference)}</td>
       </tr>
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Pickup</td>
-        <td style="font-size: 14px; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}${zoneLabel}</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0;">Pickup</td>
+        <td style="font-size: 14px; color: #16202A; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}${zoneLabel}</td>
       </tr>
     </table>
-    <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
+    <div style="height: 1px; background-color: #D6CAB4; margin: 32px 0 16px;"></div>
     <div style="text-align: center;">
       ${emailLogoImg(16)}
     </div>
@@ -3323,10 +3293,10 @@ export interface DriverPartnerChangeEmailData {
   tripUrl?: string | null
 }
 
-function driverChangeRow(label: string, valueHtml: string, color = '#F3EEE3'): string {
+function driverChangeRow(label: string, valueHtml: string, color = '#16202A'): string {
   return `
       <tr>
-        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%; vertical-align: top;">${label}</td>
+        <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%; vertical-align: top;">${label}</td>
         <td style="font-size: 14px; color: ${color}; padding: 8px 0; word-wrap: break-word; overflow-wrap: anywhere;">${valueHtml}</td>
       </tr>`
 }
@@ -3335,7 +3305,7 @@ export function buildDriverPartnerChangeEmailHtml(data: DriverPartnerChangeEmail
   const formattedDate = formatPickupDate(data.pickupDate)
   const changed = escapeHtml(data.changed.join(', '))
   const rows = [
-    driverChangeRow('Booking Reference', escapeHtml(data.bookingReference), '#BFA06A'),
+    driverChangeRow('Booking Reference', escapeHtml(data.bookingReference), '#6F5224'),
     driverChangeRow('Pickup', `${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)}`),
     driverChangeRow('From', escapeHtml(data.originAddress)),
     data.destinationAddress ? driverChangeRow('To', escapeHtml(data.destinationAddress)) : '',
@@ -3344,7 +3314,7 @@ export function buildDriverPartnerChangeEmailHtml(data: DriverPartnerChangeEmail
   const tripLink =
     typeof data.tripUrl === 'string' && data.tripUrl.startsWith('https://')
       ? `<div style="text-align: center; margin: 24px 0;">
-      <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #BFA06A; color: #BFA06A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">OPEN TRIP</a>
+      <a href="${escapeHtml(data.tripUrl)}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">OPEN TRIP</a>
     </div>`
       : ''
   return `<!DOCTYPE html>
@@ -3353,15 +3323,15 @@ export function buildDriverPartnerChangeEmailHtml(data: DriverPartnerChangeEmail
   <meta charset="UTF-8">
   <title>Trip changed — ${escapeHtml(data.bookingReference)}</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C; font-family: 'Inter', Arial, sans-serif;">
-  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #F3EEE3;">
-    <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%); margin-bottom: 32px;"></div>
-    <h1 style="font-size: 20px; font-weight: 400; color: #F3EEE3; margin: 0 0 16px;">Trip changed</h1>
-    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #F3EEE3;">The partner changed this trip: ${changed}. You still have this trip; the details below are the new ones.</p>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #16202A;">
+    <div style="padding: 4px 0 20px; text-align: center;">${emailLogoImg(28)}</div>
+    <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Trip changed</h1>
+    <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #16202A;">The partner changed this trip: ${changed}. You still have this trip; the details below are the new ones.</p>
     <table style="width: 100%; border-collapse: collapse;">${rows}
     </table>
     ${tripLink}
-    <div style="height: 1px; background-color: #BFA06A; margin: 32px 0 16px;"></div>
+    <div style="height: 1px; background-color: #D6CAB4; margin: 32px 0 16px;"></div>
     <div style="text-align: center;">
       ${emailLogoImg(16)}
     </div>
@@ -3467,16 +3437,16 @@ function buildClientReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
     ? `
       <!-- YOUR DRIVER section -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">YOUR DRIVER</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">YOUR DRIVER</div>
         <table style="width: 100%; border-collapse: collapse;">
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Name</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.driver_name)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Name</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(booking.driver_name)}</td>
           </tr>
           ${booking.vehicle_label ? `
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.vehicle_label)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(booking.vehicle_label)}</td>
           </tr>
           ` : ''}
         </table>
@@ -3492,12 +3462,9 @@ function buildClientReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
   <title>${escapeHtml(heading)} — Prestigo</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -3505,29 +3472,29 @@ function buildClientReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">${escapeHtml(heading)}</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">${escapeHtml(heading)}</h1>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${escapeHtml(booking.booking_reference)}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${escapeHtml(booking.booking_reference)}</div>
       </div>
 
       <!-- YOUR JOURNEY section -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">YOUR JOURNEY</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">YOUR JOURNEY</div>
         <table style="width: 100%; border-collapse: collapse;">${tour ? tourDayTripRowHtml(tour) : `
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Route</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.origin_address)} &rarr; ${destination}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Route</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(booking.origin_address)} &rarr; ${destination}</td>
           </tr>`}
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Date</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(booking.pickup_time)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Date</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(booking.pickup_time)}</td>
           </tr>${tour ? tourDetailRowsHtml(tour) : ''}
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formatVehicleLabel(booking.vehicle_class)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Vehicle</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formatVehicleLabel(booking.vehicle_class)}</td>
           </tr>
         </table>
       </div>
@@ -3536,22 +3503,22 @@ function buildClientReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
 
       <!-- Closing message -->
       <div style="padding: 0 32px 24px;">
-        <p style="font-size: 14px; color: #A9AEB0; margin: 0;">${escapeHtml(closingLine)}</p>
+        <p style="font-size: 14px; color: #4F5B64; margin: 0;">${escapeHtml(closingLine)}</p>
       </div>
 
       <!-- Support contact -->
-      <div style="padding: 24px 32px; color: #A9AEB0; font-size: 14px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">NEED ASSISTANCE?</div>
-        <div style="font-size: 14px; font-weight: 400; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
+      <div style="padding: 24px 32px; color: #4F5B64; font-size: 14px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">NEED ASSISTANCE?</div>
+        <div style="font-size: 14px; font-weight: 400; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">For any queries, contact us at ${EMAIL_CONTACT_LINE}</div>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -3578,12 +3545,9 @@ function buildDriverReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
   <title>${escapeHtml(heading)} — ${escapeHtml(booking.booking_reference)}</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -3591,29 +3555,29 @@ function buildDriverReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 32px;">${escapeHtml(heading)}</h1>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 32px;">${escapeHtml(heading)}</h1>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${escapeHtml(booking.booking_reference)}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${escapeHtml(booking.booking_reference)}</div>
       </div>
 
       <!-- TRIP DETAILS section -->
       <div style="padding: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">TRIP DETAILS</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">TRIP DETAILS</div>
         <table style="width: 100%; border-collapse: collapse;">
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Date</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(booking.pickup_time)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Date</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(formattedDate)} at ${escapeHtml(booking.pickup_time)}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">From</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${escapeHtml(booking.origin_address)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">From</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${escapeHtml(booking.origin_address)}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">To</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${destination}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">To</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${destination}</td>
           </tr>
         </table>
         ${driverAppLineHtml()}
@@ -3621,16 +3585,16 @@ function buildDriverReminderHtml(booking: ReminderEmailBooking, horizon: '24h' |
 
       <!-- Closing message -->
       <div style="padding: 0 32px 24px;">
-        <p style="font-size: 14px; color: #A9AEB0; margin: 0;">${escapeHtml(closingLine)}</p>
+        <p style="font-size: 14px; color: #4F5B64; margin: 0;">${escapeHtml(closingLine)}</p>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -3715,12 +3679,9 @@ function buildPostTripHtml(booking: StatusEmailBooking): string {
   <title>Thank you for riding with Prestigo</title>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 </head>
-<body style="margin: 0; padding: 0; background-color: #0F1D2C;">
-  <div style="background-color: #0F1D2C; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #0F1D2C;">
-
-      <!-- Header gold gradient line -->
-      <div style="height: 2px; background: linear-gradient(90deg, #BFA06A 0%, #E6D6B0 50%, transparent 100%);"></div>
+<body style="margin: 0; padding: 0; background-color: #EFE8DA;">
+  <div style="background-color: #EFE8DA; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: #F7F4EF; border: 1px solid #D6CAB4; border-radius: 12px;">
 
       <!-- Logo wordmark -->
       <div style="padding: 32px 32px 16px; text-align: center;">
@@ -3728,69 +3689,69 @@ function buildPostTripHtml(booking: StatusEmailBooking): string {
       </div>
 
       <!-- Heading -->
-      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 26px; font-weight: 400; color: #F3EEE3; text-align: center; margin: 0 0 8px;">Thank You, ${firstName}</h1>
-      <p style="font-family: 'Inter', Arial, sans-serif; font-size: 14px; color: #A9AEB0; text-align: center; margin: 0 32px 32px; line-height: 1.7;">It was a pleasure to have you on board. We hope your journey was everything you expected — and more.</p>
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 26px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 8px;">Thank You, ${firstName}</h1>
+      <p style="font-family: 'Inter', Arial, sans-serif; font-size: 14px; color: #4F5B64; text-align: center; margin: 0 32px 32px; line-height: 1.7;">It was a pleasure to have you on board. We hope your journey was everything you expected — and more.</p>
 
       <!-- Review request -->
-      <div style="background-color: #17293B; margin: 0 32px 32px; padding: 32px; text-align: center;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 16px;">SHARE YOUR EXPERIENCE</div>
-        <p style="font-size: 14px; color: #A9AEB0; margin: 0 0 24px; line-height: 1.7;">Your feedback means the world to us. If you enjoyed the service, a quick review on any of these sites helps other travellers discover Prestigo.</p>
+      <div style="background-color: #EFE8DA; margin: 0 32px 32px; padding: 32px; text-align: center;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 16px;">SHARE YOUR EXPERIENCE</div>
+        <p style="font-size: 14px; color: #4F5B64; margin: 0 0 24px; line-height: 1.7;">Your feedback means the world to us. If you enjoyed the service, a quick review on any of these sites helps other travellers discover Prestigo.</p>
         <a href="${escapeHtml(reviewUrl)}"
-           style="display: block; max-width: 280px; margin: 0 auto 12px; background-color: #BFA06A; color: #0F1D2C; border: 1px solid #BFA06A; padding: 13px 20px; line-height: 16px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">
+           style="display: block; max-width: 280px; margin: 0 auto 12px; background-color: #16202A; color: #F7F4EF; border: 1px solid #16202A; padding: 13px 20px; line-height: 16px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">
           ${reviewIcon('google')}REVIEW US ON GOOGLE
         </a>
         <a href="${escapeHtml(TRIPADVISOR_URL)}"
-           style="display: block; max-width: 280px; margin: 0 auto 12px; background-color: transparent; color: #F3EEE3; border: 1px solid #BFA06A; padding: 13px 20px; line-height: 16px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">
+           style="display: block; max-width: 280px; margin: 0 auto 12px; background-color: transparent; color: #16202A; border: 1px solid #16202A; padding: 13px 20px; line-height: 16px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">
           ${reviewIcon('tripadvisor')}REVIEW US ON TRIPADVISOR
         </a>
         <a href="${escapeHtml(TRUSTPILOT_URL)}"
-           style="display: block; max-width: 280px; margin: 0 auto 12px; background-color: transparent; color: #F3EEE3; border: 1px solid #BFA06A; padding: 13px 20px; line-height: 16px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">
+           style="display: block; max-width: 280px; margin: 0 auto 12px; background-color: transparent; color: #16202A; border: 1px solid #16202A; padding: 13px 20px; line-height: 16px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">
           ${reviewIcon('trustpilot')}REVIEW US ON TRUSTPILOT
         </a>
       </div>
 
       <!-- Booking reference box -->
-      <div style="background-color: #17293B; border-left: 3px solid #BFA06A; padding: 24px; margin: 0 32px 24px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 8px;">BOOKING REFERENCE</div>
-        <div style="font-size: 22px; font-weight: 600; color: #BFA06A;">${escapeHtml(booking.booking_reference)}</div>
+      <div style="background-color: #EFE8DA; border: 1px solid #D6CAB4; border-radius: 8px; padding: 24px; margin: 0 32px 24px;">
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: #16202A;">${escapeHtml(booking.booking_reference)}</div>
       </div>
 
       <!-- Journey summary -->
       <div style="padding: 0 32px 32px;">
-        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #BFA06A; margin-bottom: 12px;">YOUR JOURNEY</div>
+        <div style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #6F5224; margin-bottom: 12px;">YOUR JOURNEY</div>
         <table style="width: 100%; border-collapse: collapse;">
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0; width: 40%;">Route</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${route}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Route</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${route}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Date</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formattedDate} at ${escapeHtml(booking.pickup_time)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0;">Date</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formattedDate} at ${escapeHtml(booking.pickup_time)}</td>
           </tr>
           <tr>
-            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; padding: 8px 16px 8px 0;">Vehicle</td>
-            <td style="font-size: 14px; font-weight: 400; color: #F3EEE3; padding: 8px 0;">${formatVehicleLabel(booking.vehicle_class)}</td>
+            <td style="font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0;">Vehicle</td>
+            <td style="font-size: 14px; font-weight: 400; color: #16202A; padding: 8px 0;">${formatVehicleLabel(booking.vehicle_class)}</td>
           </tr>
         </table>
       </div>
 
       <!-- Book again hint -->
       <div style="padding: 0 32px 32px; text-align: center;">
-        <p style="font-size: 14px; color: #A9AEB0; margin: 0; line-height: 1.7;">
+        <p style="font-size: 14px; color: #4F5B64; margin: 0; line-height: 1.7;">
           Planning another trip? Book at
-          <a href="https://rideprestigo.com" style="color: #BFA06A; text-decoration: none;">rideprestigo.com</a>
+          <a href="https://rideprestigo.com" style="color: #6F5224; text-decoration: none;">rideprestigo.com</a>
           or contact us at
-          <a href="mailto:info@rideprestigo.com" style="color: #BFA06A; text-decoration: none;">info@rideprestigo.com</a>.
+          <a href="mailto:info@rideprestigo.com" style="color: #6F5224; text-decoration: none;">info@rideprestigo.com</a>.
         </p>
       </div>
 
       <!-- Footer -->
       <div style="padding-top: 32px; padding-bottom: 32px;">
-        <div style="height: 1px; background-color: #BFA06A; margin: 0 32px 24px;"></div>
+        <div style="height: 1px; background-color: #D6CAB4; margin: 0 32px 24px;"></div>
         <div style="text-align: center; margin-bottom: 8px;">
           ${emailLogoImg(18)}
         </div>
-        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #A9AEB0; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
+        <div style="text-align: center; font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; font-family: 'Inter', Arial, sans-serif;">PRESTIGE IN EVERY MILE</div>
       </div>
 
     </div>
@@ -3893,8 +3854,8 @@ export function buildClientChauffeurAssignedHtml(data: ClientChauffeurAssignedEm
           <tr>${
             carClass
               ? `
-            <td style="width: 148px; padding: 0 24px 0 0; vertical-align: middle;">
-              <img src="${base}/email/${carClass.file}.png" alt="${escapeHtml(model)}" width="148" style="display: block; width: 148px; height: auto; border: 0;" />
+            <td style="width: 112px; padding: 0 16px 0 0; vertical-align: middle;">
+              <img src="${base}/email/${carClass.file}.png" alt="" width="112" style="display: block; width: 112px; height: auto; border: 0;" />
             </td>`
               : ''
           }
@@ -3918,9 +3879,8 @@ export function buildClientChauffeurAssignedHtml(data: ClientChauffeurAssignedEm
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body style="margin: 0; padding: 0; background-color: ${BG};">
-  <div style="background-color: ${BG}; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; padding: 24px 12px;">
-    <div style="background-color: ${PANEL}; border: 1px solid ${LINE}; border-radius: 12px;">
+  <div style="background-color: ${BG}; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: ${PANEL}; border: 1px solid ${LINE}; border-radius: 12px;">
 
       <div style="padding: 36px 32px 20px; text-align: center;">${logo(22)}</div>
 
@@ -3964,7 +3924,6 @@ ${section(
         <div style="text-align: center; ${label} color: ${MUTE};">PRESTIGE IN EVERY MILE</div>
       </div>
 
-    </div>
     </div>
   </div>
 </body>

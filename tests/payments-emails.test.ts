@@ -84,7 +84,7 @@ function catalogLocales(): string[] {
   })
 }
 
-const FILLED_BUTTON = /background-color:\s*#BFA06A/gi
+const FILLED_BUTTON = /background-color:\s*#16202A/gi
 
 describe('formatMinor', () => {
   it('whole units match formatEUR / formatCZK', () => {
@@ -134,8 +134,8 @@ describe('renderPaymentEmail: shell rules', () => {
   it('keeps the bdi-carrying intro out of a p and gives the contact line gold links', async () => {
     const { html } = await renderPaymentEmail('hold_placed', 'en', baseVars({ variant: 'scheduled' }))
     expect(html).not.toMatch(/<p[\s>]/)
-    expect(html).toContain('<a href="mailto:info@rideprestigo.com" style="color: #BFA06A;')
-    expect(html).toMatch(/<a href="tel:\+\d+" style="color: #BFA06A;/)
+    expect(html).toContain('<a href="mailto:info@rideprestigo.com" style="color: #16202A;')
+    expect(html).toMatch(/<a href="tel:\+\d+" style="color: #16202A;/)
   })
 
   it('escapes user-supplied strings and wraps amounts, references and addresses in bdi', async () => {
@@ -363,7 +363,7 @@ describe.each(catalogLocales())('cancellation box and Manage booking button per 
       expect(out.html).toContain(`<bdi dir="ltr">${formatMinor(6000, 'eur')}</bdi>`)
       expect(out.html).toContain('<bdi dir="ltr">30</bdi>')
       expect(out.html).toContain(`href="${MANAGE_URL}"`)
-      expect(out.html).toContain('border: 1px solid #BFA06A; color: #E6D6B0')
+      expect(out.html).toContain('border: 1px solid #16202A; color: #16202A')
       // Latin digits whatever the locale.
       expect(out.html).not.toMatch(/[٠-٩۰-۹०-९]/)
       const rtl = (rtlLocales as readonly string[]).includes(locale)
@@ -817,12 +817,12 @@ describe('Phase 89 kinds: copy of UI-SPEC 8.2 (English)', () => {
     expect(out.html).toContain(
       'We are sorry. Your booking is cancelled and you are not charged. The hold on your card is released.',
     )
-    expect(out.html).toContain('color: #F3EEE3; line-height: 1.6;">For any queries, contact us at')
+    expect(out.html).toContain('color: #16202A; line-height: 1.6;">For any queries, contact us at')
     const none = await render(find('cancelled', 'by_prestigo', 'none'))
     expect(none.html).toContain('We are sorry. Your booking is cancelled and you are not charged.</div>')
     // The other kinds keep the muted contact line.
     const free = await render(find('cancelled', 'free', 'none'))
-    expect(free.html).toContain('color: #A9AEB0; line-height: 1.6;">For any queries, contact us at')
+    expect(free.html).toContain('color: #4F5B64; line-height: 1.6;">For any queries, contact us at')
   })
 
   it('cancelled late: fee up to the amount, a person decides, nothing charged yet', async () => {
@@ -967,7 +967,7 @@ describe('Phase 89 kinds: copy of UI-SPEC 8.2 (English)', () => {
 
   it('Book another ride is an outlined button and only renders with a https link', async () => {
     const withLink = await render(find('cancelled', 'free', 'none'))
-    expect(withLink.html).toContain('border: 1px solid #BFA06A; color: #E6D6B0')
+    expect(withLink.html).toContain('border: 1px solid #16202A; color: #16202A')
     const without = await renderPaymentEmail('cancelled', 'en', baseVars({ variant: 'free' }))
     expect(without.html).not.toContain('Book another ride')
     await expect(

@@ -137,9 +137,9 @@ describe('what the client sees', () => {
 
   it('has the navy brand shell values', async () => {
     const out = await renderQuoteSentEmail({ quote, version: version('en'), url: URL_OK, pdfAttached: false })
-    expect(out.html).toContain('#0F1D2C')
-    expect(out.html).toContain('#BFA06A')
-    expect(out.html).toContain('#F3EEE3')
+    expect(out.html).toContain('#F7F4EF')
+    expect(out.html).toContain('#6F5224')
+    expect(out.html).toContain('#16202A')
     expect(out.html).toContain('max-width: 600px')
   })
 })
@@ -157,7 +157,7 @@ describe('W1: payment emails are untouched by the exports', () => {
       vehicleClass: 'business',
       passengers: 2,
     })
-    expect(out.html).toContain(boxHtml(shellStyle('en'), 'Booking reference', '<div style="font-size: 22px; font-weight: 600; color: #BFA06A;"><bdi dir="ltr">PRG-1</bdi></div>'))
+    expect(out.html).toContain(boxHtml(shellStyle('en'), 'Booking reference', '<div style="font-size: 22px; font-weight: 600; color: #16202A;"><bdi dir="ltr">PRG-1</bdi></div>'))
   })
 })
 
