@@ -3818,3 +3818,176 @@ export async function sendPostTripEmail(booking: StatusEmailBooking): Promise<vo
     console.error('[booking-notify] post-trip email failed:', err)
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CLIENT: "YOUR CHAUFFEUR IS ASSIGNED" (Backlog 999.14)
+// ═══════════════════════════════════════════════════════════════════════════
+// Sent to the client of a site booking once the assigned driver accepts. The light look of the driver cabinet, the
+// same letter the office used to send by hand (scripts/email-templates/driver-assigned.mjs). No price anywhere.
+
+export interface ClientChauffeurAssignedEmailData {
+  clientEmail: string
+  clientFirstName: string | null
+  bookingReference: string
+  pickupDate: string
+  pickupTime: string
+  originAddress: string
+  destinationAddress: string | null
+  /** The class the client booked. */
+  vehicleClass: string | null
+  driverName: string
+  driverPhone: string | null
+  /** The car of the assignment from Fleet; null = only the booked class is known. */
+  car: { make: string | null; model: string | null; plate: string | null; vehicleClass: string | null } | null
+  passengers: number | null
+  luggage: number | null
+  meetAndGreet: boolean
+  /** True for an airport pickup timed after the landing: the letter then names no waiting time. */
+  pickupAfterLanding: boolean
+}
+
+const CHAUFFEUR_CAR_CLASSES: Record<string, { file: string; model: string }> = {
+  business: { file: 'e-class', model: 'Mercedes-Benz E-Class' },
+  first_class: { file: 's-class', model: 'Mercedes-Benz S-Class' },
+  business_van: { file: 'v-class', model: 'Mercedes-Benz V-Class' },
+}
+
+export function buildClientChauffeurAssignedHtml(data: ClientChauffeurAssignedEmailData): string {
+  const GOLD = '#6F5224', INK = '#16202A', MUTE = '#4F5B64', BG = '#EFE8DA', PANEL = '#F7F4EF', LINE = '#D6CAB4'
+  const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim().replace(/\/+$/, '')
+  const label = 'font-size: 9px; font-weight: 400; letter-spacing: 3px; text-transform: uppercase;'
+  const logo = (h: number) =>
+    `<div style="font-family: 'Fraunces', Georgia, 'Times New Roman', serif; font-size: ${h}px; line-height: 1; letter-spacing: ${Math.round(h * 0.3)}px; padding-left: ${Math.round(h * 0.3)}px; color: ${INK}; text-align: center;">PRESTIGO</div>`
+  const row = (k: string, v: string, bold = false) => `
+          <tr>
+            <td style="${label} color: ${MUTE}; padding: 8px 16px 8px 0; width: 38%; vertical-align: top;">${k}</td>
+            <td style="font-size: 14px; font-weight: ${bold ? 600 : 400}; color: ${INK}; padding: 8px 0; line-height: 1.5;">${v}</td>
+          </tr>`
+  const section = (title: string, rows: string) => `
+      <div style="padding: 20px 32px 24px; border-top: 1px solid ${LINE};">
+        <div style="${label} color: ${GOLD}; margin-bottom: 12px;">${title}</div>
+        <table role="presentation" style="width: 100%; border-collapse: collapse;">${rows}
+        </table>
+      </div>`
+
+  // The picture and the model follow the car that really comes (its Fleet class), else the booked class.
+  const carClass = CHAUFFEUR_CAR_CLASSES[data.car?.vehicleClass ?? ''] ?? CHAUFFEUR_CAR_CLASSES[data.vehicleClass ?? ''] ?? null
+  const fleetModel = [data.car?.make, data.car?.model].map((s) => (s ?? '').trim()).filter(Boolean).join(' ')
+  const model = fleetModel || carClass?.model || ''
+  const booked = data.vehicleClass ? formatVehicleLabel(data.vehicleClass) : ''
+  const plate = (data.car?.plate ?? '').trim()
+  const date = formatPickupDate(data.pickupDate)
+  const greeting = (data.clientFirstName ?? '').trim()
+  const phone = (data.driverPhone ?? '').trim()
+  const tel = phone.replace(/[^+\d]/g, '')
+  const carRows =
+    (booked ? row('Class booked', escapeHtml(booked), true) : '') +
+    (model ? row('Model', escapeHtml(model), true) : '') +
+    (plate ? row('Licence plate', escapeHtml(plate), true) : '')
+  const carBlock = !carRows
+    ? ''
+    : `
+      <div style="padding: 20px 32px 24px; border-top: 1px solid ${LINE};">
+        <div style="${label} color: ${GOLD}; margin-bottom: 12px;">YOUR CAR</div>
+        <table role="presentation" style="width: 100%; border-collapse: collapse;">
+          <tr>${
+            carClass
+              ? `
+            <td style="width: 148px; padding: 0 24px 0 0; vertical-align: middle;">
+              <img src="${base}/email/${carClass.file}.png" alt="${escapeHtml(model)}" width="148" style="display: block; width: 148px; height: auto; border: 0;" />
+            </td>`
+              : ''
+          }
+            <td style="vertical-align: middle;">
+              <table role="presentation" style="width: 100%; border-collapse: collapse;">${carRows}
+              </table>
+            </td>
+          </tr>
+        </table>
+      </div>`
+  const waiting = data.pickupAfterLanding
+    ? 'Your chauffeur follows your flight and will be waiting for you at the pickup point.'
+    : `Your chauffeur will be waiting for you at the pickup point at ${escapeHtml(data.pickupTime)}.`
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Your chauffeur is assigned — Prestigo</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body style="margin: 0; padding: 0; background-color: ${BG};">
+  <div style="background-color: ${BG}; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; padding: 24px 12px;">
+    <div style="background-color: ${PANEL}; border: 1px solid ${LINE}; border-radius: 12px;">
+
+      <div style="padding: 36px 32px 20px; text-align: center;">${logo(22)}</div>
+
+      <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 500; color: ${INK}; text-align: center; margin: 0 0 24px; padding: 0 32px;">Your chauffeur is assigned</h1>
+
+      <div style="padding: 0 32px 24px; color: ${MUTE}; font-size: 14px; line-height: 1.6;">
+        <p style="margin: 0 0 12px;">${greeting ? `Dear ${escapeHtml(greeting)},` : 'Hello,'}</p>
+        <p style="margin: 0;">Your chauffeur has been assigned for your journey on ${escapeHtml(date)}. Below you will find your chauffeur, the car, and the details of your booking.</p>
+      </div>
+
+      <div style="background-color: ${BG}; border: 1px solid ${LINE}; border-radius: 8px; padding: 20px 24px; margin: 0 32px 28px;">
+        <div style="${label} color: ${GOLD}; margin-bottom: 8px;">BOOKING REFERENCE</div>
+        <div style="font-size: 22px; font-weight: 600; color: ${INK};">${escapeHtml(data.bookingReference)}</div>
+      </div>
+${section(
+  'YOUR CHAUFFEUR',
+  row('Name', escapeHtml(data.driverName), true) +
+    (phone && tel ? row('Mobile', `<a href="tel:${escapeHtml(tel)}" style="color: ${INK}; text-decoration: underline;">${escapeHtml(phone)}</a>`) : ''),
+)}${carBlock}
+${section(
+  'YOUR JOURNEY',
+  row('Date', escapeHtml(date)) +
+    row('Pickup time', escapeHtml(data.pickupTime), true) +
+    row('Pickup', escapeHtml(data.originAddress)) +
+    (data.destinationAddress ? row('Destination', escapeHtml(data.destinationAddress)) : '') +
+    (data.meetAndGreet ? row('Service', 'Meet &amp; Greet') : '') +
+    (data.passengers && data.passengers > 0 ? row('Passengers', String(data.passengers)) : '') +
+    (data.luggage && data.luggage > 0 ? row('Luggage', String(data.luggage)) : ''),
+)}
+      <div style="padding: 20px 32px 24px; border-top: 1px solid ${LINE};">
+        <p style="font-size: 14px; color: ${MUTE}; margin: 0; line-height: 1.6;">${waiting} If your plans change, just reply to this email or call us.</p>
+      </div>
+
+      <div style="padding: 0 32px 28px; color: ${MUTE}; font-size: 14px;">
+        <div style="${label} color: ${GOLD}; margin-bottom: 8px;">NEED ASSISTANCE?</div>
+        <div style="font-size: 14px; color: ${MUTE};">For any queries, contact us at <a href="mailto:info@rideprestigo.com" style="color: ${INK};">info@rideprestigo.com</a> or <a href="${BUSINESS_TEL_URL}" style="color: ${INK};">${BUSINESS_PHONE_DISPLAY}</a></div>
+      </div>
+
+      <div style="padding: 24px 0 28px; border-top: 1px solid ${LINE};">
+        <div style="text-align: center; margin-bottom: 10px;">${logo(14)}</div>
+        <div style="text-align: center; ${label} color: ${MUTE};">PRESTIGE IN EVERY MILE</div>
+      </div>
+
+    </div>
+    </div>
+  </div>
+</body>
+</html>`
+}
+
+/** Sends the client's "Your chauffeur is assigned" letter. Never throws; true when Resend accepted it. */
+export async function sendClientChauffeurAssignedEmail(data: ClientChauffeurAssignedEmailData): Promise<boolean> {
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO Bookings <bookings@rideprestigo.com>',
+      to: [data.clientEmail],
+      replyTo: CUSTOMER_REPLY_TO,
+      subject: `Your chauffeur is assigned — ${data.bookingReference}`,
+      html: buildClientChauffeurAssignedHtml(data),
+    })
+    if (error) {
+      console.error('[client-chauffeur] email error:', error)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.error('[client-chauffeur] email exception:', err)
+    return false
+  }
+}

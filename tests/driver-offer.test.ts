@@ -13,6 +13,8 @@ const { declineMock, acceptedMock } = vi.hoisted(() => ({
 
 vi.mock('@/lib/email', () => ({ sendDriverDeclineNotification: declineMock }))
 vi.mock('@/lib/driver-accept-email', () => ({ sendDriverAcceptedTripEmail: acceptedMock }))
+// The client's letter (Backlog 999.14) has its own suite: tests/client-chauffeur-email.test.ts.
+vi.mock('@/lib/client-chauffeur-email', () => ({ sendClientChauffeurAssignedNotice: vi.fn().mockResolvedValue('skipped') }))
 
 import { respondToOffer } from '@/lib/driver-offer'
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'

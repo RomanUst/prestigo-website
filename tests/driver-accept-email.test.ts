@@ -41,6 +41,9 @@ vi.mock('next/server', async () => {
   }
 })
 
+// The client's letter (Backlog 999.14) has its own suite: tests/client-chauffeur-email.test.ts.
+vi.mock('@/lib/client-chauffeur-email', () => ({ sendClientChauffeurAssignedNotice: vi.fn().mockResolvedValue('skipped') }))
+
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: () => ({
     from: (table: string) => {
