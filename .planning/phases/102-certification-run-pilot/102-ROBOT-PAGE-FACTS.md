@@ -125,3 +125,9 @@ screenshots; the pilot checks wait for a real trip.
 Risk seen: the scenario "account number you never set up" sends an account such as `GNET-UNKNOWN-…`. Had the vehicle
 type been one we offer, the site would have created a new partner record that is not a test sender, and the booking
 would have been a real one (CRM, office calendar). Decide how to handle this before re-running that scenario.
+
+## Owner's decision on SPRINTER (2026-12-25)
+
+The owner keeps refusing vehicle type SPRINTER: it is not mapped to any class. A scenario in which the robot picks
+SPRINTER therefore fails on our refusal and is re-run until the robot picks a type we offer; if the robot keeps
+picking it, GNet is asked how a provider that does not offer the type passes those scenarios.
