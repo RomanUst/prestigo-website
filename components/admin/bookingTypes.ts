@@ -73,6 +73,8 @@ export interface AdminTripVehicle {
 }
 
 export interface AdminBooking {
+  /** Migration 051: the invoice this booking is on, if any. Read only here (Backlog 999.13 writes it when an invoice is issued). */
+  invoice_number?: string | null
   id: string
   booking_reference: string
   booking_source: 'online' | 'manual' | 'gnet'
