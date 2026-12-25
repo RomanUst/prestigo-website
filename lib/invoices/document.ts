@@ -23,6 +23,8 @@ function css(): string {
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { font-family: ${stacks.body}; font-size: 10pt; line-height: 1.5; color: #16202A; background: #FFFFFF; }
+/* On a screen (a preview) the page keeps the same margins the printed A4 gets from @page. */
+@media screen { body { max-width: 210mm; margin: 0 auto; padding: 16mm 16mm 18mm; } }
 p { margin: 0; }
 .top { display: table; width: 100%; }
 .top > div { display: table-cell; vertical-align: top; }
@@ -30,33 +32,39 @@ p { margin: 0; }
 .title { text-align: right; }
 .title h1 { font-family: ${stacks.body}; font-size: 20pt; font-weight: 500; margin: 0; letter-spacing: .02em; }
 .title .number { font-size: 12pt; font-weight: 600; margin-top: 1mm; }
-.rule { height: 0.3mm; background: #D6CAB4; margin: 5mm 0 6mm; }
+.rule { height: 0.3mm; background: #D6CAB4; margin: 6mm 0 7mm; }
 .label { font-size: 7pt; letter-spacing: .22em; text-transform: uppercase; color: #6F5224; margin-bottom: 1.5mm; }
 .parties { display: table; width: 100%; table-layout: fixed; }
 .parties > div { display: table-cell; vertical-align: top; width: 50%; padding-right: 6mm; }
 .parties .name { font-weight: 600; font-size: 11pt; }
 .muted { color: #4F5B64; }
-.dates { margin-top: 6mm; background: #F7F4EF; border: 0.3mm solid #D6CAB4; border-radius: 2mm; padding: 4mm 5mm; }
+.dates { margin-top: 7mm; background: #F7F4EF; border: 0.3mm solid #D6CAB4; border-radius: 2mm; padding: 5mm 6mm; }
 .dates table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .dates td { vertical-align: top; padding: 0 3mm 0 0; }
 .dates .value { font-weight: 600; }
-table.lines { width: 100%; border-collapse: collapse; margin-top: 7mm; }
-table.lines th { font-size: 7pt; letter-spacing: .18em; text-transform: uppercase; color: #4F5B64; font-weight: 400; text-align: left; padding: 0 0 2mm; border-bottom: 0.3mm solid #16202A; }
-table.lines td { padding: 2.5mm 0; border-bottom: 0.3mm solid #D6CAB4; vertical-align: top; }
-table.lines .num { text-align: right; white-space: nowrap; padding-left: 4mm; }
+table.lines { width: 100%; border-collapse: collapse; margin-top: 7mm; table-layout: fixed; }
+table.lines col.c-rate { width: 15mm; }
+table.lines col.c-net { width: 21mm; }
+table.lines col.c-vat { width: 18mm; }
+table.lines col.c-total { width: 23mm; }
+table.lines th { font-size: 7pt; letter-spacing: .18em; text-transform: uppercase; color: #4F5B64; font-weight: 400; text-align: left; padding: 0 0 2.5mm; border-bottom: 0.3mm solid #16202A; }
+table.lines td { padding: 3mm 0; border-bottom: 0.3mm solid #D6CAB4; vertical-align: top; }
+table.lines .num { text-align: right; white-space: nowrap; padding-left: 3mm; }
+table.lines td.desc { padding-right: 4mm; }
 table.lines .desc { overflow-wrap: anywhere; }
 table.lines tr { break-inside: avoid; page-break-inside: avoid; }
-.totals { margin-top: 6mm; display: table; width: 100%; break-inside: avoid; page-break-inside: avoid; }
+.totals { margin-top: 7mm; display: table; width: 100%; break-inside: avoid; page-break-inside: avoid; }
 .totals > div { display: table-cell; vertical-align: top; }
-.totals .left { width: 52%; padding-right: 8mm; }
+.totals .left { width: 50%; padding-right: 10mm; }
 .totals table { width: 100%; border-collapse: collapse; }
-.totals td { padding: 1.2mm 0; }
+.totals td { padding: 1.6mm 0; }
 .totals td.num { text-align: right; white-space: nowrap; }
-.totals .grand td { border-top: 0.3mm solid #16202A; padding-top: 2.5mm; font-size: 13pt; font-weight: 600; }
+.totals .grand td { border-top: 0.3mm solid #16202A; padding-top: 3mm; font-size: 13pt; font-weight: 600; }
+.totals .grand-gap td { padding: 0; height: 1.5mm; }
 .badge { display: inline-block; border: 0.3mm solid #16202A; border-radius: 1.5mm; padding: 1mm 3mm; font-size: 8pt; letter-spacing: .16em; text-transform: uppercase; font-weight: 600; }
 .block { margin-top: 5mm; }
-.note { margin-top: 6mm; overflow-wrap: anywhere; }
-footer { margin-top: 10mm; padding-top: 3mm; border-top: 0.3mm solid #D6CAB4; font-size: 8pt; color: #4F5B64; }`
+.note { margin-top: 7mm; overflow-wrap: anywhere; }
+footer { margin-top: 9mm; padding-top: 3.5mm; break-inside: avoid; page-break-inside: avoid; border-top: 0.3mm solid #D6CAB4; font-size: 8pt; color: #4F5B64; }`
 }
 
 export function renderInvoiceDocumentHtml(invoice: InvoiceRow): string {
@@ -142,6 +150,7 @@ ${buyerIds.map((line) => `<p class="muted">${line}</p>`).join('\n')}
 </tr></table>
 </div>
 <table class="lines">
+<colgroup><col><col class="c-rate"><col class="c-net"><col class="c-vat"><col class="c-total"></colgroup>
 <thead><tr><th>Description</th><th class="num">VAT rate</th><th class="num">Net</th><th class="num">VAT</th><th class="num">Total</th></tr></thead>
 <tbody>
 ${lineRows}
@@ -154,6 +163,7 @@ ${paid ? '<p><span class="badge">Paid</span></p><p class="muted block">This invo
 <div>
 <table>
 ${groupRows}
+<tr class="grand-gap"><td colspan="2"></td></tr>
 <tr class="grand"><td>Total ${paid ? 'paid' : 'due'}</td><td class="num">${money(invoice.totalMinor)}</td></tr>
 </table>
 </div>
