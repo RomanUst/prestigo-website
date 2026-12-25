@@ -773,3 +773,25 @@ describe('whole content object', () => {
     for (const note of content.notes) expect(len(note.body)).toBeLessThanOrEqual(2000)
   })
 })
+
+describe('the name sign link on the screens (lib/note-link)', () => {
+  it('turns only the name sign line into a link part and keeps the body text', async () => {
+    const { noteParts, NAME_SIGN_LINK_PREFIX } = await import('@/lib/note-link')
+    const body = `Meet & greet: yes.\n${NAME_SIGN_LINK_PREFIX}https://example.com/sign.html\nSee https://evil.example/x`
+    const parts = noteParts(body)
+    expect(parts.map((p) => p.text).join('')).toBe(body)
+    expect(parts.filter((p) => p.href)).toEqual([{ text: 'https://example.com/sign.html', href: 'https://example.com/sign.html' }])
+  })
+
+  it('makes no link from a bad address or from other text', async () => {
+    const { noteParts, NAME_SIGN_LINK_PREFIX } = await import('@/lib/note-link')
+    for (const body of [
+      `${NAME_SIGN_LINK_PREFIX}javascript:alert(1)`,
+      `${NAME_SIGN_LINK_PREFIX}https://a.example/x y`,
+      `note ${NAME_SIGN_LINK_PREFIX}https://a.example/x`,
+      'plain https://a.example/x',
+    ]) {
+      expect(noteParts(body)).toEqual([{ text: body }])
+    }
+  })
+})

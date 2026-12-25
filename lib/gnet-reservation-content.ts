@@ -4,6 +4,7 @@
 
 import type { GnetPayload } from '@/lib/gnet-farmin-schema'
 import { isAirportLocation, parseCoordinates, type GnetLocationLike } from '@/lib/gnet-location'
+import { NAME_SIGN_LINK_PREFIX, isNameSignUrl } from '@/lib/note-link'
 
 /** Limits of migration 106 (and the clamps inside gnet_write_content); pinned to the SQL by the 96-07 contract test. */
 export const CONTENT_LIMITS = {
@@ -266,14 +267,12 @@ export function meetAndGreetLine(value: unknown, leg: 'pickup' | 'dropoff'): str
   return null
 }
 
-const NAME_SIGN_URL_MAX = 500
-
 /** The partner's ready-made name sign (`namesignURL`): one http(s) address without spaces, else null. */
 export function nameSignUrlLine(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const url = value.trim()
-  if (url.length > NAME_SIGN_URL_MAX || !/^https?:\/\/[^\s<>"']+$/i.test(url)) return null
-  return `Name sign file from the partner: ${url}`
+  if (!isNameSignUrl(url)) return null
+  return `${NAME_SIGN_LINK_PREFIX}${url}`
 }
 
 /** Scopes the partner's text is visible to the driver by default; the office can switch all but name_sign off. */

@@ -525,12 +525,15 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
             ? <StatusBadge variant="active" label="Yes" />
             : '—'}
         />
-        <DetailField
-          label="Meet & greet"
-          value={booking.extra_meet_greet
-            ? <StatusBadge variant="active" label="Yes" />
-            : '—'}
-        />
+        {/* A GNet reservation has no site extra: its meet and greet is the first line of the pickup note. */}
+        {booking.booking_source !== 'gnet' && (
+          <DetailField
+            label="Meet & greet"
+            value={booking.extra_meet_greet
+              ? <StatusBadge variant="active" label="Yes" />
+              : '—'}
+          />
+        )}
         <DetailField
           label="Extra luggage"
           value={booking.extra_luggage
