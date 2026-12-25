@@ -282,3 +282,23 @@ Three more single-scenario re-runs, each a new report that carries the notes and
   remedy while SPRINTER stays refused. Worth a line in the e-mail to GNet.
 - The robot's CANCEL for the FBO scenario arrived 14 s after the robot's own stated deadline (deadline 16:22:53,
   our handler start 16:23:07) and was still graded as cancelled.
+
+## Position sharing switched on, leftovers declined (2026-12-25, evening)
+
+Owner's words: "2 включать" (switch position sharing on) and "делай 4 и 5" (go through his open questions, do the
+clean-up).
+
+- `GNET_POSITION_SHARING=on` set in Vercel, project `prestigo-site`, Production only, plain value. Production was
+  redeployed from the same commit (`9cf03a56`, deployment `dpl_9D9TSiEmcu8LAB8p62DRF5ZY766F`, READY). Before: the
+  position route answered `{"status":"unavailable"}`; after: it answers 400 `Invalid payload` to an empty body, so the
+  route is live. Public pages 200, farm-in without credentials 401.
+- Off again: remove the setting or give it any other value, then redeploy. No code change.
+- Not done: check A of the procedure (the script that asks for the GNet login) and the phone checks. No position has
+  been sent to GNet yet. FI-17 stays a warning on report `33708f09…` until a scenario is re-run with a phone that has
+  the test driver's trip screen open and Location allowed while the trip is en route (at least five minutes).
+- Upstash plan and month usage were not read (owner's cabinet).
+- The two test bookings the robot gave up on, `PRG-20261224-1DDD1B` and `PRG-20261225-E7FE06`, were declined in the
+  admin (reason "Received too late"). Both are Cancelled, REJECT delivered to GNet without an error.
+- PR #202 (`feat/gnet-name-sign-link`, commit `823512cf`), not merged: the partner's name sign file line is a link on
+  the office card, the driver trip screen and the driver offer page; the site's own "Meet & greet" row is hidden on a
+  GNet booking. 1083 tests pass, type check at the baseline, lint clean.
