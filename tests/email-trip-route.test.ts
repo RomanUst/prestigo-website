@@ -11,6 +11,10 @@ const { sendStub, loadStopsSafeMock } = vi.hoisted(() => ({
   loadStopsSafeMock: vi.fn(),
 }))
 
+// These checks compare the letter as the builders write it. The last step, tables for mail apps (lib/email-layout.ts),
+// has its own suite: tests/email-layout.test.ts.
+vi.mock('@/lib/email-layout', () => ({ withEmailLayout: <T,>(client: T) => client, tableizeEmailHtml: (html: string) => html }))
+
 vi.mock('resend', () => ({
   Resend: function MockResend() {
     return { emails: { send: sendStub } }
@@ -130,7 +134,7 @@ const BASELINE = {
   status: '48f899d1501b22840723f5369c733ba6ee802f1d3d80b51ff80ff3fbce6e00ba',
   client: '01730381b6b6579437207676459139e1513b57d3fffe58073ebebf18fa8ef5f4',
   accepted: '8336a9d4d8d12b74cfa8248107d6f2cba20a1e6a2dd3a7ac87d808d27be89831',
-  assign: 'df7564bd862f7bfb9c01d99a59dcee67ff55ae726bd084b1745e16429d7ac101',
+  assign: '5eed608251404e5b5038693b9ab02cfdde3705d812b98d41b7f76cec93d4b3b9',
 }
 
 // The manager alert text of EMAIL_DATA before plan 91-14.

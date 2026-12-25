@@ -25,6 +25,7 @@ import {
   shellStyle,
   type Translator,
 } from '@/lib/payments/emails/render'
+import { withEmailLayout } from '@/lib/email-layout'
 
 export type { Translator }
 
@@ -177,7 +178,7 @@ let _resend: Resend | null = null
 function getResend(): Resend {
   if (!_resend) {
     if (!process.env.RESEND_API_KEY) throw new Error('RESEND_API_KEY environment variable is not configured')
-    _resend = new Resend(process.env.RESEND_API_KEY)
+    _resend = withEmailLayout(new Resend(process.env.RESEND_API_KEY))
   }
   return _resend
 }

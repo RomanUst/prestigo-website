@@ -8,6 +8,7 @@ import { pickupFromLanding } from '@/lib/airport-pickup'
 import { PARTNER_REFUSAL_REASON_LABELS, type PartnerRefusalReason } from '@/lib/gnet-partner-change'
 import { testSubject } from '@/lib/gnet-test-flag'
 import type { ReleaseReason } from '@/lib/fleet-release-notify'
+import { withEmailLayout } from '@/lib/email-layout'
 
 // D-11 (Phase 77-02): every customer-facing transactional email replies to the
 // bookings@ Chatwoot inbox, so a customer reply becomes an operator-visible
@@ -43,7 +44,7 @@ function getResend(): Resend {
     if (!process.env.RESEND_API_KEY) {
       throw new Error('RESEND_API_KEY environment variable is not configured')
     }
-    _resend = new Resend(process.env.RESEND_API_KEY)
+    _resend = withEmailLayout(new Resend(process.env.RESEND_API_KEY))
   }
   return _resend
 }
@@ -1455,7 +1456,6 @@ export function buildRoundTripConfirmationHtml(data: RoundTripEmailData): string
       <p style="color: #4F5B64; font-size: 12px; margin: 0 0 4px;">Questions? Reply to this email or contact ${CUSTOMER_REPLY_TO}.</p>
       <p style="color: #4F5B64; font-size: 11px; margin: 0;">PRESTIGO Chauffeur Service · Prague</p>
     </div>
-    <div style="height: 1px; background-color: #D6CAB4; margin: 24px 32px 0;"></div>
   </div>
 </body>
 </html>`
@@ -1669,13 +1669,13 @@ function buildMultidayOperatorHtml(data: MultidayEmailData): string {
 
   return `<!doctype html>
 <html><body style="margin:0;padding:0;background:#EFE8DA;font-family:'Inter',Helvetica,Arial,sans-serif;color:#16202A;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:32px 0;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px;">
     <tr><td align="center">
-      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#F7F4EF;border:1px solid #D6CAB4;">
-        <tr><td style="padding:32px 24px;border-bottom:1px solid #D6CAB4;background:linear-gradient(180deg,#EFE8DA,#F7F4EF);">
-          <div style="font-size:10px;letter-spacing:0.32em;color:#6F5224;text-transform:uppercase;">PRESTIGO · Multi-day quote request</div>
-          <h1 style="margin:12px 0 0;font-family:'Fraunces',Georgia,serif;font-size:28px;color:#16202A;">New multi-day quote</h1>
-          <div style="margin-top:8px;font-size:12px;color:#4F5B64;">Reference ${reference}</div>
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;overflow:hidden;word-break:break-word;">
+        <tr><td style="padding:32px 24px;border-bottom:1px solid #D6CAB4;">
+          ${emailLogoImg(28)}
+          <h1 style="margin:16px 0 0;font-family:'Inter',Arial,sans-serif;font-size:24px;font-weight:400;color:#16202A;text-align:center;">New multi-day quote</h1>
+          <div style="margin-top:8px;font-size:12px;color:#4F5B64;text-align:center;">Reference ${reference}</div>
         </td></tr>
 
         <tr><td style="padding:24px;">
@@ -1715,12 +1715,12 @@ function buildMultidayClientAckHtml(data: MultidayEmailData): string {
   const reference = escapeHtml(data.quoteReference)
   return `<!doctype html>
 <html><body style="margin:0;padding:0;background:#EFE8DA;font-family:'Inter',Helvetica,Arial,sans-serif;color:#16202A;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:40px 0;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px;">
     <tr><td align="center">
-      <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#F7F4EF;border:1px solid #D6CAB4;">
-        <tr><td style="padding:40px 32px;text-align:center;background:linear-gradient(180deg,#EFE8DA,#F7F4EF);border-bottom:1px solid #D6CAB4;">
-          <div style="font-size:10px;letter-spacing:0.32em;color:#6F5224;text-transform:uppercase;">PRESTIGO</div>
-          <h1 style="margin:16px 0 0;font-family:'Fraunces',Georgia,serif;font-size:32px;color:#16202A;font-weight:400;">Your request is in our hands.</h1>
+      <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:100%;max-width:560px;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;overflow:hidden;word-break:break-word;">
+        <tr><td style="padding:40px 32px;text-align:center;border-bottom:1px solid #D6CAB4;">
+          ${emailLogoImg(28)}
+          <h1 style="margin:16px 0 0;font-family:'Inter',Arial,sans-serif;font-size:24px;font-weight:400;color:#16202A;text-align:center;">Your request is in our hands.</h1>
         </td></tr>
         <tr><td style="padding:32px;">
           <p style="font-size:14px;line-height:1.7;color:#16202A;margin:0 0 16px;">Dear ${first},</p>
@@ -1827,12 +1827,12 @@ function buildCustomTourOperatorHtml(data: CustomTourAlertData): string {
 
   return `<!doctype html>
 <html><body style="margin:0;padding:0;background:#EFE8DA;font-family:'Inter',Helvetica,Arial,sans-serif;color:#16202A;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:32px 0;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px;">
     <tr><td align="center">
-      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#F7F4EF;border:1px solid #D6CAB4;">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;overflow:hidden;word-break:break-word;">
         <tr><td style="padding:32px 24px;border-bottom:1px solid #D6CAB4;">
-          <div style="font-size:10px;letter-spacing:0.32em;color:#6F5224;text-transform:uppercase;">PRESTIGO · Custom tour</div>
-          <h1 style="margin:12px 0 0;font-family:'Fraunces',Georgia,serif;font-size:26px;font-weight:400;color:#16202A;">New custom tour request</h1>
+          ${emailLogoImg(28)}
+          <h1 style="margin:16px 0 0;font-family:'Inter',Arial,sans-serif;font-size:24px;font-weight:400;color:#16202A;text-align:center;">New custom tour request</h1>
         </td></tr>
         <tr><td style="padding:24px;">
           ${line('Received', escapeHtml(received) + ' (Prague)')}
@@ -1972,16 +1972,15 @@ export async function renderCustomTourClientAck(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(subject)}</title>
 </head>
-<body${st.dirAttr} style="margin:0;padding:0;background-color:#F7F4EF;">
-  <div style="background-color:#F7F4EF;padding:0;margin:0;font-family:'Inter',Arial,sans-serif;">
-    <div style="max-width:600px;margin:0 auto;background-color:#F7F4EF;">
-      <div style="height: 1px; background-color: #D6CAB4;"></div>
+<body${st.dirAttr} style="margin:0;padding:0;background-color:#EFE8DA;">
+  <div style="background-color:#EFE8DA;padding:24px 12px;margin:0;font-family:'Inter',Arial,sans-serif;">
+    <div style="max-width:600px;margin:0 auto;background-color:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;">
       <div style="padding:32px 32px 16px;text-align:center;">${emailLogoImg(28)}</div>
       <h1 style="font-family:'Inter',Arial,sans-serif;font-size:28px;font-weight:400;color:#16202A;text-align:center;margin:0 0 16px;padding:0 32px;">${heading}</h1>
       <div style="font-size:14px;font-weight:400;color:#16202A;line-height:1.6;padding:0 32px;margin:0 0 24px;text-align:${st.align};">${body}</div>
 ${summary}
       <div style="padding-top:24px;padding-bottom:32px;">
-        <div style="border-top:1px solid #6F5224;margin:0 32px 24px;"></div>
+        <div style="height:1px;background-color:#D6CAB4;margin:0 32px 24px;"></div>
         <div style="text-align:center;">${emailLogoImg(18)}</div>
       </div>
     </div>
@@ -2534,8 +2533,8 @@ ${driverTripDetailsRows({
 
       <!-- CTA buttons -->
       <div style="text-align: center; padding: 24px 32px; display: flex; gap: 16px; justify-content: center;">
-        <a href="${escapeHtml(data.acceptUrl)}" style="display: inline-block; border: 1px solid #16202A; color: #16202A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif; margin-right: 12px;">ACCEPT TRIP</a>
-        <a href="${escapeHtml(data.declineUrl)}" style="display: inline-block; border: 1px solid #CC3333; color: #CC3333; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">DECLINE TRIP</a>
+        <a href="${escapeHtml(data.acceptUrl)}" style="display: inline-block; margin: 0 6px 12px; border: 1px solid #16202A; color: #16202A; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif; margin-right: 12px;">ACCEPT TRIP</a>
+        <a href="${escapeHtml(data.declineUrl)}" style="display: inline-block; margin: 0 6px 12px; border: 1px solid #CC3333; color: #CC3333; padding: 14px 28px; text-decoration: none; font-size: 9px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;">DECLINE TRIP</a>
       </div>
 
       <!-- View trip sheet link (permanent, DTRIP-01) -->
@@ -3067,8 +3066,8 @@ export async function sendDriverDeclineNotification(data: DriverDeclineNotificat
 </head>
 <body style="margin: 0; padding: 0; background-color: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
   <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #16202A;">
-    <div style="height: 1px; background-color: #D6CAB4; margin-bottom: 32px;"></div>
-    <h1 style="font-size: 20px; font-weight: 400; color: #16202A; margin: 0 0 24px;">Driver Declined Assignment</h1>
+    <div style="padding: 4px 0 20px; text-align: center;">${emailLogoImg(28)}</div>
+    <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Driver Declined Assignment</h1>
     <table style="width: 100%; border-collapse: collapse;">
       <tr>
         <td style="font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: #4F5B64; padding: 8px 16px 8px 0; width: 40%;">Booking Reference</td>
@@ -3151,8 +3150,8 @@ export function buildDriverCancelledEmailHtml(data: DriverCancelledEmailData): s
 </head>
 <body style="margin: 0; padding: 0; background-color: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
   <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #16202A;">
-    <div style="height: 1px; background-color: #D6CAB4; margin-bottom: 32px;"></div>
-    <h1 style="font-size: 20px; font-weight: 400; color: #16202A; margin: 0 0 16px;">Trip Cancelled</h1>
+    <div style="padding: 4px 0 20px; text-align: center;">${emailLogoImg(28)}</div>
+    <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Trip Cancelled</h1>
     <p style="margin: 0 0 24px; font-size: 14px; color: #16202A;">${lead} You do not need to go.</p>
     <table style="width: 100%; border-collapse: collapse;">
       <tr>
@@ -3228,8 +3227,8 @@ export function buildDriverTripRemovedEmailHtml(data: DriverTripRemovedEmailData
 </head>
 <body style="margin: 0; padding: 0; background-color: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
   <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #16202A;">
-    <div style="height: 1px; background-color: #D6CAB4; margin-bottom: 32px;"></div>
-    <h1 style="font-size: 20px; font-weight: 400; color: #16202A; margin: 0 0 16px;">Trip removed from your list</h1>
+    <div style="padding: 4px 0 20px; text-align: center;">${emailLogoImg(28)}</div>
+    <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Trip removed from your list</h1>
     <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #16202A; word-wrap: break-word; overflow-wrap: anywhere;">Booking ${escapeHtml(data.bookingReference)} on ${escapeHtml(formattedDate)} at ${escapeHtml(data.pickupTime)} ${why}. You do not need to do anything.</p>
     <table style="width: 100%; border-collapse: collapse;">
       <tr>
@@ -3326,8 +3325,8 @@ export function buildDriverPartnerChangeEmailHtml(data: DriverPartnerChangeEmail
 </head>
 <body style="margin: 0; padding: 0; background-color: #EFE8DA; font-family: 'Inter', Arial, sans-serif;">
   <div style="max-width: 600px; margin: 0 auto; padding: 32px; color: #16202A;">
-    <div style="height: 1px; background-color: #D6CAB4; margin-bottom: 32px;"></div>
-    <h1 style="font-size: 20px; font-weight: 400; color: #16202A; margin: 0 0 16px;">Trip changed</h1>
+    <div style="padding: 4px 0 20px; text-align: center;">${emailLogoImg(28)}</div>
+    <h1 style="font-family: 'Inter', Arial, sans-serif; font-size: 24px; font-weight: 400; color: #16202A; text-align: center; margin: 0 0 24px;">Trip changed</h1>
     <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #16202A;">The partner changed this trip: ${changed}. You still have this trip; the details below are the new ones.</p>
     <table style="width: 100%; border-collapse: collapse;">${rows}
     </table>
@@ -3855,8 +3854,8 @@ export function buildClientChauffeurAssignedHtml(data: ClientChauffeurAssignedEm
           <tr>${
             carClass
               ? `
-            <td style="width: 148px; padding: 0 24px 0 0; vertical-align: middle;">
-              <img src="${base}/email/${carClass.file}.png" alt="${escapeHtml(model)}" width="148" style="display: block; width: 148px; height: auto; border: 0;" />
+            <td style="width: 112px; padding: 0 16px 0 0; vertical-align: middle;">
+              <img src="${base}/email/${carClass.file}.png" alt="" width="112" style="display: block; width: 112px; height: auto; border: 0;" />
             </td>`
               : ''
           }
@@ -3880,9 +3879,8 @@ export function buildClientChauffeurAssignedHtml(data: ClientChauffeurAssignedEm
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body style="margin: 0; padding: 0; background-color: ${BG};">
-  <div style="background-color: ${BG}; padding: 0; margin: 0; font-family: 'Inter', Arial, sans-serif;">
-    <div style="max-width: 600px; margin: 0 auto; padding: 24px 12px;">
-    <div style="background-color: ${PANEL}; border: 1px solid ${LINE}; border-radius: 12px;">
+  <div style="background-color: ${BG}; padding: 24px 12px; margin: 0; font-family: 'Inter', Arial, sans-serif;">
+    <div style="max-width: 600px; margin: 0 auto; background-color: ${PANEL}; border: 1px solid ${LINE}; border-radius: 12px;">
 
       <div style="padding: 36px 32px 20px; text-align: center;">${logo(22)}</div>
 
@@ -3926,7 +3924,6 @@ ${section(
         <div style="text-align: center; ${label} color: ${MUTE};">PRESTIGE IN EVERY MILE</div>
       </div>
 
-    </div>
     </div>
   </div>
 </body>

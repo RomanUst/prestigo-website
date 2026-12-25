@@ -9,6 +9,7 @@
  */
 import { Resend } from 'resend'
 import { CUSTOMER_REPLY_TO } from '@/lib/email'
+import { withEmailLayout } from '@/lib/email-layout'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -89,17 +90,15 @@ export function buildCorporateOperatorHtml(p: CorporateContactPayload): string {
   <title>Corporate Account Enquiry</title>
 </head>
 <body style="margin:0;padding:0;background:#EFE8DA;font-family:Arial,Helvetica,sans-serif">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:32px 16px">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px">
     <tr>
       <td align="center">
-        <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;padding:24px">
+        <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;padding:24px;word-break:break-word">
           <tr>
             <td>
               <!-- Header -->
-              <p style="margin:0 0 8px 0;font-family:'Fraunces',Georgia,serif;font-size:14px;color:#4F5B64;letter-spacing:0.15em;text-transform:uppercase">
-                PRESTIGO
-              </p>
-              <h1 style="margin:0 0 24px 0;font-family:'Fraunces',Georgia,serif;font-size:28px;color:#16202A;font-weight:300;line-height:1.1">
+              <div style="font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:22px;line-height:1;letter-spacing:7px;padding-left:7px;color:#16202A;text-align:center;margin:8px 0 16px 0">PRESTIGO</div>
+              <h1 style="margin:0 0 24px 0;font-family:'Inter',Arial,sans-serif;font-size:24px;color:#16202A;font-weight:400;line-height:1.2;text-align:center">
                 Corporate Account Enquiry
               </h1>
 
@@ -156,17 +155,15 @@ export function buildCorporateClientAckHtml(p: CorporateContactPayload): string 
   <title>Your enquiry is received</title>
 </head>
 <body style="margin:0;padding:0;background:#EFE8DA;font-family:Arial,Helvetica,sans-serif">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:32px 16px">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#EFE8DA;padding:24px 12px">
     <tr>
       <td align="center">
-        <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;padding:24px">
+        <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#F7F4EF;border:1px solid #D6CAB4;border-radius:12px;border-collapse:separate;padding:24px;word-break:break-word">
           <tr>
             <td>
               <!-- Header -->
-              <p style="margin:0 0 8px 0;font-family:'Fraunces',Georgia,serif;font-size:14px;color:#4F5B64;letter-spacing:0.15em;text-transform:uppercase">
-                PRESTIGO
-              </p>
-              <h1 style="margin:0 0 24px 0;font-family:'Fraunces',Georgia,serif;font-size:28px;color:#16202A;font-weight:300;line-height:1.1">
+              <div style="font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:22px;line-height:1;letter-spacing:7px;padding-left:7px;color:#16202A;text-align:center;margin:8px 0 16px 0">PRESTIGO</div>
+              <h1 style="margin:0 0 24px 0;font-family:'Inter',Arial,sans-serif;font-size:24px;color:#16202A;font-weight:400;line-height:1.2;text-align:center">
                 Your enquiry is received
               </h1>
 
@@ -204,7 +201,7 @@ function getResend(): Resend {
     if (!process.env.RESEND_API_KEY) {
       throw new Error('RESEND_API_KEY environment variable is not configured')
     }
-    _resend = new Resend(process.env.RESEND_API_KEY)
+    _resend = withEmailLayout(new Resend(process.env.RESEND_API_KEY))
   }
   return _resend
 }

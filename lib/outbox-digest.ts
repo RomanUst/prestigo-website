@@ -1,6 +1,7 @@
 import { Resend } from 'resend'
 import type { OutboxHealth } from '@/lib/outbox-admin-store'
 import { outboxEventLabel } from '@/lib/outbox-labels'
+import { withEmailLayout } from '@/lib/email-layout'
 
 // Daily owner digest (Phase 82, D-11, SYNC-05). Sent by the outbox sweep only when sync events
 // failed or are stuck. Counts, event-type labels and one admin link only: no outbox key, aggregate
@@ -139,7 +140,7 @@ ${shown.map((r) => `        <li style="${itemStyle}">${escapeHtml(r.label)}: ${r
 let _resend: Resend | null = null
 
 async function defaultSend(msg: DigestMessage, apiKey: string): Promise<unknown> {
-  if (!_resend) _resend = new Resend(apiKey)
+  if (!_resend) _resend = withEmailLayout(new Resend(apiKey))
   const { error } = await _resend.emails.send(msg)
   if (error) throw new Error('digest_send_failed')
   return null
