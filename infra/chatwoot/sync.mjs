@@ -619,6 +619,61 @@ async function ensureOwnerInboxMember(ctx, inboxId, ownerId) {
   return true
 }
 
+const escapeHtml = (t) => t.replace(/&(?!amp;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/**
+ * Fill an email layout with the operator's own Chatwoot message signature (markdown: images, links,
+ * bold, line breaks). The marker is the signature image URL without its query: a reply sent from the
+ * browser already contains it, so the layout adds nothing there and no email carries two signatures.
+ * @returns {string | null} null when the signature has no https image to recognise it by
+ */
+export function buildSignatureLayout(template, signature) {
+  const text = String(signature ?? '').trim()
+  const marker = text.match(/!\[[^\]]*\]\((https:\/\/[^\s)?"]+)/)?.[1]
+  // Liquid syntax inside a signature would be executed by the server: refuse it.
+  if (!marker || /\{\{|\{%/.test(text)) return null
+  const inline = (part) =>
+    escapeHtml(part)
+      .replace(/!\[([^\]]*)\]\((https:\/\/[^\s)]+)[^)]*\)/g, (_, alt, src) => {
+        const size = src.match(/cw_image_(width|height)=(\d+)(?:px)?/)
+        const style = size ? `${size[1]}: ${size[2]}px; max-width: 100%;` : 'max-width: 100%;'
+        return `<img src="${src}" alt="${alt}" style="${style}" />`
+      })
+      .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)[^)]*\)/g, '<a href="$2">$1</a>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\\([\\`*_{}[\]()#+\-.!|~])/g, '$1')
+      .replace(/\\?\n/g, '<br />\n')
+  const html = text
+    .split(/\n\s*\n/)
+    .map((block) => `<p>${inline(block.trim())}</p>`)
+    .join('\n      ')
+  return template.replaceAll('%%SIGNATURE_MARKER%%', () => marker).replaceAll('%%SIGNATURE%%', () => html)
+}
+
+/**
+ * Email layout (signature) of a managed email inbox. Chatwoot wraps every reply sent from that
+ * inbox in it, whichever client the operator used (the mobile app has no signature support).
+ * `branded_email_layout` is returned only by GET /inboxes/:id, and only while the account feature
+ * flag branded_email_templates is on, so a missing key means "flag off": warn and write nothing.
+ * @returns {Promise<'updated' | 'unchanged' | 'skipped'>}
+ */
+async function syncEmailLayout(ctx, entry, inboxId) {
+  const skip = (reason) => {
+    ctx.log(`  skipped: inbox ${entry.name} email layout (${reason})`)
+    return 'skipped'
+  }
+  const live = await ctx.client.request('GET', `/inboxes/${inboxId}`)
+  if (!live || !('branded_email_layout' in live)) return skip('account feature branded_email_templates is off')
+  const template = readFileSync(path.join(ctx.configDir, entry.email_layout), 'utf8')
+  const profile = await ctx.client.request('GET', '/api/v1/profile')
+  const want = buildSignatureLayout(template, profile?.message_signature)
+  if (want === null) return skip('the profile message signature is empty or has no image')
+  if (live.branded_email_layout === want) return 'unchanged'
+  ctx.log(`  [update] inbox ${entry.name}: email layout`)
+  await ctx.mutate('PATCH', `/inboxes/${inboxId}`, { branded_email_layout: want })
+  return 'updated'
+}
+
 async function syncInboxes(ctx) {
   const counts = emptyCounts()
   const config = ctx.read('inboxes.json')
@@ -702,6 +757,11 @@ async function syncInboxes(ctx) {
     if (await ensureOwnerInboxMember(ctx, have.id, ownerId)) {
       ctx.log(`  [update] inbox ${entry.name}: owner member`)
       changed = true
+    }
+    if (entry.email_layout) {
+      const layout = await syncEmailLayout(ctx, entry, have.id)
+      if (layout === 'updated') changed = true
+      if (layout === 'skipped') counts.skipped++
     }
     if (changed) counts.update++
     else counts.unchanged++

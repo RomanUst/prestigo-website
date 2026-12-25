@@ -16,6 +16,7 @@ import {
 } from '../infra/chatwoot/lib/client.mjs'
 import {
   buildInboxRefs,
+  buildSignatureLayout,
   expandAutomationRules,
   featureState,
   isValidWindowDelay,
@@ -31,6 +32,8 @@ const FAKE_TOKEN = 'tok_SECRET_0123456789abcdef'
 const FAKE_HMAC = 'hmac_SECRET_fedcba9876543210'
 const BASE = 'https://chat.example.test'
 const OWNER_ID = 7
+const FAKE_SIGNATURE_IMAGE = 'https://chat.example.test/rails/active_storage/blobs/redirect/abc--1/sign.png'
+const FAKE_SIGNATURE = `![](${FAKE_SIGNATURE_IMAGE}?cw_image_height=96px)\n\n+420 000 000 000 · [example.test](https://example.test)`
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 const readConfig = (name: string) => JSON.parse(readFileSync(join(REPO_ROOT, 'infra/chatwoot', name), 'utf8'))
@@ -53,6 +56,8 @@ interface FakeOptions {
   rejectWindowRules?: boolean
   /** Account payload feature map (absent by default, like the unverified real payload). */
   features?: Record<string, boolean> | string[]
+  /** The token owner's message signature (markdown). */
+  signature?: string
 }
 
 /** In-memory Chatwoot: state keyed by resource, every request recorded. */
@@ -93,7 +98,7 @@ function createFakeChatwoot(options: FakeOptions = {}) {
 
     let m: RegExpMatchArray | null
 
-    if (p === '/profile' && method === 'GET') return json({ id: OWNER_ID, name: 'Owner' })
+    if (p === '/profile' && method === 'GET') return json({ id: OWNER_ID, name: 'Owner', message_signature: options.signature ?? FAKE_SIGNATURE })
     if (p === '' && method === 'GET') return json(state.account)
     if (p === '' && method === 'PATCH') return json(Object.assign(state.account, body))
 
@@ -634,6 +639,61 @@ describe('runSync inboxes', () => {
   })
 })
 
+describe('runSync email layout (signature)', () => {
+  const TEMPLATE = readFileSync(join(REPO_ROOT, 'infra/chatwoot/email-layouts/signature.html'), 'utf8')
+  const LAYOUT = buildSignatureLayout(TEMPLATE, FAKE_SIGNATURE) as string
+  const inboxes = (flagOn: boolean) => [
+    { id: 11, name: 'Email info@', channel_type: 'Channel::Email', ...(flagOn ? { branded_email_layout: null } : {}) },
+    { id: 12, name: 'Email bookings@', channel_type: 'Channel::Email', ...(flagOn ? { branded_email_layout: null } : {}) },
+    { id: 13, name: 'WhatsApp', channel_type: 'Channel::Whatsapp' },
+    { id: 14, name: 'Telegram', channel_type: 'Channel::Telegram' },
+  ]
+  const layoutWrites = (requests: Req[]) =>
+    requests.filter((r) => r.method !== 'GET' && r.body && 'branded_email_layout' in Object(r.body))
+
+  it('flag on: writes the layout to the two email inboxes only, rerun writes nothing', async () => {
+    const fake = createFakeChatwoot({ inboxes: inboxes(true) })
+    await sync(fake, { only: ['inboxes'] })
+    expect(layoutWrites(fake.requests).map((r) => r.path)).toEqual(['/inboxes/11', '/inboxes/12'])
+    for (const r of layoutWrites(fake.requests)) expect(r.body).toEqual({ branded_email_layout: LAYOUT })
+    fake.requests.length = 0
+    await sync(fake, { only: ['inboxes'] })
+    expect(fake.requests.filter((r) => r.method !== 'GET')).toEqual([])
+  })
+
+  it('flag off: reports the skip and never sends the layout', async () => {
+    const fake = createFakeChatwoot({ inboxes: inboxes(false) })
+    const lines = await sync(fake, { only: ['inboxes'] })
+    expect(layoutWrites(fake.requests)).toEqual([])
+    expect(lines.filter((l: string) => l.includes('branded_email_templates is off'))).toHaveLength(2)
+  })
+
+  it('--dry-run prints the plan and only reads', async () => {
+    const fake = createFakeChatwoot({ inboxes: inboxes(true) })
+    const lines = await sync(fake, { only: ['inboxes'], dryRun: true })
+    expect(fake.requests.every((r) => r.method === 'GET')).toBe(true)
+    expect(lines.filter((l: string) => l.includes('email layout'))).toHaveLength(2)
+  })
+
+  it('builds the layout from the profile signature: image size, link, guard marker, one content slot', () => {
+    expect(LAYOUT).toContain(`<img src="${FAKE_SIGNATURE_IMAGE}?cw_image_height=96px" alt="" style="height: 96px; max-width: 100%;" />`)
+    expect(LAYOUT).toContain('<p>+420 000 000 000 · <a href="https://example.test">example.test</a></p>')
+    expect(LAYOUT).toContain(`{% unless content_for_layout contains "${FAKE_SIGNATURE_IMAGE}" %}`)
+    expect(LAYOUT.match(/\{\{\s*content_for_layout\s*\}\}/g)).toHaveLength(1)
+    expect(LAYOUT).not.toContain('%%')
+  })
+
+  it('refuses a signature without an image or with template syntax, and writes nothing', async () => {
+    for (const signature of ['', 'Roman', `![](${FAKE_SIGNATURE_IMAGE}) {{ account.name }}`]) {
+      expect(buildSignatureLayout(TEMPLATE, signature)).toBeNull()
+    }
+    const fake = createFakeChatwoot({ inboxes: inboxes(true), signature: 'Roman' })
+    const lines = await sync(fake, { only: ['inboxes'] })
+    expect(layoutWrites(fake.requests)).toEqual([])
+    expect(lines.filter((l: string) => l.includes('has no image'))).toHaveLength(2)
+  })
+})
+
 describe('runSync automation', () => {
   it('skips rules whose inbox does not exist, resolves a renamed Telegram inbox, paginates listing', async () => {
     const fake = createFakeChatwoot({ inboxes: [telegramInbox()] })
@@ -976,7 +1036,7 @@ describe('runSync dashboardApps (84-06 tracer)', () => {
 
 describe('full run', () => {
   it('second full run is a no-op and the first run never prints a secret', async () => {
-    const fake = createFakeChatwoot({ inboxes: [...emailInboxes(), telegramInbox(), whatsappInbox(), driversInbox()] })
+    const fake = createFakeChatwoot({ inboxes: [...emailInboxes().map((i) => ({ ...i, branded_email_layout: null })), telegramInbox(), whatsappInbox(), driversInbox()] })
     const spies = (['log', 'info', 'warn', 'error'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}))
 
     const first = await sync(fake)
