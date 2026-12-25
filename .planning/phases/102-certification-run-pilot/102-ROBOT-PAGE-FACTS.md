@@ -244,3 +244,21 @@ Not attached, on purpose:
 Tooling notes for the next time: the report page has one notes field, one file input and one Save button per
 needs-review check, in page order; the note is saved with Save, the file is saved on upload; element references of the
 file inputs stayed the same across saves.
+
+## Meet and greet and name sign link: code fix and re-run (2026-12-25, afternoon)
+
+- Code: PR #201 (merge `9cf03a56`), live. `lib/gnet-reservation-content.ts` reads `locations.<leg>.meetAndGreet`
+  (GNet sends the text `True` / `False`) and the top-level `namesignURL`; both become fixed first lines of the
+  driver-visible pickup (or drop-off) note. No migration.
+- Re-run of one scenario, "Airport pickup through the full lifecycle": new report
+  `6e46a11c-3c14-42d7-96c2-420224eb8cc5`, test booking `PRG-20261225-D53860`, all seven statuses delivered, CLOSE 16:16.
+  Report: Needs review; blocking 96 pass / 0 fail / 12 review / 14 not run; warning 33 pass / 4 warnings / 4 review /
+  3 not run.
+- Seen live: the dispatch panel and the driver trip screen (expanded sheet) both show the meet and greet line and the
+  name sign link; the driver screen also shows the name sign text.
+- Attached on the new report: FI-4 (airport), FI-31 and FI-32 of this scenario, each a note and a screenshot
+  (FI-32: the driver trip screen). Notes and files of the other checks were carried over by GNet.
+- Still open: the second FI-31 check sits in the "FBO / private jet pickup" scenario, whose booking predates the fix
+  (no note, no proof). A new warning FI-16 "No driver change was made during the run" appeared because this re-run
+  did not change the driver. The dispatch panel still shows the site's own "Meet & greet" extra as a dash above the
+  note; a reviewer may read that row first.
