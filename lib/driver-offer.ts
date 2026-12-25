@@ -10,6 +10,7 @@
 
 import { sendDriverDeclineNotification } from '@/lib/email'
 import { sendDriverAcceptedTripEmail } from '@/lib/driver-accept-email'
+import { sendClientChauffeurAssignedNotice } from '@/lib/client-chauffeur-email'
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 
@@ -73,6 +74,12 @@ function buildEffects(supabase: ServiceClient, assignment: AssignmentRef, action
       await sendDriverAcceptedTripEmail(assignment.id)
     } catch (err) {
       console.error('[driver-accept]:', err)
+    }
+    // Accepted: tell the client of a site booking who drives and in which car (Backlog 999.14).
+    try {
+      await sendClientChauffeurAssignedNotice(assignment.id)
+    } catch (err) {
+      console.error('[client-chauffeur]:', err)
     }
   }
 }
