@@ -230,4 +230,31 @@ describe('BookingsWorkspace — KPI decoupling guard (Phase 65 Plan 04, DISP-04/
     expect(screen.getByText('5')).toBeDefined()
     expect(screen.getByText(/^3\s000 CZK$/)).toBeDefined()
   })
+
+  // A page left open kept the numbers of the moment it was opened: a booking created later was missing from the week.
+  it('reads both cards again when the page comes back on screen', async () => {
+    const fetchMock = stubFetch()
+    const { default: BookingsWorkspace } = await import('@/components/admin/BookingsWorkspace')
+    render(<BookingsWorkspace initialView="list" initialCalendarView="week" />)
+
+    const kpi = () => fetchMock.mock.calls.map(([url]) => url as string).filter(u => isKpiTodayUrl(u) || isKpiWeekUrl(u))
+    await waitFor(() => expect(kpi()).toHaveLength(2))
+
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(kpi()).toHaveLength(4))
+    for (const url of kpi()) expect(new URL(url, 'http://x').searchParams.get('test')).toBe('hide')
+  })
+
+  it('asks for the Prague week from Monday to Sunday', async () => {
+    const fetchMock = stubFetch()
+    const { default: BookingsWorkspace } = await import('@/components/admin/BookingsWorkspace')
+    render(<BookingsWorkspace initialView="list" initialCalendarView="week" />)
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => typeof url === 'string' && isKpiWeekUrl(url))).toBe(true))
+    const week = kpiRange(fetchMock.mock.calls.map(([url]) => url as string).find(isKpiWeekUrl)!)!
+    const day = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay()
+    expect(day(week.start!)).toBe(1)
+    expect(day(week.end!)).toBe(0)
+    expect((Date.parse(week.end!) - Date.parse(week.start!)) / 86_400_000).toBe(6)
+  })
 })

@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { Search } from 'lucide-react'
 import { KPICard } from '@/components/admin/KPICard'
 import { REVENUE_STATUSES, type BookingStatus } from '@/lib/booking-status'
+import { getPragueTodayISO, shiftIsoDate } from '@/lib/prague-date'
 import BookingsTable from '@/components/admin/BookingsTable'
 import { BookingPanelProvider } from '@/components/admin/BookingPanelProvider'
 import { ManualBookingForm } from '@/components/admin/ManualBookingForm'
@@ -22,23 +23,15 @@ import {
 // not keep polling. No wrapper below adds a transform, filter, will-change or contain: the side panel is
 // position: fixed and any of those would turn the wrapper into its containing block (Pitfall 6).
 
-function getMonday(date: Date): string {
-  const d = new Date(date)
-  const day = d.getDay()
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-  d.setDate(diff)
-  return d.toISOString().split('T')[0]
+// The week runs Monday to Sunday in Prague, whatever the clock of the office computer or phone says.
+function pragueWeek(today: string): { monday: string; sunday: string } {
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay()
+  const monday = shiftIsoDate(today, weekday === 0 ? -6 : 1 - weekday)
+  return { monday, sunday: shiftIsoDate(monday, 6) }
 }
 
-function getSunday(date: Date): string {
-  const monday = new Date(date)
-  const day = monday.getDay()
-  const diff = monday.getDate() - day + (day === 0 ? -6 : 1)
-  monday.setDate(diff)
-  const sunday = new Date(monday)
-  sunday.setDate(monday.getDate() + 6)
-  return sunday.toISOString().split('T')[0]
-}
+// The two cards are read again this often while the page is on screen.
+const KPI_REFRESH_MS = 60_000
 
 const TABS: { value: AdminBookingsView; label: string }[] = [
   { value: 'list', label: 'List' },
@@ -246,11 +239,11 @@ export default function BookingsWorkspace({
     tabRefs.current[next]?.focus()
   }, [switchView])
 
-  useEffect(() => {
-    const now = new Date()
-    const todayISO = now.toISOString().split('T')[0]
-    const mondayISO = getMonday(now)
-    const sundayISO = getSunday(now)
+  // Both cards are read again after a booking is created, when the page comes back on screen and once a minute
+  // while it stays there: a page left open on a phone used to keep the numbers of the moment it was opened.
+  const loadKpis = useCallback(() => {
+    const todayISO = getPragueTodayISO()
+    const { monday: mondayISO, sunday: sundayISO } = pragueWeek(todayISO)
 
     // Today's bookings count
     // Only real trips count (REVENUE_STATUSES): cancelled, unpaid, pending and no-show stay out of the KPIs.
@@ -278,6 +271,23 @@ export default function BookingsWorkspace({
       })
       .catch(() => {})
   }, [])
+
+  // On mount and after every created booking (refreshKey).
+  useEffect(() => {
+    loadKpis()
+  }, [loadKpis, refreshKey])
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') loadKpis()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    const timer = window.setInterval(onVisible, KPI_REFRESH_MS)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.clearInterval(timer)
+    }
+  }, [loadKpis])
 
   // DISP-02: read the persisted dispatch-horizon default once on mount, in a
   // dedicated fetch decoupled from the two KPI fetches above (D-05) and from
