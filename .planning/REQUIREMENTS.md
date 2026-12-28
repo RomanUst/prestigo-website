@@ -36,13 +36,14 @@
 - [ ] **API-07**: The API tells the app the minimum supported app version.
 - [ ] **API-08**: A store reviewer signs in with a fixed demo login on a test driver and always finds one open offer, one upcoming ride and one ride ready to start; those demo rides send no client email, place no card hold and send nothing to GNet.
 - [ ] **API-09**: The web cabinet behaves exactly as before the API was added.
+- [ ] **API-10**: The app sends the car's position during a partner trip through the API, under the same rules as the web trip screen (only in the allowed trip stages, nothing stored that the web does not store).
 
 ### App core (APP)
 
 - [ ] **APP-01**: A driver signs in to the app with his email and the code from the email.
 - [ ] **APP-02**: A driver sees his open offers and accepts or declines one in the app.
 - [ ] **APP-03**: A driver sees his upcoming and past rides in the app.
-- [ ] **APP-04**: A driver runs a trip in the app one step at a time (on my way, arrived, passenger on board, completed), with stop marks, the no-show request and the cash confirmation where they apply.
+- [ ] **APP-04**: A driver runs a trip in the app one step at a time (on my way, arrived, passenger on board, completed), with stop marks, the no-show request, the cash confirmation, the trip note and the acknowledgement of a partner's change where they apply.
 - [ ] **APP-05**: A driver sees the passengers of a trip, and their phone numbers from one hour before pickup, and can call or message from the app.
 - [ ] **APP-06**: A driver opens navigation to the pickup or the destination in Google Maps or Waze from the app.
 - [ ] **APP-07**: A driver shows the full-screen name sign from the app, also without a connection.
@@ -51,6 +52,7 @@
 - [ ] **APP-10**: A driver with an app version that is too old sees a screen that sends him to the update.
 - [ ] **APP-11**: A driver finds the privacy text for drivers in the app and can ask from the app to have his account deleted.
 - [ ] **APP-12**: While the trip screen is open during a partner trip, the app sends the car's position, with a clear explanation to the driver before the phone asks for permission.
+- [ ] **APP-13**: A driver sees his own profile in the app (name, phone, email, car and plate) as in the web cabinet, and can sign out.
 
 ### Alerts (PUSH)
 
@@ -106,6 +108,7 @@ Deferred, not in this roadmap.
 | Driver self-registration or social sign-in | Drivers are added by the office |
 | Automatic steps by geofence | Wrong steps would reach partners and charges |
 | Built-in turn-by-turn navigation | Drivers use Google Maps or Waze |
+| Map on the trip screen in release 1 | Owner decision 2026-12-28: no map; the driver opens Google Maps or Waze from the trip screen. A map can come as an update |
 | Analytics or advertising SDKs | No need; they complicate the privacy forms |
 | Tablet, CarPlay, watch versions | Not asked for |
 | Prices or the order source in the app | Standing rule: drivers never see them |
@@ -113,16 +116,63 @@ Deferred, not in this roadmap.
 
 ## Traceability
 
-Filled in when the roadmap is created.
+Filled in when the roadmap was created (2026-12-26). Each requirement belongs to exactly one phase.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| FND-01 | Phase 103 | Pending |
+| FND-02 | Phase 103 | Pending |
+| FND-03 | Phase 103 | Pending |
+| FND-04 | Phase 103 | Pending |
+| FND-05 | Phase 103 | Pending |
+| FND-06 | Phase 103 | Pending |
+| API-01 | Phase 104 | Pending |
+| API-02 | Phase 104 | Pending |
+| API-03 | Phase 104 | Pending |
+| API-04 | Phase 104 | Pending |
+| API-05 | Phase 104 | Pending |
+| API-06 | Phase 104 | Pending |
+| API-07 | Phase 104 | Pending |
+| API-08 | Phase 104 | Pending |
+| API-09 | Phase 104 | Pending |
+| API-10 | Phase 104 | Pending |
+| APP-01 | Phase 105 | Pending |
+| APP-02 | Phase 105 | Pending |
+| APP-03 | Phase 105 | Pending |
+| APP-04 | Phase 105 | Pending |
+| APP-05 | Phase 105 | Pending |
+| APP-06 | Phase 105 | Pending |
+| APP-07 | Phase 105 | Pending |
+| APP-08 | Phase 105 | Pending |
+| APP-09 | Phase 105 | Pending |
+| APP-10 | Phase 105 | Pending |
+| APP-11 | Phase 105 | Pending |
+| APP-12 | Phase 105 | Pending |
+| APP-13 | Phase 105 | Pending |
+| PUSH-01 | Phase 106 | Pending |
+| PUSH-02 | Phase 106 | Pending |
+| PUSH-03 | Phase 106 | Pending |
+| PUSH-04 | Phase 106 | Pending |
+| PUSH-05 | Phase 106 | Pending |
+| PUSH-06 | Phase 106 | Pending |
+| PUSH-07 | Phase 106 | Pending |
+| REL-01 | Phase 107 | Pending |
+| REL-02 | Phase 107 | Pending |
+| REL-03 | Phase 107 | Pending |
+| REL-04 | Phase 107 | Pending |
+| REL-05 | Phase 107 | Pending |
+| REL-06 | Phase 107 | Pending |
+| BG-01 | Phase 107.1 | Pending |
+| BG-02 | Phase 107.1 | Pending |
+| BG-03 | Phase 107.1 | Pending |
+| BG-04 | Phase 107.1 | Pending |
+| BG-05 | Phase 107.1 | Pending |
 
 **Coverage:**
-- v1 requirements: 45 total
-- Mapped to phases: 0
-- Unmapped: 45
+- v1 requirements: 47 total
+- Mapped to phases: 47
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-26*
-*Last updated: 2026-12-26 after initial definition*
+*Last updated: 2026-12-26 after roadmap creation (traceability filled)*

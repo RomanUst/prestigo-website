@@ -10,10 +10,40 @@
 - ✅ **v4.0 Helpdesk + CRM** — Phases 76-85 (shipped 2026-11-02; 78/79 parked in backlog)
 - ✅ **v5.0 Payments, Quotes & Day Trips** — Phases 86-94 (shipped 2026-12-03)
 - ✅ **v6.0 GNet Farm In Certification** — Phases 95-102 (closed 2026-12-25 by owner override; 102 parked in backlog 999.16)
-- 🚧 **v7.0 Mobile App (App Store + Google Play)** — Phases 103-107 (in progress)
+- 🚧 **v7.0 Mobile App (App Store + Google Play)** — Phases 103-107.1 (in progress)
 - 📋 **v8.0 Events: Fleet Coordination for Conferences** — Phases 108-118 (planned; starts once the first v7.0 app version is submitted; draft scope: `milestones/v8.0-DRAFT-CONTEXT.md`)
 
 ## Phases
+
+### 🚧 v7.0 Mobile App (App Store + Google Play) (In Progress)
+
+**Milestone Goal:** Drivers install Prestigo from the App Store and Google Play and run every trip in it, with alerts and position that keep working when the phone is locked.
+
+**Two releases:** Phases 103-107 ship release 1 (first submission about 1 March 2027): the driver app with native alerts and position while the trip screen is open, no background location. Phase 107.1 ships release 2 as an update: position with the phone locked and trip steps queued without signal.
+
+**Phase Numbering:** Integer phases continue from v6.0 (last phase 102). Phases 108-118 are reserved for v8.0 Events, so the release 2 work takes 107.1 (planned work, not an urgent insertion) and 108 stays the first v8.0 phase. Phases 78, 79 and 102 stay parked in the Backlog.
+
+- [ ] **Phase 103: Store Accounts & App Foundation** - Both company store accounts are ready to publish, a signed build from this repository runs on a real iPhone and Android phone, and the website is untouched by it
+- [ ] **Phase 104: Driver API** - Everything a driver reads and does in the cabinet is available to the app through a token-only API under the same rules, with a demo login for store reviewers
+- [ ] **Phase 105: Driver App Core** - A driver signs in and runs a whole trip in the app, with passengers, navigation, name sign, help chat and position on partner trips
+- [ ] **Phase 106: Alerts (Release 1)** - A driver's phone alerts him to offers, changes, cancellations and reminders with the app closed, and the office sees whether he saw them
+- [ ] **Phase 107: Beta, Review & Release 1** - Own drivers try it on real trips, both stores approve it, drivers install it, and the May fallback date is written down
+- [ ] **Phase 107.1: Position with the Phone Locked & Work Without Signal (Release 2)** - Partner trips keep sending position with the phone locked, and trip steps tapped without signal arrive once and in order
+
+**Milestone-wide guardrails (apply to every phase):**
+- **The web cabinet keeps working unchanged and is the fallback.** A change under `app/(internal)/driver` or `lib/driver-cabinet` is checked against both the cabinet and the app.
+- **Status changes stay on the single writer** (`advance_booking_status`); the app gets no second status path.
+- **The app talks only to a new bearer-only `/api/driver/v1/*`.** It never reads or sets a cookie, and the CSRF/Origin rules of the cabinet routes are not loosened.
+- **Drivers never see client prices or the order source**, not in the app, the API or an alert.
+- **No background-location permission or mode in any release 1 build**, test builds included.
+- **The app folder is isolated from the site's build, tests and linter in the same commit that adds it**, or the next merge to `main` can break the production deploy.
+- **Next DB migration is 126.**
+- **Security-relevant phases (commit with `security:` prefix per CLAUDE.md):** 104 and 106. Security work in any other phase follows the same CLAUDE.md rule.
+- **The May 2027 event never depends on store approval.** Drivers can work it from the web cabinet.
+- **First submission about 1 March 2027.** v8.0 starts at that submission and does not wait for approval.
+- **Owner facts:** drivers' phones are about half iPhone, half Android, so both are tested equally; for waiting and no-show the time a step reaches the server counts, and the time of the tap is evidence only.
+
+**Execution order:** 103 → 104 → 105 → 106 → 107 → 107.1. Phase 105 can start on sign-in while 104 finishes the reads, and the server half of 106 can run beside 105. No release 2 permission or native code goes into a build before release 1 is approved. v8.0 Phase 108 may overlap 107.1.
 
 <details>
 <summary>✅ v6.0 GNet Farm In Certification (Phases 95-102) — CLOSED 2026-12-25 (override)</summary>
@@ -146,6 +176,112 @@ See [milestones/v2.2-ROADMAP.md](milestones/v2.2-ROADMAP.md) for full phase deta
 
 </details>
 
+## Phase Details
+
+Detail sections for the active milestone v7.0 (Phases 103-107 and 107.1). Parser note: the `### Phase N:` headers below are read by downstream tools.
+
+### Phase 103: Store Accounts & App Foundation
+
+**Goal**: The company can publish on both stores, and a signed build from this repository runs on a real iPhone and a real Android phone without changing anything on the website.
+**Depends on**: Nothing (first phase of v7.0; builds on the live site and driver cabinet)
+**Requirements**: FND-01, FND-02, FND-03, FND-04, FND-05, FND-06
+**Success Criteria** (what must be TRUE):
+  1. In App Store Connect and Play Console nothing is pending: agreements accepted, organisation and EU trader status verified, Apple membership valid past the summer of 2027, Google's production release open to the account; the seller name (chelautotrans s.r.o.) and the app name are settled.
+  2. A signed build made in the cloud installs on a real iPhone from TestFlight and on a real Android phone from Play internal testing.
+  3. With the app folder in the repository, the site's production build, tests and linter run as before, and a change to the app alone does not deploy the site.
+  4. A test crash on a phone shows up for the team with the app version and the device model, and with no passenger name, phone, address or trip link.
+  5. The owner has one list of signing keys, certificates and store credentials (where each is kept, when it expires) and one list of every piece of driver and passenger data the app handles.
+
+**Plans**: TBD
+**Research before planning**: Whether Expo SDK 59 is stable with a cloud build image (else 58.1.5 and one upgrade after release 1); the shared contract folder through the app bundler (Metro); how to build a staging target (the migrations cannot build a database from zero); 16 KB page support of the native libraries.
+**Owner actions**: The account checks in both consoles and any verification they ask for.
+**Planning notes**: Layout from research: `apps/driver/` (the app; imports only from `shared/`, never from `lib/`) and `shared/driver-api/` (the contract used by both sides); no npm workspaces (the app needs a newer React than the site pins). Isolation edits: `tsconfig.json`, `vitest.config.ts`, `eslint.config.mjs`, `.vercelignore` (never `shared/`) plus a Vercel ignored-build step; build the app from a clean checkout. Add key and certificate file types to `.gitignore` and the pre-commit secret scan. Throwaway spikes on real phones: a test push, the help chat in a web view, locked-screen position (informs Phase 107.1). Later phases keep the data list up to date; Phase 107 fills the store forms from it. Apple unlisted distribution is decided (install from a link). Links that open the app are deferred (FUT-01), so the `.well-known` matcher change the research lists is not part of this phase.
+
+### Phase 104: Driver API
+
+**Goal**: Everything a driver can read and do in the web cabinet is available to the app through a token-only API, under the same rules, while the cabinet behaves as before.
+**Depends on**: Phase 103 (app folder and shared contract proven, staging decided)
+**Requirements**: API-01, API-02, API-03, API-04, API-05, API-06, API-07, API-08, API-09, API-10
+**Success Criteria** (what must be TRUE):
+  1. A driver signs in with the emailed code and stays signed in on that phone while he keeps using it; once he signs out or the office disables him, that phone gets nothing more. A browser's cabinet cookie opens nothing in this API.
+  2. The app receives the same offers, rides and trip view as the cabinet (no client price, no order source, passenger phones only from one hour before pickup) and can send every trip action: accept or decline, each step, stop marks, no-show request, partner-change acknowledgement, cash confirmation and trip note.
+  3. An action sent again after a lost answer happens once and is answered as the first time; the office sees for each step both the time of the driver's tap and the time it reached the server, and waiting and no-show still count from arrival.
+  4. A store reviewer signs in with the fixed demo login on any day and finds one open offer, one upcoming ride and one ride ready to start; using them sends no client email, places no card hold and sends nothing to GNet. The fixed code opens no other account and does not work when switched off.
+  5. The web cabinet behaves exactly as before, and the API tells the app the oldest app version still supported.
+
+**Plans**: TBD
+**Security-relevant**: yes — commit with `security:` prefix. A new sign-in surface, bearer sessions, a fixed demo code and new write routes.
+**Research before planning**: Which side effects a test booking still has (client email, CRM sync, calendar) before demo rides are built on it; how the reviewer reaches the position screen and permission prompt on a demo ride that is not a GNet booking.
+**Planning notes**: Every route gets a rate-limit key (a missing key allows everything), keyed by session as well as IP. Migration 126: session columns (`client`, `app_version`, `last_seen_at`), `driver_devices`, step event record; sliding expiry for app sessions (today a session ends 30 days after sign-in). Move the trip view loader out of `TripScreenForToken.tsx` and share view models with the cabinet (the largest regression risk). The step endpoint takes an idempotency key (`action_id`) and the age of the tap from the first release, because the request schema is strict and installed apps cannot be changed later. Also build the position route that APP-12 (Phase 105) needs; no API requirement names it. After this phase the API changes only by adding. New tables that reference bookings or assignments are added to the GNet test purge functions. Apply the migration before any store build reaches drivers.
+
+### Phase 105: Driver App Core
+
+**Goal**: A driver runs a whole trip in the app on iPhone or Android, from signing in to completing it, without opening the web cabinet.
+**Depends on**: Phase 104 (can start on sign-in while the reads are finished)
+**Requirements**: APP-01, APP-02, APP-03, APP-04, APP-05, APP-06, APP-07, APP-08, APP-09, APP-10, APP-11, APP-12, APP-13
+**Success Criteria** (what must be TRUE):
+  1. A driver signs in with the emailed code, accepts or declines an open offer, sees his upcoming and past rides, and can sign out.
+  2. He runs a trip one step at a time (on my way, arrived, passenger on board, completed) with stop marks, the no-show request, the cash confirmation, the trip note and the partner-change acknowledgement where they apply; he sees the passengers, can call or message them from one hour before pickup, and opens Google Maps or Waze to the pickup or destination.
+  3. Without a connection he can still read his rides and show the full-screen name sign; a step that could not be sent is shown as not sent, with a retry, and is never silently lost.
+  4. From the app he reaches the office in the help chat, reads the privacy text for drivers and asks for his account to be deleted (the office receives the request); on a version that is too old he sees a screen that sends him to the update.
+  5. On a partner trip with the trip screen open, the app explains why before the phone asks for location, and the car's position reaches the server while the screen stays open.
+
+**Plans**: TBD
+**UI hint**: yes
+**Planning notes**: Native screens, not a web wrapper (Apple guideline 4.2); a web view only for the help chat. The server decides start time, phone visibility, money and allowed actions; the app shows what it is told. Build the parity checklist from the cabinet's route and component files, not from memory. Foreground location permission only. The driver privacy text is also published on the site (new English site strings need all locales, per CLAUDE.md). The app is in English, with its strings in one file. No analytics or advertising SDKs. Send an early external TestFlight build so account and compliance problems surface early.
+
+### Phase 106: Alerts (Release 1)
+
+**Goal**: A driver learns of a new, changed or cancelled trip on his phone even with the app closed, and the office knows whether he saw it.
+**Depends on**: Phase 105 (tapping an alert needs the screens; the server half can run beside 105)
+**Requirements**: PUSH-01, PUSH-02, PUSH-03, PUSH-04, PUSH-05, PUSH-06, PUSH-07
+**Success Criteria** (what must be TRUE):
+  1. With the app closed, both an iPhone and an Android phone alert the driver to a new offer, a changed trip and a cancelled trip, and remind him before a trip.
+  2. Tapping an alert opens the offer or trip it is about.
+  3. In the admin the office sees for each alert whether it was sent, accepted by Apple or Google, and seen or opened by the driver, and is warned when an offer or a change has not been seen in time.
+  4. A driver who uses both the web cabinet and the app gets one alert per event.
+  5. A disabled or signed-out driver gets no alert, and an alert on a locked screen shows no passenger name or phone number.
+
+**Plans**: TBD
+**UI hint**: yes
+**Security-relevant**: yes — commit with `security:` prefix. Device registration, and what reaches a lock screen or a former driver's phone.
+**Research before planning**: Delivery receipts of the push service, Android notification channels, phone makers that stop background apps.
+**Owner decisions before planning**: Who gets the "not seen" warning, how, and after how many minutes; the reminder times; whether "seen or opened" plus the warning is enough as delivery tracking (no receipt from the phone itself in release 1).
+**Planning notes**: One sender: fan out inside `sendDriverPush` (today it selects by driver only, without checking that he is still enabled); device rows are tied to the session and deleted with it. An office cancel of a direct booking and the 24 h / 2 h reminders send no push today. Email stays as the second channel; an alert is only a hint and the app re-reads the server on every open. Fix Android channel sound and importance before the first beta (they cannot be changed later). PUSH-06 needs an explicit rule for web alerts against app alerts (the researchers disagreed on it).
+
+### Phase 107: Beta, Review & Release 1
+
+**Goal**: Both stores approve the app, Prestigo's drivers have it on their phones, and the May 2027 event has a written fallback.
+**Depends on**: Phase 105, Phase 106
+**Requirements**: REL-01, REL-02, REL-03, REL-04, REL-05, REL-06
+**Success Criteria** (what must be TRUE):
+  1. Prestigo's own drivers use test builds on real trips, on both iPhone and Android, for one to two weeks before submission, and each problem they report is fixed or consciously left.
+  2. Both store pages are complete: description, screenshots with demo data and no prices, privacy labels and data safety form that match the data list, review notes with a demo login that works on a clean phone.
+  3. The submitted release has no background-location permission or mode, and no phone offers "allow all the time".
+  4. The app is approved: it is available on Google Play and, by a direct link, on the App Store.
+  5. A driver installs the app and allows alerts and location by following the short guide (with the battery settings of common Android makes), and a written go / no-go date says when the May event runs on the web cabinet instead.
+
+**Plans**: TBD
+**Owner decisions before planning**: The go / no-go date (write it at the start of the phase, not after a rejection); whether subcontractor drivers install the app.
+**Planning notes**: Submit about 1 March 2027 with room for two rejection rounds, iOS and Android a few days apart. File Apple's unlisted request together with the submission; a build in a beta state is declined. Re-read the official store pages before filling the forms. Dates to check against: Google precise-location declaration 2027-01-27; updates without 16 KB page support blocked from 2027-02-01. Write the rule for over-the-air updates (bug fixes only; features and permissions go through the stores). v8.0 starts at the first submission and does not wait for approval.
+
+### Phase 107.1: Position with the Phone Locked & Work Without Signal (Release 2)
+
+**Goal**: A partner trip keeps being tracked, and a driver's steps keep being recorded, when the phone is locked or has no signal, delivered to drivers as an update.
+**Depends on**: Phase 107 (release 1 approved)
+**Requirements**: BG-01, BG-02, BG-03, BG-04, BG-05
+**Success Criteria** (what must be TRUE):
+  1. On an active partner trip the car's position keeps arriving with the phone locked or another app in front, from "On my way" until the trip ends, and stops then.
+  2. The office sees "no position from the driver" when positions stop arriving during an active trip.
+  3. A driver without a connection taps the trip steps in order, and they are sent once, in order, when the connection returns.
+  4. If the server refuses one of those steps, the driver is shown what to do and the later steps wait.
+  5. The update passes both stores' review with the required declarations and reaches the drivers' phones.
+
+**Plans**: TBD
+**UI hint**: yes
+**Research before planning**: Whether "While in use" is enough on iPhone with the chosen location library (its docs and source disagree); how Google classifies a location service limited to a trip; late-arriving steps against GNet statuses and waiting charges.
+**Planning notes**: Keep it small, because v8.0 competes for the same time. Tracking starts from the driver's tap while the app is on screen; no "Always" permission. Waiting and no-show count from arrival at the server (owner decision), so steps sent late in one batch can show zero waiting minutes in partner charge lines: the office must be able to see the gap. Research proposes keeping accept/decline, cash confirmation and the no-show request online only. Road test two hours locked on each phone model the drivers use. Apple uploads need the iOS 27 SDK from April 2027 and Google raises its target API level in August 2027. Deliver at least six weeks before the event, or decide that the event runs on release 1 plus the web cabinet.
+
 ## Parked Phase Details (from v4.0, in Backlog)
 
 Kept here so `/gsd-execute-phase 78` and `/gsd-discuss-phase 79` still resolve; the Phase 78 directory stays in `.planning/phases/`.
@@ -212,6 +348,8 @@ Plans:
 
 ## Progress
 
+**Execution Order (v7.0):** 103 → 104 → 105 → 106 → 107 → 107.1
+
 **Execution Order (v6.0):** 95 → 96 → 97 → 98 → 99 → 100 → 101 → 102
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -265,6 +403,12 @@ Plans:
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | Live, checks deferred | 2026-12-24 |
 | 101. Driver GPS to GNet | v6.0 | 22/23 | Live, checks deferred | 2026-12-25 |
 | 102. Certification Run & Pilot | v6.0 | 7/13 | Parked (999.16) | - |
+| 103. Store Accounts & App Foundation | v7.0 | 0/TBD | Not started | - |
+| 104. Driver API | v7.0 | 0/TBD | Not started | - |
+| 105. Driver App Core | v7.0 | 0/TBD | Not started | - |
+| 106. Alerts (Release 1) | v7.0 | 0/TBD | Not started | - |
+| 107. Beta, Review & Release 1 | v7.0 | 0/TBD | Not started | - |
+| 107.1. Position with the Phone Locked & Work Without Signal (Release 2) | v7.0 | 0/TBD | Not started | - |
 
 ## Backlog
 
