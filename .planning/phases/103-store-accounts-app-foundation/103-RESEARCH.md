@@ -13,7 +13,7 @@
 - D-01: The app is for **drivers** (not clients). Two releases; first submission about 1 March 2027.
 - D-02: Drivers' phones are about half iPhone, half Android: both platforms get the same care, a real phone of each is used in this phase.
 - D-03: iPhone distribution will be **unlisted** (install from a link); Google Play an ordinary listing. In this phase only TestFlight and Play internal testing are used.
-- D-04: Release 1 sends position only while the trip screen is open. **No background-location permission or mode in any build of this phase**, test builds included.
+- D-04: Release 1 sends position only while the trip screen is open. **No background-location permission or mode in the Prestigo driver app itself** (its app config, its bundle id / package name, any build of it, test builds included, anything uploaded to TestFlight or Play). Clarified 2026-12-28 after phase research: the locked-screen position spike runs as a **separate throwaway app** with its own bundle id and package name, in its own folder or branch outside `apps/driver/`, installed directly on the test phones, never uploaded to TestFlight or Play and deleted after the spike. If that cannot be done on iPhone without the store, the iPhone half of the spike moves to Phase 107.1.
 - D-05: No map on the trip screen in release 1 (no maps SDK to add in the foundation).
 - D-06: The web cabinet stays unchanged and is the fallback. The site's production build must not change behaviour.
 - D-07: Seller is chelautotrans s.r.o. The app name and the readiness of both store accounts are the owner's own actions; the plans give him a plain Russian checklist and wait for his confirmation.
@@ -24,7 +24,7 @@
 - D-10: Expo / React Native app in `apps/driver/`; shared contract in `shared/driver-api/`; no npm workspaces; the app imports only from `shared/`, never from `lib/`.
 - D-11: Isolation edits land in the same commit that adds the app folder: `tsconfig.json`, `vitest.config.ts`, `eslint.config.mjs`, `.vercelignore` (never `shared/`), plus a Vercel ignored-build step.
 - D-12: iOS and Android builds are made in the cloud (EAS); this Mac (Intel, macOS 15) cannot build current iOS locally.
-- D-13: Expo SDK 59 if it is stable with a cloud build image when the phase starts, otherwise 58.
+- D-13: Expo SDK **58** (`expo@58.1.5`): phase research found SDK 59 still in beta with no cloud build image. One upgrade is planned after release 1.
 
 ### Claude's Discretion
 - Crash reporting tool, exact folder layout inside `apps/driver/`, how the staging target is built, the form of the two inventories, how the throwaway spikes are organised.
@@ -61,7 +61,7 @@ Most calendar risk is in accounts, not code: a D-U-N-S number can take up to 30 
 
 **Primary recommendation:** Plan this order: owner account checklist (day 1) → isolation commit with tests → app scaffold on SDK 58 with `shared/` → crash reporting → cloud builds to TestFlight and Play internal testing → spikes (separate throwaway project) → the two inventories.
 
-**One conflict to put to the owner before planning the spikes:** D-04 says no background-location mode "in any build of this phase, test builds included", while the requested iPhone locked-screen test cannot work without the iOS `location` background mode. See Open Question 1.
+**D-04 was clarified on 2026-12-28 (see 103-CONTEXT.md):** the locked-screen trial runs as a separate throwaway app outside the repository, so there is no open conflict left for the owner.
 
 ## Project Constraints (from CLAUDE.md)
 
@@ -653,14 +653,19 @@ npx eas-cli@28.5.0 build --platform ios --profile production   # asks for Apple 
 | A8 | Crashlytics drawbacks | Alternatives | Recommendation still holds on EU region and no-Firebase simplicity |
 | A9 | Store privacy category names | Inventories | Rework in Phase 107 |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **D-04 versus the iPhone locked-screen test.** D-04: no background-location mode "in any build of this phase, test builds included". The iOS test needs `UIBackgroundModes: location` (the Android one needs only a foreground-service permission, not background location). The roadmap guardrail words it as "any **release 1** build".
    - Recommendation: ask the owner one Russian question before planning S3: "Отдельная пробная программа (не наше приложение, в TestFlight и Google Play не загружается) может один раз запросить геолокацию с заблокированным экраном на iPhone?" If no: run S3 on Android only and move the iPhone test to Phase 107.1. Do not run the iOS variant without a yes.
+   - RESOLVED: by the clarified D-04 (103-CONTEXT.md, 2026-12-28). The test runs as a separate throwaway app with its own id, outside the repository, never uploaded to a store (plans 103-10 and 103-11); if the iPhone half cannot be done that way, it moves to Phase 107.1.
 2. **Do the Apple organisation membership, Play organisation account and D-U-N-S already exist?** Decides the critical path. Ask first.
+   - RESOLVED: asked of the owner in plan 103-01, Task 2 (points А1 to А3); the answers go into 103-ACCOUNTS.md.
 3. **Which Android phone is available** (maker matters for later battery behaviour) and the iPhone's iOS version (16.4+).
+   - RESOLVED: asked of the owner in plan 103-01, Task 2 (point А4); the answers go into 103-ACCOUNTS.md.
 4. **Does production's migration history create the base tables?** Decides branch versus dump in Phase 104 (`list_migrations`).
+   - RESOLVED: decided in plan 103-02, Task 3 by a fixed rule from the real migration history; the decision goes into 103-STAGING.md.
 5. **`expo-updates` in Phase 103?** Milestone research mentions configuring OTA early; no success criterion needs it. Recommendation: leave it out; add before the beta, since it needs a native rebuild only.
+   - RESOLVED: left out of Phase 103; the config test of plan 103-13 refuses the package.
 
 ## Environment Availability
 

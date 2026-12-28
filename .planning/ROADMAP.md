@@ -192,7 +192,23 @@ Detail sections for the active milestone v7.0 (Phases 103-107 and 107.1). Parser
   4. A test crash on a phone shows up for the team with the app version and the device model, and with no passenger name, phone, address or trip link.
   5. The owner has one list of signing keys, certificates and store credentials (where each is kept, when it expires) and one list of every piece of driver and passenger data the app handles.
 
-**Plans**: TBD
+**Plans:** 13 plans
+
+Plans:
+- [ ] 103-01-PLAN.md — owner session 1: which accounts exist, start the slow ones, app name and id, one package list approved
+- [ ] 103-02-PLAN.md — orchestrator: code worktree, website baseline, app packages installed, staging decision
+- [ ] 103-03-PLAN.md — tracer: one screen on the shared contract, in one commit with the isolation of the website's tools
+- [ ] 103-13-PLAN.md — guards for the app config, phone permissions and the shared folder (runs right after 103-03, before 103-04)
+- [ ] 103-04-PLAN.md — crash reporting without passenger data, diagnostics screen, check scripts
+- [ ] 103-05-PLAN.md — app icon, owner scripts, list of keys, list of data
+- [ ] 103-06-PLAN.md — full checks, owner's yes, merge of the app folder, live site check
+- [ ] 103-07-PLAN.md — Expo and Sentry projects wired in an app-only merge that Vercel must skip
+- [ ] 103-08-PLAN.md — Apple account ready, first iPhone build in TestFlight, installed, two test crashes
+- [ ] 103-09-PLAN.md — Google account ready, first Android release in internal testing, installed, two test crashes
+- [ ] 103-10-PLAN.md — throwaway trial program (push, chat, locked-screen position), outside the repository
+- [ ] 103-11-PLAN.md — trials on both phones (Android first, without waiting for Apple), findings for Phases 105, 106 and 107.1, trial program deleted
+- [ ] 103-12-PLAN.md — crash reports judged, both lists confirmed by the owner, verdict per requirement
+
 **Research before planning**: Whether Expo SDK 59 is stable with a cloud build image (else 58.1.5 and one upgrade after release 1); the shared contract folder through the app bundler (Metro); how to build a staging target (the migrations cannot build a database from zero); 16 KB page support of the native libraries.
 **Owner actions**: The account checks in both consoles and any verification they ask for.
 **Planning notes**: Layout from research: `apps/driver/` (the app; imports only from `shared/`, never from `lib/`) and `shared/driver-api/` (the contract used by both sides); no npm workspaces (the app needs a newer React than the site pins). Isolation edits: `tsconfig.json`, `vitest.config.ts`, `eslint.config.mjs`, `.vercelignore` (never `shared/`) plus a Vercel ignored-build step; build the app from a clean checkout. Add key and certificate file types to `.gitignore` and the pre-commit secret scan. Throwaway spikes on real phones: a test push, the help chat in a web view, locked-screen position (informs Phase 107.1). Later phases keep the data list up to date; Phase 107 fills the store forms from it. Apple unlisted distribution is decided (install from a link). Links that open the app are deferred (FUT-01), so the `.well-known` matcher change the research lists is not part of this phase.
@@ -403,7 +419,7 @@ Plans:
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | Live, checks deferred | 2026-12-24 |
 | 101. Driver GPS to GNet | v6.0 | 22/23 | Live, checks deferred | 2026-12-25 |
 | 102. Certification Run & Pilot | v6.0 | 7/13 | Parked (999.16) | - |
-| 103. Store Accounts & App Foundation | v7.0 | 0/TBD | Not started | - |
+| 103. Store Accounts & App Foundation | v7.0 | 0/13 | Not started | - |
 | 104. Driver API | v7.0 | 0/TBD | Not started | - |
 | 105. Driver App Core | v7.0 | 0/TBD | Not started | - |
 | 106. Alerts (Release 1) | v7.0 | 0/TBD | Not started | - |
