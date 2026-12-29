@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest'
  */
 
 const ROOT = path.resolve(__dirname, '..')
-const APP_ID = 'com.rideprestigo.driver'
+const APP_ID = 'com.rideprestigo.chauffeur'
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 type JsonObject = { [key: string]: Json }

@@ -25,7 +25,7 @@ const FINDABLE = `${PHONE} ${EMAIL} ${LINK}`
 
 const REMOVED = '[removed]'
 const EVENT_ID = '0123456789abcdef0123456789abcdef'
-const RELEASE = 'com.rideprestigo.driver@1.0.0+42'
+const RELEASE = 'com.rideprestigo.chauffeur@1.0.0+42'
 
 type Bag = Record<string, unknown>
 
@@ -82,7 +82,7 @@ function baseEvent(extra: Bag = {}): Bag {
     contexts: {
       device: { model: 'Pixel 8', manufacturer: 'Google', family: 'Pixel', arch: 'arm64-v8a', simulator: false },
       os: { name: 'Android', version: '16', build: 'BP2A.250805.005' },
-      app: { app_version: '1.0.0', app_build: '42', app_identifier: 'com.rideprestigo.driver' },
+      app: { app_version: '1.0.0', app_build: '42', app_identifier: 'com.rideprestigo.chauffeur' },
     },
     ...extra,
   }
@@ -133,7 +133,7 @@ describe('fields that never leave the phone', () => {
     expect(at(kept, 'contexts', 'app')).toEqual({
       app_version: '1.0.0',
       app_build: '42',
-      app_identifier: 'com.rideprestigo.driver',
+      app_identifier: 'com.rideprestigo.chauffeur',
     })
   })
 

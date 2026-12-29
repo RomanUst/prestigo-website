@@ -46,7 +46,7 @@ command -v node >/dev/null 2>&1 || fail "Не найден node. Установ�
 command -v npx >/dev/null 2>&1 || fail "Не найден npx. Установите Node.js 24 и запустите программу ещё раз."
 [ -f app.json ] || fail "Не найден файл app.json. Программа должна лежать в папке apps/driver/scripts."
 
-say "Настройка облачных сборок приложения Prestigo Driver."
+say "Настройка облачных сборок приложения Prestigo Chauffeur."
 say ""
 
 # --- 1. Вход в Expo ---------------------------------------------------------

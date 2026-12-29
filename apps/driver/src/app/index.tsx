@@ -17,7 +17,7 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.screen}>
-      <Text style={styles.name}>Prestigo Driver</Text>
+      <Text style={styles.name}>Prestigo Chauffeur</Text>
       {/* A long press on the version line opens the diagnostics screen. */}
       <Pressable
         onLongPress={() => router.push('/diagnostics')}

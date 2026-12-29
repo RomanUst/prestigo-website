@@ -153,7 +153,7 @@ describe('pre-commit: key and certificate file names', () => {
 
   it('lets ordinary app files through', () => {
     const { status } = runHook({
-      'apps/driver/app.json': '{ "expo": { "name": "Prestigo Driver" } }\n',
+      'apps/driver/app.json': '{ "expo": { "name": "Prestigo Chauffeur" } }\n',
       'apps/driver/keys-inventory.md': '# where each key lives\n',
     })
     expect(status).toBe(0)

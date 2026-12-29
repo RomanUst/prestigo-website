@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Prestigo Driver",
+    "name": "Prestigo Chauffeur",
     "slug": "prestigo-driver",
     "scheme": "prestigodriver",
     "version": "1.0.0",
@@ -8,14 +8,14 @@
     "icon": "./assets/icon.png",
     "platforms": ["ios", "android"],
     "ios": {
-      "bundleIdentifier": "com.rideprestigo.driver",
+      "bundleIdentifier": "com.rideprestigo.chauffeur",
       "supportsTablet": false,
       "config": {
         "usesNonExemptEncryption": false
       }
     },
     "android": {
-      "package": "com.rideprestigo.driver",
+      "package": "com.rideprestigo.chauffeur",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-foreground.png",
         "backgroundColor": "#0F1D2C"
