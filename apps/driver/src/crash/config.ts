@@ -1,8 +1,8 @@
 // The address crash reports are sent to. It is public by design: it only lets
-// the app send reports. It is empty until the owner's Sentry project exists;
-// plan 103-07 writes the real one. Keep this line in this exact form, on one
+// the app send reports. It belongs to the project prestigo-driver in
+// Sentry's EU region. Keep this line in this exact form, on one
 // line: scripts/check-release-config.mjs reads it as text.
-export const SENTRY_DSN = ''
+export const SENTRY_DSN = 'https://6403aee6beb46cb35d8c12e83f7ca89b@o4512687478603776.ingest.de.sentry.io/4512687488499792'
 
 export type CrashReportingState = 'on' | 'off'
 
