@@ -510,13 +510,63 @@ function configSource(address: string): string {
   return `// example\nexport const SENTRY_DSN = '${address}'\n`
 }
 
-type Example = { expo?: Json | null; address?: string | null; files?: Record<string, string> }
+// The crash settings the release check wants, the way src/crash/init.ts of an
+// app folder holds them. A case changes one line of it.
+const INIT_LINES = [
+  "import * as Sentry from '@sentry/react-native'",
+  "import { scrubEvent } from '@shared/crash-scrub'",
+  "import { SENTRY_DSN } from './config'",
+  'Sentry.init({',
+  '  dsn: SENTRY_DSN,',
+  '  sendDefaultPii: false,',
+  '  maxBreadcrumbs: 0,',
+  '  attachScreenshot: false,',
+  '  attachViewHierarchy: false,',
+  '  beforeSend: event => scrubEvent(event),',
+  '})',
+]
 
-function exampleRoot({ expo = completeExpo(), address = EU_ADDRESS, files = {} }: Example = {}): string {
+function initSource(change: (lines: string[]) => string[] = lines => lines): string {
+  return `${change([...INIT_LINES]).join('\n')}\n`
+}
+
+// One line of the example init.ts replaced by other lines (or by nothing).
+function initWith(start: string, ...instead: string[]): string {
+  return initSource(lines => lines.flatMap(line => (line.trim().startsWith(start) ? instead : [line])))
+}
+
+const PACKAGES: Json = {
+  name: 'example-driver',
+  dependencies: { expo: '~58.1.5', 'expo-router': '~58.1.2', '@sentry/react-native': '~8.28.1' },
+  devDependencies: { typescript: '~6.0.3' },
+}
+
+type Example = {
+  expo?: Json | null
+  address?: string | null
+  config?: string
+  init?: string | null
+  packages?: Json | string | null
+  files?: Record<string, string>
+}
+
+function exampleRoot({
+  expo = completeExpo(),
+  address = EU_ADDRESS,
+  config,
+  init = initSource(),
+  packages = PACKAGES,
+  files = {},
+}: Example = {}): string {
   const root = freshDir()
   if (expo !== null) writeFileSync(path.join(root, 'app.json'), JSON.stringify({ expo }, null, 2))
   mkdirSync(path.join(root, 'src', 'crash'), { recursive: true })
-  if (address !== null) writeFileSync(path.join(root, 'src', 'crash', 'config.ts'), configSource(address))
+  if (config !== undefined) writeFileSync(path.join(root, 'src', 'crash', 'config.ts'), config)
+  else if (address !== null) writeFileSync(path.join(root, 'src', 'crash', 'config.ts'), configSource(address))
+  if (init !== null) writeFileSync(path.join(root, 'src', 'crash', 'init.ts'), init)
+  if (packages !== null) {
+    writeFileSync(path.join(root, 'package.json'), typeof packages === 'string' ? packages : JSON.stringify(packages, null, 2))
+  }
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
     writeFileSync(path.join(root, name), text)
@@ -639,6 +689,190 @@ describe('check-release-config.mjs', () => {
     const result = checkRelease({ files: { 'src/session.ts': `import * as Sentry from 'x'\n${call}\n` } })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('src/session.ts')
+  })
+
+  // Review M4 (b): more ways of handing something to the crash tool.
+  it.each(['setTag', 'setTags', 'addAttachment', 'captureMessage', 'captureFeedback', 'setExtra', 'setContext', 'addBreadcrumb'])(
+    'a call of %s in the app code fails, and the file and the call are named',
+    name => {
+      const call = ['Sentry.', name, '(value)'].join('')
+      const result = checkRelease({ files: { 'src/trips/list.tsx': `import * as Sentry from 'x'\n${call}\n` } })
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('src/trips/list.tsx')
+      expect(result.stderr).toContain(`(${name})`)
+    },
+  )
+
+  it('src/crash/test-crash.ts may set its one tag', () => {
+    const call = ['Sentry.set', "Tag('test_crash', kind)"].join('')
+    const result = checkRelease({ files: { 'src/crash/test-crash.ts': `import * as Sentry from 'x'\n${call}\n` } })
+    expect(result.status).toBe(0)
+  })
+
+  it.each(['setTags', 'setUser', 'captureMessage'])('src/crash/test-crash.ts may not call %s', name => {
+    const allowed = ['Sentry.set', "Tag('test_crash', kind)"].join('')
+    const call = ['Sentry.', name, '(value)'].join('')
+    const result = checkRelease({ files: { 'src/crash/test-crash.ts': `${allowed}\n${call}\n` } })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('src/crash/test-crash.ts')
+    expect(result.stderr).toContain(`(${name})`)
+  })
+
+  it('a file of the same name in another folder may not set a tag', () => {
+    const call = ['Sentry.set', "Tag('trip', id)"].join('')
+    const result = checkRelease({ files: { 'src/trips/test-crash.ts': `${call}\n` } })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('src/trips/test-crash.ts')
+  })
+
+  it('every call of one file is named, not only the first', () => {
+    const calls = ['setTag', 'captureMessage'].map(name => ['Sentry.', name, '(value)'].join('')).join('\n')
+    const result = checkRelease({ files: { 'src/a.ts': `${calls}\n` } })
+    expect(result.stderr).toContain('(setTag)')
+    expect(result.stderr).toContain('(captureMessage)')
+  })
+
+  // Review M4 (a): the crash settings themselves.
+  it.each<[string, string, string]>([
+    ['sendDefaultPii', 'sendDefaultPii', '  sendDefaultPii: true,'],
+    ['maxBreadcrumbs', 'maxBreadcrumbs', '  maxBreadcrumbs: 100,'],
+    ['attachScreenshot', 'attachScreenshot', '  attachScreenshot: true,'],
+    ['attachViewHierarchy', 'attachViewHierarchy', '  attachViewHierarchy: true,'],
+  ])('the crash setting %s fails when it is missing, changed, only in a comment or set twice', (name, start, changed) => {
+    const good = INIT_LINES.find(line => line.trim().startsWith(start)) ?? ''
+    const cases = [
+      initWith(start),
+      initWith(start, changed),
+      initWith(start, `  // ${good.trim()}`),
+      initWith(start, `  /* ${good.trim()} */`),
+      initWith(start, good, changed),
+      initWith(start, changed, good),
+    ]
+    for (const init of cases) {
+      const result = checkRelease({ init })
+      expect(result.status, init).toBe(1)
+      expect(result.stderr, init).toContain(`Crash setting ${name}`)
+      expect(result.stderr, init).toContain('src/crash/init.ts')
+      expect(result.stderr, init).not.toContain('Sentry address')
+    }
+  })
+
+  it.each<[string, string[]]>([
+    ['is missing', []],
+    ['sends the event as it is', ['  beforeSend: event => event,']],
+    ['filters and then sends the event as it is', ['  beforeSend: event => (scrubEvent(event), event),']],
+    ['is only in a comment', ['  // beforeSend: event => scrubEvent(event),']],
+    ['is set twice', ['  beforeSend: event => scrubEvent(event),', '  beforeSend: event => event,']],
+    ['calls another function of the same name ending', ['  beforeSend: event => notScrubEvent(event),']],
+  ])('the crash filter fails when beforeSend %s', (_name, instead) => {
+    const result = checkRelease({ init: initWith('beforeSend', ...instead) })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Crash setting beforeSend')
+    expect(result.stderr).toContain('scrubEvent')
+  })
+
+  it.each([
+    '  beforeSend: scrubEvent,',
+    '  beforeSend: (event) => scrubEvent(event),',
+    '  beforeSend: e => scrubEvent(e)',
+  ])('the crash filter passes as "%s"', line => {
+    expect(checkRelease({ init: initWith('beforeSend', line) }).status).toBe(0)
+  })
+
+  it('settings written on one line are read one by one', () => {
+    const oneLine = (pii: string) =>
+      initSource(lines => [
+        ...lines.slice(0, 3),
+        `Sentry.init({ dsn: SENTRY_DSN, sendDefaultPii: ${pii}, maxBreadcrumbs: 0, attachScreenshot: false, attachViewHierarchy: false,`,
+        '  beforeSend: event => scrubEvent(event),',
+        '})',
+      ])
+    expect(checkRelease({ init: oneLine('false') }).status).toBe(0)
+    const result = checkRelease({ init: oneLine('true') })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Crash setting sendDefaultPii')
+    expect(result.stderr).not.toContain('Crash setting maxBreadcrumbs')
+  })
+
+  it('the crash filter fails when scrubEvent is not the shared one', () => {
+    const result = checkRelease({ init: initWith('import { scrubEvent }', 'const scrubEvent = (event: unknown) => event') })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Crash setting beforeSend')
+    expect(result.stderr).toContain('crash-scrub')
+  })
+
+  it('a folder without src/crash/init.ts fails and the file is named', () => {
+    const result = checkRelease({ init: null })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('src/crash/init.ts was not found')
+  })
+
+  it('every changed crash setting is named in one run', () => {
+    const init = initSource(lines => lines.map(line => line.replace(': false', ': true').replace(': 0', ': 50')))
+    const result = checkRelease({ init })
+    for (const name of ['sendDefaultPii', 'maxBreadcrumbs', 'attachScreenshot', 'attachViewHierarchy']) {
+      expect(result.stderr, name).toContain(`Crash setting ${name}`)
+    }
+  })
+
+  it('an example with nothing configured does not fail on the crash settings', () => {
+    const result = checkRelease({ expo: bareExpo(), address: '' })
+    expect(result.stderr).not.toContain('Crash setting')
+    expect(result.stderr).not.toContain('crash tool')
+    expect(result.stderr).not.toContain('package')
+    expect(lines(result.stderr, '  - ')).toHaveLength(4)
+  })
+
+  // Review M4 (c): only the line that is code is judged.
+  it('a commented example above the address line is not judged', () => {
+    const config = `// export const SENTRY_DSN = '${US_ADDRESS}'\n/*\nexport const SENTRY_DSN = 'later'\n*/\nexport const SENTRY_DSN = '${EU_ADDRESS}'\n`
+    expect(checkRelease({ config }).status).toBe(0)
+  })
+
+  it('a good address in a comment does not stand in for an empty one', () => {
+    const config = `// export const SENTRY_DSN = '${EU_ADDRESS}'\nexport const SENTRY_DSN = ''\n`
+    const result = checkRelease({ config })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Sentry address is not set')
+  })
+
+  it('an address line that is only a comment counts as no line', () => {
+    const config = `// export const SENTRY_DSN = '${EU_ADDRESS}'\n/* export const SENTRY_DSN = '${EU_ADDRESS}' */\n`
+    const result = checkRelease({ config })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('was not found in src/crash/config.ts')
+  })
+
+  // Review L3: a package of a forbidden kind, even before any plugin names it.
+  it.each<[string, string]>([
+    ['dependencies', 'expo-location'],
+    ['dependencies', 'expo-task-manager'],
+    ['dependencies', 'expo-notifications'],
+    ['dependencies', 'react-native-maps'],
+    ['dependencies', 'expo-updates'],
+    ['dependencies', 'expo-background-task'],
+    ['dependencies', '@react-native-community/geolocation'],
+    ['devDependencies', 'expo-location'],
+    ['optionalDependencies', 'expo-updates'],
+    ['peerDependencies', 'react-native-maps'],
+  ])('a package in %s named %s fails and is named', (section, name) => {
+    const packages = { ...PACKAGES, [section]: { ...(PACKAGES[section] as Json | undefined), [name]: '1.0.0' } }
+    const result = checkRelease({ packages })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`package.json, ${section}: ${name}`)
+  })
+
+  it('a folder without package.json fails', () => {
+    const result = checkRelease({ packages: null })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('package.json was not found')
+  })
+
+  it('package.json that is not JSON fails with a plain sentence', () => {
+    const result = checkRelease({ packages: '{ not json' })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('package.json is not valid JSON')
+    expect(result.all).not.toMatch(/\n\s+at .+:\d+:\d+/)
   })
 
   it('does not print the Sentry address', () => {
@@ -808,6 +1042,8 @@ function buildClone({ expo = completeExpo(), address = EU_ADDRESS }: { expo?: Js
   writeFileSync(path.join(driver, 'scripts', 'check-permissions.mjs'), FAKE_PERMISSIONS)
   writeFileSync(path.join(driver, 'app.json'), JSON.stringify({ expo }, null, 2))
   writeFileSync(path.join(driver, 'src', 'crash', 'config.ts'), configSource(address))
+  writeFileSync(path.join(driver, 'src', 'crash', 'init.ts'), initSource())
+  writeFileSync(path.join(driver, 'package.json'), JSON.stringify(PACKAGES, null, 2))
   writeFileSync(path.join(clone, '.gitignore'), 'node_modules\n')
   writeFileSync(path.join(bin, 'npx'), FAKE_NPX)
   chmodSync(path.join(bin, 'npx'), 0o755)
