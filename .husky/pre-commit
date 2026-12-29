@@ -92,7 +92,7 @@ SECRET_RE='sk_live_[0-9A-Za-z]{10,}|sk_test_[0-9A-Za-z]{20,}|rk_live_[0-9A-Za-z]
 # quoted name (+++ "b/...") used to leave it empty, and a hit with an empty name
 # was dropped; the name is now read with or without the quote.
 SECRET_HITS=$(git -c core.quotePath=false diff --cached -U0 --diff-filter=ACMR -- . ':!package-lock.json' ':!apps/driver/package-lock.json' \
-  | awk '/^\+\+\+ "?b\//{f=$0; sub(/^\+\+\+ "?b\//,"",f)} /^\+[^+]/{print f"\t"$0}' \
+  | awk '/^\+\+\+ "?b\//{f=$0; sub(/^\+\+\+ "?b\//,"",f)} /^\+/ && !/^\+\+\+ ("?b\/|\/dev\/null)/{print f"\t"$0}' \
   | grep -E "$SECRET_RE" \
   | cut -f1 | sort -u \
   || true)
@@ -130,7 +130,7 @@ if [ -n "$INFRA_SECRET_KEY_NAMES" ]; then
   # occurrences already in this repo (verified false-positive-free against
   # the current HEAD tree) while still catching a real pasted value.
   INFRA_SECRET_HITS=$(git -c core.quotePath=false diff --cached -U0 --diff-filter=ACMR -- . ':!package-lock.json' ':!apps/driver/package-lock.json' ':!*.env.example' \
-    | awk '/^\+\+\+ "?b\//{f=$0; sub(/^\+\+\+ "?b\//,"",f)} /^\+[^+]/{print f"\t"$0}' \
+    | awk '/^\+\+\+ "?b\//{f=$0; sub(/^\+\+\+ "?b\//,"",f)} /^\+/ && !/^\+\+\+ ("?b\/|\/dev\/null)/{print f"\t"$0}' \
     | grep -E "	\\+($INFRA_SECRET_KEY_RE)=[A-Za-z0-9+/_.:=-]{4,}" \
     | cut -f1 | sort -u \
     || true)
