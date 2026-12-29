@@ -3,6 +3,8 @@
 //
 //   node scripts/check-crash-events.mjs --file events.json   judge a saved list of events
 //   node scripts/check-crash-events.mjs [--days N]           ask the Sentry API (EU region)
+//   ... --release <release>                                  the build under test, both platforms
+//   ... --release-ios <release> --release-android <release>  the same, one release per platform
 //
 // The diagnostics screen of the app plants made-up passenger data that carries
 // the word CANARY, tags the crash with test_crash = js or native, and crashes
@@ -10,6 +12,14 @@
 // of the four groups (iPhone and Android, js and native) and wants: a release,
 // a phone model, no CANARY anywhere, no user IP address, no breadcrumb, no
 // personal name of the phone.
+//
+// Two more rules keep an old or an untagged report from hiding a problem:
+//   - with a release given, the newest event of a group has to be of exactly
+//     that release (bundle id @ version + build number, the way the crash tool
+//     writes it). A group whose newest report is from an earlier build fails;
+//   - the word CANARY fails the check in ANY event that was read, tagged or
+//     not, newest or not. If the period still holds reports of an earlier
+//     build that were not clean, narrow it with --days.
 //
 // Asking the API needs a token in the variable SENTRY_READ_TOKEN (rights
 // event:read and project:read). Do not type it on a command line: run
@@ -33,6 +43,10 @@ const REQUEST_TIMEOUT_MS = 30_000
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PLUGIN_NAMES = ['@sentry/react-native/expo', '@sentry/react-native']
 // Names of phones that say nothing about their owner.
+// A release the way the crash tool writes it: com.example.app@1.0.0+42
+const RELEASE_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,119}$/
+// How many ids of events with the marker are listed.
+const MAX_LISTED = 5
 const GENERIC_PHONE_NAMES = ['iphone', 'ipad', 'ipod touch', 'android', 'localhost', 'unknown']
 // The parts of an event that may be named in a reason.
 const KNOWN_PARTS = [
@@ -211,13 +225,14 @@ function markerParts(event) {
   return [...parts].sort()
 }
 
-function judgeEvent(event) {
+function judgeEvent(event, wanted) {
   const tags = tagsOf(event)
   const release = releaseOf(event, tags)
   const model = modelOf(event, tags)
   const reasons = []
 
   if (release === undefined || release.includes('[removed]')) reasons.push('no release')
+  else if (wanted !== undefined && release !== wanted) reasons.push(`another release (wanted ${wanted})`)
   if (model === undefined || model.includes('[removed]')) reasons.push('no phone model')
   const parts = markerParts(event)
   if (parts.length > 0) reasons.push(`marker ${MARKER} found in: ${parts.join(', ')}`)
@@ -230,7 +245,8 @@ function judgeEvent(event) {
 }
 
 // Sorts the tagged events into the four groups and judges the newest of each.
-function judgeAll(events) {
+// `wanted` holds the release of the build under test for each platform, if given.
+function judgeAll(events, wanted) {
   const groups = new Map()
   let tagged = 0
   let unsorted = 0
@@ -253,6 +269,7 @@ function judgeAll(events) {
 
   let clean = 0
   let total = 0
+  const judged = new Set()
   for (const platform of PLATFORMS) {
     for (const kind of KINDS) {
       total += 1
@@ -263,7 +280,8 @@ function judgeAll(events) {
         continue
       }
       const newest = list.reduce((best, event) => (timeOf(event) > timeOf(best) ? event : best))
-      const verdict = judgeEvent(newest)
+      judged.add(newest)
+      const verdict = judgeEvent(newest, wanted[platform])
       const facts = `${key} event=${verdict.id} release=${verdict.release} model=${verdict.model} (newest of ${list.length})`
       if (verdict.reasons.length === 0) {
         clean += 1
@@ -277,9 +295,24 @@ function judgeAll(events) {
   if (unsorted > 0) {
     out(`FAIL ${unsorted} event(s) carry the tag ${TAG} but name no known platform or crash kind`)
   }
+  // The marker fails the check in every other event too: an older one of a
+  // group, one without the tag, one that names no platform.
+  const marked = events.filter(event => isObject(event) && !judged.has(event) && markerParts(event).length > 0)
+  if (marked.length > 0) {
+    const ids = marked.slice(0, MAX_LISTED).map(idOf).join(', ')
+    const more = marked.length > MAX_LISTED ? ', ...' : ''
+    out(`FAIL ${marked.length} other event(s) hold the marker ${MARKER}: ${ids}${more}`)
+    err('If these are reports of an earlier build that was not clean, narrow the period with --days.')
+  }
+
   if (tagged === 0) err(`No event with the tag ${TAG} was found among ${events.length} event(s).`)
+  for (const platform of PLATFORMS) {
+    if (wanted[platform] === undefined) {
+      err(`note: no --release given for ${platform}: an old report of an earlier build can pass there.`)
+    }
+  }
   out(`${clean} of ${total} groups clean`)
-  return clean === total && unsorted === 0
+  return clean === total && unsorted === 0 && marked.length === 0
 }
 
 // ---------------------------------------------------------------------------
@@ -402,19 +435,28 @@ async function eventsFromApi(base, days) {
 
 function usage(message) {
   err(message)
-  err('usage: node scripts/check-crash-events.mjs [--file events.json] [--days N]')
+  err(
+    'usage: node scripts/check-crash-events.mjs [--file events.json] [--days N] ' +
+      '[--release R | --release-ios R --release-android R]',
+  )
   process.exit(2)
 }
 
 function parseArgs(argv) {
-  const options = { file: undefined, days: MAX_DAYS, base: API_BASE }
+  const options = { file: undefined, days: MAX_DAYS, base: API_BASE, wanted: {} }
+  const known = ['--file', '--days', '--api-base', '--release', '--release-ios', '--release-android']
   for (let index = 0; index < argv.length; index += 1) {
     const name = argv[index]
     const value = argv[index + 1]
-    if (!['--file', '--days', '--api-base'].includes(name)) usage(`Unknown argument: ${name}`)
+    if (!known.includes(name)) usage(`Unknown argument: ${name}`)
     if (value === undefined) usage(`${name} needs a value`)
     index += 1
     if (name === '--file') options.file = value
+    if (name.startsWith('--release')) {
+      if (!RELEASE_SHAPE.test(value)) usage(`${name} takes a release such as com.example.app@1.0.0+42`)
+      const platforms = name === '--release' ? PLATFORMS : [name.slice('--release-'.length)]
+      for (const platform of platforms) options.wanted[platform] = value
+    }
     if (name === '--days') {
       if (!/^\d{1,2}$/.test(value) || Number(value) < 1 || Number(value) > MAX_DAYS) {
         usage(`--days takes a number from 1 to ${MAX_DAYS}`)
@@ -442,7 +484,7 @@ async function main() {
   token = (process.env.SENTRY_READ_TOKEN ?? '').trim()
   const options = parseArgs(process.argv.slice(2))
   const events = options.file === undefined ? await eventsFromApi(options.base, options.days) : eventsFromFile(options.file)
-  process.exitCode = judgeAll(events) ? 0 : 1
+  process.exitCode = judgeAll(events, options.wanted) ? 0 : 1
 }
 
 main().catch(error => {

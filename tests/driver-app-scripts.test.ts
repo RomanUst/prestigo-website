@@ -145,8 +145,12 @@ function judge(events: unknown, args: string[] = []): Result {
 }
 
 // Three good events and this one as the iPhone JavaScript crash.
+function judgeWithIosJsAnd(event: Json, args: string[]): Result {
+  return judge([event, sentEvent('ios', 'native'), sentEvent('android', 'js'), sentEvent('android', 'native')], args)
+}
+
 function judgeWithIosJs(event: Json): Result {
-  return judge([event, sentEvent('ios', 'native'), sentEvent('android', 'js'), sentEvent('android', 'native')])
+  return judgeWithIosJsAnd(event, [])
 }
 
 describe('check-crash-events.mjs: a saved list of events', () => {
@@ -302,6 +306,145 @@ describe('check-crash-events.mjs: a saved list of events', () => {
     expect(result.all).not.toContain('Street 12')
   })
 
+  // Review L1: an old report must not stand in for the build under test.
+  describe('--release', () => {
+    const OLD = 'com.example.driver@1.0.0+6'
+
+    it('four events of the wanted release pass', () => {
+      const result = judge(fourGood(), ['--release', RELEASE])
+      expect(result.status).toBe(0)
+      expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+    })
+
+    it('events of another release fail in every group and the wanted release is named', () => {
+      const result = judge(fourGood(), ['--release', OLD])
+      expect(result.status).toBe(1)
+      const failed = lines(result.stdout, 'FAIL')
+      expect(failed).toHaveLength(4)
+      for (const line of failed) {
+        expect(line).toContain('another release')
+        expect(line).toContain(OLD)
+      }
+      expect(lines(result.stdout, 'OK ')).toEqual([])
+    })
+
+    it('a group whose newest event is an old report fails, even with a good report of the wanted release before it', () => {
+      const wanted = sentEvent('ios', 'js', { timestamp: 1000 })
+      const stale = sentEvent('ios', 'js', { timestamp: 2000, release: OLD })
+      const result = judge(
+        [wanted, stale, sentEvent('ios', 'native'), sentEvent('android', 'js'), sentEvent('android', 'native')],
+        ['--release', RELEASE],
+      )
+      expect(result.status).toBe(1)
+      const failed = lines(result.stdout, 'FAIL')
+      expect(failed).toHaveLength(1)
+      expect(failed[0]).toContain('ios/js')
+      expect(failed[0]).toContain('another release')
+    })
+
+    it('a group that only has an old report fails', () => {
+      const result = judgeWithIosJsAnd(sentEvent('ios', 'js', { release: OLD }), ['--release', RELEASE])
+      expect(result.status).toBe(1)
+      expect(lines(result.stdout, 'FAIL')).toHaveLength(1)
+    })
+
+    it('reads the release of an event in the form the Sentry API hands back', () => {
+      expect(judge(fourGood(storedEvent), ['--release', RELEASE]).status).toBe(0)
+      expect(judge(fourGood(storedEvent), ['--release', OLD]).status).toBe(1)
+    })
+
+    it('each platform can have its own release', () => {
+      const android = 'com.example.driver@1.0.0+9'
+      const events = [
+        sentEvent('ios', 'js'),
+        sentEvent('ios', 'native'),
+        sentEvent('android', 'js', { release: android }),
+        sentEvent('android', 'native', { release: android }),
+      ]
+      expect(judge(events, ['--release-ios', RELEASE, '--release-android', android]).status).toBe(0)
+      expect(judge(events, ['--release', RELEASE]).status).toBe(1)
+      const swapped = judge(events, ['--release-ios', android, '--release-android', RELEASE])
+      expect(lines(swapped.stdout, 'FAIL')).toHaveLength(4)
+    })
+
+    it.each(['', 'two words', 'a;b', '<b>', 'x'.repeat(200)])('refuses the value "%s"', value => {
+      const result = judge(fourGood(), ['--release', value])
+      expect(result.status).toBe(2)
+      expect(lines(result.stdout, 'OK ')).toEqual([])
+    })
+
+    it('without it the check still runs and says that an old report can pass', () => {
+      const result = judge(fourGood())
+      expect(result.status).toBe(0)
+      expect(result.stderr).toContain('--release')
+    })
+
+    it('with it nothing is said about old reports', () => {
+      expect(judge(fourGood(), ['--release', RELEASE]).stderr).not.toContain('--release')
+    })
+  })
+
+  // Review L1: the marker fails the check wherever it is, tagged or not.
+  describe('the marker in any event', () => {
+    it('an event without the tag that holds the marker fails the check and is counted', () => {
+      const dirty = sentEvent('android', 'native', { tags: {}, message: 'passenger CANARY Testname' })
+      const result = judge([...fourGood(), dirty])
+      expect(result.status).toBe(1)
+      expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+      const failed = lines(result.stdout, 'FAIL')
+      expect(failed).toHaveLength(1)
+      expect(failed[0]).toContain('1 other event')
+      expect(failed[0]).toContain('CANARY')
+      expect(failed[0]).toContain(String(dirty.event_id))
+    })
+
+    it('an event that names no platform and holds the marker fails the check', () => {
+      const dirty = { event_id: eventId(), breadcrumbs: [{ message: 'canary.invalid' }] }
+      expect(judge([...fourGood(), dirty]).status).toBe(1)
+    })
+
+    it('an older tagged event of a group that holds the marker fails the check', () => {
+      const older = sentEvent('ios', 'js', { timestamp: 1000, extra: { note: 'CANARY Street 12' } })
+      const newer = sentEvent('ios', 'js', { timestamp: 2000 })
+      const result = judge([older, newer, sentEvent('ios', 'native'), sentEvent('android', 'js'), sentEvent('android', 'native')])
+      expect(result.status).toBe(1)
+      expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+      expect(lines(result.stdout, 'FAIL')).toHaveLength(1)
+    })
+
+    it('the marker in the newest event of a group is reported once, on the line of that group', () => {
+      const dirty = sentEvent('ios', 'js', { exception: { values: [{ type: 'Error', value: 'CANARY' }] } })
+      const failed = lines(judgeWithIosJs(dirty).stdout, 'FAIL')
+      expect(failed).toHaveLength(1)
+      expect(failed[0]).toContain('ios/js')
+    })
+
+    it('many such events are counted and only a few ids are listed', () => {
+      const dirty = Array.from({ length: 12 }, () => sentEvent('ios', 'js', { tags: {}, message: 'CANARY' }))
+      const result = judge([...fourGood(), ...dirty])
+      const failed = lines(result.stdout, 'FAIL')
+      expect(failed).toHaveLength(1)
+      expect(failed[0]).toContain('12 other event')
+      expect((failed[0].match(/[0-9a-f]{32}/g) ?? []).length).toBe(5)
+    })
+
+    it('never repeats the content of such an event', () => {
+      const secret = 'XYZSECRET'
+      const dirty = { event_id: eventId(), message: `CANARY ${secret}`, [secret]: `https://canary.invalid/${secret}` }
+      const result = judge([...fourGood(), dirty])
+      expect(result.status).toBe(1)
+      expect(result.all).not.toContain(secret)
+      expect(result.all).not.toContain('canary.invalid')
+    })
+
+    it('clean events without the tag change nothing', () => {
+      const other = sentEvent('ios', 'js', { tags: {}, message: '[removed]' })
+      const result = judge([...fourGood(), other])
+      expect(result.status).toBe(0)
+      expect(lines(result.all, 'FAIL')).toEqual([])
+    })
+  })
+
   it.each<[string, string]>([
     ['a file that is not JSON', '{ not json'],
     ['a file that holds no list', '{"a": 1}'],
@@ -404,6 +547,40 @@ describe('check-crash-events.mjs: asking the API', () => {
     )
   })
 
+  it('an event without the tag on a later page that holds the marker fails the check', async () => {
+    const dirty = storedEvent('android', 'native', { tags: [], message: 'passenger CANARY Testname' })
+    await withApi(
+      base => [
+        { events: fourGood(storedEvent), next: `${base}/api/0/projects/example-org/example-project/events/?full=true&cursor=0:100:0` },
+        { events: [dirty] },
+      ],
+      async base => {
+        const result = await runAsync('node', [CRASH_EVENTS, '--api-base', base, '--release', RELEASE], {
+          ...names,
+          SENTRY_READ_TOKEN: token,
+        })
+        expect(result.status).toBe(1)
+        expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+        expect(lines(result.stdout, 'FAIL')).toHaveLength(1)
+        expect(result.all).not.toContain('Testname')
+      },
+    )
+  })
+
+  it('--release is checked on events that came from the API', async () => {
+    await withApi(
+      () => [{ events: fourGood(storedEvent) }, { events: fourGood(storedEvent) }],
+      async base => {
+        const env = { ...names, SENTRY_READ_TOKEN: token }
+        const good = await runAsync('node', [CRASH_EVENTS, '--api-base', base, '--release', RELEASE], env)
+        expect(good.status).toBe(0)
+        const stale = await runAsync('node', [CRASH_EVENTS, '--api-base', base, '--release', 'com.example.driver@1.0.0+8'], env)
+        expect(stale.status).toBe(1)
+        expect(lines(stale.stdout, 'FAIL')).toHaveLength(4)
+      },
+    )
+  })
+
   it.each([401, 403])('on %i it says which rights the token needs and does not print it', async status => {
     await withApi(
       () => [{ status }],
@@ -458,7 +635,7 @@ describe('check-crash-events.sh: the owner’s wrapper', () => {
     const token = ['typed', 'token', String(Date.now())].join('-')
     const file = path.join(freshDir(), 'events.json')
     writeFileSync(file, JSON.stringify(fourGood()))
-    const result = run('bash', [CRASH_EVENTS_SH, '--file', file], {}, `${token}\n`)
+    const result = run('bash', [CRASH_EVENTS_SH, '--file', file, '--release', RELEASE], {}, `${token}\n`)
     expect(result.status).toBe(0)
     expect(lines(result.stdout, 'OK ')).toHaveLength(4)
     expect(result.all).not.toContain(token)
@@ -468,6 +645,130 @@ describe('check-crash-events.sh: the owner’s wrapper', () => {
     const result = run('bash', [CRASH_EVENTS_SH], {}, '\n')
     expect(result.status).toBe(1)
     expect(lines(result.stdout, 'OK ')).toEqual([])
+  })
+
+  // Review L1: the wrapper says which build the reports have to come from. It
+  // runs here in a copy of the two scripts next to an example app.json.
+  type AppCopy = { script: string; file: string }
+
+  function appCopy(events: Json[], change: (expo: Json) => void = () => undefined, eas: Json | null = REMOTE_EAS): AppCopy {
+    const app = freshDir()
+    mkdirSync(path.join(app, 'scripts'))
+    for (const name of ['check-crash-events.sh', 'check-crash-events.mjs']) {
+      copyFileSync(path.join(SCRIPTS, name), path.join(app, 'scripts', name))
+    }
+    const expo = completeExpo()
+    change(expo)
+    writeFileSync(path.join(app, 'app.json'), JSON.stringify({ expo }, null, 2))
+    if (eas !== null) writeFileSync(path.join(app, 'eas.json'), JSON.stringify(eas, null, 2))
+    const file = path.join(app, 'events.json')
+    writeFileSync(file, JSON.stringify(events))
+    return { script: path.join(app, 'scripts', 'check-crash-events.sh'), file }
+  }
+
+  const REMOTE_EAS: Json = { cli: { appVersionSource: 'remote' } }
+  const ANDROID_RELEASE = 'com.example.driver@1.0.0+9'
+  const mixed = (): Json[] => [
+    sentEvent('ios', 'js'),
+    sentEvent('ios', 'native'),
+    sentEvent('android', 'js', { release: ANDROID_RELEASE }),
+    sentEvent('android', 'native', { release: ANDROID_RELEASE }),
+  ]
+
+  it('asks for both build numbers and wants reports of exactly these builds', () => {
+    const copy = appCopy(mixed())
+    const result = run('bash', [copy.script, '--file', copy.file], {}, 'typed-token\n7\n9\n')
+    expect(result.status).toBe(0)
+    expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+    expect(result.stderr).toContain('Номер сборки для iPhone')
+    expect(result.stderr).toContain('Номер сборки для Android')
+    expect(result.stderr).toContain('com.example.driver@1.0.0+7')
+    expect(result.stderr).toContain(ANDROID_RELEASE)
+  })
+
+  it('reports of an earlier build do not pass for the build number that was typed', () => {
+    const copy = appCopy(mixed())
+    const result = run('bash', [copy.script, '--file', copy.file], {}, 'typed-token\n8\n9\n')
+    expect(result.status).toBe(1)
+    const failed = lines(result.stdout, 'FAIL')
+    expect(failed).toHaveLength(2)
+    for (const line of failed) expect(line).toContain('another release')
+    expect(lines(result.stdout, 'OK ')).toHaveLength(2)
+  })
+
+  it.each<[string, string]>([
+    ['no number for iPhone', 'typed-token\n\n9\n'],
+    ['no number for Android', 'typed-token\n7\n\n'],
+    ['a word instead of a number', 'typed-token\nseven\n9\n'],
+    ['a version instead of a number', 'typed-token\n7\n1.0.0\n'],
+    ['a number with an option glued on', 'typed-token\n7 --days 1\n9\n'],
+  ])('stops on %s and checks nothing', (_name, input) => {
+    const copy = appCopy(mixed())
+    const result = run('bash', [copy.script, '--file', copy.file], {}, input)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Номер сборки')
+    expect(result.stderr).toContain('Ничего не проверено')
+    expect(lines(result.stdout, 'OK ')).toEqual([])
+    expect(lines(result.stdout, 'FAIL')).toEqual([])
+  })
+
+  it('does not ask when eas.json says that app.json holds the build numbers', () => {
+    const copy = appCopy(
+      mixed(),
+      expo => {
+        ;(expo.ios as Json).buildNumber = '7'
+        ;(expo.android as Json).versionCode = 9
+      },
+      { cli: { appVersionSource: 'local' } },
+    )
+    const result = run('bash', [copy.script, '--file', copy.file], {}, 'typed-token\n')
+    expect(result.status).toBe(0)
+    expect(result.stderr).not.toContain('Номер сборки для')
+    expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+  })
+
+  it.each<[string, Json | null]>([
+    ['the build service counts the builds itself', REMOTE_EAS],
+    ['there is no eas.json to say who counts them', null],
+  ])('asks all the same when %s', (_name, eas) => {
+    const copy = appCopy(
+      mixed(),
+      expo => {
+        ;(expo.ios as Json).buildNumber = '1'
+        ;(expo.android as Json).versionCode = 1
+      },
+      eas,
+    )
+    const result = run('bash', [copy.script, '--file', copy.file], {}, 'typed-token\n7\n9\n')
+    expect(result.status).toBe(0)
+    expect(result.stderr).toContain('Номер сборки для iPhone')
+    expect(result.stderr).toContain('Номер сборки для Android')
+  })
+
+  it('does not ask when the release is given on the command line', () => {
+    const copy = appCopy(fourGood())
+    const result = run('bash', [copy.script, '--file', copy.file, '--release', RELEASE], {}, 'typed-token\n')
+    expect(result.status).toBe(0)
+    expect(result.stderr).not.toContain('Номер сборки для')
+  })
+
+  it('stops with a plain sentence when app.json cannot be read', () => {
+    const copy = appCopy(fourGood())
+    writeFileSync(path.join(path.dirname(copy.script), '..', 'app.json'), '{ not json')
+    const result = run('bash', [copy.script, '--file', copy.file], {}, 'typed-token\n7\n9\n')
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('app.json')
+    expect(result.stderr).toContain('Ничего не проверено')
+    expect(result.all).not.toMatch(/\n\s+at .+:\d+:\d+/)
+    expect(lines(result.stdout, 'OK ')).toEqual([])
+  })
+
+  it('never shows the typed token, whatever the answer', () => {
+    const token = ['typed', 'token', String(Date.now())].join('-')
+    const copy = appCopy(mixed())
+    for (const input of [`${token}\n7\n9\n`, `${token}\n8\n9\n`, `${token}\nx\n`]) {
+      expect(run('bash', [copy.script, '--file', copy.file], {}, input).all).not.toContain(token)
+    }
   })
 })
 
