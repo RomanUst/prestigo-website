@@ -98,7 +98,7 @@ s2b_ios=
 - no gap over 60 seconds between two fixes in a row;
 - the last fix is not older than 60 seconds when the summary is taken.
 
-The time from "Старт" to the first fix is reported separately and is not counted as a gap.
+The time from "Старт" to the first fix is reported separately and is not counted as a gap. A fix the phone took more than 5 seconds before "Старт" (a cached one) is counted apart and takes no part in the gaps. Both rules are in the program's summary and were fixed before any run.
 
 If the library refuses to start without the "Always" permission, the line is `fail` with the message it showed. That is a finding for Phase 107.1; the program does not ask for "Always" to get around it.
 
@@ -115,6 +115,46 @@ s3_ios=
 spike_android_installed=
 spike_ios_installed=
 ```
+
+## How the program does each trial
+
+Written with the code, 2026-12-29. Everything here was checked on the Mac only (type check, a bundle for both platforms, the resolved native settings, the generated native projects). None of it has run on a phone.
+
+### S1 push
+
+- Order: the Android channel `trial` is created first (highest importance, default sound), then the permission is asked, then the Expo push token is taken with the project id from the app config (`extra.eas.projectId`, written by the build script's `init`).
+- The screen starts by itself when it is opened and shows "Готово". "Поделиться" opens the phone's share sheet with the token. The token is not shown, logged or stored.
+- A push that arrives while the program is open is shown with sound, and the screen notes the time. This is recorded, not judged.
+- Android: `google-services.json` from the owner's Firebase project, named in `app.json` as `android.googleServicesFile`; the channel `trial` is also the default channel for pushes that name none. iPhone: the push entitlement is set to `production`, which is what an ad hoc build uses (taken from the library's settings, not seen on a phone).
+- How plan 103-11 sends the push (one message, from the Mac, to Expo's push address `https://exp.host/--/api/v2/push/send`): `to` = the shared token, `title` and `body` = "Проверка", `sound` = "default", `priority` = "high", `channelId` = "trial".
+
+### S2 chat
+
+- Way (a): a web view on `https://rideprestigo.com/driver/login`, cookies and DOM storage kept, https addresses only. The tester signs in by hand. Nothing on the site is changed for the trial (no CSP, CSRF or middleware edit).
+- "Запомнить чат" runs one script in the cabinet page. The script sends a POST to `/api/driver/cabinet/help` from inside the page, so the signed-in browser cookie and the page's own origin authorise it, as on the web. The answer is read with the same checks as the site's own reader and kept in the program's memory only. It is never shown, logged, shared or written to disk, and it is gone when the program is closed. The program takes the answer only from a page of rideprestigo.com.
+- Way (b): a web view on `<baseUrl>/widget?website_token=<token>&locale=en`, built from that answer. When the widget reports `loaded` (message prefix `chatwoot-widget:`), the program posts `set-user` (identifier, name, identifier_hash), `set-locale` and `set-conversation-custom-attributes` (chat_role, driver_trip_ref) to it, and the conversation attributes again after 5 and 30 seconds.
+- The line under the title tells which signal was used: "способ A" = the widget reported that it is loaded; "способ B" = no report came and the identity was sent 3 seconds after the page loaded. Write the letter into the result line.
+- Keyboard switch on both chat screens: "Клавиатура: 1" leaves the layout to the system, "Клавиатура: 2" lifts the web view above the keyboard. The switch does not reload the page. Write the working number into the result line: Phase 105 needs it.
+- Photo: the web view's own file picker is used. On iPhone the program carries camera and microphone purpose texts, because the picker's "take a photo" choice closes a program that has none.
+- Open points that only a phone can answer: whether the cabinet's chat frame keeps its session inside a web view, whether the widget's own page accepts the identity the way the web SDK does, and which keyboard mode works on each phone.
+
+### S3 position
+
+- Settings (proven with `expo config --type introspect` and in generated native projects): iPhone background modes hold `location`; Android has `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_LOCATION` and does not have `ACCESS_BACKGROUND_LOCATION`. The iPhone build has a "when in use" purpose text only, no "Always" text, so the system cannot even show an "Always" question.
+- "Старт": asks for the "while using" permission, then starts the updates with high accuracy, 10 seconds (Android), no distance filter, no automatic pause, activity type automotive navigation, the blue indicator on iPhone and a foreground service notice on Android. The task is defined at the top level of the entry file.
+- If the phone or the library refuses, the screen shows "Телефон не дал начать" with the library's message, and the message is kept in the summary.
+- Journal (the program's own documents folder, replaced at each "Старт"), one line per event, tab separated: `START <time>`, `FIX <time of the fix> <accuracy in metres> <front|back>`, `ERROR <time> <message>`, `REFUSED <time> <message>`, `STOP <time>`. There is no coordinate field, and the code never reads one.
+- The screen and "Поделиться итогом" give: phone model and system version, the permission as the phone reports it, start time, time to the first fix, number of fixes (program on screen / in the background), time from the first to the last fix, longest gap, number of gaps over 60 seconds, time of the last fix and how long ago, usual and worst accuracy, errors, and whether the run is on.
+- "Старт" during or after a run asks "Начать заново?" first, because it replaces the journal.
+
+### Build script
+
+`scripts/spike-build.sh` in the trial folder, run by the owner: `check` (offline), `android`, `ios`. Two separate runs, so Android does not wait for Apple. It reads and writes no secret; every call of the build tool goes through `npx --yes eas-cli@28.5.0`.
+
+- `check` passes only when `google-services.json` lies in the folder and names the package `com.rideprestigo.driver.spike`, git ignores it, it is in no commit, it is the only file the upload would add to the committed ones, and no key or `.env` file lies in the folder.
+- `android`: check, sign-in when needed, `init`, then the upload archive is built into a new temporary folder and looked into: it must hold `google-services.json` and no service account, key or `.env` file (by name and by content). The archive is deleted, then the build starts.
+- `ios`: the same, except that `google-services.json` may be missing; then `device:create` and the build.
+- Tested on the Mac with a stand-in for the build tool (missing file, wrong package, stray file, key file in the folder, file in history, archive without the file, archive with a key, packed archive, both platforms). The real build tool has not been started; its questions and the real shape of its archive are seen for the first time in plan 103-11.
 
 ## How the result lines are filled (plan 103-11)
 
