@@ -7,7 +7,12 @@
   "build": {
     "base": {
       "node": "24.14.1",
-      "image": "sdk-58"
+      "android": {
+        "image": "sdk-58"
+      },
+      "ios": {
+        "image": "sdk-58"
+      }
     },
     "development": {
       "extends": "base",

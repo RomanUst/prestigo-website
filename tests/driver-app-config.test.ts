@@ -79,7 +79,20 @@ function profile(build: JsonObject, name: string, seen: string[] = []): JsonObje
   const own = obj(build, name)
   const parent = own.extends
   if (typeof parent !== 'string') return own
-  return { ...profile(build, parent, [...seen, name]), ...own }
+  // Like the build service: the platform blocks are merged key by key, so a
+  // profile that sets android.buildType keeps the parent's android.image.
+  const base = profile(build, parent, [...seen, name])
+  const merged: JsonObject = { ...base, ...own }
+  for (const platform of ['android', 'ios']) {
+    if (platform in base || platform in own) {
+      merged[platform] = { ...platformBlock(base, platform), ...platformBlock(own, platform) }
+    }
+  }
+  return merged
+}
+
+function platformBlock(source: JsonObject, platform: string): JsonObject {
+  return platform in source ? obj(source, platform) : {}
 }
 
 const appJson = readJson('apps/driver/app.json')
@@ -184,7 +197,12 @@ describe('driver app: eas.json', () => {
     for (const name of names) {
       const resolved = profile(build, name)
       expect(resolved.node, `node of profile ${name}`).toBe('24.14.1')
-      expect(resolved.image, `image of profile ${name}`).toBe('sdk-58')
+      // The build service takes the image per platform only: a profile-level
+      // "image" makes eas.json invalid ("build.base.image" is not allowed).
+      expect(Object.keys(resolved), `profile ${name}`).not.toContain('image')
+      for (const platform of ['android', 'ios']) {
+        expect(platformBlock(resolved, platform).image, `${platform} image of profile ${name}`).toBe('sdk-58')
+      }
     }
   })
 
