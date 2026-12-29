@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
@@ -9,6 +9,8 @@ export default defineConfig({
     setupFiles: ['./tests/setup.ts'],
     globals: true,
     css: false,
+    // The driver app (apps/driver) has its own packages and tools; its files are not site tests.
+    exclude: [...configDefaults.exclude, 'apps/**'],
     server: {
       deps: {
         inline: ['next-intl'],

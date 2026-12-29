@@ -1,0 +1,3 @@
+# The driver app is built by EAS, not by Vercel: keep it out of the site's deployment.
+# shared/ must NEVER be listed here: the site imports the driver contract from it.
+/apps

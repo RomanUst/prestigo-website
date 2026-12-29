@@ -1,0 +1,32 @@
+# What EAS uploads for a build of the driver app.
+# When this file exists it REPLACES every .gitignore for the upload, so the
+# rules that keep packages, .env files and keys out are repeated below.
+# Allow list: nothing from the repository root except the app and the shared contract.
+/*
+!/apps
+!/shared
+
+node_modules
+.env*
+.expo/
+dist/
+apps/driver/ios/
+apps/driver/android/
+
+# Signing material and store credentials (same block as in .gitignore)
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.jks
+*.keystore
+*.mobileprovision
+*.cer
+credentials.json
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*.apk
+*.aab
+*.ipa

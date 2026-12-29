@@ -26,3 +26,27 @@ infra/vps/**/*.sql
 # Phase 80 infra/espocrm: working files hold customer PII (exports, candidates); env files hold secrets.
 infra/espocrm/.work/
 infra/espocrm/**/*.env
+
+# Driver app: signing material and store credentials never enter git
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.jks
+*.keystore
+*.mobileprovision
+*.cer
+credentials.json
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+# Expo output (native folders are generated, never committed)
+.expo/
+expo-env.d.ts
+apps/driver/dist/
+apps/driver/ios/
+apps/driver/android/
+*.apk
+*.aab
+*.ipa

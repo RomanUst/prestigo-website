@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "ignoreCommand": "[ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] || exit 1; git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- . \":(exclude)apps\" && ! git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- apps || exit 1",
   "regions": [
     "dub1"
   ],
