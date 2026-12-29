@@ -231,6 +231,67 @@ describe('the Vercel ignored-build step', () => {
   })
 })
 
+// Review L4: the same number of type errors can hide one error fixed and one
+// new. The site check also keeps a fingerprint of the list itself.
+describe('the site check script: the fingerprint of the type error list', () => {
+  const SCRIPT = path.join(ROOT, 'scripts', 'qa', 'driver-app-site-check.sh')
+
+  function listHash(output: string): string {
+    const done = spawnSync('bash', [SCRIPT, 'list-hash'], { cwd: ROOT, env: childEnv(), input: output, encoding: 'utf8' })
+    expect(done.status, done.stderr).toBe(0)
+    return done.stdout.trim()
+  }
+
+  const error = (file: string, place: string, code: string, text = 'Something is wrong.') =>
+    `${file}(${place}): error ${code}: ${text}`
+  const BASE = [
+    error('tests/a.test.ts', '5,83', 'TS2322'),
+    "  Type 'number | undefined' is not assignable to type 'number'.",
+    error('tests/b.test.tsx', '99,3', 'TS2739'),
+    error('tests/b.test.tsx', '120,3', 'TS2739'),
+  ]
+  const text = (lines: string[]) => `${lines.join('\n')}\n`
+
+  it('is a sha256 value', () => {
+    expect(listHash(text(BASE))).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('stays the same when an error only moves to another line or its wording changes', () => {
+    const moved = [
+      error('tests/a.test.ts', '9,1', 'TS2322', 'Other words.'),
+      error('tests/b.test.tsx', '140,7', 'TS2739'),
+      error('tests/b.test.tsx', '161,7', 'TS2739'),
+    ]
+    expect(listHash(text(moved))).toBe(listHash(text(BASE)))
+  })
+
+  it('stays the same when the errors come in another order', () => {
+    expect(listHash(text([...BASE].reverse()))).toBe(listHash(text(BASE)))
+  })
+
+  it.each<[string, string[]]>([
+    ['an error moves to another file', [error('tests/c.test.ts', '5,83', 'TS2322'), ...BASE.slice(1)]],
+    ['an error gets another code', [error('tests/a.test.ts', '5,83', 'TS2345'), ...BASE.slice(1)]],
+    ['one more error of the same kind in the same file', [...BASE, error('tests/b.test.tsx', '130,3', 'TS2739')]],
+    ['one error less', BASE.slice(0, 3)],
+    ['an error that names no file', [...BASE.slice(0, 3), 'error TS5023: Unknown compiler option.']],
+  ])('changes when %s', (_name, lines) => {
+    expect(listHash(text(lines))).not.toBe(listHash(text(BASE)))
+  })
+
+  it('reads a file name with brackets in it', () => {
+    const one = listHash(text([error('app/(site)/page.tsx', '3,4', 'TS2322')]))
+    const other = listHash(text([error('app/(admin)/page.tsx', '3,4', 'TS2322')]))
+    expect(one).not.toBe(other)
+  })
+
+  it('still wants a file for record and compare', () => {
+    for (const mode of ['record', 'compare']) {
+      expect(spawnSync('bash', [SCRIPT, mode], { cwd: ROOT, env: childEnv() }).status).toBe(2)
+    }
+  })
+})
+
 describe('what is uploaded where', () => {
   const rules = (file: string) =>
     readFileSync(path.join(ROOT, file), 'utf8')
