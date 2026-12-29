@@ -741,8 +741,10 @@ describe('check_16k.py', () => {
     expect(result.all).not.toContain('Traceback')
   })
 
-  it('leaves no cache folder next to the script', () => {
+  it('writes nothing next to the script when it runs', () => {
+    const before = run('ls', ['-a', SCRIPTS]).stdout
+    expect(before).toContain('check_16k.py')
     check16k([libraryFile('libgood.so', library([16384]))])
-    expect(run('ls', [SCRIPTS]).stdout).not.toContain('__pycache__')
+    expect(run('ls', ['-a', SCRIPTS]).stdout).toBe(before)
   })
 })
