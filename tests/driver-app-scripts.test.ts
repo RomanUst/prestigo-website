@@ -1,0 +1,748 @@
+// @vitest-environment node
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterAll, describe, expect, it, vi } from 'vitest'
+
+/**
+ * Phase 103 (FND-04): the check scripts of the driver app answer yes or no.
+ * They are started here as separate programs with example files in a
+ * throwaway folder. Nothing is imported from apps/, and no test reads the real
+ * apps/driver/app.json or src/crash/config.ts: the owner's values are written
+ * there later, and this file has to pass before and after that.
+ *
+ * Every address, name and number below is invented.
+ */
+
+vi.setConfig({ testTimeout: 30_000 })
+
+const ROOT = path.resolve(__dirname, '..')
+const SCRIPTS = path.join(ROOT, 'apps', 'driver', 'scripts')
+const CRASH_EVENTS = path.join(SCRIPTS, 'check-crash-events.mjs')
+const CRASH_EVENTS_SH = path.join(SCRIPTS, 'check-crash-events.sh')
+const RELEASE_CONFIG = path.join(SCRIPTS, 'check-release-config.mjs')
+const CHECK_16K = path.join(SCRIPTS, 'check_16k.py')
+
+const TMP = mkdtempSync(path.join(os.tmpdir(), 'driver-app-scripts-'))
+afterAll(() => rmSync(TMP, { recursive: true, force: true }))
+
+let counter = 0
+function freshDir(): string {
+  counter += 1
+  const dir = path.join(TMP, `case-${counter}`)
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+type Result = { status: number | null; stdout: string; stderr: string; all: string }
+type Extra = Record<string, string | undefined>
+
+// The scripts never see a Sentry setting of the machine the tests run on.
+function envWith(extra: Extra = {}): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    SENTRY_READ_TOKEN: undefined,
+    SENTRY_ORG: undefined,
+    SENTRY_PROJECT: undefined,
+    SENTRY_AUTH_TOKEN: undefined,
+    ...extra,
+  }
+}
+
+function run(command: string, args: string[], extra: Extra = {}, input?: string): Result {
+  const done = spawnSync(command, args, { encoding: 'utf8', env: envWith(extra), input, cwd: TMP })
+  const stdout = done.stdout ?? ''
+  const stderr = done.stderr ?? ''
+  return { status: done.status, stdout, stderr, all: `${stdout}\n${stderr}` }
+}
+
+// Like run, but the test keeps running meanwhile (needed when the test itself is the server).
+function runAsync(command: string, args: string[], extra: Extra = {}): Promise<Result> {
+  return new Promise(resolve => {
+    execFile(command, args, { encoding: 'utf8', env: envWith(extra), cwd: TMP }, (error, stdout, stderr) => {
+      const code = error === null ? 0 : typeof error.code === 'number' ? error.code : null
+      resolve({ status: code, stdout, stderr, all: `${stdout}\n${stderr}` })
+    })
+  })
+}
+
+function lines(text: string, start: string): string[] {
+  return text.split('\n').filter(line => line.startsWith(start))
+}
+
+// ---------------------------------------------------------------------------
+// check-crash-events.mjs
+// ---------------------------------------------------------------------------
+
+type Platform = 'ios' | 'android'
+type Kind = 'js' | 'native'
+type Json = Record<string, unknown>
+
+const RELEASE = 'com.example.driver@1.0.0+7'
+const MODEL: Record<Platform, string> = { ios: 'iPhone15,2', android: 'Pixel 8' }
+const OS_NAME: Record<Platform, string> = { ios: 'iOS', android: 'Android' }
+const GROUPS: [Platform, Kind][] = [
+  ['ios', 'js'],
+  ['ios', 'native'],
+  ['android', 'js'],
+  ['android', 'native'],
+]
+
+let serial = 0
+function eventId(): string {
+  serial += 1
+  return serial.toString(16).padStart(32, '0')
+}
+
+// An event the way the app sends it.
+function sentEvent(platform: Platform, kind: Kind, extra: Json = {}): Json {
+  return {
+    event_id: eventId(),
+    timestamp: 1798566728 + serial,
+    release: RELEASE,
+    tags: { test_crash: kind },
+    contexts: { device: { model: MODEL[platform] }, os: { name: OS_NAME[platform], version: '18.1' } },
+    exception: { values: [{ type: 'Error', value: '[removed]' }] },
+    ...extra,
+  }
+}
+
+// The same event the way the Sentry API hands it back.
+function storedEvent(platform: Platform, kind: Kind, extra: Json = {}): Json {
+  const id = eventId()
+  return {
+    id,
+    eventID: id,
+    dateCreated: new Date((1798566728 + serial) * 1000).toISOString(),
+    tags: [
+      { key: 'test_crash', value: kind },
+      { key: 'release', value: RELEASE },
+      { key: 'os.name', value: OS_NAME[platform] },
+      { key: 'device', value: MODEL[platform] },
+    ],
+    user: null,
+    contexts: { device: { type: 'device', model: MODEL[platform] }, os: { type: 'os', name: OS_NAME[platform] } },
+    entries: [
+      { type: 'exception', data: { values: [{ type: 'Error', value: '[removed]' }] } },
+      { type: 'breadcrumbs', data: { values: [] } },
+    ],
+    ...extra,
+  }
+}
+
+function fourGood(make: (platform: Platform, kind: Kind) => Json = sentEvent): Json[] {
+  return GROUPS.map(([platform, kind]) => make(platform, kind))
+}
+
+function judge(events: unknown, args: string[] = []): Result {
+  const file = path.join(freshDir(), 'events.json')
+  writeFileSync(file, typeof events === 'string' ? events : JSON.stringify(events))
+  return run('node', [CRASH_EVENTS, '--file', file, ...args])
+}
+
+// Three good events and this one as the iPhone JavaScript crash.
+function judgeWithIosJs(event: Json): Result {
+  return judge([event, sentEvent('ios', 'native'), sentEvent('android', 'js'), sentEvent('android', 'native')])
+}
+
+describe('check-crash-events.mjs: a saved list of events', () => {
+  it('four good events give four OK lines and exit 0', () => {
+    const result = judge(fourGood())
+    expect(result.status).toBe(0)
+    const ok = lines(result.stdout, 'OK ')
+    expect(ok).toHaveLength(4)
+    for (const [platform, kind] of GROUPS) {
+      expect(ok.some(line => line.includes(`${platform}/${kind}`)), `${platform}/${kind}`).toBe(true)
+    }
+    expect(lines(result.all, 'FAIL')).toEqual([])
+  })
+
+  it('reads events in the form the Sentry API hands back', () => {
+    const result = judge(fourGood(storedEvent))
+    expect(result.status).toBe(0)
+    expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+  })
+
+  it('names release and phone model on an OK line', () => {
+    const result = judge(fourGood())
+    const line = lines(result.stdout, 'OK ').find(text => text.includes('android/js')) ?? ''
+    expect(line).toContain(RELEASE)
+    expect(line).toContain('Pixel 8')
+  })
+
+  it('a missing group fails and is named', () => {
+    const result = judge(fourGood().slice(0, 3))
+    expect(result.status).toBe(1)
+    const failed = lines(result.stdout, 'FAIL')
+    expect(failed).toHaveLength(1)
+    expect(failed[0]).toContain('android/native')
+    expect(failed[0]).toContain('no test crash event')
+    expect(lines(result.stdout, 'OK ')).toHaveLength(3)
+  })
+
+  it.each<[string, Json, string]>([
+    ['no release', sentEvent('ios', 'js', { release: undefined }), 'no release'],
+    ['an empty release', sentEvent('ios', 'js', { release: '' }), 'no release'],
+    ['no phone model', sentEvent('ios', 'js', { contexts: { os: { name: 'iOS' } } }), 'no phone model'],
+    [
+      'a phone model that was removed',
+      sentEvent('ios', 'js', { contexts: { device: { model: '[removed]' }, os: { name: 'iOS' } } }),
+      'no phone model',
+    ],
+    [
+      'the marker in the error text',
+      sentEvent('ios', 'js', { exception: { values: [{ type: 'Error', value: 'passenger CANARY Testname' }] } }),
+      'CANARY',
+    ],
+    [
+      'the marker in small letters deep inside',
+      sentEvent('ios', 'js', { extra: { a: [{ b: { url: 'https://canary.invalid/x' } }] } }),
+      'CANARY',
+    ],
+    ['a user IP address', sentEvent('ios', 'js', { user: { ip_address: '198.51.100.77' } }), 'IP address'],
+    ['a breadcrumb', sentEvent('ios', 'js', { breadcrumbs: [{ category: 'console', message: 'hello' }] }), 'breadcrumb'],
+    [
+      'a breadcrumb, wrapped in values',
+      sentEvent('ios', 'js', { breadcrumbs: { values: [{ category: 'console', message: 'hello' }] } }),
+      'breadcrumb',
+    ],
+    [
+      'a breadcrumb, API form',
+      storedEvent('ios', 'js', {
+        entries: [{ type: 'breadcrumbs', data: { values: [{ category: 'http', data: { url: 'https://x.test' } }] } }],
+      }),
+      'breadcrumb',
+    ],
+    [
+      'a personal phone name',
+      sentEvent('ios', 'js', { contexts: { device: { model: 'iPhone15,2', name: 'Vendula iPhone' }, os: { name: 'iOS' } } }),
+      'phone name',
+    ],
+  ])('an event with %s fails and the reason is named', (_name, event, reason) => {
+    const result = judgeWithIosJs(event)
+    expect(result.status).toBe(1)
+    const failed = lines(result.stdout, 'FAIL')
+    expect(failed).toHaveLength(1)
+    expect(failed[0]).toContain('ios/js')
+    expect(failed[0]).toContain(reason)
+    expect(lines(result.stdout, 'OK ')).toHaveLength(3)
+  })
+
+  it('a user without an IP address and a generic phone name pass', () => {
+    const event = storedEvent('ios', 'js', {
+      user: { id: null, ip_address: null },
+      contexts: { device: { type: 'device', model: 'iPhone15,2', name: 'iPhone' }, os: { type: 'os', name: 'iOS' } },
+    })
+    const result = judgeWithIosJs(event)
+    expect(result.status).toBe(0)
+  })
+
+  it('all reasons of one event are named together', () => {
+    const event = sentEvent('ios', 'js', {
+      release: undefined,
+      user: { ip_address: '198.51.100.77' },
+      breadcrumbs: [{ message: 'CANARY' }],
+    })
+    const failed = lines(judgeWithIosJs(event).stdout, 'FAIL')
+    expect(failed).toHaveLength(1)
+    for (const reason of ['no release', 'IP address', 'breadcrumb', 'CANARY']) expect(failed[0]).toContain(reason)
+  })
+
+  it.each<[string, unknown]>([
+    ['an empty list', []],
+    ['events without the tag test_crash', fourGood().map(event => ({ ...event, tags: {} }))],
+    ['a tag value that is no crash kind', fourGood().map(event => ({ ...event, tags: { test_crash: 'maybe' } }))],
+  ])('%s gives exit 1', (_name, events) => {
+    const result = judge(events)
+    expect(result.status).toBe(1)
+    expect(lines(result.stdout, 'OK ')).toEqual([])
+    expect(lines(result.stdout, 'FAIL').length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('judges the newest event of a group', () => {
+    const older = sentEvent('ios', 'js', { timestamp: 1000, breadcrumbs: [{ message: 'old' }] })
+    const newer = sentEvent('ios', 'js', { timestamp: 2000 })
+    expect(judgeWithIosJs(older).status).toBe(1)
+    const both = [older, newer, sentEvent('ios', 'native'), sentEvent('android', 'js'), sentEvent('android', 'native')]
+    expect(judge(both).status).toBe(0)
+    expect(judge([...both].reverse()).status).toBe(0)
+
+    const bad = sentEvent('ios', 'js', { timestamp: 3000, breadcrumbs: [{ message: 'new' }] })
+    expect(judge([bad, ...both]).status).toBe(1)
+  })
+
+  it('never repeats the content of an event', () => {
+    const secret = 'XYZSECRET'
+    const event = sentEvent('ios', 'js', {
+      user: { ip_address: '198.51.100.77', email: `${secret}@example.com` },
+      breadcrumbs: [{ message: `${secret} CANARY`, data: { url: `https://canary.invalid/${secret}` } }],
+      exception: { values: [{ type: 'Error', value: `CANARY ${secret}` }] },
+      contexts: { device: { model: 'iPhone15,2', name: `${secret} phone` }, os: { name: 'iOS' } },
+      [secret]: secret,
+    })
+    const result = judgeWithIosJs(event)
+    expect(result.status).toBe(1)
+    expect(result.all).not.toContain(secret)
+    expect(result.all).not.toContain('198.51.100.77')
+    expect(result.all).not.toContain('canary.invalid')
+  })
+
+  it('does not print a release or a model that holds the marker or odd characters', () => {
+    const event = sentEvent('ios', 'js', {
+      release: 'CANARY Testname <b>',
+      contexts: { device: { model: 'CANARY Street 12' }, os: { name: 'iOS' } },
+    })
+    const result = judgeWithIosJs(event)
+    expect(result.status).toBe(1)
+    expect(result.all).not.toContain('Testname')
+    expect(result.all).not.toContain('Street 12')
+  })
+
+  it.each<[string, string]>([
+    ['a file that is not JSON', '{ not json'],
+    ['a file that holds no list', '{"a": 1}'],
+  ])('%s gives exit 1 and a plain sentence', (_name, text) => {
+    const result = judge(text)
+    expect(result.status).toBe(1)
+    expect(result.all).not.toMatch(/\n\s+at .+:\d+:\d+/)
+    expect(result.stderr.trim()).not.toBe('')
+  })
+
+  it('a file that does not exist gives exit 1', () => {
+    const result = run('node', [CRASH_EVENTS, '--file', path.join(TMP, 'nowhere.json')])
+    expect(result.status).toBe(1)
+    expect(result.all).not.toMatch(/\n\s+at .+:\d+:\d+/)
+  })
+})
+
+// A stand-in for the Sentry API on this machine. Each page is one answer.
+type Page = { status?: number; events?: Json[]; next?: string }
+type Seen = { url: string; authorization: string | undefined }
+
+async function withApi(
+  pages: (base: string) => Page[],
+  body: (base: string, seen: Seen[]) => Promise<void>,
+): Promise<void> {
+  const seen: Seen[] = []
+  let answers: Page[] = []
+  const server: Server = createServer((request: IncomingMessage, response) => {
+    seen.push({ url: request.url ?? '', authorization: request.headers.authorization })
+    const page = answers[seen.length - 1] ?? { events: [] }
+    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    if (page.next !== undefined) headers.link = `<${page.next}>; rel="next"; results="true"; cursor="0:100:0"`
+    response.writeHead(page.status ?? 200, headers)
+    response.end(JSON.stringify(page.status === undefined ? (page.events ?? []) : { detail: 'refused' }))
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  answers = pages(base)
+  try {
+    await body(base, seen)
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+}
+
+describe('check-crash-events.mjs: asking the API', () => {
+  const token = ['fixture', 'read', 'token', String(Date.now())].join('-')
+  const names = { SENTRY_ORG: 'example-org', SENTRY_PROJECT: 'example-project' }
+
+  it('stops with a plain sentence when the token is not set', () => {
+    const result = run('node', [CRASH_EVENTS, '--api-base', 'http://127.0.0.1:9'], names)
+    expect(result.status).toBe(1)
+    expect(result.all).toContain('SENTRY_READ_TOKEN')
+    expect(lines(result.stdout, 'OK ')).toEqual([])
+  })
+
+  it('refuses an API address that is not this machine', () => {
+    const result = run('node', [CRASH_EVENTS, '--api-base', 'https://example.com'], {
+      ...names,
+      SENTRY_READ_TOKEN: token,
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.all).toContain('--api-base')
+    expect(result.all).not.toContain(token)
+  })
+
+  it('asks for full events of the last 30 days, follows pages and sends the token as a header', async () => {
+    const good = fourGood(storedEvent)
+    await withApi(
+      base => [
+        { events: good.slice(0, 2), next: `${base}/api/0/projects/example-org/example-project/events/?full=true&cursor=0:100:0` },
+        { events: good.slice(2) },
+      ],
+      async (base, seen) => {
+        const result = await runAsync('node', [CRASH_EVENTS, '--api-base', base], { ...names, SENTRY_READ_TOKEN: token })
+        expect(result.status).toBe(0)
+        expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+        expect(seen).toHaveLength(2)
+        expect(seen[0].url).toContain('/api/0/projects/example-org/example-project/events/')
+        expect(seen[0].url).toContain('full=true')
+        expect(seen[0].url).toContain('statsPeriod=30d')
+        expect(seen[1].url).toContain('cursor=')
+        expect(seen.map(entry => entry.authorization)).toEqual([`Bearer ${token}`, `Bearer ${token}`])
+        expect(result.all).not.toContain(token)
+      },
+    )
+  })
+
+  it('--days narrows the period', async () => {
+    await withApi(
+      () => [{ events: fourGood(storedEvent) }],
+      async (base, seen) => {
+        const result = await runAsync('node', [CRASH_EVENTS, '--api-base', base, '--days', '7'], {
+          ...names,
+          SENTRY_READ_TOKEN: token,
+        })
+        expect(result.status).toBe(0)
+        expect(seen[0].url).toContain('statsPeriod=7d')
+      },
+    )
+  })
+
+  it.each([401, 403])('on %i it says which rights the token needs and does not print it', async status => {
+    await withApi(
+      () => [{ status }],
+      async base => {
+        const result = await runAsync('node', [CRASH_EVENTS, '--api-base', base], { ...names, SENTRY_READ_TOKEN: token })
+        expect(result.status).toBe(1)
+        expect(result.all).toContain('event:read')
+        expect(result.all).toContain('project:read')
+        expect(result.all).not.toContain(token)
+      },
+    )
+  })
+
+  it('does not follow a next page on another address, so the token goes nowhere else', async () => {
+    await withApi(
+      () => [{ events: [] }],
+      async (elsewhere, seenElsewhere) => {
+        await withApi(
+          () => [{ events: fourGood(storedEvent), next: `${elsewhere}/api/0/projects/a/b/events/?cursor=1` }],
+          async (base, seen) => {
+            const result = await runAsync('node', [CRASH_EVENTS, '--api-base', base], {
+              ...names,
+              SENTRY_READ_TOKEN: token,
+            })
+            expect(result.status).toBe(1)
+            expect(seen).toHaveLength(1)
+            expect(seenElsewhere).toEqual([])
+            expect(result.all).not.toContain(token)
+          },
+        )
+      },
+    )
+  })
+})
+
+describe('check-crash-events.sh: the owner’s wrapper', () => {
+  const source = (): string => readFileSync(CRASH_EVENTS_SH, 'utf8')
+
+  it('is valid bash', () => {
+    expect(run('bash', ['-n', CRASH_EVENTS_SH]).status).toBe(0)
+  })
+
+  it('reads the token without showing it and never puts it on a command line', () => {
+    const text = source()
+    expect(text).toContain('read -rs')
+    const commandLines = text.split('\n').filter(line => /^\s*(node|npx|curl)\b/.test(line))
+    expect(commandLines.length).toBeGreaterThan(0)
+    for (const line of commandLines) expect(line).not.toMatch(/TOKEN/)
+  })
+
+  it('hands the typed token on through the environment and runs the check', () => {
+    const token = ['typed', 'token', String(Date.now())].join('-')
+    const file = path.join(freshDir(), 'events.json')
+    writeFileSync(file, JSON.stringify(fourGood()))
+    const result = run('bash', [CRASH_EVENTS_SH, '--file', file], {}, `${token}\n`)
+    expect(result.status).toBe(0)
+    expect(lines(result.stdout, 'OK ')).toHaveLength(4)
+    expect(result.all).not.toContain(token)
+  })
+
+  it('stops when no token is typed', () => {
+    const result = run('bash', [CRASH_EVENTS_SH], {}, '\n')
+    expect(result.status).toBe(1)
+    expect(lines(result.stdout, 'OK ')).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// check-release-config.mjs — every case runs on an example folder (--root)
+// ---------------------------------------------------------------------------
+
+const EU_ADDRESS = ['https://examplepublickey@o0.ingest', 'de.sentry.io/0'].join('.')
+const US_ADDRESS = ['https://examplepublickey@o0.ingest', 'us.sentry.io/0'].join('.')
+const PLAIN_ADDRESS = ['https://examplepublickey@o0.ingest', 'sentry.io/0'].join('.')
+const PROJECT_ID = '11111111-2222-4333-8444-555555555555'
+
+function completeExpo(): Json {
+  return {
+    name: 'Example Driver',
+    slug: 'example-driver',
+    owner: 'example-owner',
+    version: '1.0.0',
+    ios: { bundleIdentifier: 'com.example.driver', supportsTablet: false },
+    android: { package: 'com.example.driver', blockedPermissions: ['android.permission.SYSTEM_ALERT_WINDOW'] },
+    plugins: ['expo-router', ['@sentry/react-native/expo', { organization: 'example-org', project: 'example-project' }]],
+    extra: { testCrash: true, eas: { projectId: PROJECT_ID } },
+  }
+}
+
+// What the app folder looks like before the owner's accounts exist.
+function bareExpo(): Json {
+  return {
+    name: 'Example Driver',
+    slug: 'example-driver',
+    version: '1.0.0',
+    ios: { bundleIdentifier: 'com.example.driver' },
+    android: { package: 'com.example.driver' },
+    plugins: ['expo-router'],
+    extra: { testCrash: true },
+  }
+}
+
+function configSource(address: string): string {
+  return `// example\nexport const SENTRY_DSN = '${address}'\n`
+}
+
+type Example = { expo?: Json | null; address?: string | null; files?: Record<string, string> }
+
+function exampleRoot({ expo = completeExpo(), address = EU_ADDRESS, files = {} }: Example = {}): string {
+  const root = freshDir()
+  if (expo !== null) writeFileSync(path.join(root, 'app.json'), JSON.stringify({ expo }, null, 2))
+  mkdirSync(path.join(root, 'src', 'crash'), { recursive: true })
+  if (address !== null) writeFileSync(path.join(root, 'src', 'crash', 'config.ts'), configSource(address))
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    writeFileSync(path.join(root, name), text)
+  }
+  return root
+}
+
+// The only way this file starts the release check: always with --root.
+function checkRelease(example: Example = {}): Result {
+  return run('node', [RELEASE_CONFIG, '--root', exampleRoot(example)])
+}
+
+function withExpo(change: (expo: Json) => void): Json {
+  const expo = completeExpo()
+  change(expo)
+  return expo
+}
+
+describe('check-release-config.mjs', () => {
+  it('a complete example passes', () => {
+    const result = checkRelease()
+    expect(result.status).toBe(0)
+    expect(result.stdout).toMatch(/^OK release config/)
+    expect(result.stderr.trim()).toBe('')
+  })
+
+  it('an example with nothing configured fails and lists what is missing', () => {
+    const result = checkRelease({ expo: bareExpo(), address: '' })
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toMatch(/^OK/m)
+    expect(result.stderr).toMatch(/^FAIL release config/)
+    for (const missing of ['Sentry address', 'Sentry plugin', 'Expo project', 'owner']) {
+      expect(result.stderr, missing).toContain(missing)
+    }
+  })
+
+  it.each<[string, string]>([
+    ['a US address', US_ADDRESS],
+    ['an address without a region', PLAIN_ADDRESS],
+    ['an address that is not https', EU_ADDRESS.replace('https://', 'http://')],
+    ['a text that is no address', 'later'],
+  ])('%s fails on the Sentry address', (_name, address) => {
+    const result = checkRelease({ address })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Sentry address')
+    expect(result.stderr).not.toContain('Expo project')
+  })
+
+  it('names the EU region when the address is elsewhere', () => {
+    expect(checkRelease({ address: US_ADDRESS }).stderr).toContain('EU')
+  })
+
+  it('a folder without app.json fails', () => {
+    const result = checkRelease({ expo: null })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('app.json')
+  })
+
+  it('a folder without src/crash/config.ts fails', () => {
+    const result = checkRelease({ address: null })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('config.ts')
+  })
+
+  it('a folder that does not exist fails', () => {
+    const result = run('node', [RELEASE_CONFIG, '--root', path.join(TMP, 'nowhere')])
+    expect(result.status).toBe(1)
+  })
+
+  it.each<[string, (expo: Json) => void, string]>([
+    ['no owner', expo => delete expo.owner, 'owner'],
+    ['no Expo project id', expo => (expo.extra = { testCrash: true }), 'Expo project'],
+    ['an Expo project id that is no UUID', expo => (expo.extra = { eas: { projectId: 'soon' } }), 'Expo project'],
+    ['no Sentry plugin', expo => (expo.plugins = ['expo-router']), 'Sentry plugin'],
+    [
+      'a Sentry plugin without organisation',
+      expo => (expo.plugins = [['@sentry/react-native/expo', { project: 'example-project' }]]),
+      'organization',
+    ],
+    [
+      'a Sentry plugin without project',
+      expo => (expo.plugins = [['@sentry/react-native/expo', { organization: 'example-org' }]]),
+      'project',
+    ],
+    ['a Sentry plugin without options', expo => (expo.plugins = ['@sentry/react-native/expo']), 'organization'],
+    ['no iPhone app id', expo => (expo.ios = {}), 'ios.bundleIdentifier'],
+    ['no Android app id', expo => (expo.android = {}), 'android.package'],
+    [
+      'a background mode',
+      expo => (expo.ios = { bundleIdentifier: 'com.example.driver', infoPlist: { UIBackgroundModes: ['fetch'] } }),
+      'UIBackgroundModes',
+    ],
+    [
+      'a location text',
+      expo =>
+        (expo.ios = {
+          bundleIdentifier: 'com.example.driver',
+          infoPlist: { NSLocationWhenInUseUsageDescription: 'x' },
+        }),
+      'NSLocationWhenInUseUsageDescription',
+    ],
+    [
+      'an Android location permission',
+      expo => (expo.android = { package: 'com.example.driver', permissions: ['ACCESS_FINE_LOCATION'] }),
+      'ACCESS_FINE_LOCATION',
+    ],
+    [
+      'a location plugin',
+      expo => (expo.plugins = [...(expo.plugins as unknown[]), ['expo-location', {}]]),
+      'expo-location',
+    ],
+  ])('%s fails and is named', (_name, change, word) => {
+    const result = checkRelease({ expo: withExpo(change) })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(word)
+  })
+
+  it('code that hands data to the crash tool fails and the file is named', () => {
+    const call = ['Sentry.set', 'User({ id: driver.id })'].join('')
+    const result = checkRelease({ files: { 'src/session.ts': `import * as Sentry from 'x'\n${call}\n` } })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('src/session.ts')
+  })
+
+  it('does not print the Sentry address', () => {
+    const good = checkRelease()
+    const bad = checkRelease({ address: US_ADDRESS })
+    expect(good.all).not.toContain('examplepublickey')
+    expect(bad.all).not.toContain('examplepublickey')
+  })
+
+  it('app.json that is not JSON fails with a plain sentence', () => {
+    const root = exampleRoot()
+    writeFileSync(path.join(root, 'app.json'), '{ not json')
+    const result = run('node', [RELEASE_CONFIG, '--root', root])
+    expect(result.status).toBe(1)
+    expect(result.all).not.toMatch(/\n\s+at .+:\d+:\d+/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// check_16k.py
+// ---------------------------------------------------------------------------
+
+// A made-up 64-bit library: a header and one LOAD entry per alignment.
+function library(alignments: number[], bits: 32 | 64 = 64): Buffer {
+  const headerSize = 64
+  const entrySize = 56
+  const data = Buffer.alloc(headerSize + entrySize * alignments.length)
+  data.write('\x7fELF', 0, 'latin1')
+  data[4] = bits === 64 ? 2 : 1
+  data[5] = 1
+  data[6] = 1
+  data.writeBigUInt64LE(BigInt(headerSize), 0x20)
+  data.writeUInt16LE(entrySize, 0x36)
+  data.writeUInt16LE(alignments.length, 0x38)
+  alignments.forEach((alignment, index) => {
+    const offset = headerSize + index * entrySize
+    data.writeUInt32LE(1, offset)
+    data.writeBigUInt64LE(BigInt(alignment), offset + 48)
+  })
+  return data
+}
+
+function libraryFile(name: string, content: Buffer): string {
+  const file = path.join(freshDir(), name)
+  writeFileSync(file, content)
+  return file
+}
+
+function check16k(files: string[]): Result {
+  return run('python3', ['-I', CHECK_16K, ...files])
+}
+
+describe('check_16k.py', () => {
+  it('a library with 16384 alignment passes', () => {
+    const result = check16k([libraryFile('libgood.so', library([16384, 16384]))])
+    expect(result.status).toBe(0)
+    expect(result.stdout).toMatch(/^OK/)
+  })
+
+  it('a larger alignment passes too', () => {
+    expect(check16k([libraryFile('libbig.so', library([65536]))]).status).toBe(0)
+  })
+
+  it('a library with 4096 alignment fails and is named', () => {
+    const result = check16k([libraryFile('libold.so', library([4096]))])
+    expect(result.status).toBe(1)
+    expect(result.stdout).toMatch(/^FAIL/)
+    expect(result.all).toContain('libold.so')
+  })
+
+  it('one bad segment among good ones fails', () => {
+    expect(check16k([libraryFile('libmixed.so', library([16384, 4096, 16384]))]).status).toBe(1)
+  })
+
+  it('one bad library among good ones fails and only the bad one is named', () => {
+    const good = libraryFile('libgood.so', library([16384]))
+    const bad = libraryFile('libold.so', library([4096]))
+    const result = check16k([good, bad])
+    expect(result.status).toBe(1)
+    expect(result.all).toContain('libold.so')
+    expect(result.all).not.toContain('libgood.so')
+  })
+
+  it('no file at all fails', () => {
+    const result = check16k([])
+    expect(result.status).toBe(1)
+    expect(result.all).toContain('no libraries given')
+  })
+
+  it.each<[string, () => string]>([
+    ['a path that matched nothing', () => path.join(TMP, 'lib', '*.so')],
+    ['a file that is no library', () => libraryFile('notes.so', Buffer.from('hello'))],
+    ['a 32-bit library only', () => libraryFile('lib32.so', library([4096], 32))],
+    ['a library without a LOAD entry', () => libraryFile('libempty.so', library([]))],
+    ['a library cut short', () => libraryFile('libcut.so', library([16384]).subarray(0, 70))],
+  ])('%s fails', (_name, make) => {
+    const result = check16k([make()])
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toMatch(/^OK/m)
+    expect(result.all).not.toContain('Traceback')
+  })
+
+  it('leaves no cache folder next to the script', () => {
+    check16k([libraryFile('libgood.so', library([16384]))])
+    expect(run('ls', [SCRIPTS]).stdout).not.toContain('__pycache__')
+  })
+})
