@@ -419,7 +419,7 @@ Plans:
 | 100. Certification Tooling & Evidence | v6.0 | 42/43 | Live, checks deferred | 2026-12-24 |
 | 101. Driver GPS to GNet | v6.0 | 22/23 | Live, checks deferred | 2026-12-25 |
 | 102. Certification Run & Pilot | v6.0 | 7/13 | Parked (999.16) | - |
-| 103. Store Accounts & App Foundation | v7.0 | 0/13 | Not started | - |
+| 103. Store Accounts & App Foundation | v7.0 | 6/13 | In progress | - |
 | 104. Driver API | v7.0 | 0/TBD | Not started | - |
 | 105. Driver App Core | v7.0 | 0/TBD | Not started | - |
 | 106. Alerts (Release 1) | v7.0 | 0/TBD | Not started | - |
