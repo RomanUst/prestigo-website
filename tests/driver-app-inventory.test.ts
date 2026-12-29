@@ -180,3 +180,143 @@ describe('keys-inventory.md: keys, certificates and credentials (FND-05)', () =>
     expect(privateFindings(text())).toEqual([])
   })
 })
+
+describe('data-inventory.md: driver and passenger data (FND-06)', () => {
+  const FILE = 'docs/driver-app/data-inventory.md'
+  const COLUMNS = [
+    '№',
+    'данные',
+    'чьи',
+    'зачем',
+    'где хранятся',
+    'кому передаются',
+    'сколько хранятся',
+    'apple privacy label',
+    'google data safety',
+    'с какого выпуска',
+  ]
+  const WHOSE = 2
+  const SENT_TO = 5
+  const KEPT_FOR = 6
+  const SINCE = 9
+  const NOBODY = 'никому'
+  // What the app of this phase really handles: the phone's model and system, and crash reports.
+  const BUILT = ['P-07', 'P-08']
+
+  const text = (): string => readDoc(FILE)
+  const rows = (): Map<string, string[][]> => rowsById(text(), /^P-\d{2}$/)
+
+  // First cells of the table under a heading, without the header and the ruler line.
+  function firstCells(heading: string): string[] {
+    return tableLines(section(text(), heading))
+      .slice(2)
+      .map(line => cells(line)[0].replace(/`/g, ''))
+  }
+
+  function tableRows(heading: string): string[][] {
+    return tableLines(section(text(), heading))
+      .slice(2)
+      .map(line => cells(line))
+  }
+
+  function dependencies(): string[] {
+    const pkg: { dependencies?: Record<string, string> } = JSON.parse(readDoc('apps/driver/package.json'))
+    return Object.keys(pkg.dependencies ?? {})
+  }
+
+  it('has its title', () => {
+    expect(text().split('\n')[0]).toBe('# Данные водителей и пассажиров в приложении')
+  })
+
+  it('has the ten columns, in order', () => {
+    expect(headerOf(text(), '№').map(name => name.toLowerCase())).toEqual(COLUMNS)
+  })
+
+  it('has every row from P-01 to P-22 exactly once, with all ten cells filled', () => {
+    const found = rows()
+    expect([...found.keys()].sort()).toEqual(ids('P', 22))
+    for (const [id, same] of found) {
+      expect(same.length, `${id} appears ${same.length} times`).toBe(1)
+      expect(same[0].length, `${id} has ${same[0].length} cells`).toBe(COLUMNS.length)
+      expect(emptyCells(same[0]), `${id}: empty cells at ${emptyCells(same[0]).join(', ')}`).toEqual([])
+    }
+  })
+
+  it('says whose each piece of data is: the driver’s up to P-15, the passenger’s from P-16', () => {
+    for (const [id, [row]] of rows()) {
+      expect(row[WHOSE], id).toBe(Number(id.slice(2)) <= 15 ? 'водитель' : 'пассажир')
+    }
+  })
+
+  it('marks every row as planned with its phase, except what the app handles today', () => {
+    for (const [id, [row]] of rows()) {
+      if (BUILT.includes(id)) expect(row[SINCE], id).toMatch(/^фаза 103\b/)
+      else expect(row[SINCE], id).toMatch(/^запланировано, фаза (104|105|106|107|107\.1)(?![\d.])/)
+    }
+  })
+
+  it('never leaves a retention open without saying so', () => {
+    for (const [id, [row]] of rows()) {
+      const open = /не задан|неизвест|уточнить|проверить/.test(row[KEPT_FOR])
+      if (open) expect(row[KEPT_FOR], id).toContain('срок не задан, решить до фазы 107')
+    }
+  })
+
+  it('names every recipient of the data table in the table of recipients, and the other way round', () => {
+    const recipients = firstCells('Кому передаются данные')
+    expect(recipients.length).toBeGreaterThanOrEqual(11)
+    expect(new Set(recipients).size).toBe(recipients.length)
+    const named = new Set<string>()
+    for (const [id, [row]] of rows()) {
+      for (const name of row[SENT_TO].split(',').map(part => part.trim())) {
+        if (name === NOBODY) continue
+        expect(recipients, `${id} names "${name}"`).toContain(name)
+        named.add(name)
+      }
+    }
+    expect(recipients.filter(name => !named.has(name)), 'recipients no data row names').toEqual([])
+  })
+
+  it('gives every recipient a line that says what it gets, why and where', () => {
+    for (const row of tableRows('Кому передаются данные')) {
+      expect(row.length, row[0]).toBe(4)
+      expect(emptyCells(row), row[0]).toEqual([])
+    }
+  })
+
+  it('has one row in the package table for every dependency of the app, and no other row', () => {
+    const listed = firstCells('Пакеты приложения')
+    const wanted = dependencies()
+    expect(wanted.length).toBeGreaterThan(5)
+    for (const name of wanted) expect(listed, `package without a row in the data list: ${name}`).toContain(name)
+    expect(listed.filter(name => !wanted.includes(name)), 'rows of packages the app no longer has').toEqual([])
+    expect(new Set(listed).size).toBe(listed.length)
+  })
+
+  it('says for every package whether it sends data and which rows it touches', () => {
+    const known = [...rows().keys()]
+    for (const row of tableRows('Пакеты приложения')) {
+      expect(row.length, row[0]).toBe(4)
+      expect(row[1], `${row[0]}: sends data`).toMatch(/^(да|нет)$/)
+      expect(emptyCells(row), row[0]).toEqual([])
+      const touched = row[3].match(/P-\d{2}/g) ?? []
+      if (touched.length === 0) expect(row[3], `${row[0]}: rows`).toBe('нет')
+      for (const id of touched) expect(known, `${row[0]} names ${id}`).toContain(id)
+      if (row[1] === 'да') expect(touched.length, `${row[0]} sends data but names no row`).toBeGreaterThan(0)
+    }
+  })
+
+  it('states the rule for changes and what is not data of the app', () => {
+    expect(text()).toContain('в том же коммите')
+    expect(text()).toContain('цену клиента')
+    expect(text()).toContain('источник заказа')
+  })
+
+  it('says that the store categories are confirmed in the consoles in Phase 107', () => {
+    expect(text()).toMatch(/фазе 107/)
+  })
+
+  it('holds no secret, no e-mail address, no phone number, no real person’s id', () => {
+    expect(privateFindings(text())).toEqual([])
+  })
+})
