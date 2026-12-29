@@ -1,7 +1,7 @@
 # Phase 103 — account register
 
-apple_account=unknown
-apple_membership_until=unknown
+apple_account=membership-ordered  # 2026-12-29: the owner showed the Apple order page (Apple Developer Program, yearly membership, status "arriving"). Entity type (organisation or individual) NOT yet confirmed; activation pending
+apple_membership_until=about 2027-12-29 (ordered 2026-12-29; exact date from Membership details once active)
 duns=unknown
 play_account=unknown
 play_warnings=unknown
