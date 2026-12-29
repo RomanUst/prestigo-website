@@ -1316,7 +1316,19 @@ const FAKE_PERMISSIONS = `if (process.env.FAKE_PERMISSIONS === 'fail') {
 process.stdout.write('OK permissions\\n')
 `
 
-type Clone = { clone: string; driver: string; env: Extra; calls: () => string[] }
+// A stand-in for ssh. The example clone names the real GitHub address as its
+// origin; this program answers for GitHub from a folder on this machine, so a
+// test never opens a connection. FAKE_ORIGIN is that folder.
+const FAKE_SSH = `#!/bin/sh
+for last in "$@"; do :; done
+case "$last" in
+  git-upload-pack*) exec git-upload-pack "$FAKE_ORIGIN" ;;
+  *) exit 1 ;;
+esac
+`
+const GITHUB_ORIGIN = 'git@github.com:RomanUst/prestigo-website.git'
+
+type Clone = { clone: string; driver: string; origin: string; env: Extra; calls: () => string[] }
 
 function git(cwd: string, args: string[]): void {
   const identity = ['-c', 'user.name=Example', '-c', 'user.email=example@example.invalid', '-c', 'commit.gpgsign=false']
@@ -1348,22 +1360,33 @@ function buildClone({ expo = completeExpo(), address = EU_ADDRESS }: { expo?: Js
   writeFileSync(path.join(clone, '.gitignore'), 'node_modules\n')
   writeFileSync(path.join(bin, 'npx'), FAKE_NPX)
   chmodSync(path.join(bin, 'npx'), 0o755)
+  writeFileSync(path.join(bin, 'fake-ssh'), FAKE_SSH)
+  chmodSync(path.join(bin, 'fake-ssh'), 0o755)
   writeFileSync(log, '')
 
   git(base, ['init', '-q', '--bare', '-b', 'main', origin])
   git(clone, ['init', '-q', '-b', 'main'])
   git(clone, ['add', '-A'])
   git(clone, ['commit', '-q', '-m', 'example'])
-  git(clone, ['remote', 'add', 'origin', origin])
-  git(clone, ['push', '-q', 'origin', 'main'])
+  git(clone, ['push', '-q', origin, 'main'])
+  git(clone, ['remote', 'add', 'origin', GITHUB_ORIGIN])
 
   return {
     clone,
     driver,
+    origin,
     env: {
       PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
       FAKE_NPX_LOG: log,
       FAKE_PROJECT_ID: PROJECT_ID,
+      // GitHub is answered from this machine, and no other way out is open.
+      GIT_SSH_COMMAND: path.join(bin, 'fake-ssh'),
+      GIT_SSH: undefined,
+      GIT_ALLOW_PROTOCOL: 'ssh:file',
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      FAKE_ORIGIN: origin,
       GIT_DIR: undefined,
       GIT_WORK_TREE: undefined,
       GIT_INDEX_FILE: undefined,
@@ -1456,11 +1479,60 @@ describe('first-build.sh: refuses before any build', () => {
 
   it('an origin that cannot be reached', () => {
     const repo = buildClone()
-    git(repo.clone, ['remote', 'set-url', 'origin', path.join(repo.clone, '..', 'gone.git')])
-    const result = firstBuild(repo, ['android'])
+    const result = firstBuild(repo, ['android'], { FAKE_ORIGIN: path.join(repo.clone, '..', 'gone.git') })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('Не удалось получить основную ветку')
     expect(repo.calls()).toEqual([])
+  })
+
+  // Review L2: "is on main" is only worth something when main is the website's
+  // repository on GitHub. The example origin holds the very same commit, so
+  // without this check every one of these would go on to the build.
+  it.each<[string, (repo: Clone) => string]>([
+    ['a folder on this machine', repo => repo.origin],
+    ['a folder on this machine, as a file address', repo => `file://${repo.origin}`],
+    ['another repository on GitHub', () => 'git@github.com:RomanUst/other-website.git'],
+    ['the same repository name of another account', () => 'git@github.com:SomeoneElse/prestigo-website.git'],
+    ['another host with the same path', () => 'git@example.com:RomanUst/prestigo-website.git'],
+    ['a host that only starts like GitHub', () => 'ssh://git@github.com.example.org/RomanUst/prestigo-website.git'],
+    ['an address that only holds the name inside', () => 'ssh://git@example.org/github.com/RomanUst/prestigo-website'],
+    ['a name that only starts like the repository', () => 'git@github.com:RomanUst/prestigo-website-copy.git'],
+    ['a plain http address', () => 'http://github.com/RomanUst/prestigo-website.git'],
+  ])('an origin that is %s', (_name, address) => {
+    const repo = buildClone()
+    git(repo.clone, ['remote', 'set-url', 'origin', address(repo)])
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('не из репозитория сайта на GitHub')
+    expect(result.stderr).toContain('RomanUst/prestigo-website')
+    expect(result.stderr.trim().split('\n').pop()).toBe('Сборка не запущена.')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('a clone without an origin', () => {
+    const repo = buildClone()
+    git(repo.clone, ['remote', 'remove', 'origin'])
+    const result = firstBuild(repo, ['ios'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('не из репозитория сайта на GitHub')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('an origin that is rewritten to another address by a git setting', () => {
+    const repo = buildClone()
+    git(repo.clone, ['config', `url.${repo.origin}.insteadOf`, GITHUB_ORIGIN])
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('не из репозитория сайта на GitHub')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('does not print the origin address, which can hold a password', () => {
+    const repo = buildClone()
+    git(repo.clone, ['remote', 'set-url', 'origin', 'https://someone:hunter2secret@example.com/RomanUst/prestigo-website.git'])
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(1)
+    expect(result.all).not.toContain('hunter2secret')
   })
 
   it('an app folder that is not ready for a store build', () => {
@@ -1502,6 +1574,38 @@ describe('first-build.sh: refuses before any build', () => {
     const result = firstBuild(repo, ['ios'], { FAKE_WHOAMI: 'no' })
     expect(result.stderr.trim().split('\n').pop()).toBe('Сборка не запущена.')
     expect(result.stdout).not.toContain('Готово')
+  })
+})
+
+describe('first-build.sh: the GitHub addresses it takes', () => {
+  it.each([
+    'git@github.com:RomanUst/prestigo-website.git',
+    'git@github.com:RomanUst/prestigo-website',
+    'git@github.com:romanust/Prestigo-Website.git',
+    'ssh://git@github.com/RomanUst/prestigo-website.git',
+  ])('%s: checked against main and built', address => {
+    const repo = buildClone()
+    git(repo.clone, ['remote', 'set-url', 'origin', address])
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(0)
+    expect(repo.calls()).toEqual([`${EAS} whoami`, `${EAS} build --platform android --profile production`])
+  })
+
+  // An https address would need the network. The stand-in closes that way, so
+  // the script gets past the origin check and then stops at the fetch.
+  it.each([
+    'https://github.com/RomanUst/prestigo-website.git',
+    'https://github.com/RomanUst/prestigo-website',
+    'https://github.com/RomanUst/prestigo-website/',
+    'https://someone@github.com/RomanUst/prestigo-website.git',
+  ])('%s: taken as the GitHub repository', address => {
+    const repo = buildClone()
+    git(repo.clone, ['remote', 'set-url', 'origin', address])
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).not.toContain('не из репозитория сайта на GitHub')
+    expect(result.stderr).toContain('Не удалось получить основную ветку')
+    expect(repo.calls()).toEqual([])
   })
 })
 

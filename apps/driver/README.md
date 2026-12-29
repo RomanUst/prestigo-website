@@ -43,8 +43,9 @@ from a fresh clone of `main`, never from a working folder.
    build service.
 2. Per build: clone `main` into a new folder, `npm ci --ignore-scripts` in
    `apps/driver`, then `bash apps/driver/scripts/first-build.sh ios` or
-   `... android`. The script refuses uncommitted changes, code that is not on
-   `origin/main`, a failed release or permission check, and a missing Expo sign-in.
+   `... android`. The script refuses uncommitted changes, a clone whose `origin` is
+   not the website's repository on GitHub, code that is not on `origin/main`, a
+   failed release or permission check, and a missing Expo sign-in.
 
 The scripts hold no secret and read none. Passwords, codes and tokens are typed
 by the owner into the build tool's own prompts. The build tool is always

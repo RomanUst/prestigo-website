@@ -8,6 +8,7 @@
 # Перед сборкой программа сама проверяет и останавливается, если:
 #   - в папке есть несохранённые изменения;
 #   - настройки приложения не готовы (check-release-config.mjs);
+#   - папка скачана не из репозитория сайта на GitHub (RomanUst/prestigo-website);
 #   - код не входит в основную ветку main на GitHub;
 #   - приложение запрашивает лишние разрешения (check-permissions.mjs);
 #   - в Expo никто не вошёл (тогда сначала setup-eas.sh).
@@ -68,6 +69,14 @@ node scripts/check-release-config.mjs || fail "Настройки приложе
 
 # --- 3. Только код из основной ветки (T-103-18) -----------------------------
 say "Проверка, что код входит в основную ветку."
+# Основная ветка берётся только из репозитория сайта на GitHub. Адрес читается
+# так, как его видит сам git (с учётом подмен адреса в настройках), сравнивается
+# целиком и не печатается: в нём может быть пароль.
+ORIGIN_URL=$(git remote get-url origin 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)
+ORIGIN_SHAPE='^(https://([^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com(:22)?/)romanust/prestigo-website(\.git)?/?$'
+if ! [[ "$ORIGIN_URL" =~ $ORIGIN_SHAPE ]]; then
+  fail "Эта папка скачана не из репозитория сайта на GitHub (RomanUst/prestigo-website). Сборка делается только из его свежей копии. Напишите ассистенту."
+fi
 git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' || fail "Не удалось получить основную ветку с GitHub. Проверьте интернет и запустите программу ещё раз."
 git merge-base --is-ancestor HEAD refs/remotes/origin/main || fail "Код в этой папке не входит в основную ветку (main). Сборка делается только из неё. Напишите ассистенту."
 
