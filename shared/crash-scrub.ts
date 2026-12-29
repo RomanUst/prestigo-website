@@ -12,12 +12,22 @@
 // fields; whatever is not on the list is not copied. Removal is the default,
 // because no pattern can recognise a name or a street.
 //   - free text (the text of an error, a message) becomes "[removed]", unless
-//     the error is a TypeError, ReferenceError or RangeError, whose text the
-//     JavaScript engine writes, or the text is only an app code;
-//   - text that stays is still searched for a trip link, an e-mail address and
-//     a phone-like run of 7 or more digits;
-//   - names of files, functions and routes are written by the build: they stay
-//     when they have no blank in them and are searched the same way;
+//     the text is only an app code;
+//   - a TypeError, ReferenceError or RangeError is written by the JavaScript
+//     engine, but the engine puts the value it was given into some of its texts
+//     ("Invalid URL: <whatever came over the network>"). So the text of these
+//     three types stays only when it is one of a few known engine wordings, and
+//     then the fixed wording is sent, never the name the engine put in it:
+//     "Cannot read property '[removed]' of undefined". Any other text of these
+//     types becomes "[removed]"; the type and the stack stay;
+//   - text that stays is still searched for a trip link, a driver answer link,
+//     a token= value, an e-mail address and a phone-like run of 7 or more digits;
+//   - names of files and functions are written by the build: they stay when
+//     they have no blank in them and are searched the same way;
+//   - the name of the screen stays only when it is one of the app's own screens
+//     (the list SCREENS below). A later phase that adds a screen adds its route
+//     here as the app writes it, with the name of a part in brackets and never
+//     its value: trip/[token];
 //   - model, system and app version are filled in by the phone: they stay and
 //     are searched the same way, except that a run of digits inside a code
 //     (model 22101316UG, build BP2A.250805.005) is not taken for a phone.
@@ -39,13 +49,40 @@ const MAX_ERRORS = 20
 const MAX_FRAMES = 250
 const MAX_IMAGES = 300
 
-const KEPT_ERROR_TYPES = ['TypeError', 'ReferenceError', 'RangeError']
+const ENGINE_ERROR_TYPES = ['TypeError', 'ReferenceError', 'RangeError']
+
+// The engine wordings that stay for those three types, each with the fixed text
+// that is sent in its place. The whole text must fit. Nothing the pattern
+// matched is copied, apart from the word undefined or null.
+const NAMED = "'[^'\\n]{0,200}'"
+const ENGINE_TEXTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    new RegExp(`^Cannot read propert(?:y|ies) (?:${NAMED} )?of (undefined|null)(?: \\(reading ${NAMED}\\))?$`),
+    "Cannot read property '[removed]' of $1",
+  ],
+  [/^(undefined|null) is not (a function|a constructor|iterable|an object)$/, '$1 is not $2'],
+  [/^\S{1,200} is not (a function|a constructor|iterable|defined)$/, '[removed] is not $1'],
+  [new RegExp(`^Property ${NAMED} doesn't exist$`), "Property '[removed]' doesn't exist"],
+  [/^Maximum call stack size exceeded$/, 'Maximum call stack size exceeded'],
+  [/^Invalid array length$/, 'Invalid array length'],
+  [/^Invalid string length$/, 'Invalid string length'],
+  [/^Invalid time value$/, 'Invalid time value'],
+  [/^Network request failed$/, 'Network request failed'],
+]
+
+// The app's own screens, as the app writes their routes. See the rule above.
+const SCREENS = ['/', 'index', '/index', 'diagnostics', '/diagnostics']
 const LEVELS = ['fatal', 'error', 'warning', 'log', 'info', 'debug']
 
 const APP_CODE = /^PD-[A-Z0-9-]+$/
 
 // Used with replace only (they carry the g flag).
-const TRIP_LINK = /((?:\/|%2F)driver(?:\/|%2F)(?:trip|sign|offer)(?:\/|%2F))[^\s"'<>]+/gi
+// A trip, sign or offer link carries its token in the path; the link a driver
+// answers an offer with (/driver/response?token=...) carries it after the "?".
+const TRIP_LINK =
+  /((?:\/|%2F)driver(?:\/|%2F)(?:(?:trip|sign|offer)(?:\/|%2F)|response(?:\/|%2F|\?|%3F|#|%23)))[^\s"'<>]+/gi
+// The value of any token= in a link, whatever stands before the word token.
+const TOKEN_VALUE = /(token(?:=|%3D))[^\s"'<>&#;]+/gi
 const EMAIL = /[A-Za-z0-9\u00C0-\uFFFF._%+-]+@[A-Za-z0-9\u00C0-\uFFFF.-]+\.[A-Za-z\u00C0-\uFFFF]{2,}/g
 const PHONE = /\+?\(?\d(?:[\s().-]*\d){6,}\)?/g
 // The same run, but only when it stands on its own: not glued to a letter, a
@@ -130,10 +167,14 @@ function entries(value: unknown, max: number, fromEnd: boolean): unknown[] {
 // Free text that is allowed to stay.
 function cleanText(value: string): string {
   if (value.length > MAX_TEXT) return REMOVED
-  return value.replace(TRIP_LINK, `$1${REMOVED}`).replace(EMAIL, REMOVED).replace(PHONE, REMOVED)
+  return value
+    .replace(TRIP_LINK, `$1${REMOVED}`)
+    .replace(TOKEN_VALUE, `$1${REMOVED}`)
+    .replace(EMAIL, REMOVED)
+    .replace(PHONE, REMOVED)
 }
 
-// The name of a file, a function or a route.
+// The name of a file or a function.
 function location(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   if (BLANK.test(value)) return REMOVED
@@ -146,8 +187,14 @@ function identity(value: unknown): string | undefined {
   if (value.length > MAX_IDENTITY) return REMOVED
   return value
     .replace(TRIP_LINK, `$1${REMOVED}`)
+    .replace(TOKEN_VALUE, `$1${REMOVED}`)
     .replace(EMAIL, REMOVED)
     .replace(PHONE_ON_ITS_OWN, `$1${REMOVED}`)
+}
+
+// The name of the screen: one of the app's own, or nothing.
+function screen(value: unknown): string | undefined {
+  return typeof value === 'string' && SCREENS.indexOf(value) !== -1 ? value : undefined
 }
 
 function className(value: unknown): string | undefined {
@@ -162,11 +209,22 @@ function appCodeOnly(value: unknown): string | undefined {
   return cleanText(value)
 }
 
+// The fixed wording of a known engine text, or "[removed]".
+function engineText(value: string): string {
+  if (value.length > MAX_TEXT) return REMOVED
+  for (const [pattern, fixed] of ENGINE_TEXTS) {
+    if (pattern.test(value)) return value.replace(pattern, fixed)
+  }
+  return REMOVED
+}
+
 function errorText(type: unknown, value: unknown): string | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'string') return REMOVED
-  const engineWritten = typeof type === 'string' && KEPT_ERROR_TYPES.indexOf(type) !== -1
-  return engineWritten ? cleanText(value) : appCodeOnly(value)
+  const code = appCodeOnly(value)
+  if (code !== REMOVED) return code
+  const engineWritten = typeof type === 'string' && ENGINE_ERROR_TYPES.indexOf(type) !== -1
+  return engineWritten ? engineText(value) : REMOVED
 }
 
 function cleanFrame(frame: Bag): Bag {
@@ -316,7 +374,7 @@ function clean(event: Bag): Bag {
   put(out, 'dist', identity(event.dist))
   put(out, 'environment', matching(event.environment, WORD))
   put(out, 'sdk', cleanSdk(event.sdk))
-  put(out, 'transaction', location(event.transaction))
+  put(out, 'transaction', screen(event.transaction))
   put(out, 'message', appCodeOnly(event.message))
   put(out, 'logentry', cleanLogEntry(event.logentry))
   put(out, 'exception', cleanException(event.exception))

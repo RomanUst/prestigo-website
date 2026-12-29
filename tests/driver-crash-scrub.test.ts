@@ -96,6 +96,15 @@ function valueOf(result: unknown): unknown {
   return at(result, 'exception', 'values', 0, 'value')
 }
 
+// The file name of a stack frame after the filter: text that is kept when it
+// has no blank in it, and so the place where the search rules can be watched.
+function fileNameAfter(filename: string): unknown {
+  const event = baseEvent({
+    exception: { values: [{ type: 'Error', value: 'x', stacktrace: { frames: [frame({ filename })] } }] },
+  })
+  return at(scrubEvent(event), 'exception', 'values', 0, 'stacktrace', 'frames', 0, 'filename')
+}
+
 describe('fields that never leave the phone', () => {
   const event = baseEvent({
     user: { id: '77', username: NAME, email: EMAIL, ip_address: '203.0.113.9' },
@@ -173,9 +182,54 @@ describe('error text', () => {
     expect(valueOf(scrubEvent(withException('Error', `Passenger ${NAME} not found`)))).toBe(REMOVED)
   })
 
-  it.each(['TypeError', 'ReferenceError', 'RangeError'])('the text of a %s is kept', type => {
-    const text = "Cannot read property 'pickup' of undefined"
-    expect(valueOf(scrubEvent(withException(type, text)))).toBe(text)
+  it.each(['TypeError', 'ReferenceError', 'RangeError'])(
+    'a %s keeps the engine wording, without the name the engine put in it',
+    type => {
+      const text = "Cannot read property 'pickup' of undefined"
+      expect(valueOf(scrubEvent(withException(type, text)))).toBe(`Cannot read property '${REMOVED}' of undefined`)
+    },
+  )
+
+  // Review M3: the engine builds some of its texts out of the value it was
+  // given, so the text of these three types is no longer kept as it comes.
+  it.each([
+    ['TypeError', 'Invalid URL: Jan Novák, Vinohradská 12, Praha'],
+    ['RangeError', 'Invalid time zone specified: Hotel Hilton Prague'],
+    ['TypeError', 'Invalid URL: https://rideprestigo.com/driver/response?token=SECRETTOKEN123&action=accepted'],
+    ['TypeError', 'bad +420/777/123/456'],
+    ['ReferenceError', `${NAME} is somewhere in a text nobody listed`],
+    ['TypeError', "Cannot read property 'pickup' of undefined, passenger Jan Novák"],
+    ['TypeError', "Jan Novák is not a function"],
+  ])('%s "%s" keeps its type and its stack and loses its text', (type, text) => {
+    const result = scrubEvent(withException(type, text))
+    expect(valueOf(result)).toBe(REMOVED)
+    expect(at(result, 'exception', 'values', 0, 'type')).toBe(type)
+    expect(at(result, 'exception', 'values', 0, 'stacktrace', 'frames')).toEqual([frame()])
+  })
+
+  it.each([
+    ["Cannot read property 'pickup' of undefined", `Cannot read property '${REMOVED}' of undefined`],
+    ["Cannot read property 'Novak' of null", `Cannot read property '${REMOVED}' of null`],
+    ["Cannot read properties of undefined (reading 'SECRETTOKEN123')", `Cannot read property '${REMOVED}' of undefined`],
+    ['undefined is not a function', 'undefined is not a function'],
+    ['x is not a function', `${REMOVED} is not a function`],
+    ['SECRETTOKEN123 is not defined', `${REMOVED} is not defined`],
+    ['trips is not iterable', `${REMOVED} is not iterable`],
+    ["Property 'Novak' doesn't exist", `Property '${REMOVED}' doesn't exist`],
+    ['Maximum call stack size exceeded', 'Maximum call stack size exceeded'],
+    ['Invalid array length', 'Invalid array length'],
+    ['Invalid time value', 'Invalid time value'],
+    ['Network request failed', 'Network request failed'],
+  ])('the engine text "%s" becomes the fixed text "%s"', (text, fixed) => {
+    expect(valueOf(scrubEvent(withException('TypeError', text)))).toBe(fixed)
+  })
+
+  it('a fixed engine text is not kept for an ordinary error', () => {
+    expect(valueOf(scrubEvent(withException('Error', 'Network request failed')))).toBe(REMOVED)
+  })
+
+  it('an app code stays as the text of a TypeError too', () => {
+    expect(valueOf(scrubEvent(withException('TypeError', 'PD-NET-01')))).toBe('PD-NET-01')
   })
 
   it.each(['SyntaxError', 'AxiosError', 'TypeErrorLike', 'typeerror'])('the text of a %s is removed', type => {
@@ -213,7 +267,7 @@ describe('error text', () => {
       },
     })
     const values = at(scrubEvent(event), 'exception', 'values') as Bag[]
-    expect(values.map(entry => entry.value)).toEqual([REMOVED, 'PD-TRIP-404', 'x is not a function'])
+    expect(values.map(entry => entry.value)).toEqual([REMOVED, 'PD-TRIP-404', `${REMOVED} is not a function`])
   })
 
   it('event.message is removed', () => {
@@ -238,20 +292,40 @@ describe('error text', () => {
 
 describe('text that is kept is still cleaned', () => {
   it.each(['trip', 'sign', 'offer'])('the path after /driver/%s/ is removed', kind => {
-    const text = `Cannot open https://rideprestigo.com/driver/${kind}/${TOKEN}?lang=en now`
-    const value = valueOf(scrubEvent(withException('TypeError', text)))
-    expect(value).toBe(`Cannot open https://rideprestigo.com/driver/${kind}/${REMOVED} now`)
+    expect(fileNameAfter(`https://rideprestigo.com/driver/${kind}/${TOKEN}?lang=en`)).toBe(
+      `https://rideprestigo.com/driver/${kind}/${REMOVED}`,
+    )
   })
 
   it('a trip link written with %2F is cleaned too', () => {
-    const value = String(valueOf(scrubEvent(withException('TypeError', `next=%2Fdriver%2Ftrip%2F${TOKEN}`))))
-    expect(value).not.toContain(TOKEN)
+    expect(String(fileNameAfter(`app:///open?next=%2Fdriver%2Ftrip%2F${TOKEN}`))).not.toContain(TOKEN)
+  })
+
+  // Review M3: the link a driver answers an offer with carries its token as a
+  // query value, not as a part of the path.
+  it('everything after /driver/response is removed', () => {
+    expect(fileNameAfter('https://rideprestigo.com/driver/response?token=SECRETTOKEN123&action=accepted')).toBe(
+      `https://rideprestigo.com/driver/response?${REMOVED}`,
+    )
+    expect(String(fileNameAfter('next=%2Fdriver%2Fresponse%3Ftoken%3DSECRETTOKEN123'))).not.toContain('SECRETTOKEN123')
+  })
+
+  it.each([
+    ['app:///open?token=SECRETTOKEN123&lang=en', `app:///open?token=${REMOVED}&lang=en`],
+    ['app:///open?lang=en&access_token=SECRETTOKEN123', `app:///open?lang=en&access_token=${REMOVED}`],
+    ['app:///open?TOKEN=SECRETTOKEN123#top', `app:///open?TOKEN=${REMOVED}#top`],
+    ['app:///open?token%3DSECRETTOKEN123', `app:///open?token%3D${REMOVED}`],
+  ])('the value of token= in %s is removed', (text, cleaned) => {
+    expect(fileNameAfter(text)).toBe(cleaned)
+  })
+
+  it('a token= value is removed from the app version fields too', () => {
+    const cleaned = scrubEvent(baseEvent({ release: 'driver?token=SECRETTOKEN123', dist: '/driver/response?token=SECRETTOKEN123' }))
+    expect(JSON.stringify(cleaned)).not.toContain('SECRETTOKEN123')
   })
 
   it('an e-mail address is removed', () => {
-    expect(valueOf(scrubEvent(withException('TypeError', `Cannot mail ${EMAIL} today`)))).toBe(
-      `Cannot mail ${REMOVED} today`,
-    )
+    expect(fileNameAfter(`mailto:${EMAIL}`)).toBe(`mailto:${REMOVED}`)
   })
 
   it.each([
@@ -263,24 +337,24 @@ describe('text that is kept is still cleaned', () => {
     '000-11-22',
     '0001112',
   ])('the phone-like number %s is removed', number => {
-    const value = String(valueOf(scrubEvent(withException('TypeError', `Cannot call ${number} now`))))
-    expect(value).toBe(`Cannot call ${REMOVED} now`)
+    const value = String(fileNameAfter(`call:${number}`))
+    expect(digits(value)).toBe('')
+    expect([`call:${REMOVED}`, REMOVED]).toContain(value)
   })
 
-  it.each(['123456', 'line 12, column 3456', 'index 0 of 250'])('the short number in "%s" stays', text => {
-    expect(valueOf(scrubEvent(withException('RangeError', text)))).toBe(text)
-  })
+  it.each(['chunk-123456.js', 'index.js:12:3456', 'app:///assets/250/index.bundle'])(
+    'the short number in "%s" stays',
+    text => {
+      expect(fileNameAfter(text)).toBe(text)
+    },
+  )
 
   it('an app code made of a long run of digits loses the digits', () => {
     expect(String(valueOf(scrubEvent(withException('Error', 'PD-420000111222'))))).not.toContain('420000111222')
   })
 
   it('the name of a stack frame file is cleaned', () => {
-    const event = baseEvent({
-      exception: { values: [{ type: 'Error', value: 'x', stacktrace: { frames: [frame({ filename: LINK })] } }] },
-    })
-    const filename = String(at(scrubEvent(event), 'exception', 'values', 0, 'stacktrace', 'frames', 0, 'filename'))
-    expect(filename).toBe(`https://rideprestigo.com/driver/trip/${REMOVED}`)
+    expect(fileNameAfter(LINK)).toBe(`https://rideprestigo.com/driver/trip/${REMOVED}`)
   })
 
   it('a stack frame text with a blank in it is removed whole', () => {
@@ -312,10 +386,26 @@ describe('text that is kept is still cleaned', () => {
     expect(Object.keys(cleaned).sort()).toEqual(['colno', 'filename', 'function', 'in_app', 'lineno'])
   })
 
-  it('transaction is cleaned', () => {
-    expect(scrubEvent(baseEvent({ transaction: `/driver/trip/${TOKEN}` })).transaction).toBe(`/driver/trip/${REMOVED}`)
-    expect(scrubEvent(baseEvent({ transaction: 'diagnostics' })).transaction).toBe('diagnostics')
-    expect(scrubEvent(baseEvent({ transaction: ALL })).transaction).toBe(REMOVED)
+  // Review M3: the name of the screen is kept only when it is one of the app's
+  // own screens, written as the app writes it. Anything else is left out, since
+  // a route with a value in it (/trip/<token>) looks like any other route.
+  it.each(['/', 'index', 'diagnostics', '/diagnostics'])('the screen name %s is kept', name => {
+    expect(scrubEvent(baseEvent({ transaction: name })).transaction).toBe(name)
+  })
+
+  it.each([
+    '/trip/SECRETTOKEN123',
+    `/driver/trip/${TOKEN}`,
+    '/trip/abcdefgh',
+    'diagnostics/SECRETTOKEN123',
+    'Diagnostics',
+    ALL,
+  ])('the screen name %s is left out', name => {
+    expect(Object.keys(scrubEvent(baseEvent({ transaction: name })))).not.toContain('transaction')
+  })
+
+  it('a screen name that is not a text is left out', () => {
+    expect(Object.keys(scrubEvent(baseEvent({ transaction: { name: NAME } })))).not.toContain('transaction')
   })
 
   it('text inside the kept contexts is cleaned', () => {
