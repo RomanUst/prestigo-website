@@ -194,3 +194,54 @@ describe('driver app: eas.json', () => {
     expect(Object.keys(production)).not.toContain('developmentClient')
   })
 })
+
+// The first bytes of a PNG file: an 8 byte signature, then the IHDR block with
+// width and height (4 bytes each, from byte 16) and the colour type (byte 25).
+// Colour type 2 is RGB without an alpha channel, 6 is RGB with one.
+type PngHeader = { width: number; height: number; colourType: number }
+
+function pngHeader(file: string): PngHeader {
+  const bytes = readFileSync(file)
+  const signature = bytes.subarray(0, 8).toString('hex')
+  if (signature !== '89504e470d0a1a0a' || bytes.subarray(12, 16).toString('latin1') !== 'IHDR') {
+    throw new Error(`${file} is not a PNG file`)
+  }
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), colourType: bytes[25] }
+}
+
+// A path written in app.json is relative to the app folder.
+function appFile(value: Json | undefined): string {
+  if (typeof value !== 'string' || !value.startsWith('./')) {
+    throw new Error(`not a path inside the app folder: ${JSON.stringify(value)}`)
+  }
+  return path.join(ROOT, 'apps/driver', value)
+}
+
+describe('driver app: icon', () => {
+  const adaptive = obj(obj(expo, 'android'), 'adaptiveIcon')
+
+  it('app.json points to icon files that exist', () => {
+    expect(expo.icon).toBe('./assets/icon.png')
+    expect(adaptive.foregroundImage).toBe('./assets/adaptive-foreground.png')
+    expect(existsSync(appFile(expo.icon))).toBe(true)
+    expect(existsSync(appFile(adaptive.foregroundImage))).toBe(true)
+  })
+
+  it('the icon is 1024x1024 and has no alpha channel (Apple refuses transparency)', () => {
+    expect(pngHeader(appFile(expo.icon))).toEqual({ width: 1024, height: 1024, colourType: 2 })
+  })
+
+  it('the Android foreground is 1024x1024 with a transparent ground, on the navy of the brand', () => {
+    expect(pngHeader(appFile(adaptive.foregroundImage))).toEqual({ width: 1024, height: 1024, colourType: 6 })
+    expect(adaptive.backgroundColor).toBe('#0F1D2C')
+  })
+
+  it('no icon key of app.json points outside the app folder or to another address', () => {
+    const ios = obj(expo, 'ios')
+    const android = obj(expo, 'android')
+    const paths = [expo.icon, ios.icon, android.icon, adaptive.foregroundImage, adaptive.backgroundImage, adaptive.monochromeImage]
+    for (const value of paths.filter(value => value !== undefined)) {
+      expect(typeof value === 'string' && /^\.\/assets\/[a-z0-9-]+\.png$/.test(value), JSON.stringify(value)).toBe(true)
+    }
+  })
+})

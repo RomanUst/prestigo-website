@@ -5,6 +5,7 @@
     "scheme": "prestigodriver",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "platforms": ["ios", "android"],
     "ios": {
       "bundleIdentifier": "com.rideprestigo.driver",
@@ -15,6 +16,10 @@
     },
     "android": {
       "package": "com.rideprestigo.driver",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "backgroundColor": "#0F1D2C"
+      },
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",

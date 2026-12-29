@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFile, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
@@ -746,5 +746,302 @@ describe('check_16k.py', () => {
     expect(before).toContain('check_16k.py')
     check16k([libraryFile('libgood.so', library([16384]))])
     expect(run('ls', ['-a', SCRIPTS]).stdout).toBe(before)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// setup-eas.sh and first-build.sh: the owner's Terminal scripts (plan 103-05)
+// ---------------------------------------------------------------------------
+//
+// Both are run here in a throwaway copy of a repository, with a stand-in for
+// npx first on the PATH. The stand-in writes down how it was called and
+// downloads nothing, so the real build tool is never started by a test.
+
+const SETUP_EAS = path.join(SCRIPTS, 'setup-eas.sh')
+const FIRST_BUILD = path.join(SCRIPTS, 'first-build.sh')
+const EAS = '--yes eas-cli@28.5.0'
+
+const FAKE_NPX = `#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_NPX_LOG"
+shift 2
+case "\${1:-}" in
+  whoami) [ "\${FAKE_WHOAMI:-ok}" = ok ] || exit 1; echo example-owner ;;
+  login) exit 0 ;;
+  init) node -e 'const fs = require("fs"); const j = JSON.parse(fs.readFileSync("app.json", "utf8")); j.expo.owner = process.argv[1]; j.expo.extra = { ...j.expo.extra, eas: { projectId: process.argv[2] } }; fs.writeFileSync("app.json", JSON.stringify(j, null, 2))' "$3" "$FAKE_PROJECT_ID" ;;
+  env:set) [ "\${FAKE_ENVSET:-ok}" = ok ] || exit 1 ;;
+  build) exit "\${FAKE_BUILD_STATUS:-0}" ;;
+  *) exit 64 ;;
+esac
+`
+
+const FAKE_PERMISSIONS = `if (process.env.FAKE_PERMISSIONS === 'fail') {
+  process.stderr.write('FAIL permissions\\n')
+  process.exit(1)
+}
+process.stdout.write('OK permissions\\n')
+`
+
+type Clone = { clone: string; driver: string; env: Extra; calls: () => string[] }
+
+function git(cwd: string, args: string[]): void {
+  const identity = ['-c', 'user.name=Example', '-c', 'user.email=example@example.invalid', '-c', 'commit.gpgsign=false']
+  const env = envWith({ GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined })
+  const done = spawnSync('git', [...identity, ...args], { cwd, encoding: 'utf8', env })
+  if (done.status !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr}`)
+}
+
+// A fresh copy of a repository whose main branch is on its origin, with an app
+// folder that passes the release check unless the caller says otherwise.
+function buildClone({ expo = completeExpo(), address = EU_ADDRESS }: { expo?: Json; address?: string } = {}): Clone {
+  const base = freshDir()
+  const origin = path.join(base, 'origin.git')
+  const clone = path.join(base, 'clone')
+  const driver = path.join(clone, 'apps', 'driver')
+  const bin = path.join(base, 'bin')
+  const log = path.join(base, 'npx.log')
+  for (const dir of [path.join(driver, 'scripts'), path.join(driver, 'src', 'crash'), path.join(driver, 'node_modules', 'expo'), bin]) {
+    mkdirSync(dir, { recursive: true })
+  }
+  for (const name of ['first-build.sh', 'setup-eas.sh', 'check-release-config.mjs']) {
+    copyFileSync(path.join(SCRIPTS, name), path.join(driver, 'scripts', name))
+  }
+  writeFileSync(path.join(driver, 'scripts', 'check-permissions.mjs'), FAKE_PERMISSIONS)
+  writeFileSync(path.join(driver, 'app.json'), JSON.stringify({ expo }, null, 2))
+  writeFileSync(path.join(driver, 'src', 'crash', 'config.ts'), configSource(address))
+  writeFileSync(path.join(clone, '.gitignore'), 'node_modules\n')
+  writeFileSync(path.join(bin, 'npx'), FAKE_NPX)
+  chmodSync(path.join(bin, 'npx'), 0o755)
+  writeFileSync(log, '')
+
+  git(base, ['init', '-q', '--bare', '-b', 'main', origin])
+  git(clone, ['init', '-q', '-b', 'main'])
+  git(clone, ['add', '-A'])
+  git(clone, ['commit', '-q', '-m', 'example'])
+  git(clone, ['remote', 'add', 'origin', origin])
+  git(clone, ['push', '-q', 'origin', 'main'])
+
+  return {
+    clone,
+    driver,
+    env: {
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+      FAKE_NPX_LOG: log,
+      FAKE_PROJECT_ID: PROJECT_ID,
+      GIT_DIR: undefined,
+      GIT_WORK_TREE: undefined,
+      GIT_INDEX_FILE: undefined,
+    },
+    calls: () => readFileSync(log, 'utf8').split('\n').filter(line => line !== ''),
+  }
+}
+
+function firstBuild(repo: Clone, args: string[], extra: Extra = {}): Result {
+  return run('bash', [path.join(repo.driver, 'scripts', 'first-build.sh'), ...args], { ...repo.env, ...extra })
+}
+
+function setupEas(repo: Clone, input: string, extra: Extra = {}): Result {
+  return run('bash', [path.join(repo.driver, 'scripts', 'setup-eas.sh')], { ...repo.env, ...extra }, input)
+}
+
+describe('the owner’s Terminal scripts: what is written in them', () => {
+  it.each([SETUP_EAS, FIRST_BUILD])('%s is valid bash and stops on the first error', file => {
+    expect(run('bash', ['-n', file]).status).toBe(0)
+    expect(readFileSync(file, 'utf8')).toContain('set -euo pipefail')
+  })
+
+  it.each([SETUP_EAS, FIRST_BUILD])('%s starts the build tool in one place, at one exact version', file => {
+    const text = readFileSync(file, 'utf8')
+    expect([...new Set(text.match(/eas-cli@[0-9A-Za-z.^~*-]*/g))]).toEqual(['eas-cli@28.5.0'])
+    const npxLines = text.split('\n').filter(line => /^\s*npx\b/.test(line))
+    expect(npxLines.map(line => line.trim())).toEqual(['npx --yes "$EAS_CLI" "$@"'])
+  })
+
+  it.each([SETUP_EAS, FIRST_BUILD])('%s never reads a secret, passes a value on or traces its commands', file => {
+    const code = readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(line => !line.trim().startsWith('#'))
+      .join('\n')
+    for (const banned of ['--value', '--what-to-test', 'env:create', 'set -x', 'read -s', 'read -rs', '.env', 'curl ']) {
+      expect(code, banned).not.toContain(banned)
+    }
+  })
+
+  it('setup-eas.sh stores the Sentry token with secret visibility and lets the tool ask for it', () => {
+    const text = readFileSync(SETUP_EAS, 'utf8')
+    const line = text.split('\n').filter(entry => entry.includes('env:set'))
+    expect(line).toHaveLength(1)
+    expect(line[0]).toContain('eas env:set production --name SENTRY_AUTH_TOKEN --visibility secret --type string --scope project ||')
+  })
+})
+
+describe('first-build.sh: refuses before any build', () => {
+  it.each<[string, string[]]>([
+    ['no platform', []],
+    ['an unknown platform', ['windows']],
+    ['two platforms', ['ios', 'android']],
+  ])('%s', (_name, args) => {
+    const repo = buildClone()
+    const result = firstBuild(repo, args)
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('android или ios')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('a file that is not committed', () => {
+    const repo = buildClone()
+    writeFileSync(path.join(repo.clone, 'notes.txt'), 'x')
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('несохранённые изменения')
+    expect(result.stderr).toContain('notes.txt')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('a changed file that is not committed', () => {
+    const repo = buildClone()
+    writeFileSync(path.join(repo.driver, 'src', 'crash', 'config.ts'), `${configSource(EU_ADDRESS)}// edited\n`)
+    const result = firstBuild(repo, ['ios'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('несохранённые изменения')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('a commit that is not on the main branch of origin', () => {
+    const repo = buildClone()
+    writeFileSync(path.join(repo.clone, 'notes.txt'), 'x')
+    git(repo.clone, ['add', 'notes.txt'])
+    git(repo.clone, ['commit', '-q', '-m', 'local only'])
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('не входит в основную ветку')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('an origin that cannot be reached', () => {
+    const repo = buildClone()
+    git(repo.clone, ['remote', 'set-url', 'origin', path.join(repo.clone, '..', 'gone.git')])
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Не удалось получить основную ветку')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('an app folder that is not ready for a store build', () => {
+    const repo = buildClone({ expo: bareExpo(), address: '' })
+    const result = firstBuild(repo, ['ios'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('FAIL release config')
+    expect(result.stderr).toContain('Настройки приложения не готовы')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('a failed permission check', () => {
+    const repo = buildClone()
+    const result = firstBuild(repo, ['android'], { FAKE_PERMISSIONS: 'fail' })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Проверка разрешений не пройдена')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('packages that are not installed', () => {
+    const repo = buildClone()
+    rmSync(path.join(repo.driver, 'node_modules'), { recursive: true })
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('не установлены пакеты')
+    expect(repo.calls()).toEqual([])
+  })
+
+  it('nobody signed in to Expo: asks once, does not sign in and does not build', () => {
+    const repo = buildClone()
+    const result = firstBuild(repo, ['ios'], { FAKE_WHOAMI: 'no' })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('setup-eas.sh')
+    expect(repo.calls()).toEqual([`${EAS} whoami`])
+  })
+
+  it('every refusal ends with the same plain sentence', () => {
+    const repo = buildClone()
+    const result = firstBuild(repo, ['ios'], { FAKE_WHOAMI: 'no' })
+    expect(result.stderr.trim().split('\n').pop()).toBe('Сборка не запущена.')
+    expect(result.stdout).not.toContain('Готово')
+  })
+})
+
+describe('first-build.sh: the build it starts', () => {
+  it('android: a production build, nothing else', () => {
+    const repo = buildClone()
+    const result = firstBuild(repo, ['android'])
+    expect(result.status).toBe(0)
+    expect(repo.calls()).toEqual([`${EAS} whoami`, `${EAS} build --platform android --profile production`])
+    expect(result.stdout).toContain('Готово')
+  })
+
+  it('ios: a production build that is handed to the store', () => {
+    const repo = buildClone()
+    const result = firstBuild(repo, ['ios'])
+    expect(result.status).toBe(0)
+    expect(repo.calls()).toEqual([`${EAS} whoami`, `${EAS} build --platform ios --profile production --auto-submit`])
+    expect(result.stdout).toContain('Готово')
+  })
+
+  it('a build that fails is not reported as done', () => {
+    const repo = buildClone()
+    const result = firstBuild(repo, ['android'], { FAKE_BUILD_STATUS: '7' })
+    expect(result.status).toBe(7)
+    expect(result.stdout).not.toContain('Готово')
+    expect(result.stderr).toContain('Сборка не удалась')
+  })
+})
+
+describe('setup-eas.sh', () => {
+  const ENV_SET = `${EAS} env:set production --name SENTRY_AUTH_TOKEN --visibility secret --type string --scope project`
+
+  it('first run: signs in, links the project to the organisation, stores the token', () => {
+    const repo = buildClone({ expo: bareExpo() })
+    const result = setupEas(repo, 'example-org\n', { FAKE_WHOAMI: 'no' })
+    expect(result.status).toBe(0)
+    expect(repo.calls()).toEqual([`${EAS} whoami`, `${EAS} login`, `${EAS} init --account example-org`, ENV_SET])
+    expect(result.stdout).toContain(`Номер проекта Expo: ${PROJECT_ID}`)
+    expect(result.stdout.trim().split('\n').pop()).toBe('Готово')
+  })
+
+  it('second run: signed in and linked already, only the token is stored again', () => {
+    const repo = buildClone()
+    const result = setupEas(repo, '')
+    expect(result.status).toBe(0)
+    expect(repo.calls()).toEqual([`${EAS} whoami`, ENV_SET])
+    expect(result.stdout.trim().split('\n').pop()).toBe('Готово')
+  })
+
+  it.each<[string, string]>([
+    ['an empty name', '\n'],
+    ['a name that starts like an option', '--force\n'],
+    ['two words', 'example org\n'],
+    ['a name with a command in it', 'a;b\n'],
+  ])('%s is refused and nothing is linked', (_name, input) => {
+    const repo = buildClone({ expo: bareExpo() })
+    const result = setupEas(repo, input)
+    expect(result.status).toBe(1)
+    expect(repo.calls()).toEqual([`${EAS} whoami`])
+    expect(result.stdout).not.toContain('Готово')
+  })
+
+  it('a project that was not linked is not reported as done', () => {
+    const repo = buildClone({ expo: bareExpo() })
+    const result = setupEas(repo, 'example-org\n', { FAKE_PROJECT_ID: '' })
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toContain('Готово')
+  })
+
+  it('when the tool does not store the token, names the way through the website and does not say done', () => {
+    const repo = buildClone()
+    const result = setupEas(repo, '', { FAKE_ENVSET: 'no' })
+    expect(result.status).toBe(0)
+    for (const part of ['expo.dev', 'Environment variables', 'Visibility: Secret', 'Environment: production']) {
+      expect(result.stdout, part).toContain(part)
+    }
+    expect(result.stdout).not.toMatch(/^Готово$/m)
+    expect(result.stdout).toContain('Почти готово')
   })
 })
