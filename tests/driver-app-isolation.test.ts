@@ -130,11 +130,17 @@ describe('the Vercel ignored-build step', () => {
   const vercel = JSON.parse(readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'))
   const ignoreCommand: unknown = vercel.ignoreCommand
 
-  type Previous = 'parent' | 'head' | 'unknown'
+  type Previous = 'parent' | 'base' | 'head' | 'unknown' | 'empty'
 
-  // Builds a repository with a base commit and one change commit, then runs the
-  // real command string. Exit 0 means "skip the deployment", 1 means "build".
-  function exitFor(shell: 'bash' | 'sh', files: string[], previous: Previous = 'parent'): number | null {
+  // Builds a repository with a base commit, an optional commit in between and
+  // one change commit, then runs the real command string with the given "commit
+  // of the previous deployment". Exit 0 means "skip the deployment", 1 "build".
+  function exitFor(
+    shell: 'bash' | 'sh',
+    files: string[],
+    previous: Previous = 'parent',
+    between: string[] | null = null,
+  ): number | null {
     if (typeof ignoreCommand !== 'string') throw new Error('vercel.json has no ignoreCommand')
     const cwd = tempDir('driver-app-ignore-')
     git(cwd, 'init', '-q')
@@ -143,11 +149,19 @@ describe('the Vercel ignored-build step', () => {
     put(cwd, 'shared/driver-api/index.ts', 'base\n')
     git(cwd, 'add', '-A')
     git(cwd, 'commit', '-q', '-m', 'base')
+    const base = git(cwd, 'rev-parse', 'HEAD').trim()
+    if (between) {
+      for (const file of between) put(cwd, file, 'between\n')
+      git(cwd, 'add', '-A')
+      git(cwd, 'commit', '-q', '--allow-empty', '-m', 'between')
+    }
     for (const file of files) put(cwd, file, 'changed\n')
     git(cwd, 'add', '-A')
     git(cwd, 'commit', '-q', '--allow-empty', '-m', 'change')
 
     let sha = ''
+    if (previous === 'parent') sha = git(cwd, 'rev-parse', 'HEAD^').trim()
+    if (previous === 'base') sha = base
     if (previous === 'head') sha = git(cwd, 'rev-parse', 'HEAD').trim()
     if (previous === 'unknown') sha = '0123456789abcdef0123456789abcdef01234567'
     return spawnSync(shell, ['-c', ignoreCommand], { cwd, env: childEnv({ VERCEL_GIT_PREVIOUS_SHA: sha }) }).status
@@ -173,6 +187,22 @@ describe('the Vercel ignored-build step', () => {
   describe.each(['bash', 'sh'] as const)('run by %s', (shell) => {
     it('skips (0) when only apps/ changed', () => {
       expect(exitFor(shell, ['apps/driver/app.json', 'apps/driver/src/app/index.tsx'])).toBe(0)
+    })
+
+    it('builds (1) when the variable is empty, even if the tip commit is app-only', () => {
+      expect(exitFor(shell, ['apps/driver/app.json'], 'empty')).toBe(1)
+    })
+
+    it('builds (1) when the variable is empty and a site commit sits under an app-only tip', () => {
+      expect(exitFor(shell, ['apps/driver/app.json'], 'empty', ['app/page.tsx'])).toBe(1)
+    })
+
+    it('builds (1) when a site commit and an app-only commit arrive in one push', () => {
+      expect(exitFor(shell, ['apps/driver/app.json'], 'base', ['app/page.tsx'])).toBe(1)
+    })
+
+    it('skips (0) when two app-only commits arrive in one push', () => {
+      expect(exitFor(shell, ['apps/driver/app.json'], 'base', ['apps/driver/src/app/index.tsx'])).toBe(0)
     })
 
     it('builds (1) when shared/ changed', () => {
