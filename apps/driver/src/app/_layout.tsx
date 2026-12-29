@@ -1,7 +1,11 @@
+// Keep this import first: crash reporting has to start before any other code.
+import '@/crash/init'
+
+import * as Sentry from '@sentry/react-native'
 import { Stack } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 
-export default function RootLayout() {
+function RootLayout() {
   return (
     <>
       <StatusBar style="light" />
@@ -9,3 +13,5 @@ export default function RootLayout() {
     </>
   )
 }
+
+export default Sentry.wrap(RootLayout)
