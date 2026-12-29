@@ -1,4 +1,4 @@
-# Prestigo Driver
+# Prestigo Chauffeur
 
 The driver app for iPhone and Android (Expo SDK 58, React Native). Release 1 is a
 foundation: one screen with the version, a diagnostics screen and crash reporting.

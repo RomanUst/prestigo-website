@@ -18,7 +18,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const APP_ID = 'com.rideprestigo.driver'
+const APP_ID = 'com.rideprestigo.chauffeur'
 
 // Release 1 needs the network and nothing else. Expo adds VIBRATE; the last
 // two come from libraries.
