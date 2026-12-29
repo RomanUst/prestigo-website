@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Vercel build output — generated files, not source
     ".vercel/**",
+    // Driver app (Expo): its own packages and rules, not the website's
+    "apps/**",
   ]),
   {
     rules: {
