@@ -74,6 +74,7 @@ afterAll(() => {
 const BINARY = Buffer.from([0x30, 0x82, 0x00, 0x00, 0xff, 0xfe, 0x00, 0x01, 0x02, 0x03])
 const NAME_GATE = 'ERROR: key / certificate / store credential file(s) staged:'
 const CONTENT_GATE = 'ERROR: Possible secret in staged changes'
+const ENV_GATE = 'ERROR: .env file(s) staged for commit:'
 
 // Assembled at run time, never a literal in a tracked file.
 const KEY_HEADER = ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ')
@@ -107,6 +108,41 @@ describe('pre-commit: key and certificate file names', () => {
     const { status, output } = runHook({ 'x.p12': BINARY })
     expect(status).toBe(1)
     expect(output).toContain(NAME_GATE)
+  })
+
+  // git prints a name with letters outside ASCII in quotes and with escapes
+  // ("\321\201....p12"), so a pattern that ends in the extension did not fit it.
+  it.each(['Сертификаты.p12', 'Schlüssel.jks', 'ключ подписи.keystore'])(
+    'blocks a staged %s, a name with letters outside ASCII',
+    (name) => {
+      const file = `apps/driver/${name}`
+      const { status, output } = runHook({ [file]: BINARY })
+      expect(status).toBe(1)
+      expect(output).toContain(NAME_GATE)
+      expect(output.normalize('NFC')).toContain(file.normalize('NFC'))
+    },
+  )
+
+  // A double quote or a backslash in a name is quoted by git in every setting.
+  it.each(['x".p12', 'x\\y.pem'])('blocks a staged %s, a name git always quotes', (name) => {
+    const { status, output } = runHook({ [`apps/driver/${name}`]: BINARY })
+    expect(status).toBe(1)
+    expect(output).toContain(NAME_GATE)
+  })
+
+  it.each(['apps/driver/секрет.env', 'apps/driver/Schlüssel.env', 'настройки/x".env'])(
+    'blocks a staged %s by the .env name gate',
+    (file) => {
+      const { status, output } = runHook({ [file]: 'FAKE=placeholder-value\n' })
+      expect(status).toBe(1)
+      expect(output).toContain(ENV_GATE)
+    },
+  )
+
+  it('lets an ordinary file with letters outside ASCII through', () => {
+    const { status, output } = runHook({ 'docs/Заметки водителя.md': '# заметки\n' })
+    expect(output).toBe('')
+    expect(status).toBe(0)
   })
 
   it('lets an ordinary file through', () => {
@@ -148,6 +184,20 @@ describe('pre-commit: content scan around the app', () => {
     const { status, output } = runHook({ 'apps/driver/eas-notes.md': `token ${sentryToken(kind)}\n` })
     expect(status).toBe(1)
     expect(output).toContain(CONTENT_GATE)
+  })
+
+  // The content scan reads the file name from the "+++" line of the diff, which
+  // git quotes the same way; a quoted name must not hide the hit.
+  it.each(['apps/driver/Заметки.md', 'apps/driver/x"y.md'])('blocks a Sentry token in %s', (file) => {
+    const { status, output } = runHook({ [file]: `token ${sentryToken('s')}\n` })
+    expect(status).toBe(1)
+    expect(output).toContain(CONTENT_GATE)
+  })
+
+  it('names the file with letters outside ASCII that holds the secret', () => {
+    const file = 'apps/driver/Заметки.md'
+    const { output } = runHook({ [file]: `token ${sentryToken('u')}\n` })
+    expect(output.normalize('NFC')).toContain(file.normalize('NFC'))
   })
 
   it('does not print the secret itself', () => {
