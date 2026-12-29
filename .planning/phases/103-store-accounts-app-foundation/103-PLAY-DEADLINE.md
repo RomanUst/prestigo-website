@@ -25,3 +25,7 @@ The account is closed, the registration fee is not refunded, Play Console data i
 - That a testing-track release clears the warning (no official sentence, no confirming report found).
 - The organisation account is not under the "12 testers for 14 days" rule (that is for personal accounts created after 2023-11-13), so production is open to it without a closed test; unverified on this account until `play_production_open` is read in plan 103-09.
 - The existing app "Transfersline.com" has 2 policy violations; their content was not opened.
+
+## Progress
+- 2026-12-30: condition 1 met. The owner showed the account page with both contact e-mails and both phone numbers verified, then changed the public developer e-mail and confirmed it again (his statement). Not re-checked by the assistant.
+- 2026-12-30: trader status on the account page reads "company that is not a trader". Flagged to the owner as probably wrong for a company releasing an app for its business; his decision, open.
