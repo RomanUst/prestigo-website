@@ -2,11 +2,11 @@
 
 apple_account=organisation  # 2026-12-29, Membership details shown by the owner: enrolled as Organization, entity ChelAutoTrans s.r.o, he is the Account Holder
 apple_membership_until=renewal-pending  # the page still shows the old renewal date 2025-10-04 (membership had lapsed); a yearly renewal was ordered 2026-12-29 and is processing. Re-read the date once Apple applies it; auto-renew is off
-duns=have  # inferred: Apple enrols an organisation only with a D-U-N-S number; the owner has not stated it himself
-play_account=unknown
-play_warnings=unknown
-app_name=unknown
-app_id=unknown
+duns=have  # confirmed 2026-12-29: shown in the Play Console organisation details (digits not recorded)
+play_account=organisation  # 2026-12-29, console shown by the owner: account type corporate, organisation ChelAutoTrans s.r.o., D-U-N-S on file with Google
+play_warnings=trader status not declared (banner "declare trader status": required to publish); developer name change to rideprestigo.com is under review (old name Transfersline.com stays until approved); unread notifications present
+app_name=Prestigo Chauffeur  # the owner, 2026-12-29: not "Prestigo Driver"
+app_id=com.rideprestigo.chauffeur  # the owner, 2026-12-29, his own value; permanent after the first upload
 iphone_model_ios=unknown
 android_model_version=unknown
 expo_org=unknown
