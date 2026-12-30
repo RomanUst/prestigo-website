@@ -1,51 +1,284 @@
-// Phase 104 plan 104-07 (API-05, API-06): once-only execution with a stored answer.
-// Placeholder of the RED commit: nothing is recorded yet.
+// Phase 104 plan 104-07 (API-05, API-06): one effect, one answer.
+//
+// The one place that decides whether an action of the app runs, waits or is answered from the record
+// (public.driver_app_actions, migration 126). A row is first a claim without an answer, then the stored answer:
+//
+//   claim      the row is inserted before the action runs; the key is the driver and the action id
+//   stored     200 to 499: every repeat gets this status and body, and nothing runs
+//   released   5xx or an exception: no answer is stored and claimed_at is set to 1970. The row stays with its first
+//              tap and arrival, because the action may have taken effect before the failure; the next run takes it
+//              over at once
+//   removed    only when a first run says that it ran nothing (keep false)
+//
+// A claim that stays open (the process died) is taken over after 30 seconds. The routes may run for 25, so a running
+// action is never taken over.
+//
+// The row holds no passenger data, no note text and no position. The tap time written here is evidence for people: no
+// rule of the site reads it, and waiting and no-show count from the server's own clock.
 
-export const ACTION_KINDS = [] as readonly string[]
+import { createHash } from 'node:crypto'
+import { after } from 'next/server'
 
-export type ActionKind = string
+// Minimal structural type of the service client: the tests pass an in-memory stand-in.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ServiceClient = { from: (table: string) => any }
+
+/** The values of driver_app_actions_kind_check; a test holds them equal. */
+export const ACTION_KINDS = [
+  'offer_accepted',
+  'offer_declined',
+  'step',
+  'note',
+  'request_no_show',
+  'ack_trip_change',
+  'confirm_cash',
+  'stop_mark',
+] as const
+
+export type ActionKind = (typeof ACTION_KINDS)[number]
 
 export interface ActionKey {
+  /** From the session, never from the request. */
   driverId: string
   actionId: string
   assignmentId: string
   bookingId: string
   kind: ActionKind
+  /** The step name, or '<stop>:<event>'; null otherwise. */
   detail: string | null
+  /** payloadHash of the request. */
   hash: string
+  /** When the request arrived, by the server's clock. */
   receivedAt: Date
+  /** Milliseconds between the tap and the arrival, as the phone measured them. */
   tapAgeMs: number
 }
 
+/** What the action itself answers. */
 export type Executed = {
   status: number
   body: Record<string, unknown>
+  /** False when nothing was run: the answer is not stored. */
   keep?: boolean
+  /** Returned only by the run that made the change. */
   effects?: () => Promise<void>
+  /** Only on a take-over: the function answered "already done", an earlier run did the work. */
   doneBefore?: boolean
 }
 
+/** What the route sends. */
 export interface Answer {
   status: number
   body: Record<string, unknown>
   retryAfterSeconds?: number
 }
 
-export function payloadHash(_kind: string, _assignmentId: string, _content: Record<string, unknown>): string {
-  return ''
+const TAKEOVER_AFTER_MS = 30_000
+const RETRY_AFTER_SECONDS = 2
+/** claimed_at of a released claim: any next run finds it older than the take-over age. */
+const RELEASED = new Date(0).toISOString()
+/** Differs between a tap and its repeat, or must not be kept in any form. */
+const NOT_CONTENT: ReadonlySet<string> = new Set(['actionId', 'tapAgeMs', 'geo'])
+
+const inProgress = (): Answer => ({ status: 409, body: { error: 'in_progress' }, retryAfterSeconds: RETRY_AFTER_SECONDS })
+const reused = (): Answer => ({ status: 422, body: { error: 'action_id_reused' } })
+const unavailable = (): Answer => ({ status: 503, body: { error: 'unavailable' } })
+
+/** JSON text with sorted keys, so that the order of the request's keys does not matter. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
+  const record = value as Record<string, unknown>
+  const members = Object.keys(record)
+    .filter((name) => record[name] !== undefined)
+    .sort()
+    .map((name) => `${JSON.stringify(name)}:${stableJson(record[name])}`)
+  return `{${members.join(',')}}`
 }
 
+/**
+ * sha256 of what was asked: kind, trip and content. The action id, the tap age (it grows with every repeat) and the
+ * position (it never decides whether a mark is saved) are left out, so the whole parsed request can be passed in.
+ */
+export function payloadHash(kind: string, assignmentId: string, content: Record<string, unknown>): string {
+  const kept = Object.fromEntries(Object.entries(content).filter(([name]) => !NOT_CONTENT.has(name)))
+  return createHash('sha256').update(stableJson({ kind, assignmentId, content: kept })).digest('hex')
+}
+
+interface ActionRow {
+  assignment_id: string
+  kind: string
+  payload_hash: string
+  claimed_at: string
+  http_status: number | null
+  response: Record<string, unknown> | null
+}
+
+type Identity = Pick<ActionKey, 'driverId' | 'actionId' | 'assignmentId' | 'kind' | 'hash'>
+
+const table = (supabase: ServiceClient) => supabase.from('driver_app_actions')
+
+async function readRow(supabase: ServiceClient, key: Identity): Promise<ActionRow | null | 'error'> {
+  try {
+    const { data, error } = await table(supabase)
+      .select('assignment_id, kind, payload_hash, claimed_at, http_status, response')
+      .eq('driver_id', key.driverId)
+      .eq('action_id', key.actionId)
+      .maybeSingle()
+    if (error) return 'error'
+    return (data as ActionRow | null) ?? null
+  } catch {
+    return 'error'
+  }
+}
+
+const sameAction = (row: ActionRow, key: Identity) =>
+  row.payload_hash === key.hash && row.kind === key.kind && row.assignment_id === key.assignmentId
+
+function storedAnswer(row: ActionRow): Answer | null {
+  return row.http_status === null || row.response === null ? null : { status: row.http_status, body: row.response }
+}
+
+/**
+ * What the record already says about this action id of this driver. Asked before ownership is checked, so that a repeat
+ * is answered also when the trip was given to someone else in the meantime.
+ */
 export async function findStoredAnswer(
-  _supabase: unknown,
-  _key: Omit<ActionKey, 'bookingId'>,
+  supabase: ServiceClient,
+  key: Identity,
 ): Promise<Answer | 'reused' | 'open' | 'none' | 'error'> {
-  return 'none'
+  const row = await readRow(supabase, key)
+  if (row === 'error') return 'error'
+  if (row === null) return 'none'
+  if (!sameAction(row, key)) return 'reused'
+  return storedAnswer(row) ?? 'open'
 }
 
+type Claim = { kind: 'ours'; takeover: boolean } | { kind: 'answer'; answer: Answer }
+
+const answered = (answer: Answer): Claim => ({ kind: 'answer', answer })
+
+/** Inserts the claim, or takes over a released or abandoned one. */
+async function claimAction(supabase: ServiceClient, key: ActionKey, claimedAt: string, tappedAt: string): Promise<Claim> {
+  try {
+    const { error } = await table(supabase).insert({
+      driver_id: key.driverId,
+      action_id: key.actionId,
+      assignment_id: key.assignmentId,
+      booking_id: key.bookingId,
+      kind: key.kind,
+      detail: key.detail,
+      payload_hash: key.hash,
+      received_at: claimedAt,
+      tapped_at: tappedAt,
+      claimed_at: claimedAt,
+      http_status: null,
+      response: null,
+    })
+    if (!error) return { kind: 'ours', takeover: false }
+    if ((error as { code?: string }).code !== '23505') return answered(unavailable())
+
+    const row = await readRow(supabase, key)
+    // A row that is gone again (its run removed it) is answered like an outage: the app sends the action once more.
+    if (row === 'error' || row === null) return answered(unavailable())
+    if (!sameAction(row, key)) return answered(reused())
+    const stored = storedAnswer(row)
+    if (stored) return answered(stored)
+    if (key.receivedAt.getTime() - Date.parse(row.claimed_at) < TAKEOVER_AFTER_MS) return answered(inProgress())
+
+    // The old claim time is the guard: of two callers who both see it, one changes the row.
+    const taken = await table(supabase)
+      .update({ claimed_at: claimedAt })
+      .eq('driver_id', key.driverId)
+      .eq('action_id', key.actionId)
+      .eq('claimed_at', row.claimed_at)
+      .is('http_status', null)
+      .select('action_id')
+    if (taken.error) return answered(unavailable())
+    if (!Array.isArray(taken.data) || taken.data.length === 0) return answered(inProgress())
+    return { kind: 'ours', takeover: true }
+  } catch {
+    return answered(unavailable())
+  }
+}
+
+/** A write on the claim of this run only: a run that was taken over changes nothing. */
+async function writeOwnClaim(
+  supabase: ServiceClient,
+  key: ActionKey,
+  claimedAt: string,
+  patch: Record<string, unknown> | 'delete',
+): Promise<void> {
+  try {
+    const query = patch === 'delete' ? table(supabase).delete() : table(supabase).update(patch)
+    const { error } = await query
+      .eq('driver_id', key.driverId)
+      .eq('action_id', key.actionId)
+      .eq('claimed_at', claimedAt)
+      .is('http_status', null)
+    if (!error) return
+  } catch {
+    // logged below
+  }
+  // The claim stays open and is taken over after 30 seconds, like that of a run that died.
+  console.error(`[driver-api/replay] write failed assignment=${key.assignmentId} kind=${key.kind}`)
+}
+
+function schedule(effects: () => Promise<void>, key: ActionKey): void {
+  after(async () => {
+    try {
+      await effects()
+    } catch {
+      console.error(`[driver-api/replay] effects failed assignment=${key.assignmentId} kind=${key.kind}`)
+    }
+  })
+}
+
+/** Runs `execute` once for this action id and keeps its answer. */
 export async function runOnce(
-  _supabase: unknown,
-  _key: ActionKey,
-  _execute: (ctx: { takeover: boolean }) => Promise<Executed>,
+  supabase: ServiceClient,
+  key: ActionKey,
+  execute: (ctx: { takeover: boolean }) => Promise<Executed>,
 ): Promise<Answer> {
-  return { status: 501, body: {} }
+  // claimed_at of a first run equals received_at. Only a take-over makes it later.
+  const claimedAt = key.receivedAt.toISOString()
+  const tappedAt = new Date(key.receivedAt.getTime() - key.tapAgeMs).toISOString()
+
+  const claim = await claimAction(supabase, key, claimedAt, tappedAt)
+  if (claim.kind === 'answer') return claim.answer
+  const { takeover } = claim
+  // Effects of the run before this one may be missing: the line makes such a case visible.
+  if (takeover) console.warn(`[driver-api/replay] takeover kind=${key.kind} assignment=${key.assignmentId}`)
+
+  const release = () => writeOwnClaim(supabase, key, claimedAt, { claimed_at: RELEASED })
+
+  let done: Executed
+  try {
+    done = await execute({ takeover })
+  } catch {
+    console.error(`[driver-api/replay] run failed assignment=${key.assignmentId} kind=${key.kind}`)
+    await release()
+    return unavailable()
+  }
+
+  if (done.effects) schedule(done.effects, key)
+
+  if (done.keep === false) {
+    // On a take-over an earlier run may have done the work, so its record is never removed.
+    if (takeover) await release()
+    else await writeOwnClaim(supabase, key, claimedAt, 'delete')
+  } else if (done.status >= 500) {
+    await release()
+  } else {
+    // The row says when the tap that did the work was made and when it arrived. After a take-over that is this run only
+    // when this run made the change itself.
+    const didTheWork = takeover && !done.doneBefore && done.status < 300
+    await writeOwnClaim(supabase, key, claimedAt, {
+      http_status: done.status,
+      response: done.body,
+      ...(didTheWork ? { received_at: claimedAt, tapped_at: tappedAt } : {}),
+    })
+  }
+
+  return { status: done.status, body: done.body }
 }
