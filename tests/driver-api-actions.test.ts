@@ -78,6 +78,8 @@ vi.mock('@/lib/gnet-partner-driver', async (importOriginal) => {
 })
 
 import { POST as postAction } from '@/app/api/driver/v1/trips/[assignmentId]/actions/route'
+import { POST as postRespond } from '@/app/api/driver/v1/offers/[assignmentId]/respond/route'
+import { payloadHash } from '@/lib/driver-api/replay'
 import { POST as postWeb } from '@/app/api/driver/trip/[token]/progress/route'
 import { driverConfirmCash, driverTripNote, driverTripStep } from '@/lib/driver-trip-step'
 import { requestNoShowForDriver } from '@/lib/no-show'
@@ -829,5 +831,210 @@ describe('the tap time', () => {
       })
     const naming = walk('lib').filter((file) => /tapAgeMs|tapped_at/.test(fs.readFileSync(path.join(root, file), 'utf8')))
     expect(naming).toEqual(['lib/driver-api/replay.ts'])
+  })
+})
+
+// == Accept or decline an offer, also when the first answer was lost ==================================================
+
+const OFFER: World = { assignment: { status: 'pending', token_used_at: null, released_at: null } }
+
+async function respond(
+  body: unknown,
+  options: { id?: string; driver?: string | null; headers?: Record<string, string> } = {},
+): Promise<Sent> {
+  const res = await postRespond(apiRequest(body, options), {
+    params: Promise.resolve({ assignmentId: options.id ?? ASSIGNMENT }),
+  })
+  expectApiHeaders(res)
+  const text = await res.text()
+  const parsed = JSON.parse(text) as Body
+  expect(forbiddenKeys(parsed)).toEqual([])
+  expect(text).not.toContain(TRIP_TOKEN)
+  expect(actionResponseSchema.safeParse(parsed).success).toBe(true)
+  return { status: res.status, body: parsed, text, retryAfter: res.headers.get('retry-after') }
+}
+
+const accept = () => action({ action: 'accepted' })
+const decline = () => action({ action: 'declined' })
+
+/** The client with the offer code's own read throwing. */
+function offerReadThrows() {
+  const client = withRpc(db)
+  return {
+    rpc: client.rpc,
+    from: (table: string) => {
+      const builder = client.from(table) as { select: (columns?: string) => unknown }
+      return new Proxy(builder, {
+        get(target, key) {
+          if (key === 'select') {
+            return (columns?: string) => {
+              if (table === 'driver_assignments' && columns?.includes('bookings!inner(id, status)')) {
+                throw new Error('connection lost')
+              }
+              return target.select(columns)
+            }
+          }
+          const value = Reflect.get(target, key) as unknown
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+    },
+  }
+}
+
+describe('an offer answered from the app', () => {
+  beforeEach(() => seed(OFFER))
+
+  it('accept: 200 ok with the assignment id, the effects once, the emailed link used up', async () => {
+    const res = await respond(accept())
+    expect(res).toMatchObject({ status: 200, text: JSON.stringify({ ok: true, assignmentId: ASSIGNMENT }) })
+    expect(assignmentRow()).toMatchObject({ status: 'accepted', token_used_at: iso(NOW) })
+    expect(h.acceptedMail).not.toHaveBeenCalled()
+    await runAfter()
+    expect(h.acceptedMail).toHaveBeenCalledTimes(1)
+    expect(h.clientNotice).toHaveBeenCalledTimes(1)
+    expect(theRow()).toMatchObject({ kind: 'offer_accepted', detail: null, http_status: 200, booking_id: BOOKING })
+  })
+
+  it('decline: the office is told once', async () => {
+    const res = await respond(decline())
+    expect(res).toMatchObject({ status: 200, body: { ok: true, assignmentId: ASSIGNMENT } })
+    expect(assignmentRow().status).toBe('declined')
+    await runAfter()
+    expect(h.declineMail).toHaveBeenCalledTimes(1)
+    expect(h.acceptedMail).not.toHaveBeenCalled()
+    expect(theRow()).toMatchObject({ kind: 'offer_declined' })
+  })
+
+  it('the same request again: the same answer and no second mail over the whole repeat case', async () => {
+    const body = accept()
+    const first = await respond(body)
+    const second = await respond({ ...body, tapAgeMs: 90_000 })
+    const third = await respond(accept())
+    await runAfter()
+    expect(second.text).toBe(first.text)
+    expect(third.body).toEqual({ ok: true, assignmentId: ASSIGNMENT, replay: true })
+    expect(h.acceptedMail).toHaveBeenCalledTimes(1)
+    expect(h.clientNotice).toHaveBeenCalledTimes(1)
+    expect(h.declineMail).not.toHaveBeenCalled()
+  })
+
+  it('accept again with a new action id: 200 replay true and no effect', async () => {
+    await respond(accept())
+    h.after.length = 0
+    expect(await respond(accept())).toMatchObject({ status: 200, body: { ok: true, replay: true } })
+    expect(h.after).toHaveLength(0)
+  })
+
+  it('decline after accept: 409 not_available and the assignment stays accepted', async () => {
+    await respond(accept())
+    expect(await respond(decline())).toMatchObject({ status: 409, body: { error: 'not_available' } })
+    expect(assignmentRow().status).toBe('accepted')
+    // nothing was run, so nothing is recorded for the refused answer
+    expect(actionRows().map((r) => r.kind)).toEqual(['offer_accepted'])
+  })
+
+  it.each(['accepted', 'declined'])('given to another driver: %s is 409 not_available', async (answer) => {
+    db.tables.driver_assignments.push({
+      id: OLD_ASSIGNMENT,
+      booking_id: BOOKING,
+      driver_id: OTHER,
+      status: 'pending',
+      created_at: '2026-11-24T10:00:00.000Z',
+    })
+    expect(await respond(action({ action: answer }))).toMatchObject({ status: 409, body: { error: 'not_available' } })
+    expect(actionRows()).toHaveLength(0)
+  })
+
+  it.each(['accepted', 'declined'])('taken back by the office: %s is 409 not_available', async (answer) => {
+    seed({ booking: { driver_id: null }, assignment: { status: 'declined', released_at: iso(NOW - MIN) } })
+    expect(await respond(action({ action: answer }))).toMatchObject({ status: 409, body: { error: 'not_available' } })
+    expect(actionRows()).toHaveLength(0)
+    expect(h.after).toHaveLength(0)
+  })
+
+  it('of a cancelled booking: 409 not_available and it stays unanswered', async () => {
+    seed({ ...OFFER, booking: { status: 'cancelled' } })
+    expect(await respond(accept())).toMatchObject({ status: 409, body: { error: 'not_available' } })
+    expect(assignmentRow().status).toBe('pending')
+    expect(actionRows()).toHaveLength(0)
+  })
+
+  it('a claim left open by a crash, the assignment already answered: 200 replay true, no effect, first times', async () => {
+    const body = accept()
+    db.tables.driver_app_actions.push({
+      driver_id: DRIVER,
+      action_id: body.actionId,
+      assignment_id: ASSIGNMENT,
+      booking_id: BOOKING,
+      kind: 'offer_accepted',
+      detail: null,
+      payload_hash: payloadHash('offer_accepted', ASSIGNMENT, { action: 'accepted' }),
+      received_at: iso(NOW - MIN),
+      tapped_at: iso(NOW - 2 * MIN),
+      claimed_at: iso(NOW - MIN),
+      http_status: null,
+      response: null,
+    })
+    assignmentRow().status = 'accepted'
+    expect((await respond(body)).body).toEqual({ ok: true, assignmentId: ASSIGNMENT, replay: true })
+    expect(h.after).toHaveLength(0)
+    expect(theRow()).toMatchObject({ http_status: 200, received_at: iso(NOW - MIN), tapped_at: iso(NOW - 2 * MIN) })
+  })
+
+  it('the offer code throws before the change: 503, the same request again accepts, the effects once', async () => {
+    const body = accept()
+    h.client = offerReadThrows()
+    expect(await respond(body)).toMatchObject({ status: 503, body: { error: 'unavailable' } })
+    expect(assignmentRow().status).toBe('pending')
+
+    h.client = withRpc(db)
+    at(NOW + 2_000)
+    expect(await respond(body)).toMatchObject({ status: 200, body: { ok: true, assignmentId: ASSIGNMENT } })
+    await respond(body)
+    await runAfter()
+    expect(h.acceptedMail).toHaveBeenCalledTimes(1)
+    expect(theRow()).toMatchObject({ received_at: iso(NOW + 2_000) })
+  })
+
+  it('a failed read inside the offer code is not recorded, so the repeat is judged again', async () => {
+    const body = accept()
+    h.client = failingReads(withRpc(db), (_table, columns) => columns.includes('bookings!inner(id, status)'))
+    expect((await respond(body)).status).toBe(409)
+    expect(actionRows()).toHaveLength(0)
+
+    h.client = withRpc(db)
+    expect((await respond(body)).status).toBe(200)
+    expect(assignmentRow().status).toBe('accepted')
+  })
+
+  it.each([
+    ['accept and decline', 'declined'],
+    ['two accepts', 'accepted'],
+  ])('%s at the same moment with two ids: one change, one set of mails', async (_name, other) => {
+    const answers = await Promise.all([respond(accept()), respond(action({ action: other }))])
+    // both reached the compare-and-set
+    expect(db.calls.filter((c) => c.table === 'driver_assignments' && c.op === 'update')).toHaveLength(2)
+    await runAfter()
+    expect(h.acceptedMail.mock.calls.length + h.declineMail.mock.calls.length).toBe(1)
+    const won = answers.filter((a) => a.status === 200 && !a.body.replay)
+    expect(won).toHaveLength(1)
+    const lost = answers.find((a) => a !== won[0])!
+    if (other === 'accepted') expect(lost).toMatchObject({ status: 200, body: { replay: true } })
+    else expect(lost).toMatchObject({ status: 409, body: { error: 'not_available' } })
+  })
+
+  it('refuses a body without the envelope and more than 1000 bytes, under the offers key', async () => {
+    expect(await respond({ action: 'accepted' })).toMatchObject({ status: 400, body: { error: 'invalid_payload' } })
+    expect(await respond('{')).toMatchObject({ status: 400, body: { error: 'invalid_json' } })
+    expect((await respond(accept(), { headers: { 'content-length': '1001' } })).status).toBe(413)
+    expect((await respond(accept(), { driver: null })).status).toBe(401)
+    expect(assignmentRow().status).toBe('pending')
+    expect(h.checkRateLimit.mock.calls.map((c) => c[0])).toContain('/api/driver/v1/offers/respond#session')
+  })
+
+  it.each([UNKNOWN, 'nonsense'])('for %s is 409 not_available with no record', async (id) => {
+    expect(await respond(accept(), { id })).toMatchObject({ status: 409, body: { error: 'not_available' } })
+    expect(actionRows()).toHaveLength(0)
   })
 })
