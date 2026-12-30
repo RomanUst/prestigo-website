@@ -689,6 +689,112 @@ describe('the app reads the same numbers and bodies as the server', () => {
   })
 })
 
+// == Task 2: the demo ride ============================================================================================
+
+/** The demo ride in this stage. */
+const demoIn = (status: string, over: Row = {}) => seed({ booking: { status, ...over } })
+
+const REPORTS: [string, unknown][] = [
+  ['a position', position()],
+  ['permission denied', { state: 'denied' }],
+  ['no position', { state: 'unavailable' }],
+]
+
+describe('a demo ride accepts positions and forgets them (O-6, T-104-36)', () => {
+  afterEach(async () => {
+    await runScheduled()
+    expect(h.rpc).not.toHaveBeenCalled()
+    expect(h.after).not.toHaveBeenCalled()
+    expect(h.relay).not.toHaveBeenCalled()
+    expect(h.fetch).not.toHaveBeenCalled()
+    expect(writes()).toEqual([])
+    expect(db.tables.driver_app_actions).toEqual([])
+    for (const line of logLines) expectNothingPrivate(line)
+  })
+
+  describe.each(['on', 'off', ''])('the GNet switch "%s"', (value) => {
+    beforeEach(() => {
+      vi.stubEnv('GNET_POSITION_SHARING', value)
+    })
+
+    it.each(['en_route', 'on_location'])('the trip %s: accepted, whatever the phone reports', async (status) => {
+      demoIn(status)
+
+      for (const [kind, body] of REPORTS) expect(await demoPost(body), kind).toEqual(say('accepted'))
+    })
+
+    it.each(['pending', 'assigned', 'confirmed', 'on_board', 'completed', 'cancelled'])(
+      'the trip %s: closed',
+      async (status) => {
+        demoIn(status)
+
+        for (const [kind, body] of REPORTS) expect(await demoPost(body), kind).toEqual(say('closed'))
+      },
+    )
+  })
+
+  it('the session decides: thrown away also on a booking that is a partner one', async () => {
+    demoIn('en_route', { booking_source: 'gnet' })
+
+    expect(await demoPost()).toEqual(say('accepted'))
+  })
+
+  it.each<[string, unknown, Answer]>([
+    ['a zero coordinate', { ...position(), lat: 0 }, refused('invalid_payload', 400)],
+    ['an old fix', { ...position(), ageMs: 60_001 }, refused('invalid_payload', 400)],
+    ['an extra key', { ...position(), heading: 1 }, refused('invalid_payload', 400)],
+    ['text that is not JSON', '{', refused('invalid_json', 400)],
+    ['a body above the cap', padded(1_001), refused('Payload too large', 413)],
+  ])('%s is refused as on any other trip', async (_name, body, expected) => {
+    expect(await demoPost(body)).toEqual(expected)
+  })
+
+  it.each<[string, { booking?: Row; assignment?: Row }]>([
+    ['declined by the demo driver', { assignment: { status: 'declined' } }],
+    ['given to another driver on the booking', { booking: { driver_id: OTHER } }],
+    ['without a trip token', { assignment: { trip_token: null } }],
+  ])('a demo ride %s: 409 not_available', async (_name, demo) => {
+    seed(demo)
+
+    expect(await demoPost()).toEqual(refused('not_available', 409))
+  })
+
+  it("a demo driver has no way to another driver's trip", async () => {
+    expect(await app(position(), { driver: DEMO, assignmentId: PARTNER })).toEqual(refused('not_available', 409))
+  })
+
+  it.each([
+    ['the sign-in', 'driver_sessions', 'drivers!inner('],
+    ['the ownership', 'driver_assignments', 'trip_token'],
+    ['the stage of the trip', 'driver_assignments', 'bookings!inner('],
+  ])('when %s cannot be read: 503', async (_name, table, part) => {
+    h.client = { ...failingReads(db.client, (t, columns) => t === table && columns.includes(part)), rpc: h.rpc }
+
+    expect(await demoPost()).toEqual(refused('unavailable', 503))
+  })
+
+  it('the limiter counts a demo driver too', async () => {
+    h.checkRateLimit.mockResolvedValueOnce(allow).mockResolvedValueOnce(deny)
+
+    expect(await demoPost()).toEqual(refused('rate_limited', 429))
+  })
+})
+
+describe('a driver who is not demo never takes that branch', () => {
+  it('on a GNet test trip the gate is asked, as for any partner trip', async () => {
+    expect(await app(position(), { assignmentId: aid(5) })).toEqual(say('accepted'))
+    expect(h.rpc.mock.calls).toEqual([['driver_position_report', { p_trip_token: tripToken(5), p_kind: 'position' }]])
+    expect(h.after).toHaveBeenCalledTimes(1)
+  })
+
+  it('with the switch off it is unavailable, on that trip too', async () => {
+    vi.stubEnv('GNET_POSITION_SHARING', 'off')
+
+    expect(await app(position(), { assignmentId: aid(5) })).toEqual(say('unavailable'))
+    expect(h.rpc).not.toHaveBeenCalled()
+  })
+})
+
 // == Source ===========================================================================================================
 
 describe('the app route keeps to the web rules in its source', () => {
