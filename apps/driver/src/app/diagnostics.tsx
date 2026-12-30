@@ -1,147 +1,59 @@
 import * as Device from 'expo-device'
-import { useRouter } from 'expo-router'
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Alert, Platform } from 'react-native'
 
 import { DRIVER_API_VERSION } from '@shared/driver-api'
 
 import { getClientInfo } from '@/build-info'
+import { API_ADDRESS } from '@/config'
 import { crashReportingState } from '@/crash/config'
 import { causeCrash, testCrashEnabled, type CrashKind } from '@/crash/test-crash'
+import { S } from '@/strings'
+import { Button, Card, Row, Screen, Words } from '@/ui/kit'
+import { color } from '@/ui/theme'
 
-const NAVY = '#0F1D2C'
-const GOLD = '#BFA06A'
-const TEXT = '#F4F1EA'
-const MUTED = '#9AA6B2'
-const LINE = '#24364A'
+const D = S.diagnostics
 
 // What a crash report is compared with: version, build and phone model.
 // Nothing is sent from this screen except by the two test crash buttons.
 // The name the owner gave the phone is never read here.
 export default function DiagnosticsScreen() {
-  const router = useRouter()
   const client = getClientInfo()
   const reporting = crashReportingState()
 
-  const rows: [label: string, value: string][] = [
-    ['App version', client.ok ? client.info.appVersion : client.error],
-    ['Build number', client.ok ? client.info.buildNumber : 'unknown'],
-    ['Contract', DRIVER_API_VERSION],
-    ['Platform', `${Platform.OS} ${Device.osVersion ?? 'unknown'}`],
-    ['Phone model', Device.modelName ?? 'unknown'],
-    ['Crash reporting', reporting],
+  const rows: [caption: string, value: string][] = [
+    [D.appVersion, client.ok ? client.info.appVersion : client.error],
+    [D.buildNumber, client.ok ? client.info.buildNumber : D.unknown],
+    [D.contract, DRIVER_API_VERSION],
+    [D.server, API_ADDRESS.replace('https://', '')],
+    [D.platform, `${Platform.OS} ${Device.osVersion ?? D.unknown}`],
+    [D.model, Device.modelName ?? D.unknown],
+    [D.crashReporting, reporting],
   ]
 
   function confirmCrash(kind: CrashKind) {
-    const title = kind === 'js' ? 'Test crash (JS)' : 'Test crash (native)'
-    const outcome =
-      reporting === 'on'
-        ? 'A report is sent the next time the app is opened.'
-        : 'Crash reporting is off, so no report is sent.'
-    Alert.alert(title, `The app will close. ${outcome}`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Crash now', style: 'destructive', onPress: () => void causeCrash(kind) },
+    const outcome = reporting === 'on' ? D.reportNext : D.reportNone
+    Alert.alert(kind === 'js' ? D.crashJs : D.crashNative, `${D.willClose} ${outcome}`, [
+      { text: S.common.cancel, style: 'cancel' },
+      { text: D.crashNow, style: 'destructive', onPress: () => void causeCrash(kind) },
     ])
   }
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <Text style={styles.title} accessibilityRole="header">
-        Diagnostics
-      </Text>
-
-      {rows.map(([label, value]) => (
-        <View key={label} style={styles.row} accessible accessibilityLabel={`${label}: ${value}`}>
-          <Text style={styles.label}>{label}</Text>
-          <Text style={styles.value}>{value}</Text>
-        </View>
-      ))}
-
-      {reporting === 'off' ? (
-        <Text style={styles.note}>Crash reporting: off. No address for reports is set in this build.</Text>
-      ) : (
-        <Text style={styles.note}>Crash reporting: on. Reports carry the app version and the phone model only.</Text>
-      )}
-
+    <Screen>
+      <Card>
+        {rows.map(([caption, value]) => (
+          <Row key={caption} caption={caption} lines={[value]} />
+        ))}
+      </Card>
+      <Words as="label" ink={color.muted}>
+        {reporting === 'off' ? D.reportingOff : D.reportingOn}
+      </Words>
       {testCrashEnabled() ? (
-        <View style={styles.buttons}>
-          <Pressable style={styles.button} accessibilityRole="button" onPress={() => confirmCrash('js')}>
-            <Text style={styles.buttonText}>Test crash (JS)</Text>
-          </Pressable>
-          <Pressable style={styles.button} accessibilityRole="button" onPress={() => confirmCrash('native')}>
-            <Text style={styles.buttonText}>Test crash (native)</Text>
-          </Pressable>
-        </View>
+        <>
+          <Button kind="plain" label={D.crashJs} onPress={() => confirmCrash('js')} />
+          <Button kind="plain" label={D.crashNative} onPress={() => confirmCrash('native')} />
+        </>
       ) : null}
-
-      <Pressable style={styles.back} accessibilityRole="button" onPress={() => router.back()}>
-        <Text style={styles.backText}>Back</Text>
-      </Pressable>
-    </ScrollView>
+    </Screen>
   )
 }
-
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: NAVY,
-  },
-  content: {
-    paddingHorizontal: 24,
-    paddingTop: 72,
-    paddingBottom: 48,
-  },
-  title: {
-    color: GOLD,
-    fontSize: 26,
-    fontWeight: '600',
-    marginBottom: 20,
-  },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: LINE,
-  },
-  label: {
-    color: MUTED,
-    fontSize: 16,
-  },
-  value: {
-    color: TEXT,
-    fontSize: 16,
-    flexShrink: 1,
-    marginLeft: 16,
-    textAlign: 'right',
-  },
-  note: {
-    color: MUTED,
-    fontSize: 14,
-    marginTop: 20,
-  },
-  buttons: {
-    marginTop: 28,
-  },
-  button: {
-    borderWidth: 1,
-    borderColor: GOLD,
-    borderRadius: 8,
-    paddingVertical: 14,
-    marginBottom: 12,
-    alignItems: 'center',
-  },
-  buttonText: {
-    color: GOLD,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  back: {
-    marginTop: 16,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  backText: {
-    color: TEXT,
-    fontSize: 16,
-  },
-})

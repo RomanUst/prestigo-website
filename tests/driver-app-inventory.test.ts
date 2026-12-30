@@ -200,8 +200,10 @@ describe('data-inventory.md: driver and passenger data (FND-06)', () => {
   const KEPT_FOR = 6
   const SINCE = 9
   const NOBODY = 'никому'
-  // What the app of this phase really handles: the phone's model and system, and crash reports.
-  const BUILT = ['P-07', 'P-08']
+  // What the code of the app handles, by the phase that built it. The help chat,
+  // the deletion request and the alerts are still planned.
+  const BUILT: Record<string, string> = { 'P-07': '103', 'P-08': '103' }
+  for (const n of [1, 2, 3, 4, 5, 9, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21, 22]) BUILT[`P-${String(n).padStart(2, '0')}`] = '105'
 
   const text = (): string => readDoc(FILE)
   const rows = (): Map<string, string[][]> => rowsById(text(), /^P-\d{2}$/)
@@ -250,7 +252,7 @@ describe('data-inventory.md: driver and passenger data (FND-06)', () => {
 
   it('marks every row as planned with its phase, except what the app handles today', () => {
     for (const [id, [row]] of rows()) {
-      if (BUILT.includes(id)) expect(row[SINCE], id).toMatch(/^фаза 103\b/)
+      if (id in BUILT) expect(row[SINCE], id).toMatch(new RegExp(`^фаза ${BUILT[id]}(?![\\d.])`))
       else expect(row[SINCE], id).toMatch(/^запланировано, фаза (104|105|106|107|107\.1)(?![\d.])/)
     }
   })
