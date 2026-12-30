@@ -320,3 +320,13 @@ describe('driver app: icon', () => {
     }
   })
 })
+
+describe('driver app: privacy policy link (Google Play wants it inside the app)', () => {
+  it('sign-in and the profile open the app section of the policy', () => {
+    expect(readFileSync(appFile('./src/config.ts'), 'utf8')).toContain("PRIVACY_URL = 'https://rideprestigo.com/privacy#app'")
+    for (const screen of ['sign-in.tsx', '(tabs)/you.tsx']) {
+      const code = readFileSync(appFile(`./src/app/${screen}`), 'utf8')
+      expect(code, screen).toMatch(/label=\{S\.common\.privacy\} onPress=\{\(\) => void openLink\(PRIVACY_URL\)\}/)
+    }
+  })
+})

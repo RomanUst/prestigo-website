@@ -92,17 +92,21 @@ const TAKEOVER_AFTER_ROUTE_END_MS = 310_000
  *   offer_*           the update asks for status 'pending', and only the run that wins it has the mails
  *   stop_mark         driver_mark_stop keeps the first time under the lock of the booking
  *   ack_trip_change   marks only what is unseen, up to the time the driver was shown
- *   note              writes the same text again and tells nobody
  *
- * Two kinds could have one, because the office can undo the first run before the second one reads:
- *   request_no_show   the office clears the request, and the second run would ask and alert again
- *   confirm_cash      the operator reopens the cash, and the second run would settle it again (the ledger key
+ * Three kinds could have one:
+ *   note              the text is written without a condition: a first run that hangs could put its old text over a newer
+ *                     note that the driver sent and saw confirmed in the meantime
+ *   request_no_show   the office clears the request in between, and the second run would ask and alert again
+ *   confirm_cash      the operator reopens the cash in between, and the second run would settle it again (the ledger key
  *                     stops two settlements only while nothing was reopened)
- * They are taken over only when the first run can no longer be alive. The driver is not held up for long: a failure
- * releases its claim at once, and a new tap has a new action id.
+ * They are taken over only when the first run can no longer be alive. A failure releases its claim at once,
+ * unless the database is out of reach for that write too: then the same tap hears in_progress until this age. A new tap
+ * has a new action id and is not held up.
  */
 export function takeoverAfterMs(kind: ActionKind): number {
-  return kind === 'request_no_show' || kind === 'confirm_cash' ? TAKEOVER_AFTER_ROUTE_END_MS : TAKEOVER_AFTER_MS
+  return kind === 'note' || kind === 'request_no_show' || kind === 'confirm_cash'
+    ? TAKEOVER_AFTER_ROUTE_END_MS
+    : TAKEOVER_AFTER_MS
 }
 
 const RETRY_AFTER_SECONDS = 2

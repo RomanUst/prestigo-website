@@ -290,7 +290,7 @@ describe('a step that took effect although the server failed before it could ans
     expect(logReads()).toHaveLength(1)
   })
 
-  it('keeps the answered steps and logs one line when the log cannot be read', async () => {
+  it('keeps the answered steps, says that they may not be all, and logs one line when the log cannot be read', async () => {
     seed([action({ detail: 'on_site', in: 300 }), unanswered()], [entry({ in: 1 })])
     const client = db.client
     h.client = {
@@ -298,7 +298,7 @@ describe('a step that took effect although the server failed before it could ans
     }
     const { res, body } = await get()
     expect(res.status).toBe(200)
-    expect(body.steps).toEqual([line('on_site', 300)])
+    expect(body).toEqual({ steps: [line('on_site', 300)], incomplete: true })
     expect(logged).toHaveLength(1)
     expect(logged[0]).toContain('XX000')
     expect(logged[0]).not.toContain('secret@example.com')
@@ -321,7 +321,18 @@ function failing(code: string): unknown {
 }
 
 describe('when the record cannot be read', () => {
-  it.each(['42P01', 'PGRST205', 'XX000'])('answers an empty list and logs the code %s', async (code) => {
+  it('answers 503 and not an empty list, and logs the code', async () => {
+    h.client = { from: () => failing('XX000') }
+    const { res, body } = await get()
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(body).toEqual({ error: 'unavailable' })
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain('XX000')
+    expect(logged[0]).not.toContain('secret@example.com')
+  })
+
+  it.each(['42P01', 'PGRST205'])('answers an empty list when the table is not there yet, and logs the code %s', async (code) => {
     h.client = { from: () => failing(code) }
     const { res, body } = await get()
     expect(res.status).toBe(200)
@@ -331,15 +342,15 @@ describe('when the record cannot be read', () => {
     expect(logged[0]).not.toContain('secret@example.com')
   })
 
-  it('answers an empty list when the client throws', async () => {
+  it('answers 503 when the client throws', async () => {
     h.client = {
       from: () => {
         throw new Error('boom with secret@example.com')
       },
     }
     const { res, body } = await get()
-    expect(res.status).toBe(200)
-    expect(body).toEqual({ steps: [] })
+    expect(res.status).toBe(503)
+    expect(body).toEqual({ error: 'unavailable' })
     expect(logged).toHaveLength(1)
     expect(logged[0]).not.toContain('secret@example.com')
   })
@@ -523,10 +534,6 @@ describe('the block "Steps from the app"', () => {
 
   it.each([
     ['an empty list', () => reply({ steps: [] })],
-    ['an answer without a list', () => reply({})],
-    ['a refused request', () => reply({ steps: ONE }, false)],
-    ['a failed request', () => Promise.reject(new Error('offline'))],
-    ['an answer that is not JSON', () => Promise.resolve({ ok: true, json: () => Promise.reject(new Error('bad')) })],
     ['a request still running', () => new Promise<never>(() => {})],
   ])('shows nothing for %s', async (_name, answer) => {
     const fetchMock = stubSteps(answer)
@@ -534,6 +541,62 @@ describe('the block "Steps from the app"', () => {
     await settle()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(view.container.innerHTML).toBe('')
+  })
+
+  const FAILURES: Array<[string, () => Promise<unknown>]> = [
+    ['an answer without a list', () => reply({})],
+    ['a refused request', () => reply({ steps: ONE }, false)],
+    ['a failed request', () => Promise.reject(new Error('offline'))],
+    ['an answer that is not JSON', () => Promise.resolve({ ok: true, json: () => Promise.reject(new Error('bad')) })],
+  ]
+  const FAILED = 'Could not load the steps from the app.'
+
+  it.each(FAILURES)('says in one short line that the steps could not be loaded: %s', async (_name, answer) => {
+    stubSteps(answer)
+    render(block())
+    await settle()
+    expect(text()).toBe(FAILED)
+  })
+
+  it.each(FAILURES)('keeps the steps it already shows when the next read fails: %s', async (_name, answer) => {
+    stubSteps((_url, call) => (call === 2 ? answer() : reply({ steps: ONE })))
+    const view = render(block({ refreshKey: 0 }))
+    await settle()
+    view.rerender(block({ refreshKey: 1 }))
+    await settle()
+    expect(items()).toEqual([expect.stringMatching(/^On my way/)])
+    expect(text()).toContain(FAILED)
+    // and the line goes with the next good read
+    view.rerender(block({ refreshKey: 2 }))
+    await settle()
+    expect(items()).toHaveLength(1)
+    expect(text()).not.toContain(FAILED)
+  })
+
+  it('an incomplete list is shown with the line, and never takes a step away', async () => {
+    const two = ONE.concat(step('completed', at(60), at(61)))
+    stubSteps((_url, call) => reply(call === 2 ? { steps: two } : { steps: ONE, incomplete: true }))
+    const view = render(block({ refreshKey: 0 }))
+    await settle()
+    expect(items()).toHaveLength(1)
+    expect(text()).toContain(FAILED)
+    view.rerender(block({ refreshKey: 1 }))
+    await settle()
+    expect(items()).toHaveLength(2)
+    expect(text()).not.toContain(FAILED)
+    view.rerender(block({ refreshKey: 2 }))
+    await settle()
+    expect(items()).toHaveLength(2)
+    expect(text()).toContain(FAILED)
+  })
+
+  it('a failed read for another booking shows the line and none of the steps of the first', async () => {
+    stubSteps((url) => (url === stepsUrl(BOOKING) ? reply({ steps: ONE }) : reply({}, false)))
+    const view = render(block())
+    await settle()
+    view.rerender(block({ bookingId: OTHER_BOOKING }))
+    await settle()
+    expect(text()).toBe(FAILED)
   })
 
   it('reads again when the status of the booking or the refresh signal changes, and not otherwise', async () => {

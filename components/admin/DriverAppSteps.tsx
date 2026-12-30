@@ -6,7 +6,8 @@ import { getPragueTodayISO } from '@/lib/prague-date'
 
 // Phase 104 plan 104-10 (API-06, O-9): when the driver tapped each step in the app and when it reached the server, for
 // every booking status, because a dispute starts after the trip. Two plain times: a phone without signal is not a late
-// driver, so no colour, difference or word judges the gap. A booking without a step from the app shows nothing.
+// driver, so no colour, difference or word judges the gap. A booking without a step from the app shows nothing; steps that
+// could not be loaded say so, because "no steps" would be wrong evidence.
 
 const TIME = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Prague',
@@ -58,23 +59,32 @@ interface DriverAppStepsProps {
 }
 
 export function DriverAppSteps({ bookingId, bookingStatus, pickupDate, refreshKey = 0 }: DriverAppStepsProps) {
-  const [read, setRead] = useState<{ bookingId: string; steps: AppStep[] } | null>(null)
+  const [read, setRead] = useState<{ bookingId: string; steps: AppStep[]; failed: boolean } | null>(null)
 
   useEffect(() => {
     // False once a newer read has started, so a late answer writes nothing.
     let current = true
     async function load() {
       let steps: AppStep[] = []
+      let failed = true
       try {
         const res = await fetch(`/api/admin/bookings/${bookingId}/driver-app-steps`)
         if (res.ok) {
           const data = await res.json()
-          if (Array.isArray(data?.steps)) steps = data.steps
+          if (Array.isArray(data?.steps)) {
+            steps = data.steps
+            failed = data.incomplete === true
+          }
         }
       } catch {
-        // Nothing is shown; the booking card stays as it is.
+        // Told by the line below; the booking card stays as it is.
       }
-      if (current) setRead({ bookingId, steps })
+      if (!current) return
+      setRead((before) => {
+        // A read that failed takes no step away that is already shown for this booking.
+        const shown = before?.bookingId === bookingId ? before.steps : []
+        return { bookingId, steps: failed && shown.length > steps.length ? shown : steps, failed }
+      })
     }
     void load()
     return () => {
@@ -82,7 +92,16 @@ export function DriverAppSteps({ bookingId, bookingStatus, pickupDate, refreshKe
     }
   }, [bookingId, bookingStatus, refreshKey])
 
-  if (!read || read.bookingId !== bookingId || read.steps.length === 0) return null
+  if (!read || read.bookingId !== bookingId || (read.steps.length === 0 && !read.failed)) return null
+
+  const failure = read.failed ? <div style={mutedStyle}>Could not load the steps from the app.</div> : null
+  if (read.steps.length === 0) {
+    return (
+      <div data-testid="driver-app-steps" style={{ marginTop: '16px' }}>
+        {failure}
+      </div>
+    )
+  }
 
   return (
     <div data-testid="driver-app-steps" style={{ marginTop: '16px' }}>
@@ -101,6 +120,7 @@ export function DriverAppSteps({ bookingId, bookingStatus, pickupDate, refreshKe
         ))}
       </ol>
       <div style={mutedStyle}>Waiting and no-show count from the time a step reached the server.</div>
+      {failure}
     </div>
   )
 }

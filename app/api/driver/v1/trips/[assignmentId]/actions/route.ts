@@ -104,7 +104,7 @@ function isUnansweredOffer({ assignmentStatus, booking }: DriverTripRecord): boo
   return !started && booking.status !== 'completed' && booking.status !== 'no_show'
 }
 
-async function execute(run: Run, takeover: boolean): Promise<Executed> {
+async function execute(run: Run, takeover: boolean, again = false): Promise<Executed> {
   const { supabase, tripToken, action } = run
   if (!tripToken) return nothingRun(409, 'not_available')
   // Ownership has just passed, so no trip here means that the read failed.
@@ -115,6 +115,11 @@ async function execute(run: Run, takeover: boolean): Promise<Executed> {
   const result = await perform(supabase, trip, action)
   if ('error' in result.body && result.body.error === 'invalid_token' && !(await isClosedForDriver(run))) {
     return nothingRun(503, 'unavailable')
+  }
+  // The hanging first run of this very step can win the change while this one is about to make it. One fresh look then
+  // finds the step done, or a trip that really is elsewhere: only that may be kept as a refusal.
+  if (takeover && !again && action.type === 'step' && 'error' in result.body && result.body.error === 'step_conflict') {
+    return execute(run, takeover, true)
   }
   const done = toExecuted(result.httpStatus, { ...result.body })
 

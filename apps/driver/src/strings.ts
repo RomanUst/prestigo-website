@@ -361,7 +361,7 @@ export const S = {
     server: 'Server',
     unknown: 'unknown',
     reportingOff: 'Crash reporting: off. No address for reports is set in this build.',
-    reportingOn: 'Crash reporting: on. Reports carry the app version and the phone model only.',
+    reportingOn: 'Crash reporting: on. Reports carry technical details of the app and the phone, no name or trip.',
     crashJs: 'Test crash (JS)',
     crashNative: 'Test crash (native)',
     willClose: 'The app will close.',
