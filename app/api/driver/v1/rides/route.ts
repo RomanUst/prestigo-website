@@ -5,6 +5,7 @@ import { requireAppDriver } from '@/lib/driver-api/guard'
 import { apiError, apiJson } from '@/lib/driver-api/http'
 import { toRideDayGroupDto } from '@/lib/driver-api/dto'
 import { canReadAssignments } from '@/lib/driver-api/ownership'
+import { ensureDemoRides } from '@/lib/driver-api/demo'
 
 /**
  * Phase 104 plan 104-06 (API-03; O-5): the driver's rides, as the cabinet's Rides tab shows them.
@@ -12,6 +13,8 @@ import { canReadAssignments } from '@/lib/driver-api/ownership'
  * ?view=past&month=YYYY-MM is one Prague month of finished rides; anything else is Upcoming. The month rule is the
  * page's: only a well-formed month that is not in the future is used, anything else is the current month. The driver
  * comes from the session. A read that failed is 503, never an empty list: the app keeps the rides it already has.
+ *
+ * For the demo driver of the store reviewers, stale demo rides are renewed before the read (plan 104-11, O-3).
  */
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +31,8 @@ export async function GET(request: Request) {
   const { driverId, isDemo } = gate.session
   const params = new URL(request.url).searchParams
   const todayIso = getPragueTodayISO()
+  // Never throws: a failed renewal is logged and the list is read as it is.
+  if (isDemo) await ensureDemoRides(gate.supabase, { full: false })
 
   try {
     const source = await loadDriverRides(gate.supabase, driverId)
