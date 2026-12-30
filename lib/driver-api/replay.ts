@@ -10,8 +10,8 @@
 //              over at once
 //   removed    only when a first run says that it ran nothing (keep false)
 //
-// A claim that stays open (the process died) is taken over after 30 seconds. The routes may run for 25, so a running
-// action is never taken over.
+// A claim that stays open (the process died, or hangs) is taken over later: see takeoverAfterMs. The routes may run for
+// 300 seconds, because the work after the answer needs them, so a second run can start beside a first one that hangs.
 //
 // The row holds no passenger data, no note text and no position. The tap time written here is evidence for people: no
 // rule of the site reads it, and waiting and no-show count from the server's own clock.
@@ -75,6 +75,32 @@ export interface Answer {
 }
 
 const TAKEOVER_AFTER_MS = 30_000
+/** Longer than a route can live (maxDuration 300 of both write routes), so the first run is certainly over. */
+const TAKEOVER_AFTER_ROUTE_END_MS = 310_000
+
+/**
+ * How old an open claim must be before another run may take it.
+ *
+ * For most kinds a second run beside the first has no second effect, so the driver waits only 30 seconds:
+ *   step              the status change is a compare-and-set in the database, and only the run that wins it schedules the
+ *                     mail, the payment capture and the GNet push; a repeat offers the push again and the push ledger
+ *                     sends it once
+ *   offer_*           the update asks for status 'pending', and only the run that wins it has the mails
+ *   stop_mark         driver_mark_stop keeps the first time under the lock of the booking
+ *   ack_trip_change   marks only what is unseen, up to the time the driver was shown
+ *   note              writes the same text again and tells nobody
+ *
+ * Two kinds could have one, because the office can undo the first run before the second one reads:
+ *   request_no_show   the office clears the request, and the second run would ask and alert again
+ *   confirm_cash      the operator reopens the cash, and the second run would settle it again (the ledger key
+ *                     stops two settlements only while nothing was reopened)
+ * They are taken over only when the first run can no longer be alive. The driver is not held up for long: a failure
+ * releases its claim at once, and a new tap has a new action id.
+ */
+export function takeoverAfterMs(kind: ActionKind): number {
+  return kind === 'request_no_show' || kind === 'confirm_cash' ? TAKEOVER_AFTER_ROUTE_END_MS : TAKEOVER_AFTER_MS
+}
+
 const RETRY_AFTER_SECONDS = 2
 /** claimed_at of a released claim: any next run finds it older than the take-over age. */
 const RELEASED = new Date(0).toISOString()
@@ -208,7 +234,7 @@ async function claimAction(supabase: ServiceClient, key: ActionKey, claimedAt: s
     if (!sameAction(row, key)) return answered(reused())
     const stored = storedAnswer(row)
     if (stored) return answered(stored)
-    if (key.receivedAt.getTime() - Date.parse(row.claimed_at) < TAKEOVER_AFTER_MS) return answered(inProgress())
+    if (key.receivedAt.getTime() - Date.parse(row.claimed_at) < takeoverAfterMs(key.kind)) return answered(inProgress())
 
     // The old claim time is the guard: of two callers who both see it, one changes the row.
     const taken = await table(supabase)
@@ -244,7 +270,7 @@ async function writeOwnClaim(
   } catch {
     // logged below
   }
-  // The claim stays open and is taken over after 30 seconds, like that of a run that died.
+  // The claim stays open and is taken over later, like that of a run that died.
   console.error(`[driver-api/replay] write failed assignment=${key.assignmentId} kind=${key.kind}`)
 }
 

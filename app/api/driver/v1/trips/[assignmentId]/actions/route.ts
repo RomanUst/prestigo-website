@@ -29,8 +29,9 @@ import { tripActionSchema, type TripAction } from '@/shared/driver-api'
  * and nowhere else. The trip token of the assignment is used here and never sent.
  */
 export const dynamic = 'force-dynamic'
-// A running action is finished well before its claim may be taken over (30 seconds).
-export const maxDuration = 25
+// The work after the answer (mails, GNet push, payment capture) counts too, so it gets what the web routes have. What a
+// second run beside a hanging first one may do is decided in takeoverAfterMs (lib/driver-api/replay.ts).
+export const maxDuration = 300
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 

@@ -13,7 +13,7 @@ vi.mock('next/server', async () => {
   return { ...actual, after: (fn: () => unknown) => void h.after.push(fn) }
 })
 
-import { ACTION_KINDS, findStoredAnswer, payloadHash, runOnce, type ActionKey, type Executed } from '@/lib/driver-api/replay'
+import { ACTION_KINDS, takeoverAfterMs, findStoredAnswer, payloadHash, runOnce, type ActionKey, type Executed } from '@/lib/driver-api/replay'
 import { DRIVER_STEPS } from '@/lib/booking-status'
 import {
   APP_TRIP_STEPS,
@@ -381,6 +381,27 @@ describe('a claim that is still open', () => {
     expect(updates.filter((c) => c.filters.includes('is http_status') && c.filters.includes('eq claimed_at')).length)
       .toBeGreaterThanOrEqual(2)
     expect(logged).toContain(`[driver-api/replay] takeover kind=step assignment=${ASSIGNMENT}`)
+  })
+
+  it.each(['request_no_show', 'confirm_cash'] as const)('of %s is not taken over while the first run can still be alive', async (kind) => {
+    const k = (at: number) => key({ kind, detail: null, hash: payloadHash(kind, ASSIGNMENT, {}), at })
+    await openClaim(k(T0))
+    const execute = gives(OK)
+    expect((await run(k(T0 + 300_000), execute)).body).toEqual({ error: 'in_progress' })
+    expect(execute).not.toHaveBeenCalled()
+    expect((await run(k(T0 + 310_000), execute)).status).toBe(200)
+    expect(execute).toHaveBeenCalledWith({ takeover: true })
+  })
+
+  it.each(['request_no_show', 'confirm_cash'] as const)('of %s that was released runs again at once', async (kind) => {
+    const k = (at: number) => key({ kind, detail: null, hash: payloadHash(kind, ASSIGNMENT, {}), at })
+    await run(k(T0), throws())
+    expect((await run(k(T0 + 1), gives(OK))).status).toBe(200)
+  })
+
+  it('every other kind is taken over after 30 seconds: the database lets only one of two runs have an effect', () => {
+    const quick = ACTION_KINDS.filter((kind) => takeoverAfterMs(kind) === 30_000)
+    expect(quick).toEqual(['offer_accepted', 'offer_declined', 'step', 'note', 'ack_trip_change', 'stop_mark'])
   })
 
   it('a run that hangs and answers after it was taken over writes nothing', async () => {

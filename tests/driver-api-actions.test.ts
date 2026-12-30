@@ -77,9 +77,9 @@ vi.mock('@/lib/gnet-partner-driver', async (importOriginal) => {
   return { ...actual, ackPartnerChange: vi.fn(actual.ackPartnerChange) }
 })
 
-import { POST as postAction } from '@/app/api/driver/v1/trips/[assignmentId]/actions/route'
-import { POST as postRespond } from '@/app/api/driver/v1/offers/[assignmentId]/respond/route'
-import { payloadHash } from '@/lib/driver-api/replay'
+import { maxDuration as actionsMaxDuration, POST as postAction } from '@/app/api/driver/v1/trips/[assignmentId]/actions/route'
+import { maxDuration as respondMaxDuration, POST as postRespond } from '@/app/api/driver/v1/offers/[assignmentId]/respond/route'
+import { payloadHash, takeoverAfterMs } from '@/lib/driver-api/replay'
 import { POST as postWeb } from '@/app/api/driver/trip/[token]/progress/route'
 import { driverConfirmCash, driverTripNote, driverTripStep } from '@/lib/driver-trip-step'
 import { requestNoShowForDriver } from '@/lib/no-show'
@@ -685,6 +685,77 @@ describe('the same action id again', () => {
   })
 })
 
+describe('a second run beside one that is still running', () => {
+  it('both write routes leave the work after the answer the 300 seconds of the web route', () => {
+    expect([actionsMaxDuration, respondMaxDuration]).toEqual([300, 300])
+    for (const kind of ['request_no_show', 'confirm_cash'] as const) {
+      expect(takeoverAfterMs(kind)).toBeGreaterThan(actionsMaxDuration * 1000)
+    }
+  })
+
+  /** The first run stops just before its write, the second starts after 30 seconds, then both go on. */
+  it('step: one status change, whichever of the two makes it', async () => {
+    together(2)
+    const body = action(stepEnRoute)
+    const first = send(body)
+    await vi.waitFor(() => expect(h.advance).toHaveBeenCalledTimes(1))
+    at(NOW + 31_000)
+    const answers = await Promise.all([first, send(body)])
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409])
+    expect(booking().status).toBe('en_route')
+    expect(actionRows()).toHaveLength(1)
+  })
+
+  it('offer: one change and one set of mails', async () => {
+    seed(OFFER)
+    const body = accept()
+    let open: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    const client = withRpc(db)
+    let held = false
+    h.client = {
+      rpc: client.rpc,
+      from: (table: string) => {
+        const builder = client.from(table) as { update: (patch: Row) => unknown }
+        return new Proxy(builder, {
+          get(target, key) {
+            // The first accept waits before its compare-and-set.
+            if (key === 'update' && table === 'driver_assignments' && !held) {
+              held = true
+              return (patch: Row) => ({
+                eq: () => ({
+                  eq: () => ({
+                    eq: () => ({
+                      select: () => ({
+                        single: async () => {
+                          await gate
+                          type Chain = { eq: (c: string, v: unknown) => Chain; select: (c: string) => { single: () => unknown } }
+                          return (target.update(patch) as Chain).eq('id', ASSIGNMENT).eq('status', 'pending').select('id').single()
+                        },
+                      }),
+                    }),
+                  }),
+                }),
+              })
+            }
+            const value = Reflect.get(target, key) as unknown
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        })
+      },
+    }
+    const first = respond(body)
+    await vi.waitFor(() => expect(held).toBe(true))
+    at(NOW + 31_000)
+    expect(await respond(body)).toMatchObject({ status: 200, body: { ok: true } })
+    open()
+    expect(await first).toMatchObject({ status: 200, body: { replay: true } })
+    await runAfter()
+    expect(h.acceptedMail).toHaveBeenCalledTimes(1)
+    expect(h.clientNotice).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('the same step twice', () => {
   it('with two action ids: the second is a replay', async () => {
     await send(action(stepEnRoute))
@@ -798,7 +869,11 @@ describe('a lost answer', () => {
     void send(body)
     await vi.waitFor(() => expect(h.enqueue).toHaveBeenCalled())
 
+    // The first run may still be alive: a second one could alert the office twice.
     at(NOW + 61 * MIN)
+    expect(await send(body)).toMatchObject({ status: 409, body: { error: 'in_progress' } })
+
+    at(NOW + 66 * MIN)
     const repeat = await send(body)
     expect(repeat.body).toEqual({
       ok: true,
