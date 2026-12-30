@@ -133,7 +133,7 @@ function buildSupabaseMock({
           eq: () => ({
             single: async () => ({
               data: selectError ? null : bookingData,
-              error: selectError ?? (bookingData ? null : 'not found'),
+              error: selectError ?? (bookingData ? null : { code: 'PGRST116', message: 'no rows' }),
             }),
           }),
         }),
@@ -281,8 +281,8 @@ describe('advanceBookingStatus — profile full (admin PATCH parity)', () => {
     expect(result).toMatchObject({ ok: true, current: 'cancelled' })
   })
 
-  it('select error -> not_found', async () => {
-    buildSupabaseMock({ selectError: { message: 'boom' } })
+  it.each([{ code: '57014', message: 'boom' }, { message: 'fetch failed' }])('a failed read (%o) -> db_error, nothing written', async (selectError) => {
+    buildSupabaseMock({ selectError })
     const result = await advanceBookingStatus({
       bookingId: BOOKING_ID,
       to: 'confirmed',
@@ -290,7 +290,8 @@ describe('advanceBookingStatus — profile full (admin PATCH parity)', () => {
       source: 'admin_patch',
       profile: 'full',
     })
-    expect(result).toMatchObject({ ok: false, code: 'not_found', message: 'Booking not found' })
+    expect(result).toMatchObject({ ok: false, code: 'db_error' })
+    expect(mockRpc).not.toHaveBeenCalled()
   })
 
   it('no row -> not_found', async () => {

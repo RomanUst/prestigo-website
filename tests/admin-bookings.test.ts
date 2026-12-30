@@ -805,7 +805,7 @@ describe('PATCH /api/admin/bookings', () => {
   })
 
   it('Test 6: returns 404 when booking not found', async () => {
-    const singleFn = vi.fn().mockResolvedValue({ data: null, error: { message: 'not found' } })
+    const singleFn = vi.fn().mockResolvedValue({ data: null, error: { code: 'PGRST116', message: 'no rows' } })
     const selectEqFn = vi.fn().mockReturnValue({ single: singleFn })
     const selectChainFn = vi.fn().mockReturnValue({ eq: selectEqFn })
 

@@ -6,6 +6,7 @@ import {
   loadDriverTripForStep,
   type DriverTripRecord,
 } from '@/lib/driver-trip-step'
+import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { requestNoShowForDriver } from '@/lib/no-show'
 import { markStop, parseStopGeo } from '@/lib/stop-marks'
 import { ackPartnerChange } from '@/lib/gnet-partner-driver'
@@ -70,12 +71,28 @@ function toExecuted(status: number, body: Record<string, unknown>): Executed {
 /** Nothing was run, so nothing is recorded and a repeat is judged again. */
 const nothingRun = (status: number, code: string): Executed => ({ status, body: { error: code }, keep: false })
 
-async function execute(
-  supabase: ServiceClient,
-  tripToken: string,
-  action: TripAction,
-  takeover: boolean,
-): Promise<Executed> {
+interface Run {
+  supabase: ServiceClient
+  driverId: string
+  assignmentId: string
+  tripToken: string
+  action: TripAction
+}
+
+/**
+ * Whether the trip is closed for this driver now: given away, or ended. False also when it cannot be read. Asked when a
+ * function says "not yours" right after ownership was proven: only a refusal that a fresh look explains is final.
+ */
+async function isClosedForDriver({ supabase, driverId, assignmentId, tripToken }: Run): Promise<boolean> {
+  const found = await findOwnedAssignment(supabase, driverId, assignmentId)
+  if (found.kind !== 'ok') return found.kind === 'none'
+  const trip = await loadDriverTripForStep(supabase, tripToken)
+  if (!trip) return false
+  return !hasTripIdentity(trip) || (TERMINAL_BOOKING_STATUSES as ReadonlySet<string>).has(trip.booking.status)
+}
+
+async function execute(run: Run, takeover: boolean): Promise<Executed> {
+  const { supabase, tripToken, action } = run
   if (!tripToken) return nothingRun(409, 'not_available')
   // Ownership has just passed, so no trip here means that the read failed.
   const trip = await loadDriverTripForStep(supabase, tripToken)
@@ -83,6 +100,9 @@ async function execute(
   if (!hasTripIdentity(trip)) return nothingRun(409, 'not_available')
 
   const result = await perform(supabase, trip, action)
+  if ('error' in result.body && result.body.error === 'invalid_token' && !(await isClosedForDriver(run))) {
+    return nothingRun(503, 'unavailable')
+  }
   const done = toExecuted(result.httpStatus, { ...result.body })
 
   // On a take-over "already done" means that the first run of this very action did the work and only its answer was
@@ -145,7 +165,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ assignment
       await runOnce(
         gate.supabase,
         { ...identity, bookingId, detail: detailOf(action), receivedAt, tapAgeMs: action.tapAgeMs },
-        ({ takeover }) => execute(gate.supabase, tripToken, action, takeover),
+        ({ takeover }) => execute({ supabase: gate.supabase, driverId, assignmentId, tripToken, action }, takeover),
       ),
     )
   } catch {

@@ -84,6 +84,9 @@ export type AdvanceBookingStatusResult =
       currentStatus?: string
     }
 
+/** PostgREST's answer of .single() when no row matches. */
+const NO_ROW_CODE = 'PGRST116'
+
 type StatusEmailInput = Parameters<typeof sendStatusConfirmedEmail>[0]
 
 export async function advanceBookingStatus(
@@ -100,7 +103,12 @@ export async function advanceBookingStatus(
       .eq('id', bookingId)
       .single()
 
-    if (fetchError || !data) {
+    // Only "no such row" is not_found. A read that failed says nothing about the booking, so it is db_error: a caller that
+    // keeps its answer (the driver app) must not take a moment without a database for a final no.
+    if (fetchError && fetchError.code !== NO_ROW_CODE) {
+      return { ok: false, code: 'db_error', message: 'DB read failed' }
+    }
+    if (!data) {
       return { ok: false, code: 'not_found', message: 'Booking not found' }
     }
     current = data as Record<string, unknown>

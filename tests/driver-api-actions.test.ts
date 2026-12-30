@@ -131,6 +131,15 @@ function withRpc(fake: FakeDriverCabinetDb) {
           error: null,
         })
       }
+      // advance_booking_status of migration 084, for the cases that run the real status service.
+      if (name === 'advance_booking_status') {
+        const booking = fake.tables.bookings.find((b) => b.id === args.p_booking_id)
+        if (booking?.status !== args.p_from) {
+          return Promise.resolve({ data: { applied: false, current_status: booking?.status ?? null }, error: null })
+        }
+        booking!.status = args.p_to
+        return Promise.resolve({ data: { applied: true, booking: { ...booking } }, error: null })
+      }
       if (name === 'driver_mark_stop') return Promise.resolve({ data: stopAnswer, error: null })
       return fake.client.rpc(name, args)
     },
@@ -782,6 +791,71 @@ describe('a lost answer', () => {
     at(NOW + 5_000)
     expect(await send(body)).toMatchObject({ status: 200, body: { replay: true } })
     expect(theRow()).toMatchObject({ received_at: iso(NOW + 5_000), response: expect.objectContaining({ replay: true }) })
+  })
+
+  // Finding 1 of the branch review: one failed read inside the status service used to become a stored 409.
+  describe('with the real status service', () => {
+    beforeEach(async () => {
+      const real = await vi.importActual<typeof import('@/lib/booking-status-service')>('@/lib/booking-status-service')
+      h.advance.mockImplementation(real.advanceBookingStatus)
+    })
+
+    it('a failed read of the booking is a 500, nothing is stored, and the repeat makes the step', async () => {
+      const body = action(stepEnRoute)
+      h.client = failingReads(withRpc(db), (table, columns) => table === 'bookings' && columns === '*')
+      expect(await send(body)).toMatchObject({ status: 500, body: { error: 'update_failed' } })
+      expect(theRow()).toMatchObject({ http_status: null, response: null, claimed_at: EPOCH })
+      expect(booking().status).toBe('assigned')
+
+      h.client = withRpc(db)
+      at(NOW + 1_000)
+      expect(await send(body)).toMatchObject({ status: 200, body: { ok: true, status: 'en_route' } })
+      expect(booking().status).toBe('en_route')
+    })
+  })
+
+  describe('"not yours" from the step right after ownership was proven', () => {
+    const notFound = async () => ({ ok: false, code: 'not_found' })
+
+    it('is 503 and not kept while a fresh look still finds the open trip as his', async () => {
+      h.advance.mockImplementationOnce(notFound)
+      const body = action(stepEnRoute)
+      expect(await send(body)).toMatchObject({ status: 503, body: { error: 'unavailable' } })
+      expect(actionRows().filter((row) => row.http_status !== null)).toEqual([])
+      expect(await send(body)).toMatchObject({ status: 200, body: { status: 'en_route' } })
+    })
+
+    it('is 503 and not kept when the fresh look fails', async () => {
+      let down = false
+      h.client = failingReads(withRpc(db), (table) => down && table === 'driver_assignments')
+      h.advance.mockImplementationOnce(async () => {
+        down = true
+        booking().status = 'cancelled'
+        return notFound()
+      })
+      expect(await send(action(stepEnRoute))).toMatchObject({ status: 503, body: { error: 'unavailable' } })
+      expect(actionRows().filter((row) => row.http_status !== null)).toEqual([])
+    })
+
+    it.each<[string, () => void]>([
+      ['was cancelled', () => (booking().status = 'cancelled')],
+      ['was taken off him', () => (booking().driver_id = OTHER)],
+      ['was given to another driver by a newer assignment', () =>
+        db.tables.driver_assignments.push({
+          id: OLD_ASSIGNMENT,
+          booking_id: BOOKING,
+          driver_id: OTHER,
+          status: 'pending',
+          created_at: '2026-11-24T10:00:00.000Z',
+        })],
+    ])('is the final 409 when the trip %s in the meantime', async (_name, change) => {
+      h.advance.mockImplementationOnce(async () => {
+        change()
+        return notFound()
+      })
+      expect(await send(action(stepEnRoute))).toMatchObject({ status: 409, body: { error: 'not_available' } })
+      expect(theRow()).toMatchObject({ http_status: 409, response: { error: 'not_available' } })
+    })
   })
 
   it('a repeated completed step on a finished trip answers replay true', async () => {
