@@ -13,6 +13,7 @@ import { pushGnetForTransition } from '@/lib/gnet-push'
 import { isVehicleAllowedForBooking } from '@/lib/fleet'
 import { ASSIGNMENT_RULE_MESSAGES, assignmentRuleError, canNotifyDriver, isTestBooking } from '@/lib/gnet-test-flag'
 import { loadDriverIsTest } from '@/lib/gnet-test-flag-read'
+import { DEMO_DRIVER_RULE_MESSAGE, loadBookingIsDemo, loadDriverIsDemo } from '@/lib/driver-demo-flag'
 
 // Phase 98 (D-01, D-09): vehicle_id absent = the driver's default vehicle, explicit null = no vehicle.
 const assignSchema = z.object({
@@ -151,6 +152,19 @@ export async function POST(
     return NextResponse.json({ error: ruleError, message: ASSIGNMENT_RULE_MESSAGES[ruleError] }, { status: 422 })
   }
 
+  // Phase 104 (O-2): the demo driver of the store review takes the demo rides and nothing else, so that a reviewer's taps
+  // never reach a partner. A demo row is always a test row, so the marks are read only for a test pair and a real
+  // assignment reads what it read before. A mark that cannot be read is "not demo"; the trigger of 126 is the second layer.
+  if (bookingIsTest && driverIsTest) {
+    const [bookingIsDemo, driverIsDemo] = await Promise.all([
+      loadBookingIsDemo(supabase, bookingId),
+      loadDriverIsDemo(supabase, driverId),
+    ])
+    if (bookingIsDemo !== driverIsDemo) {
+      return NextResponse.json({ error: 'demo_driver_rule', message: DEMO_DRIVER_RULE_MESSAGE }, { status: 422 })
+    }
+  }
+
   // 5c. Insert assignment (DB generates token + token_expires_at). The vehicle is written in the same insert.
   const { data: assignment, error: insertError } = await supabase
     .from('driver_assignments')
@@ -159,10 +173,14 @@ export async function POST(
     .single()
 
   if (insertError || !assignment) {
-    // Only the trigger's own refusal is the rule: any other check violation stays an insert error.
+    // Only the triggers' own refusals are rules: any other check violation stays an insert error.
     if (insertError?.code === '23514' && insertError.message?.includes('test_driver_rule')) {
       console.error(`[assign] insert refused booking=${bookingId} driver=${driverId} code=23514`)
       return NextResponse.json({ error: 'test_driver_rule', message: TEST_DRIVER_RULE_MESSAGE }, { status: 422 })
+    }
+    if (insertError?.code === '23514' && insertError.message?.includes('demo_driver_rule')) {
+      console.error(`[assign] insert refused booking=${bookingId} driver=${driverId} code=23514`)
+      return NextResponse.json({ error: 'demo_driver_rule', message: DEMO_DRIVER_RULE_MESSAGE }, { status: 422 })
     }
     console.error('[assign] insert error:', insertError?.message)
     return NextResponse.json({ error: 'Failed to create assignment' }, { status: 500 })
