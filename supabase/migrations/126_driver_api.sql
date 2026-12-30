@@ -12,6 +12,7 @@
 --   3. public.driver_app_actions               one row per action of the app: the stored answer and the tap time
 --   4. drivers.is_demo, bookings.is_demo       the demo account of the store reviewers and its rides
 --   5. public.driver_assignments_demo_rule()   trigger of the same name: demo driver and demo ride go together
+--   6. public.driver_demo_ensure(boolean)      renews the three demo rides
 --
 -- The app gets no session table of its own: disable and sign-out end web and app sessions with the code that exists.
 --
@@ -190,3 +191,190 @@ CREATE TRIGGER driver_assignments_demo_rule
   ON public.driver_assignments
   FOR EACH ROW
   EXECUTE FUNCTION public.driver_assignments_demo_rule();
+
+-- == 6. driver_demo_ensure: the renewal of the three demo rides =======================================================
+-- API-08, O-3. A reviewer signs in on any day and finds an open offer, an upcoming ride and a ride ready to start. The
+-- three bookings have fixed ids and references and are renewed in place, so reviews never add rows. Every write below
+-- is limited to the booking of the slot: no other booking, assignment or log row can be reached.
+--
+-- p_full true   (demo sign-in)  renew every slot that is not fresh or does not exist yet.
+-- p_full false  (list reads while the reviewer stays signed in)  renew a slot that is not fresh only when its newest
+--               assignment is more than 12 hours old, or it has none: a finished ride or an answered offer does not come
+--               back under the reviewer's finger.
+--
+-- Fresh: the newest assignment has the status of the slot, the booking is assigned, both point at the demo driver, and
+-- the pickup is ahead by the window of the slot (offer and upcoming: 12 hours or more; ready: 15 minutes to 2 hours).
+-- A pickup is counted from now as an instant and only then written as the Prague wall clock, so the two clock-change
+-- days need no special case; whether a stored pickup is still ahead is read from pickup_utc.
+--
+-- The order of a renewal matters. The status goes back to assigned only through public.advance_booking_status, which
+-- writes a log row; the log of the booking is deleted after that, last of the deletes, or a second completion would hit
+-- the one-completed index of migration 084. Deleting the assignments also removes their rows of driver_app_actions.
+--
+-- The rows are safe to show and to ignore: a test and demo booking, no price, no fee, no payment column named (the
+-- defaults stay), an email address in a domain that cannot receive mail, a phone number from the range the British
+-- regulator reserves for fiction, and a pickup in central Prague so that the start gate asks no map service.
+--
+-- The advisory lock makes two sign-ins at the same moment run one after the other.
+-- Answer: {status: 'ok', renewed} | {status: 'no_driver'}.
+CREATE OR REPLACE FUNCTION public.driver_demo_ensure(p_full boolean)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+SET lock_timeout = '2s'
+AS $$
+DECLARE
+  v_now                timestamptz := now();
+  v_driver             uuid;
+  v_vehicle            uuid;
+  v_status             text;
+  v_booking_driver     uuid;
+  v_pickup_utc         timestamptz;
+  v_assignment_status  text;
+  v_assignment_driver  uuid;
+  v_assignment_created timestamptz;
+  v_has_assignment     boolean;
+  v_fresh              boolean;
+  v_local              timestamp;
+  v_date               text;
+  v_time               text;
+  v_renewed            integer := 0;
+  r                    record;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('driver:demo-rides', 0));
+
+  SELECT d.id, d.default_vehicle_id INTO v_driver, v_vehicle
+    FROM public.drivers d
+   WHERE d.is_demo AND d.is_test AND d.cabinet_enabled;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'no_driver');
+  END IF;
+
+  FOR r IN
+    SELECT *
+      FROM (VALUES
+        ('offer', 'de300000-0000-4000-8000-000000000001'::uuid, 'PRG-DEMO-OFFER', 'pending',
+         date_trunc('hour', v_now + interval '48 hours') + interval '1 hour',
+         interval '12 hours', NULL::interval,
+         'Anna', 'Sample', 'demo.offer@passenger.invalid', '+447700900101',
+         'Wenceslas Square, 110 00 Prague 1', 50.0815, 14.4280,
+         'Karlstejn Castle, 267 18 Karlstejn', 49.9394, 14.1882),
+        ('upcoming', 'de300000-0000-4000-8000-000000000002'::uuid, 'PRG-DEMO-NEXT', 'accepted',
+         date_trunc('hour', v_now + interval '24 hours') + interval '1 hour',
+         interval '12 hours', NULL::interval,
+         'John', 'Example', 'demo.upcoming@passenger.invalid', '+447700900102',
+         'Republic Square, 110 00 Prague 1', 50.0880, 14.4300,
+         'Prague Castle, 119 08 Prague 1', 50.0911, 14.4016),
+        ('ready', 'de300000-0000-4000-8000-000000000003'::uuid, 'PRG-DEMO-READY', 'accepted',
+         date_trunc('minute', v_now + interval '45 minutes'),
+         interval '15 minutes', interval '2 hours',
+         'Maria', 'Preview', 'demo.ready@passenger.invalid', '+447700900103',
+         'Old Town Square, 110 00 Prague 1', 50.0875, 14.4213,
+         'Vaclav Havel Airport Prague, Terminal 1', 50.1067, 14.2668)
+      ) AS s(slot, id, reference, assignment_status, pickup, min_ahead, max_ahead, first_name, last_name, email, phone,
+             origin, origin_lat, origin_lng, destination, destination_lat, destination_lng)
+  LOOP
+    SELECT b.status, b.driver_id, b.pickup_utc INTO v_status, v_booking_driver, v_pickup_utc
+      FROM public.bookings b
+     WHERE b.id = r.id
+       FOR UPDATE;
+
+    SELECT a.status, a.driver_id, a.created_at INTO v_assignment_status, v_assignment_driver, v_assignment_created
+      FROM public.driver_assignments a
+     WHERE a.booking_id = r.id
+     ORDER BY a.created_at DESC, a.id DESC
+     LIMIT 1;
+    v_has_assignment := FOUND;
+
+    v_fresh := v_has_assignment
+      AND v_assignment_status = r.assignment_status
+      AND v_status = 'assigned'
+      AND v_assignment_driver = v_driver
+      AND v_booking_driver = v_driver
+      AND v_pickup_utc >= v_now + r.min_ahead
+      AND (r.max_ahead IS NULL OR v_pickup_utc <= v_now + r.max_ahead);
+    IF COALESCE(v_fresh, false) THEN
+      CONTINUE;
+    END IF;
+    IF NOT COALESCE(p_full, false) AND v_has_assignment
+       AND v_assignment_created > v_now - interval '12 hours' THEN
+      CONTINUE;
+    END IF;
+
+    v_local := r.pickup AT TIME ZONE 'Europe/Prague';
+    v_date := to_char(v_local, 'YYYY-MM-DD');
+    v_time := to_char(v_local, 'HH24:MI');
+
+    INSERT INTO public.bookings (
+      id, booking_reference, booking_type, status, leg, trip_type, booking_source, is_test, is_demo,
+      vehicle_class, passengers, luggage, amount_czk, pickup_date, pickup_time,
+      origin_address, origin_lat, origin_lng, destination_address, destination_lat, destination_lng,
+      client_first_name, client_last_name, client_email, client_phone
+    )
+    VALUES (
+      r.id, r.reference, 'confirmed', 'assigned', 'outbound', 'transfer', 'manual', true, true,
+      'business', 2, 2, 0, v_date, v_time,
+      r.origin, r.origin_lat, r.origin_lng, r.destination, r.destination_lat, r.destination_lng,
+      r.first_name, r.last_name, r.email, r.phone
+    )
+    ON CONFLICT (id) DO NOTHING;
+
+    -- v_status is NULL for a row inserted just now, which is assigned already.
+    IF v_status <> 'assigned' THEN
+      PERFORM public.advance_booking_status(r.id, v_status, 'assigned', 'system', 'driver_demo', 'demo_reset');
+    END IF;
+
+    UPDATE public.bookings b
+       SET pickup_date = v_date,
+           pickup_time = v_time,
+           driver_id = v_driver,
+           completed_at = NULL,
+           no_show_requested_at = NULL,
+           operator_notes = NULL,
+           booking_reference = r.reference,
+           booking_type = 'confirmed',
+           leg = 'outbound',
+           trip_type = 'transfer',
+           booking_source = 'manual',
+           is_test = true,
+           is_demo = true,
+           vehicle_class = 'business',
+           passengers = 2,
+           luggage = 2,
+           amount_czk = 0,
+           amount_eur = NULL,
+           driver_price_czk = NULL,
+           hours = NULL,
+           distance_km = NULL,
+           flight_number = NULL,
+           special_requests = NULL,
+           origin_address = r.origin,
+           origin_lat = r.origin_lat,
+           origin_lng = r.origin_lng,
+           destination_address = r.destination,
+           destination_lat = r.destination_lat,
+           destination_lng = r.destination_lng,
+           client_first_name = r.first_name,
+           client_last_name = r.last_name,
+           client_email = r.email,
+           client_phone = r.phone
+     WHERE b.id = r.id;
+
+    DELETE FROM public.booking_stop_marks m WHERE m.booking_id = r.id;
+    DELETE FROM public.driver_assignments a WHERE a.booking_id = r.id;
+    DELETE FROM public.booking_status_log l WHERE l.booking_id = r.id;
+
+    INSERT INTO public.driver_assignments (booking_id, driver_id, status, vehicle_id, token_used_at)
+    VALUES (r.id, v_driver, r.assignment_status, v_vehicle,
+            CASE WHEN r.assignment_status = 'accepted' THEN v_now END);
+
+    v_renewed := v_renewed + 1;
+  END LOOP;
+
+  RETURN jsonb_build_object('status', 'ok', 'renewed', v_renewed);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.driver_demo_ensure(boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.driver_demo_ensure(boolean) TO service_role;
