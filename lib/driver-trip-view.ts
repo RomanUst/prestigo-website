@@ -9,6 +9,7 @@
 
 import { z } from 'zod'
 import { createSupabaseServiceClient } from '@/lib/supabase'
+import { watchReads } from '@/lib/watch-reads'
 import { tripLinkViewState } from '@/lib/trip-token'
 import { isTestBooking } from '@/lib/gnet-test-flag'
 import { isGnetPositionEnabled } from '@/lib/gnet-position-rules'
@@ -160,12 +161,19 @@ function currentTimeMs(): number {
   return Date.now()
 }
 
-/** The trip view of one trip link, as data. Read only; showDriverFee adds the driver's own fee (cabinet, D-11). */
+/**
+ * The trip view of one trip link, as data. Read only; showDriverFee adds the driver's own fee (cabinet, D-11).
+ *
+ * A read that fails leaves its part out (no stops, no marks, no change) and a failed read of the trip itself is
+ * 'invalid', so that the web page always opens. The driver API passes onReadFailure, which is called for every such read:
+ * an app keeps what it is told, so it must not be told that. Passengers and notes are not among them, their failure is
+ * part of the view (trip.reservation.ok). Without onReadFailure nothing differs.
+ */
 export async function loadDriverTripView(
   token: string,
-  options: { showDriverFee?: boolean } = {},
+  options: { showDriverFee?: boolean; onReadFailure?: () => void } = {},
 ): Promise<DriverTripView> {
-  const { showDriverFee = false } = options
+  const { showDriverFee = false, onReadFailure } = options
 
   // V5 input validation (anti-enumeration): reject malformed tokens before
   // ever touching Supabase — mirrors respondSchema's z.string().uuid().
@@ -174,7 +182,8 @@ export async function loadDriverTripView(
     return { kind: 'invalid' }
   }
 
-  const supabase = createSupabaseServiceClient()
+  const client = createSupabaseServiceClient()
+  const supabase = onReadFailure ? watchReads(client, onReadFailure) : client
 
   // Single read-only join — resolves exactly one assignment -> its own
   // booking (bookings!inner) and that assignment's driver. No cross-booking
@@ -245,7 +254,7 @@ export async function loadDriverTripView(
   // Phase 91 (STOP-04, STOP-05, T-91-39): read only now, for the booking of the validated token and after the view
   // checks, so an invalid or reassigned link never reaches booking_stops. Only position, address, wait and the
   // coordinates go to the driver: the stop fee columns are never mapped (the driver page carries no money).
-  const storedStops = await loadStopsSafe(booking.id)
+  const storedStops = onReadFailure ? await loadStopsSafe(booking.id, onReadFailure) : await loadStopsSafe(booking.id)
   const stops = storedStops.map((stop) => ({
     position: stop.position,
     address: stop.address ?? '',

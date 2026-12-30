@@ -11,6 +11,7 @@
 import { z } from 'zod'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { tripLinkViewState } from '@/lib/trip-token'
+import { watchReads } from '@/lib/watch-reads'
 import { clientNameDisplay } from '@/lib/reservation-display'
 
 export const NAME_SIGN_MAX = 80
@@ -91,12 +92,14 @@ async function signOfBooking(supabase: Supabase, booking: SignBookingRow): Promi
 
 /**
  * The sign behind a sign link. Null for every reason alike (unknown or malformed link, another driver now, declined,
- * finished or cancelled booking, erased booking, a failed read): the page then shows one neutral message.
+ * finished or cancelled booking, erased booking, a failed read): the page then shows one neutral message. `onReadFailure`
+ * tells a caller that must know (the driver API) that it was a failed read.
  */
-export async function loadNameSignByToken(token: string): Promise<NameSign | null> {
+export async function loadNameSignByToken(token: string, onReadFailure?: () => void): Promise<NameSign | null> {
   if (!z.string().uuid().safeParse(token).success) return null
   try {
-    const supabase = createSupabaseServiceClient()
+    const client = createSupabaseServiceClient()
+    const supabase = onReadFailure ? watchReads(client, onReadFailure) : client
     const { data, error } = await supabase
       .from('driver_assignments')
       .select(`driver_id, status, bookings!inner(${BOOKING_COLUMNS})`)

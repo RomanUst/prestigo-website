@@ -1,10 +1,10 @@
 import { getPragueTodayISO } from '@/lib/prague-date'
 import { isValidMonth, loadDriverRides, pastMonthView, upcomingGroups } from '@/lib/driver-cabinet/rides'
 import { driverFeeLabel } from '@/lib/driver-cabinet/format'
+import { watchReads } from '@/lib/watch-reads'
 import { requireAppDriver } from '@/lib/driver-api/guard'
 import { apiError, apiJson } from '@/lib/driver-api/http'
 import { toRideDayGroupDto } from '@/lib/driver-api/dto'
-import { canReadAssignments } from '@/lib/driver-api/ownership'
 import { ensureDemoRides } from '@/lib/driver-api/demo'
 
 /**
@@ -35,13 +35,9 @@ export async function GET(request: Request) {
   if (isDemo) await ensureDemoRides(gate.supabase, { full: false })
 
   try {
-    const source = await loadDriverRides(gate.supabase, driverId)
-    // Rows whose booking is missing from the newest-assignment map mean that read failed: every ride would drop out.
-    const unreadable =
-      source.rows.length === 0
-        ? !(await canReadAssignments(gate.supabase, driverId))
-        : (source.rows as Array<{ booking_id: string }>).some((row) => !source.newestByBooking.has(row.booking_id))
-    if (unreadable) return apiError('unavailable', 503)
+    let readFailed = false
+    const source = await loadDriverRides(watchReads(gate.supabase, () => (readFailed = true)), driverId)
+    if (readFailed) return apiError('unavailable', 503)
 
     if (single(params, 'view') !== 'past') {
       return apiJson({ groups: upcomingGroups(source, todayIso).map((group) => toRideDayGroupDto(group, { isDemo })) })

@@ -326,6 +326,29 @@ describe('a database that cannot be read is 503, never an empty list (API-03)', 
     expect(await rides('', DRIVER, 503)).toEqual({ error: 'unavailable' })
   })
 
+  const NEWEST = 'id, booking_id, created_at'
+
+  it('offers, when only the newest-assignment read fails', async () => {
+    h.client = failingReads(db.client, (table, columns) => table === 'driver_assignments' && columns === NEWEST)
+    expect(await offers(DRIVER, 503)).toEqual({ error: 'unavailable' })
+  })
+
+  it('offers, when that read fails once and works again at once', async () => {
+    let failures = 0
+    h.client = failingReads(db.client, (_table, columns) => columns === NEWEST && (failures += 1) === 1)
+    expect(await offers(DRIVER, 503)).toEqual({ error: 'unavailable' })
+    expect((await offers()).offers).toHaveLength(1)
+  })
+
+  it.each([
+    ['the rides', (columns: string) => columns.includes('bookings!inner(')],
+    ['the newest assignments', (columns: string) => columns === NEWEST],
+    ['the answered offers', (columns: string) => columns === 'status'],
+  ])('the profile, when only the read of %s fails: no wrong count', async (_name, broken) => {
+    h.client = failingReads(db.client, (table, columns) => table === 'driver_assignments' && broken(columns))
+    expect(await me(DRIVER, 503)).toEqual({ error: 'unavailable' })
+  })
+
   it('the profile row', async () => {
     h.client = failingReads(db.client, (table) => table === 'drivers')
     expect(await me(DRIVER, 503)).toEqual({ error: 'unavailable' })
@@ -844,6 +867,63 @@ describe('a trip that is not being driven (API-03)', () => {
     const ownership = ['id, driver_id, status, booking_id, trip_token', 'id, booking_id, created_at']
     h.client = failingReads(db.client, (table, columns) => table === 'driver_assignments' && !ownership.includes(columns))
     expect(await trip(TRIP, DRIVER, 503)).toEqual({ error: 'unavailable' })
+  })
+})
+
+// == One failing read while the others work ============================================================================
+
+describe('one failed read never makes a wrong answer about his own trip', () => {
+  const COMPLETED_CASH: TripSeed = { booking: { ...SITE_ON_BOARD.booking, status: 'completed' } }
+  const failing = (broken: (table: string, columns: string) => boolean, times = Infinity) => {
+    let failures = 0
+    h.client = failingReads(db.client, (table, columns) => broken(table, columns) && (failures += 1) <= times)
+    return () => failures
+  }
+  const is = (table: string, part = '') => (t: string, columns: string) => t === table && columns.includes(part)
+
+  const RESOLVER = is('driver_assignments', 'tour_title, is_test)')
+  const TRIP_VIEW = is('driver_assignments', 'trip_note')
+
+  it.each<[string, TripSeed, (table: string, columns: string) => boolean]>([
+    ['the read inside the resolver', {}, RESOLVER],
+    ['the trip itself', {}, TRIP_VIEW],
+    ['the trip of a completed ride, whose cash would vanish', COMPLETED_CASH, TRIP_VIEW],
+    ['the stops', SITE_ON_BOARD, is('booking_stops')],
+    ['the stop marks', SITE_ON_BOARD, is('booking_stop_marks')],
+    ['the change of a partner trip', PARTNER, is('gnet_partner_events')],
+    ['the arrival, which unlocks the no-show request', { booking: { status: 'on_location' } }, is('booking_status_log')],
+    ['the waiting times', {}, is('pricing_globals')],
+    ['the name sign', {}, is('driver_assignments', 'name_sign_text')],
+  ])('%s: 503, and the trip is back with the database', async (_name, scenario, broken) => {
+    seedTrip(scenario)
+    const good = await trip()
+    const failures = failing(broken)
+    expect(await trip(TRIP, DRIVER, 503)).toEqual({ error: 'unavailable' })
+    // teeth: the case names a read that is really made
+    expect(failures()).toBeGreaterThan(0)
+    h.client = db.client
+    expect(await trip()).toEqual(good)
+  })
+
+  it('the newest-assignment read of the resolver, after that of the ownership worked', async () => {
+    seedTrip()
+    let asked = 0
+    h.client = failingReads(db.client, (_table, columns) => columns === 'id, booking_id, created_at' && (asked += 1) === 2)
+    expect(await trip(TRIP, DRIVER, 503)).toEqual({ error: 'unavailable' })
+    expect(asked).toBe(2)
+  })
+
+  it('a completed ride whose booking names no driver keeps its place in the history, without cash to confirm', async () => {
+    seedTrip({ booking: { ...COMPLETED_CASH.booking, driver_id: null } })
+    expect(await trip()).toMatchObject({ kind: 'closed', closed: { state: 'completed', cash: null } })
+  })
+
+  it('the web sheet still opens without the stops and marks it could not read', async () => {
+    seedTrip(SITE_ON_BOARD)
+    failing((table) => table === 'booking_stops' || table === 'booking_stop_marks')
+    const props = await webProps()
+    expect(props.trip.stops).toEqual([])
+    expect(props).not.toHaveProperty('initialStopMarks')
   })
 })
 

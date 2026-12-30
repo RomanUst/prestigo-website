@@ -201,13 +201,15 @@ export async function attachStops<T extends { id: string }>(rows: T[]): Promise<
 
 /**
  * The stops of one booking for a surface that must still render when the read fails (an email, a calendar event):
- * [] on any error. Logs the booking id only.
+ * [] on any error. Logs the booking id only. `onFailure` tells a caller that must not take "could not be read" for "no
+ * stops" (the driver API).
  */
-export async function loadStopsSafe(bookingId: string): Promise<BookingStop[]> {
+export async function loadStopsSafe(bookingId: string, onFailure?: () => void): Promise<BookingStop[]> {
   try {
     return (await loadStopsByBookingIds([bookingId])).get(bookingId) ?? []
   } catch {
     console.error('[booking-stops] stops could not be read', { bookingId })
+    onFailure?.()
     return []
   }
 }

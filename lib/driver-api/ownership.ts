@@ -66,17 +66,3 @@ export async function findOwnedAssignment(
     return { kind: 'error' }
   }
 }
-
-/**
- * Whether this driver's assignments can be read at all. The cabinet's list loaders answer an empty list when the
- * database fails, which is fine for a page and dangerous for an app that keeps a copy: the routes ask this before they
- * send an empty result, and answer 503 on false.
- */
-export async function canReadAssignments(supabase: ServiceClient, driverId: string): Promise<boolean> {
-  try {
-    const { error } = await supabase.from('driver_assignments').select('id').eq('driver_id', driverId).limit(1)
-    return !error
-  } catch {
-    return false
-  }
-}
