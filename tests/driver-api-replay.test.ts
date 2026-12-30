@@ -162,9 +162,9 @@ describe('the request format', () => {
   })
 
   it.each([
-    ['a negative tap age', { type: 'confirm_cash', actionId: ACTION, tapAgeMs: -1 }],
-    ['a fractional tap age', { type: 'confirm_cash', actionId: ACTION, tapAgeMs: 1.5 }],
-    ['a tap age above 30 days', { type: 'confirm_cash', actionId: ACTION, tapAgeMs: MAX_TAP_AGE_MS + 1 }],
+    ['a tap age that is not a number', { type: 'confirm_cash', actionId: ACTION, tapAgeMs: Number.NaN }],
+    ['an endless tap age', { type: 'confirm_cash', actionId: ACTION, tapAgeMs: Number.POSITIVE_INFINITY }],
+    ['a tap age of null', { type: 'confirm_cash', actionId: ACTION, tapAgeMs: null }],
     ['a tap age sent as text', { type: 'confirm_cash', actionId: ACTION, tapAgeMs: '5' }],
     ['an action id that is no uuid', { type: 'confirm_cash', actionId: 'abc', tapAgeMs: 0 }],
     ['stop 0', { type: 'stop_mark', stop: 0, event: 'arrive', ...ENVELOPE }],
@@ -180,10 +180,13 @@ describe('the request format', () => {
     expect(tripActionSchema.safeParse(value).success).toBe(false)
   })
 
-  it('accepts a tap age of exactly 30 days and a note of 2000 characters', () => {
+  it.each([-1, 1.5, MAX_TAP_AGE_MS, MAX_TAP_AGE_MS + 1, 1e300])('accepts any finite tap age, it is evidence only: %s', (tapAgeMs) => {
+    expect(tripActionSchema.safeParse({ type: 'confirm_cash', actionId: ACTION, tapAgeMs }).success).toBe(true)
+    expect(offerRespondSchema.safeParse({ action: 'accepted', actionId: ACTION, tapAgeMs }).success).toBe(true)
+  })
+
+  it('accepts a note of 2000 characters', () => {
     expect(MAX_TAP_AGE_MS).toBe(30 * 86_400_000)
-    const oldest = { type: 'confirm_cash', actionId: ACTION, tapAgeMs: MAX_TAP_AGE_MS }
-    expect(tripActionSchema.safeParse(oldest).success).toBe(true)
     expect(tripActionSchema.safeParse({ type: 'note', note: 'x'.repeat(2000), ...ENVELOPE }).success).toBe(true)
   })
 
@@ -277,6 +280,18 @@ describe('the first run', () => {
   it('keeps a tap age of 0 as the arrival itself', async () => {
     await run(key({ tapAgeMs: 0 }), gives(OK))
     expect(theRow().tapped_at).toBe(theRow().received_at)
+  })
+
+  it.each([
+    [-1, 0],
+    [-1e300, 0],
+    [1.4, 1],
+    [1.5, 2],
+    [MAX_TAP_AGE_MS + 1, MAX_TAP_AGE_MS],
+    [1e300, MAX_TAP_AGE_MS],
+  ])('rounds a tap age of %s and keeps it between 0 and 30 days: %s', async (tapAgeMs, kept) => {
+    expect((await run(key({ tapAgeMs }), gives(OK))).status).toBe(200)
+    expect(theRow().tapped_at).toBe(iso(T0 - kept))
   })
 
   it('stores a refusal (4xx) as it is', async () => {

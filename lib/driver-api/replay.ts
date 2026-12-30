@@ -18,6 +18,7 @@
 
 import { createHash } from 'node:crypto'
 import { after } from 'next/server'
+import { MAX_TAP_AGE_MS } from '@/shared/driver-api'
 
 // Minimal structural type of the service client: the tests pass an in-memory stand-in.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -50,7 +51,7 @@ export interface ActionKey {
   hash: string
   /** When the request arrived, by the server's clock. */
   receivedAt: Date
-  /** Milliseconds between the tap and the arrival, as the phone measured them. */
+  /** Milliseconds between the tap and the arrival, as the phone measured them: any finite number. */
   tapAgeMs: number
 }
 
@@ -135,6 +136,9 @@ interface ActionRow {
 }
 
 type Identity = Pick<ActionKey, 'driverId' | 'actionId' | 'assignmentId' | 'kind' | 'hash'>
+
+/** What is recorded of the phone's tap age: whole milliseconds, never after the arrival, at most 30 days. */
+const recordedAge = (tapAgeMs: number) => Math.min(Math.max(Math.round(tapAgeMs), 0), MAX_TAP_AGE_MS)
 
 const table = (supabase: ServiceClient) => supabase.from('driver_app_actions')
 
@@ -262,7 +266,7 @@ export async function runOnce(
 ): Promise<Answer> {
   // claimed_at of a first run equals received_at. Only a take-over makes it later.
   const claimedAt = key.receivedAt.toISOString()
-  const tappedAt = new Date(key.receivedAt.getTime() - key.tapAgeMs).toISOString()
+  const tappedAt = new Date(key.receivedAt.getTime() - recordedAge(key.tapAgeMs)).toISOString()
 
   const claim = await claimAction(supabase, key, claimedAt, tappedAt)
   if (claim.kind === 'answer') return claim.answer

@@ -4,7 +4,8 @@
 // Installed apps cannot be changed later, so the server keeps these promises and asks the app to keep its own:
 //   actionId  a new tap gets a new id; a repeat of the same tap keeps it. The server runs an id once.
 //   tapAgeMs  milliseconds since the tap, measured on the phone; never a clock time, because the phone's clock may be
-//             wrong. It grows with every repeat. It is kept as evidence and decides nothing.
+//             wrong. It grows with every repeat. It is kept as evidence and decides nothing, so any finite number is
+//             taken: the server rounds it and keeps it between 0 and MAX_TAP_AGE_MS.
 //   answers   a 4xx answer is final for its actionId, except in_progress. After 429, any 5xx or no answer at all the
 //             app sends the same action again. Actions take effect in the order in which they reach the server.
 //
@@ -16,13 +17,13 @@ import { z } from 'zod'
 export const APP_TRIP_STEPS = ['en_route', 'on_site', 'on_board', 'completed'] as const
 export type AppTripStep = (typeof APP_TRIP_STEPS)[number]
 
-// The oldest tap the server takes: 30 days.
+// The oldest tap the server records: 30 days. An older one is recorded as 30 days old.
 export const MAX_TAP_AGE_MS = 30 * 86_400_000
 
 // Every write carries these two.
 const envelope = {
   actionId: z.uuid(),
-  tapAgeMs: z.number().int().min(0).max(MAX_TAP_AGE_MS),
+  tapAgeMs: z.number(),
 }
 
 // POST /api/driver/v1/trips/[assignmentId]/actions

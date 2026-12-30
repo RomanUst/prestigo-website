@@ -905,6 +905,16 @@ describe('the tap time', () => {
     expect(theRow()).toMatchObject({ received_at: iso(NOW), tapped_at: iso(NOW) })
   })
 
+  it('may be negative or have a fraction, and the repeat with another one is still the same action', async () => {
+    const body = action(stepEnRoute, { tapAgeMs: -3.7 })
+    const first = await send(body)
+    expect(first.status).toBe(200)
+    expect(theRow()).toMatchObject({ received_at: iso(NOW), tapped_at: iso(NOW) })
+    at(NOW + 1_500)
+    expect((await send({ ...body, tapAgeMs: 1_496.3 })).text).toBe(first.text)
+    expect(h.advance).toHaveBeenCalledTimes(1)
+  })
+
   it('does not open the no-show request one second earlier, whatever its age', async () => {
     // Pickup 10 minutes ago and on location 10 minutes ago: the city waiting time of 30 minutes ends in 20 minutes.
     seed({ booking: { status: 'on_location', pickup_utc: iso(NOW - 10 * MIN) } })
