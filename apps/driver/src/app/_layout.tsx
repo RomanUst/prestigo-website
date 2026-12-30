@@ -5,7 +5,9 @@ import * as Sentry from '@sentry/react-native'
 import { SplashScreen, Stack } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { useEffect, useRef } from 'react'
+import { View } from 'react-native'
 
+import { testCrashEnabled } from '@/crash/test-crash'
 import { driver } from '@/platform/driver'
 import { REFRESH_MS, useAppOpen, useWatched } from '@/platform/hooks'
 import { S } from '@/strings'
@@ -15,6 +17,9 @@ void SplashScreen.preventAutoHideAsync()
 
 // Never rejects: every store that fails is passed over.
 const starting = driver.start()
+
+// A ride opened from outside the app has the tabs behind it.
+export const unstable_settings = { anchor: '(tabs)' }
 
 function RootLayout() {
   const session = useWatched(driver.session)
@@ -39,7 +44,8 @@ function RootLayout() {
     if (!loading) SplashScreen.hide()
   }, [loading])
 
-  if (loading) return null
+  // The colour of the app, not a white flash, while the stores are read.
+  if (loading) return <View style={{ flex: 1, backgroundColor: color.ground }} />
 
   return (
     <>
@@ -66,7 +72,9 @@ function RootLayout() {
         <Stack.Protected guard={!outdated && !signedIn}>
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
-        <Stack.Screen name="diagnostics" options={{ headerShown: true, title: S.diagnostics.title }} />
+        <Stack.Protected guard={testCrashEnabled()}>
+          <Stack.Screen name="diagnostics" options={{ headerShown: true, title: S.diagnostics.title }} />
+        </Stack.Protected>
       </Stack>
     </>
   )

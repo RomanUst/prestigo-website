@@ -34,7 +34,7 @@ export default function OffersScreen() {
       <Words ink={color.muted}>{S.offers.intro}</Words>
 
       {banner ? (
-        <Notice kind={banner.tone}>
+        <Notice kind={banner.tone} say={banner.text}>
           <Words ink={tone[banner.tone].text}>{banner.text}</Words>
           {rideId ? (
             <Button

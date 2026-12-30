@@ -47,7 +47,7 @@ function Ride({ id }: { id: string }) {
       ) : data?.kind === 'offer' ? (
         <Card>
           <Words>{S.trip.isOffer}</Words>
-          <Button label={S.tabs.offers} onPress={() => router.navigate('/offers')} />
+          <Button label={S.tabs.offers} onPress={() => router.dismissTo('/offers')} />
         </Card>
       ) : gone || data !== null ? (
         <Card>

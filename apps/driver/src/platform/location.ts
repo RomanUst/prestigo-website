@@ -2,6 +2,7 @@
 // asks for a position in the background, and nothing is stored.
 import * as Location from 'expo-location'
 
+import { openPhoneSettings } from './links'
 import type { StopGeo } from '@/core/outbox'
 import type { Fix, PhoneFault } from '@/core/position'
 import { POSITION_WAIT_MS } from '@/core/outbox'
@@ -19,6 +20,22 @@ export async function locationAnswer(): Promise<LocationAnswer> {
   } catch {
     return 'denied'
   }
+}
+
+/**
+ * The driver said no before and taps "Allow location". Android may ask again, also
+ * after "Only this time" has run out. When the phone no longer asks, its settings open.
+ */
+export async function allowLocation(): Promise<LocationAnswer> {
+  try {
+    const { granted, canAskAgain } = await Location.getForegroundPermissionsAsync()
+    if (granted) return 'granted'
+    if (canAskAgain) return await askForLocation()
+  } catch {
+    // The settings are the way left.
+  }
+  openPhoneSettings()
+  return 'denied'
 }
 
 export async function askForLocation(): Promise<LocationAnswer> {

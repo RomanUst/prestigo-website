@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 const SRC = path.resolve(__dirname, '../apps/driver/src')
 const CORE = path.join(SRC, 'core')
+const ASSETS = path.resolve(__dirname, '../apps/driver/assets')
 const SHARED = path.resolve(__dirname, '../shared')
 
 function files(dir: string): string[] {
@@ -37,7 +38,7 @@ describe('the whole app', () => {
         continue
       }
       const target = path.resolve(path.dirname(file), name)
-      expect(target.startsWith(SRC + path.sep) || target.startsWith(SHARED + path.sep), name).toBe(true)
+      expect(target.startsWith(ASSETS + path.sep) || target.startsWith(SRC + path.sep) || target.startsWith(SHARED + path.sep), name).toBe(true)
     }
   })
 })

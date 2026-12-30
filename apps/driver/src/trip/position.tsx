@@ -7,8 +7,7 @@ import type { ActiveTrip } from '@shared/driver-api'
 import { createPositionEngine, sharesPosition, type PositionEngine, type PositionState } from '@/core/position'
 import { driver } from '@/platform/driver'
 import { useAppOpen, useInFront } from '@/platform/hooks'
-import { openPhoneSettings } from '@/platform/links'
-import { askForLocation, freshFix, locationAnswer, watchPosition, type LocationAnswer } from '@/platform/location'
+import { allowLocation, askForLocation, freshFix, locationAnswer, watchPosition, type LocationAnswer } from '@/platform/location'
 import { S } from '@/strings'
 import { Button, Card, Notice, Words } from '@/ui/kit'
 import { tone } from '@/ui/theme'
@@ -65,6 +64,8 @@ function Sharing({ assignmentId, shown, onOver }: SharingProps) {
   const engine = useRef<PositionEngine | null>(null)
   const over = useRef(onOver)
   over.current = onOver
+  const shownNow = useRef(shown)
+  shownNow.current = shown
 
   // One engine for one trip; the way out of the effect is the stop.
   useEffect(() => {
@@ -93,13 +94,20 @@ function Sharing({ assignmentId, shown, onOver }: SharingProps) {
     engine.current?.setShown(shown)
   }, [assignmentId, shown])
 
+  async function allow() {
+    if ((await allowLocation()) !== 'granted') return
+    // The watch ended with the refusal: hiding and showing starts a new one.
+    engine.current?.setShown(false)
+    engine.current?.setShown(shownNow.current)
+  }
+
   if (line === 'off') return null
   const kind = line === 'sharing' ? 'ok' : line === 'starting' || line === 'paused' ? 'neutral' : 'warn'
   return (
-    <Notice kind={kind}>
+    <Notice kind={kind} say={S.position.line[line]}>
       {line === 'denied' || line === 'unavailable' ? null : <StayAwake />}
       <Words ink={tone[kind].text}>{S.position.line[line]}</Words>
-      {line === 'denied' ? <Button kind="plain" label={S.position.openSettings} onPress={openPhoneSettings} /> : null}
+      {line === 'denied' ? <Button kind="plain" label={S.position.allow} onPress={() => void allow()} /> : null}
     </Notice>
   )
 }

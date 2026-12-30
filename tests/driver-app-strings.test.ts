@@ -84,6 +84,11 @@ describe('limits of the code', () => {
     }
   })
 
+  it('draws no icon that needs a package the app does not have', () => {
+    // The router throws while drawing, and neither the type check nor the bundle notices.
+    expect(read('app/(tabs)/_layout.tsx')).not.toMatch(/\bmd=/)
+  })
+
   it('writes nothing to a log outside the test crash', () => {
     for (const file of files.filter(name => name !== path.join('crash', 'test-crash.ts'))) {
       expect(withoutComments(read(file)), file).not.toMatch(/\bconsole\./)

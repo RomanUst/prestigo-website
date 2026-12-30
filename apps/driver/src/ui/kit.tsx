@@ -1,6 +1,7 @@
 // The few parts all screens are made of.
 import { useEffect, useState, type ReactNode } from 'react'
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
@@ -30,6 +31,15 @@ export function Words({ as = 'body', ink = color.text, style, ...rest }: WordsPr
 
 /** The iPhone keeps a scrolling page off the clock, the tab bar and the keyboard by itself; on Android the page does it. */
 const IOS = Platform.OS === 'ios'
+/** The bar above a page on Android: the keyboard is measured from the top of the window, the page from below the bar. */
+const HEADER = 56
+
+/** Android reads a live region by itself, the iPhone has to be told. */
+function useAnnounce(text: string | undefined) {
+  useEffect(() => {
+    if (IOS && text) AccessibilityInfo.announceForAccessibility(text)
+  }, [text])
+}
 
 /** A scrolling page. `top`: the screen has no bar of its own above the page. */
 export function Screen({ children, top = false, onPull }: { children: ReactNode; top?: boolean; onPull?: () => Promise<void> }) {
@@ -41,7 +51,7 @@ export function Screen({ children, top = false, onPull }: { children: ReactNode;
     setPulling(false)
   }
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior="padding" enabled={!IOS}>
+    <KeyboardAvoidingView style={styles.screen} behavior="padding" enabled={!IOS} keyboardVerticalOffset={top ? 0 : insets.top + HEADER}>
       <ScrollView
         style={styles.screen}
         contentInsetAdjustmentBehavior="automatic"
@@ -125,6 +135,7 @@ export function Field({ label, error, ...input }: TextInputProps & { label: stri
 
 /** An error below what it belongs to. It is read aloud when it appears. */
 export function Problem({ text }: { text: string }) {
+  useAnnounce(text)
   return (
     <Words accessibilityRole="alert" accessibilityLiveRegion="polite" ink={tone.danger.text}>
       {text}
@@ -132,7 +143,17 @@ export function Problem({ text }: { text: string }) {
   )
 }
 
-export function Notice({ kind, title, children }: { kind: Tone; title?: string; children: ReactNode }) {
+interface NoticeProps {
+  kind: Tone
+  title?: string
+  /** What is read aloud when it is neither the title nor the text itself. */
+  say?: string
+  children: ReactNode
+}
+
+export function Notice({ kind, title, say, children }: NoticeProps) {
+  // A neutral notice is part of the page: it is read where it stands.
+  useAnnounce(kind === 'neutral' ? undefined : (say ?? title ?? (typeof children === 'string' ? children : undefined)))
   const { ground, text } = tone[kind]
   return (
     <View style={[styles.notice, { backgroundColor: ground }]} accessibilityLiveRegion="polite">

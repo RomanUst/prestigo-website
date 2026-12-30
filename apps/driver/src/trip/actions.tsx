@@ -22,7 +22,7 @@ import {
 import { driver } from '@/platform/driver'
 import { useNow } from '@/platform/hooks'
 import { callOffice } from '@/platform/links'
-import { askForLocation, locationAnswer, positionForMark, type LocationAnswer } from '@/platform/location'
+import { allowLocation, askForLocation, locationAnswer, positionForMark, type LocationAnswer } from '@/platform/location'
 import { S } from '@/strings'
 import { useOutboxOf } from '@/trip/use-outbox'
 import { Button, Card, Field, Notice, Sheet, Words } from '@/ui/kit'
@@ -186,6 +186,9 @@ export function Stops({ trip }: { trip: ActiveTrip }) {
     <Card>
       <Words as="heading">{S.stops.heading}</Words>
       <Words ink={color.muted}>{answer === 'denied' ? S.stops.hintOff : S.stops.hint}</Words>
+      {answer === 'denied' ? (
+        <Button kind="plain" label={S.position.allow} onPress={() => void allowLocation().then(setAnswer)} />
+      ) : null}
       {rows.map(row => {
         const { next, position } = row
         return (
@@ -248,9 +251,7 @@ export function Note({ trip }: { trip: ActiveTrip }) {
       />
       {queued !== null ? <Words ink={color.muted}>{S.note.unsent}</Words> : null}
       {queued === null && sentText !== null && sentText === saved && clean === saved ? (
-        <Words accessibilityLiveRegion="polite" ink={tone.ok.text}>
-          {S.note.sent}
-        </Words>
+        <Notice kind="ok">{S.note.sent}</Notice>
       ) : null}
       <Button
         kind="plain"

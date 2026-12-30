@@ -252,7 +252,7 @@ export const S = {
     heading: 'Stops',
     hint: "Tap when you arrive and when you leave. Your phone's position is saved with each tap.",
     hintOff:
-      'Location is off for this app, so taps are saved without a position. To turn it on, open your phone settings, find this app, and allow Location.',
+      'Location is off for this app, so taps are saved without a position. To turn it on, tap Allow location.',
     at: 'At the stop',
     left: 'Left the stop',
     markArrive: (position: number) => `Mark arrival at stop ${position}`,
@@ -330,12 +330,12 @@ export const S = {
     explainStop:
       'The position of your phone is saved with each tap at a stop, so that the office can see where you were. Your phone will now ask you for permission.',
     continue: 'Continue',
-    openSettings: 'Open settings',
+    allow: 'Allow location',
     line: {
       starting: 'Getting your position…',
       sharing: 'Sharing your position with the partner',
       denied:
-        'Location is off for this app, so your position is not shared with the partner. To turn it on, open your phone settings, find this app, and allow Location. Your trip steps work as usual.',
+        'Location is off for this app, so your position is not shared with the partner. To turn it on, tap Allow location. Your trip steps work as usual.',
       unavailable:
         'Your phone has no position right now. Sharing starts again by itself when it has one. Your trip steps work as usual.',
       paused: 'Sharing was paused while this screen was off or another app was open. Starting again…',

@@ -37,6 +37,7 @@ export default function SignInScreen() {
           <Words as="display">{S.signIn.heading}</Words>
           <Words ink={color.muted}>{S.signIn.intro}</Words>
           <Field
+            key="email"
             label={S.signIn.email}
             value={state.email}
             onChangeText={form.setEmail}
@@ -61,7 +62,9 @@ export default function SignInScreen() {
         <>
           <Words as="display">{S.signIn.codeHeading}</Words>
           <Words ink={color.muted}>{S.signIn.codeIntro(state.email.trim())}</Words>
+          {/* The key makes it a new field: only a new one takes the focus. */}
           <Field
+            key="code"
             label={S.signIn.code}
             value={state.code}
             onChangeText={form.setCode}

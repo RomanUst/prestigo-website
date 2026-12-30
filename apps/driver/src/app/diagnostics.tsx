@@ -1,4 +1,5 @@
 import * as Device from 'expo-device'
+import { useRouter } from 'expo-router'
 import { Alert, Platform } from 'react-native'
 
 import { DRIVER_API_VERSION } from '@shared/driver-api'
@@ -17,6 +18,7 @@ const D = S.diagnostics
 // Nothing is sent from this screen except by the two test crash buttons.
 // The name the owner gave the phone is never read here.
 export default function DiagnosticsScreen() {
+  const router = useRouter()
   const client = getClientInfo()
   const reporting = crashReportingState()
 
@@ -54,6 +56,7 @@ export default function DiagnosticsScreen() {
           <Button kind="plain" label={D.crashNative} onPress={() => confirmCrash('native')} />
         </>
       ) : null}
+      <Button kind="text" label={S.common.close} onPress={() => router.dismissTo('/')} />
     </Screen>
   )
 }
