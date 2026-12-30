@@ -8,7 +8,7 @@ import {
   demoPositionReply,
   MAX_POSITION_BODY_BYTES,
   positionReply,
-  readCappedBody,
+  readPositionBody,
   reportPosition,
   sayPosition,
   type GateAnswer,
@@ -62,7 +62,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ assignment
   const { tripToken } = found.owned
   if (!tripToken) return notAvailable()
 
-  const read = await readCappedBody(request)
+  const read = await readPositionBody(request)
   if (read === 'too_big') return apiError('Payload too large', 413)
   if (read === 'late') return apiError('request_timeout', 408)
   if (read === 'broken') return apiError('invalid_json', 400)

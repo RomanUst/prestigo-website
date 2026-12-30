@@ -10,6 +10,7 @@ import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/b
 import { requestNoShowForDriver } from '@/lib/no-show'
 import { markStop, parseStopGeo } from '@/lib/stop-marks'
 import { ackPartnerChange } from '@/lib/gnet-partner-driver'
+import { readJsonBody } from '@/lib/driver-api/body'
 import { requireAppDriver } from '@/lib/driver-api/guard'
 import { apiError, apiJson } from '@/lib/driver-api/http'
 import { findOwnedAssignment } from '@/lib/driver-api/ownership'
@@ -132,10 +133,12 @@ function detailOf(action: TripAction): string | null {
   return null
 }
 
+const MAX_BODY_BYTES = 10_000
+
 export async function POST(request: Request, ctx: { params: Promise<{ assignmentId: string }> }) {
   const receivedAt = new Date()
 
-  const gate = await requireAppDriver(request, '/api/driver/v1/trips/actions', { maxBody: 10_000 })
+  const gate = await requireAppDriver(request, '/api/driver/v1/trips/actions', { maxBody: MAX_BODY_BYTES })
   if (!gate.ok) return gate.response
   const { driverId } = gate.session
 
@@ -143,13 +146,9 @@ export async function POST(request: Request, ctx: { params: Promise<{ assignment
   const assignmentId = (await ctx.params).assignmentId.toLowerCase()
   if (!UUID_RE.test(assignmentId)) return notAvailable()
 
-  let json: unknown
-  try {
-    json = await request.json()
-  } catch {
-    return apiError('invalid_json', 400)
-  }
-  const parsed = tripActionSchema.safeParse(json)
+  const read = await readJsonBody(request, MAX_BODY_BYTES)
+  if (!read.ok) return read.response
+  const parsed = tripActionSchema.safeParse(read.json)
   if (!parsed.success) return apiError('invalid_payload', 400)
   const action = parsed.data
 

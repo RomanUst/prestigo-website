@@ -4,6 +4,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 import { enforceMaxBody } from '@/lib/request-guards'
 import { sendDriverLoginCodeEmail } from '@/lib/email'
 import { issueLoginCode, normalizeDriverEmail, sha256Hex } from '@/lib/driver-cabinet/auth'
+import { readJsonBody } from '@/lib/driver-api/body'
 import { apiError, apiJson, withApiHeaders } from '@/lib/driver-api/http'
 import { isDemoAddress } from '@/lib/driver-api/demo'
 import { requestCodeSchema } from '@/shared/driver-api'
@@ -22,21 +23,19 @@ import { requestCodeSchema } from '@/shared/driver-api'
  */
 export const dynamic = 'force-dynamic'
 
+const MAX_BODY_BYTES = 1_000
+
 export async function POST(request: Request) {
-  const tooBig = enforceMaxBody(request, 1_000)
+  const tooBig = enforceMaxBody(request, MAX_BODY_BYTES)
   if (tooBig) return withApiHeaders(tooBig)
 
   const ip = await checkRateLimit('/api/driver/cabinet/request-code', getClientIp(request), { failClosed: true })
   if (!ip.allowed) return apiError('rate_limited', 429)
 
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return apiError('invalid_json', 400)
-  }
+  const read = await readJsonBody(request, MAX_BODY_BYTES)
+  if (!read.ok) return read.response
 
-  const parsed = requestCodeSchema.safeParse(body)
+  const parsed = requestCodeSchema.safeParse(read.json)
   if (!parsed.success) return apiError('invalid_email', 400)
   const email = normalizeDriverEmail(parsed.data.email)
 

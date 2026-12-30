@@ -1,5 +1,6 @@
 import { respondToOffer, type OfferAction } from '@/lib/driver-offer'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
+import { readJsonBody } from '@/lib/driver-api/body'
 import { requireAppDriver } from '@/lib/driver-api/guard'
 import { apiError, apiJson } from '@/lib/driver-api/http'
 import { findOwnedAssignment } from '@/lib/driver-api/ownership'
@@ -92,10 +93,12 @@ async function execute(
   return { status: 409, body: { error: 'not_available' }, keep: false }
 }
 
+const MAX_BODY_BYTES = 1_000
+
 export async function POST(request: Request, ctx: { params: Promise<{ assignmentId: string }> }) {
   const receivedAt = new Date()
 
-  const gate = await requireAppDriver(request, '/api/driver/v1/offers/respond', { maxBody: 1_000 })
+  const gate = await requireAppDriver(request, '/api/driver/v1/offers/respond', { maxBody: MAX_BODY_BYTES })
   if (!gate.ok) return gate.response
   const { driverId } = gate.session
 
@@ -103,13 +106,9 @@ export async function POST(request: Request, ctx: { params: Promise<{ assignment
   const assignmentId = (await ctx.params).assignmentId.toLowerCase()
   if (!UUID_RE.test(assignmentId)) return notAvailable()
 
-  let json: unknown
-  try {
-    json = await request.json()
-  } catch {
-    return apiError('invalid_json', 400)
-  }
-  const parsed = offerRespondSchema.safeParse(json)
+  const read = await readJsonBody(request, MAX_BODY_BYTES)
+  if (!read.ok) return read.response
+  const parsed = offerRespondSchema.safeParse(read.json)
   if (!parsed.success) return apiError('invalid_payload', 400)
   const { action: answer, actionId, tapAgeMs } = parsed.data
 

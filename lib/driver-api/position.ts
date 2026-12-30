@@ -1,6 +1,6 @@
 // Phase 104 plan 104-09 (API-10): what the app's position route needs, under the rules of the web trip screen.
 //
-// Twins of readCapped, report, failureReply and gateReply of the web route (app/api/driver/trip/[token]/position).
+// Twins of report, failureReply and gateReply of the web route (app/api/driver/trip/[token]/position).
 // That route is not touched: the cabinet stays as it is and its tests pin its text. The rules themselves (identity,
 // source, window, pacing) are in the database function both of them call, and tests/driver-api-position.test.ts runs
 // both routes on the same answers of it, so a drift turns red.
@@ -13,6 +13,7 @@ import type { NextResponse } from 'next/server'
 import type { createSupabaseServiceClient } from '@/lib/supabase'
 import { isPositionWindowStatus, type PositionAnswer } from '@/lib/gnet-position-rules'
 import { hasTripIdentity, loadDriverTripForStep } from '@/lib/driver-trip-step'
+import { readCappedBody, type BodyRead } from '@/lib/driver-api/body'
 import { within } from '@/lib/driver-api/guard'
 import { apiError, apiJson } from '@/lib/driver-api/http'
 
@@ -25,35 +26,9 @@ const NOT_LIVE_CODES = ['PGRST202', '42883']
 /** The gate waits one second for a lock and then gives up: try again with the next position. */
 const LOCK_TIMEOUT_CODE = '55P03'
 
-export type BodyRead = { text: string } | 'too_big' | 'late' | 'broken'
-
-/** The body as text, counted while it is read: at most 1000 bytes and 2 seconds. Never rejects. */
-export async function readCappedBody(request: Request): Promise<BodyRead> {
-  const reader = request.body?.getReader()
-  if (!reader) return { text: '' }
-  // Not awaited: a cancel that does not settle must not hold the answer.
-  const cancel = () => void reader.cancel().catch(() => {})
-
-  const read = async (): Promise<BodyRead> => {
-    const decoder = new TextDecoder()
-    let text = ''
-    let size = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return { text: text + decoder.decode() }
-      size += value.byteLength
-      if (size > MAX_POSITION_BODY_BYTES) {
-        cancel()
-        return 'too_big'
-      }
-      text += decoder.decode(value, { stream: true })
-    }
-  }
-
-  const outcome = await within<BodyRead>(BODY_BUDGET_MS, read().catch((): BodyRead => 'broken'), 'late')
-  if (outcome === 'late') cancel()
-  return outcome
-}
+/** The body, read as every body of the API, within the two seconds of the web route. */
+export const readPositionBody = (request: Request): Promise<BodyRead> =>
+  readCappedBody(request, MAX_POSITION_BODY_BYTES, BODY_BUDGET_MS)
 
 export type PositionReport = { data: unknown } | { failure: string }
 

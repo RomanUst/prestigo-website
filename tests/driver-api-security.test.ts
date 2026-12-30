@@ -27,6 +27,8 @@ const LIB_ROOT = 'lib/driver-api'
 
 /** Routes that have no session, by the folder below the API root. Adding one here is a security decision. */
 const PUBLIC_ROUTES = ['auth/request-code', 'auth/verify', 'auth/sign-out', 'meta']
+/** Routes that write and never look at the body. */
+const BODYLESS_ROUTES = ['auth/sign-out']
 /** The sign-in routes spend a guessing budget, so their limits deny when the limiter cannot answer. */
 const FAIL_CLOSED_ROUTES = ['auth/request-code', 'auth/verify']
 
@@ -36,7 +38,7 @@ const SCOPE_FLOOR_ROUTES = [
   'auth/request-code', 'auth/verify', 'auth/sign-out', 'offers', 'rides', 'trips/[assignmentId]', 'me', 'meta',
   'trips/[assignmentId]/actions', 'offers/[assignmentId]/respond', 'trips/[assignmentId]/position',
 ].map((route) => `${ROUTES_ROOT}/${route}/route.ts`)
-const SCOPE_FLOOR_LIB = ['auth', 'config', 'demo', 'dto', 'guard', 'http', 'ownership', 'position', 'replay'].map(
+const SCOPE_FLOOR_LIB = ['auth', 'body', 'config', 'demo', 'dto', 'guard', 'http', 'ownership', 'position', 'replay'].map(
   (name) => `${LIB_ROOT}/${name}.ts`,
 )
 
@@ -161,13 +163,21 @@ async function limitProblems(sources: Source[]): Promise<string[]> {
   return problems
 }
 
-/** A route that writes must measure the declared body before it reads it. */
-function uncappedWrite(src: string): boolean {
+/** The request's own readers buffer the whole body, whatever its size. */
+const UNBOUNDED_READ = /\brequest\s*(\.\s*clone\s*\(\s*\)\s*)?\.\s*(json|text|formData|arrayBuffer|blob|bytes)\s*\(/
+const CAPPED_READ = /\b(readJsonBody|readPositionBody|readCappedBody)\(/
+
+/**
+ * A route that writes must measure the declared body and then read it with the reader that counts the bytes: the
+ * declared length can be missing or false. A route that reads no body at all has to be on BODYLESS_ROUTES.
+ */
+function uncappedWrite(src: string, bodyless = false): boolean {
   if (!/export\s+(async\s+function|const)\s+(POST|PUT|PATCH|DELETE)\b/.test(src)) return false
   const cap = src.search(/\benforceMaxBody\(|\bmaxBody\s*:/)
   if (cap === -1) return true
-  const bodyRead = src.search(/request\.(json|text|formData|arrayBuffer)\(/)
-  return bodyRead !== -1 && bodyRead < cap
+  if (UNBOUNDED_READ.test(src)) return true
+  const bodyRead = src.search(CAPPED_READ)
+  return bodyless ? bodyRead !== -1 : bodyRead < cap
 }
 
 // The limiter without its distributed store counts in memory: no network, and its fallback log is silenced.
@@ -227,8 +237,14 @@ describe('every route', () => {
     expect(offenders.map((s) => s.file)).toEqual([])
   })
 
-  it('caps the body before reading it when it writes', () => {
-    expect(routes.filter((s) => uncappedWrite(s.src)).map((s) => s.file)).toEqual([])
+  it('caps the declared body and counts the bytes it reads when it writes', () => {
+    const offenders = routes.filter((s) => uncappedWrite(s.src, BODYLESS_ROUTES.includes(routeName(s))))
+    expect(offenders.map((s) => s.file)).toEqual([])
+  })
+
+  it('the library reads a request body in the one capped reader only', () => {
+    expect(libFiles.filter((s) => UNBOUNDED_READ.test(s.src)).map((s) => s.file)).toEqual([])
+    expect(libFiles.filter((s) => /\.getReader\(/.test(s.src)).map((s) => s.file)).toEqual([`${LIB_ROOT}/body.ts`])
   })
 
   it('is rate limited with keys the real limiter knows, the session twin included', async () => {
@@ -307,7 +323,15 @@ describe('the detectors have teeth', () => {
   it('sees an uncapped write', () => {
     expect(uncappedWrite('export async function POST(request) { await request.json() }')).toBe(true)
     expect(uncappedWrite('export async function POST(request) { await request.json(); enforceMaxBody(request, 1) }')).toBe(true)
-    expect(uncappedWrite('export async function POST(request) { enforceMaxBody(request, 1); await request.json() }')).toBe(false)
+    // the declared length alone is not enough
+    expect(uncappedWrite('export async function POST(request) { enforceMaxBody(request, 1); await request.json() }')).toBe(true)
+    expect(uncappedWrite('export async function POST(request) { enforceMaxBody(request, 1); await request.clone().text() }')).toBe(true)
+    expect(uncappedWrite('export async function POST(request) { await readJsonBody(request, 1); enforceMaxBody(request, 1) }')).toBe(true)
+    expect(uncappedWrite('export async function POST(request) { enforceMaxBody(request, 1); await readJsonBody(request, 1) }')).toBe(false)
+    // a route that reads nothing says so, and one that says so reads nothing
+    expect(uncappedWrite('export async function POST(request) { enforceMaxBody(request, 1) }')).toBe(true)
+    expect(uncappedWrite('export async function POST(request) { enforceMaxBody(request, 1) }', true)).toBe(false)
+    expect(uncappedWrite('export async function POST(request) { enforceMaxBody(request, 1); await readJsonBody(request, 1) }', true)).toBe(true)
     expect(uncappedWrite('export async function GET() {}')).toBe(false)
   })
 })

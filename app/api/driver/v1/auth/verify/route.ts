@@ -3,6 +3,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 import { enforceMaxBody } from '@/lib/request-guards'
 import { normalizeDriverEmail, sha256Hex, verifyLoginCode } from '@/lib/driver-cabinet/auth'
 import { createAppSession } from '@/lib/driver-api/auth'
+import { readJsonBody } from '@/lib/driver-api/body'
 import { ensureDemoRides, isDemoAddress, verifyDemoCode } from '@/lib/driver-api/demo'
 import { clientInfoFrom } from '@/lib/driver-api/guard'
 import { apiError, apiJson, withApiHeaders } from '@/lib/driver-api/http'
@@ -21,21 +22,19 @@ import { verifyCodeSchema } from '@/shared/driver-api'
  */
 export const dynamic = 'force-dynamic'
 
+const MAX_BODY_BYTES = 1_000
+
 export async function POST(request: Request) {
-  const tooBig = enforceMaxBody(request, 1_000)
+  const tooBig = enforceMaxBody(request, MAX_BODY_BYTES)
   if (tooBig) return withApiHeaders(tooBig)
 
   const { allowed } = await checkRateLimit('/api/driver/cabinet/verify', getClientIp(request), { failClosed: true })
   if (!allowed) return apiError('rate_limited', 429)
 
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return apiError('invalid_json', 400)
-  }
+  const read = await readJsonBody(request, MAX_BODY_BYTES)
+  if (!read.ok) return read.response
 
-  const parsed = verifyCodeSchema.safeParse(body)
+  const parsed = verifyCodeSchema.safeParse(read.json)
   if (!parsed.success) return apiError('invalid_payload', 400)
 
   const { email, code } = parsed.data
