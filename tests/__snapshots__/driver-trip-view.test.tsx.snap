@@ -1,0 +1,2060 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`gates > the columns asked: the token page never asks for the fee, the cabinet adds that one column 1`] = `
+[
+  "id, driver_id, status, trip_note, sign_token, bookings!inner(id, booking_reference, booking_source, pickup_utc, pickup_date, pickup_time, origin_address, destination_address, origin_lat, origin_lng, destination_lat, destination_lng, client_first_name, client_last_name, flight_number, flight_iata, vehicle_class, distance_km, completed_at, no_show_requested_at, status, driver_id, payment_mode, payment_state, payment_amount_minor, payment_currency, is_test, landing_date, landing_time, pickup_offset_min, trip_type, hours, tour_title, tour_extra_hours, tour_description), drivers(name), vehicle_id, fleet_vehicles(make, model, color, plate)",
+  "id, driver_id, status, trip_note, sign_token, bookings!inner(id, booking_reference, booking_source, pickup_utc, pickup_date, pickup_time, origin_address, destination_address, origin_lat, origin_lng, destination_lat, destination_lng, client_first_name, client_last_name, flight_number, flight_iata, vehicle_class, distance_km, completed_at, no_show_requested_at, status, driver_id, payment_mode, payment_state, payment_amount_minor, payment_currency, is_test, landing_date, landing_time, pickup_offset_min, trip_type, hours, tour_title, tour_extra_hours, tour_description, driver_price_czk), drivers(name), vehicle_id, fleet_vehicles(make, model, color, plate)",
+]
+`;
+
+exports[`gates > what the helpers are asked for an active trip 1`] = `
+{
+  "noShow": [
+    {
+      "booking": {
+        "amount_eur": null,
+        "booking_source": null,
+        "completed_at": null,
+        "driver_id": "d0000000-0000-4000-8000-000000000001",
+        "id": "b0000001-0000-4000-8000-000000000001",
+        "no_show_requested_at": null,
+        "origin_address": "Prague Airport",
+        "origin_lat": 50.1008,
+        "origin_lng": 14.2632,
+        "pickup_date": "2026-09-01",
+        "pickup_time": "10:00:00",
+        "pickup_utc": null,
+        "status": "on_location",
+      },
+      "nowMs": 1788238800000,
+    },
+  ],
+  "startGate": [],
+  "stops": [
+    [
+      "b0000001-0000-4000-8000-000000000001",
+    ],
+  ],
+}
+`;
+
+exports[`gates > what the helpers are asked for an active trip 2`] = `
+[
+  [
+    {
+      "amount_eur": null,
+      "booking_source": null,
+      "completed_at": null,
+      "driver_id": "d0000000-0000-4000-8000-000000000001",
+      "id": "b0000001-0000-4000-8000-000000000001",
+      "no_show_requested_at": null,
+      "origin_address": "Prague Airport",
+      "origin_lat": 50.1008,
+      "origin_lng": 14.2632,
+      "pickup_date": "2026-09-01",
+      "pickup_time": "10:00:00",
+      "pickup_utc": null,
+      "status": "assigned",
+    },
+    1788238800000,
+  ],
+]
+`;
+
+exports[`the cabinet: what the screen receives > '61 minutes before pickup' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'airport pickup with a landing' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'assigned, start locked' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'assigned, start open' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'bare trip: no vehicle, driver name, c…' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'cancelled for another driver' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {
+    "cabinetBackHref": "/driver/rides",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'cancelled for the current driver' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {
+    "cabinetBackHref": "/driver/rides",
+    "cancelledReference": "PRG-100",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'cash due on an active trip' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'completed with cash due' 1`] = `
+{
+  "component": "TripCompleted",
+  "props": {
+    "backHref": "/driver/rides",
+    "cash": {
+      "amountLabel": "€89",
+      "state": "due",
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "variant": "reopened",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'completed with cash settled' 1`] = `
+{
+  "component": "TripCompleted",
+  "props": {
+    "backHref": "/driver/rides",
+    "cash": {
+      "amountLabel": "€89",
+      "state": "settled",
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "variant": "reopened",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'completed without cash' 1`] = `
+{
+  "component": "TripCompleted",
+  "props": {
+    "backHref": "/driver/rides",
+    "variant": "reopened",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'day trip with a title' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'declined' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {
+    "cabinetBackHref": "/driver/rides",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'exactly 60 minutes before pickup' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'hourly trip with booked minutes' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'hourly trip with hours only' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'malformed token' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {
+    "cabinetBackHref": "/driver/rides",
+  },
+  "reads": [],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'no show' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {
+    "cabinetBackHref": "/driver/rides",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'on board with two stops, one of them …' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'on location with an open no-show requ…' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'partner trip with an unseen change an…' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'partner trip with an unseen change an…' 2`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'passenger content cannot be read' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'reassigned' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {
+    "cabinetBackHref": "/driver/rides",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'site trip while position sharing is on' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'test trip' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'unknown token' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {
+    "cabinetBackHref": "/driver/rides",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the cabinet: what the screen receives > 'vehicle row as a one-element array' 1`] = `
+{
+  "backHref": "/driver/rides",
+  "driverFee": "1 850 Kč",
+}
+`;
+
+exports[`the token page: what the screen receives > '61 minutes before pickup' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'airport pickup with a landing' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": "LH1392",
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": {
+        "date": "2026-09-01",
+        "offsetMin": 30,
+        "time": "09:30",
+      },
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'assigned, start locked' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": "too_early",
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": "2026-09-01T06:30:00.000Z",
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'assigned, start open' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'bare trip: no vehicle, driver name, c…' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": null,
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": null,
+      "destinationAddress": "",
+      "distanceKm": null,
+      "driverName": null,
+      "flight": null,
+      "freeWaitUntil": "10:15",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": null,
+      "originAddress": "",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": null,
+      "stops": [],
+      "tour": null,
+      "vehicle": null,
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'cancelled for another driver' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {},
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'cancelled for the current driver' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {
+    "cancelledReference": "PRG-100",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'cash due on an active trip' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "cash": {
+      "amountLabel": "€89",
+      "state": "due",
+    },
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'completed with cash due' 1`] = `
+{
+  "component": "TripCompleted",
+  "props": {
+    "cash": {
+      "amountLabel": "€89",
+      "state": "due",
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "variant": "reopened",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'completed with cash settled' 1`] = `
+{
+  "component": "TripCompleted",
+  "props": {
+    "cash": {
+      "amountLabel": "€89",
+      "state": "settled",
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "variant": "reopened",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'completed without cash' 1`] = `
+{
+  "component": "TripCompleted",
+  "props": {
+    "variant": "reopened",
+  },
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'day trip with a title' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": null,
+      "destinationAddress": "",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": {
+        "description": "Castle visit
+Lunch in the village",
+        "hoursText": "4 h at destination · 1 extra",
+        "title": "Day trip: Karlstejn Castle",
+      },
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'declined' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {},
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'exactly 60 minutes before pickup' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+            "phones": [
+              "+420123456789",
+            ],
+          },
+        ],
+        "phonesUnlockAt": null,
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'hourly trip with booked minutes' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": {
+        "duration": "3 h 30 min",
+      },
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": 210,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'hourly trip with hours only' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": {
+        "duration": "3 h",
+      },
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'malformed token' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {},
+  "reads": [],
+}
+`;
+
+exports[`the token page: what the screen receives > 'no show' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {},
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'on board with two stops, one of them …' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "initialStopMarks": [
+      {
+        "arrivedAt": "2026-09-01T08:10:00Z",
+        "hasArrivalPosition": true,
+        "hasLeavePosition": false,
+        "leftAt": null,
+        "position": 1,
+      },
+    ],
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+            "phones": [
+              "+420123456789",
+            ],
+          },
+        ],
+        "phonesUnlockAt": null,
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [
+        {
+          "address": "Old Town Square",
+          "airport": null,
+          "lat": 50.087,
+          "lng": 14.421,
+          "position": 1,
+          "waitMinutes": 15,
+        },
+        {
+          "address": "",
+          "airport": "VIE · OS 707",
+          "lat": null,
+          "lng": null,
+          "position": 2,
+          "waitMinutes": 0,
+        },
+      ],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "completed",
+      "status": "on_board",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(no-show view)",
+    "(stops)",
+    "booking_stop_marks",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'on location with an open no-show requ…' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": "2026-09-01T09:00:00.000Z",
+      "requestedAt": "2026-09-01T09:05:00Z",
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+            "phones": [
+              "+420123456789",
+            ],
+          },
+        ],
+        "phonesUnlockAt": null,
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "on_board",
+      "status": "on_location",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'partner trip with an unseen change an…' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "partnerChange": {
+      "at": "2026-08-31T12:00:00Z",
+      "labels": [
+        "Pickup time",
+        "Stops",
+      ],
+    },
+    "positionSharing": true,
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": "OK 123",
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": true,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Maria Lopez +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": "PRG · OK 123",
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": true,
+        "nameSign": "LOPEZ",
+        "notes": [
+          {
+            "body": "Two large cases",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Maria Lopez",
+          },
+          {
+            "name": "Juan Lopez",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "on_site",
+      "status": "en_route",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "gnet_bookings",
+    "booking_passengers",
+    "booking_notes",
+    "booking_location_parts",
+    "gnet_partner_events",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'partner trip with an unseen change an…' 2`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "partnerChange": {
+      "at": "2026-08-31T12:00:00Z",
+      "labels": [
+        "Pickup time",
+        "Stops",
+      ],
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": "OK 123",
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": true,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Maria Lopez +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": "PRG · OK 123",
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": true,
+        "nameSign": "LOPEZ",
+        "notes": [
+          {
+            "body": "Two large cases",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Maria Lopez",
+          },
+          {
+            "name": "Juan Lopez",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "on_site",
+      "status": "en_route",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "gnet_bookings",
+    "booking_passengers",
+    "booking_notes",
+    "booking_location_parts",
+    "gnet_partner_events",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'passenger content cannot be read' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "ok": false,
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'reassigned' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {},
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'site trip while position sharing is on' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "on_site",
+      "status": "en_route",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'test trip' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": true,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": "Black",
+        "make": "Mercedes-Benz",
+        "model": "E-Class",
+        "plate": "1AB 2345",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'unknown token' 1`] = `
+{
+  "component": "InvalidTripLinkView",
+  "props": {},
+  "reads": [
+    "driver_assignments",
+  ],
+}
+`;
+
+exports[`the token page: what the screen receives > 'vehicle row as a one-element array' 1`] = `
+{
+  "component": "TripScreen",
+  "props": {
+    "initialNote": "Gate B",
+    "noShow": {
+      "availableAt": null,
+      "requestedAt": null,
+    },
+    "token": "a0000004-0000-4000-8000-000000000004",
+    "trip": {
+      "bookingReference": "PRG-100",
+      "destination": {
+        "lat": 50.081,
+        "lng": 14.428,
+      },
+      "destinationAddress": "Wenceslas Square",
+      "distanceKm": 17.5,
+      "driverName": "John Driver",
+      "flight": null,
+      "freeWaitUntil": "11:00",
+      "hourly": null,
+      "isPartner": false,
+      "isTest": false,
+      "landing": null,
+      "origin": {
+        "lat": 50.1008,
+        "lng": 14.2632,
+      },
+      "originAddress": "Prague Airport",
+      "passengerName": "Alice Smith +1",
+      "pickupDate": "2026-09-01",
+      "pickupTime": "10:00:00",
+      "reservation": {
+        "airport": {
+          "dropoff": null,
+          "pickup": null,
+        },
+        "bookedMinutes": null,
+        "hasPhones": true,
+        "isPartner": false,
+        "nameSign": null,
+        "notes": [
+          {
+            "body": "Child seat",
+            "scope": "trip",
+            "stopPosition": null,
+          },
+        ],
+        "ok": true,
+        "passengerCount": 2,
+        "passengers": [
+          {
+            "name": "Alice Smith",
+          },
+        ],
+        "phonesUnlockAt": "09:00",
+      },
+      "signToken": "e0000001-0000-4000-8000-000000000001",
+      "stops": [],
+      "tour": null,
+      "vehicle": {
+        "colour": null,
+        "make": "Mercedes-Benz",
+        "model": "V-Class",
+        "plate": "2AB 3456",
+      },
+      "vehicleLabel": "Business",
+    },
+    "view": {
+      "lockReason": null,
+      "nextStep": "en_route",
+      "status": "assigned",
+      "unlocksAt": null,
+    },
+  },
+  "reads": [
+    "driver_assignments",
+    "(start gate)",
+    "(no-show view)",
+    "(stops)",
+    "bookings",
+    "bookings",
+    "(waiting times)",
+  ],
+}
+`;
