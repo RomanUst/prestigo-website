@@ -16,7 +16,8 @@ import { DRIVER_STEPS, DRIVER_STEP_TARGET, type DriverStep } from '@/lib/booking
 //   take-over that did not make      the web cabinet may have made the step as well: it counts when booking_status_log
 //   the change itself                holds this driver's entry for this step, written while that attempt was running
 //
-// An error, also a table that is not there yet, answers an empty list: the booking card never breaks.
+// "Could not be read" is never told as "no steps": the actions that cannot be read are a 503, and steps shown without the
+// status log carry incomplete true. Only a table that is not there yet (before migration 126) is an empty list.
 
 export interface AppStep {
   kind: 'step' | 'request_no_show'
@@ -31,6 +32,9 @@ export interface AppStep {
 // clocks of the server and the database.
 const LOG_BEFORE_MS = 5_000
 const LOG_AFTER_MS = 30_000
+
+/** The two codes of "the table is not there": Postgres and PostgREST. */
+const NO_TABLE_CODES = ['42P01', 'PGRST205']
 
 const NO_STORE = { 'Cache-Control': 'no-store' }
 const idSchema = z.string().uuid()
@@ -114,7 +118,14 @@ function appSteps(rows: ActionRow[], log: LogRow[]): AppStep[] {
 
 const codeOf = (error: unknown) => (error as { code?: string } | null)?.code ?? 'unknown'
 
-async function readSteps(bookingId: string): Promise<AppStep[]> {
+interface StepsRead {
+  steps: AppStep[]
+  /** The status log could not be read, so a step may be missing. */
+  incomplete?: true
+}
+
+/** Null when the actions could not be read. */
+async function readSteps(bookingId: string): Promise<StepsRead | null> {
   const supabase = createSupabaseServiceClient()
   const { data, error } = await supabase
     .from('driver_app_actions')
@@ -123,19 +134,21 @@ async function readSteps(bookingId: string): Promise<AppStep[]> {
     .in('kind', ['step', 'request_no_show'])
   if (error) {
     console.error(`[driver-app-steps] actions read failed booking=${bookingId} code=${codeOf(error)}`)
-    return []
+    return NO_TABLE_CODES.includes(codeOf(error)) ? { steps: [] } : null
   }
   const rows = (data ?? []) as ActionRow[]
-  if (openAttempts(rows).length === 0) return appSteps(rows, [])
+  if (openAttempts(rows).length === 0) return { steps: appSteps(rows, []) }
 
   const log = await supabase
     .from('booking_status_log')
     .select('event, to_status, actor_type, actor_id, created_at')
     .eq('booking_id', bookingId)
     .eq('actor_type', 'driver')
-  // Without the log the answered steps are still shown.
-  if (log.error) console.error(`[driver-app-steps] log read failed booking=${bookingId} code=${codeOf(log.error)}`)
-  return appSteps(rows, (log.data ?? []) as LogRow[])
+  if (log.error) {
+    console.error(`[driver-app-steps] log read failed booking=${bookingId} code=${codeOf(log.error)}`)
+    return { steps: appSteps(rows, []), incomplete: true }
+  }
+  return { steps: appSteps(rows, (log.data ?? []) as LogRow[]) }
 }
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -146,11 +159,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const { id: bookingId } = await params
   if (!idSchema.safeParse(bookingId).success) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
 
-  let steps: AppStep[] = []
+  let read: StepsRead | null = null
   try {
-    steps = await readSteps(bookingId)
+    read = await readSteps(bookingId)
   } catch {
     console.error(`[driver-app-steps] read failed booking=${bookingId} code=exception`)
   }
-  return NextResponse.json({ steps }, { headers: NO_STORE })
+  if (!read) return NextResponse.json({ error: 'unavailable' }, { status: 503, headers: NO_STORE })
+  return NextResponse.json(read, { headers: NO_STORE })
 }
