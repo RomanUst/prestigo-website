@@ -322,6 +322,7 @@ export async function POST(
         notifyCabinetDriverOfOffer({
           supabase,
           driverId: driver.id as string,
+          bookingId,
           assignmentId: assignment.id as string,
           testFlags: { bookingIsTest, driverIsTest },
           email: {

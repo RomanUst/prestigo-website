@@ -1,6 +1,7 @@
 // Phase 94 (plan 94-01): an in-memory PostgREST stand-in for the driver cabinet tables.
 // Tables: drivers, driver_login_codes, driver_sessions, driver_push_subscriptions, driver_assignments, bookings,
-// fleet_vehicles (Phase 98), driver_app_actions (Phase 104).
+// fleet_vehicles (Phase 98), driver_app_actions (Phase 104), driver_devices, driver_alerts and
+// driver_alert_deliveries (Phase 106).
 // Supports from().select / insert / update / upsert / delete with eq, neq, in, is, gt, gte, lt, lte, order, limit,
 // single, maybeSingle, a chained select() after writes, and thenable awaits. Embedded selects resolve by naming
 // convention (an embed of 'drivers' joins on driver_id, 'bookings' on booking_id, 'fleet_vehicles' on vehicle_id of an
@@ -100,6 +101,39 @@ const DEFAULTS: Record<string, () => Row> = {
     http_status: null,
     response: null,
   }),
+  driver_devices: () => ({
+    id: randomUUID(),
+    platform: 'ios',
+    app_version: null,
+    build_number: null,
+    push_token: null,
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  }),
+  // Phase 106 (migration 127)
+  driver_alerts: () => ({
+    id: randomUUID(),
+    assignment_id: null,
+    channel: null,
+    created_at: nowIso(),
+    claimed_at: nowIso(),
+    sent_at: null,
+    accepted_at: null,
+    failed_at: null,
+    fail_code: null,
+    seen_at: null,
+    seen_via: null,
+    warn_due_at: null,
+    warned_at: null,
+  }),
+  driver_alert_deliveries: () => ({
+    id: randomUUID(),
+    device_id: null,
+    ticket_id: null,
+    error_code: null,
+    created_at: nowIso(),
+    checked_at: null,
+  }),
   fleet_vehicles: () => ({
     id: randomUUID(),
     color: null,
@@ -118,11 +152,21 @@ const UNIQUE: Record<string, string[][]> = {
   bookings: [['id']],
   fleet_vehicles: [['id']],
   driver_app_actions: [['driver_id', 'action_id']],
+  driver_devices: [['id'], ['session_id'], ['push_token']],
+  driver_alerts: [['id'], ['driver_id', 'event_key']],
+  driver_alert_deliveries: [['id']],
 }
 
-const CASCADE_FROM_DRIVERS = ['driver_login_codes', 'driver_sessions', 'driver_push_subscriptions', 'driver_app_actions']
+const CASCADE_FROM_DRIVERS = [
+  'driver_login_codes',
+  'driver_sessions',
+  'driver_push_subscriptions',
+  'driver_app_actions',
+  'driver_devices',
+  'driver_alerts',
+]
 
-const EMBED_FK: Record<string, string> = { drivers: 'driver_id', bookings: 'booking_id', fleet_vehicles: 'vehicle_id' }
+const EMBED_FK: Record<string, string> = { drivers: 'driver_id', bookings: 'booking_id', fleet_vehicles: 'vehicle_id', driver_sessions: 'session_id' }
 // A driver points at its default vehicle; an assignment points at the vehicle of that assignment.
 const EMBED_FK_BY_TABLE: Record<string, Record<string, string>> = { drivers: { fleet_vehicles: 'default_vehicle_id' } }
 
@@ -157,6 +201,7 @@ function stored(table: string, row: Row): Row {
   return next
 }
 
+const known = (value: unknown) => value !== null && value !== undefined
 function cmp(a: unknown, b: unknown): number {
   if (a === b) return 0
   if (a === null || a === undefined) return -1
@@ -174,6 +219,9 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     bookings: [],
     fleet_vehicles: [],
     driver_app_actions: [],
+    driver_devices: [],
+    driver_alerts: [],
+    driver_alert_deliveries: [],
   }
   for (const [name, rows] of Object.entries(seed)) {
     tables[name] = (rows ?? []).map((r) => ({ ...(DEFAULTS[name]?.() ?? {}), ...r }))
@@ -240,17 +288,18 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     is(col: string, val: unknown) {
       return this.add(`is ${col}`, (r) => (val === null ? r[col] === null || r[col] === undefined : r[col] === val))
     }
+    // As in Postgres: a comparison with NULL is never true.
     gt(col: string, val: unknown) {
-      return this.add(`gt ${col}`, (r) => cmp(r[col], val) > 0)
+      return this.add(`gt ${col}`, (r) => known(r[col]) && cmp(r[col], val) > 0)
     }
     gte(col: string, val: unknown) {
-      return this.add(`gte ${col}`, (r) => cmp(r[col], val) >= 0)
+      return this.add(`gte ${col}`, (r) => known(r[col]) && cmp(r[col], val) >= 0)
     }
     lt(col: string, val: unknown) {
-      return this.add(`lt ${col}`, (r) => cmp(r[col], val) < 0)
+      return this.add(`lt ${col}`, (r) => known(r[col]) && cmp(r[col], val) < 0)
     }
     lte(col: string, val: unknown) {
-      return this.add(`lte ${col}`, (r) => cmp(r[col], val) <= 0)
+      return this.add(`lte ${col}`, (r) => known(r[col]) && cmp(r[col], val) <= 0)
     }
     order(col: string, opts?: { ascending?: boolean }) {
       this.orderBy = { col, asc: opts?.ascending !== false }
@@ -275,7 +324,8 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
 
     private uniqueViolation(rows: Row[], p: Row, ignore?: Row): boolean {
       return (UNIQUE[this.table] ?? []).some((keys) =>
-        keys.every((k) => p[k] !== undefined) && rows.some((r) => r !== ignore && keys.every((k) => r[k] === p[k])),
+        // NULL never equals NULL in a unique index.
+        keys.every((k) => p[k] !== undefined && p[k] !== null) && rows.some((r) => r !== ignore && keys.every((k) => r[k] === p[k])),
       )
     }
 
@@ -331,9 +381,16 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
         const keep: Row[] = []
         for (const r of rows) (this.filters.every((f) => f(r)) ? affected : keep).push(r)
         tables[this.table] = keep
+        if (this.table === 'driver_sessions') {
+          const gone = new Set(affected.map((r) => r.id))
+          tables.driver_devices = tables.driver_devices.filter((r) => !gone.has(r.session_id))
+          const left = new Set(tables.driver_devices.map((r) => r.id))
+          for (const d of tables.driver_alert_deliveries) if (!left.has(d.device_id)) d.device_id = null
+        }
         if (this.table === 'driver_assignments') {
           const gone = new Set(affected.map((r) => r.id))
           tables.driver_app_actions = tables.driver_app_actions.filter((r) => !gone.has(r.assignment_id))
+          tables.driver_alerts = tables.driver_alerts.filter((r) => !gone.has(r.assignment_id))
         }
         if (this.table === 'drivers') {
           const gone = new Set(affected.map((r) => r.id))

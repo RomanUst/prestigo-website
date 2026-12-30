@@ -90,6 +90,7 @@ import { buildOfferPushPayload } from '@/lib/driver-cabinet/offer-notify'
 import { POST as assignPost } from '@/app/api/admin/bookings/[id]/assign/route'
 
 const ASSIGNMENT_ID = 'a1a2a3a4-0000-4000-8000-000000000001'
+const BOOKING_ID = 'b1b2b3b4-0000-4000-8000-000000000001'
 
 function offerData(over: Partial<DriverCabinetOfferEmailData> = {}): DriverCabinetOfferEmailData {
   return {
@@ -220,6 +221,7 @@ describe('sendDriverCabinetOfferEmail', () => {
 
 describe('buildOfferPushPayload (D-12)', () => {
   const base = {
+    bookingId: BOOKING_ID,
     assignmentId: ASSIGNMENT_ID,
     pickupDate: '2026-11-25',
     pickupTime: '14:30',
@@ -262,7 +264,12 @@ describe('buildOfferPushPayload (D-12)', () => {
   })
 
   it('carries no passenger name, fee, reference or extra uuid', () => {
-    const json = JSON.stringify(buildOfferPushPayload(base))
+    // `alert` is for the server's record: the sender passes on the assignment id and the kind only.
+    const { alert, ...shown } = buildOfferPushPayload(base)
+    expect(alert).toEqual({
+      kind: 'offer', bookingId: BOOKING_ID, assignmentId: ASSIGNMENT_ID, eventKey: `offer:${ASSIGNMENT_ID}`,
+    })
+    const json = JSON.stringify(shown)
     expect(json).not.toContain('Alice')
     expect(json).not.toContain('Kč')
     expect(json).not.toMatch(/PRG-|booking/i)
@@ -279,7 +286,7 @@ describe('notifyCabinetDriverOfOffer (never rejects)', () => {
 
   it('sends the email then the push', async () => {
     const { notifyCabinetDriverOfOffer } = await loadActual()
-    await notifyCabinetDriverOfOffer({ supabase, driverId: 'd1', assignmentId: ASSIGNMENT_ID, email: offerData() })
+    await notifyCabinetDriverOfOffer({ supabase, driverId: 'd1', bookingId: BOOKING_ID, assignmentId: ASSIGNMENT_ID, email: offerData() })
     expect(h.resendSend).toHaveBeenCalledTimes(1)
     expect(h.pushSend).toHaveBeenCalledTimes(1)
     const [client, driverId, payload] = h.pushSend.mock.calls[0]
@@ -294,7 +301,7 @@ describe('notifyCabinetDriverOfOffer (never rejects)', () => {
     h.resendSend.mockRejectedValue(new Error('resend down'))
     const { notifyCabinetDriverOfOffer } = await loadActual()
     await expect(
-      notifyCabinetDriverOfOffer({ supabase, driverId: 'd1', assignmentId: ASSIGNMENT_ID, email: offerData() }),
+      notifyCabinetDriverOfOffer({ supabase, driverId: 'd1', bookingId: BOOKING_ID, assignmentId: ASSIGNMENT_ID, email: offerData() }),
     ).resolves.toBeUndefined()
     expect(h.pushSend).toHaveBeenCalledTimes(1)
     spy.mockRestore()
@@ -302,7 +309,7 @@ describe('notifyCabinetDriverOfOffer (never rejects)', () => {
 
   it('D-08: a test driver on a test reservation gets the offer email and the push as a real driver does', async () => {
     const { notifyCabinetDriverOfOffer } = await loadActual()
-    const offer = { supabase, driverId: 'd1', assignmentId: ASSIGNMENT_ID, email: offerData() }
+    const offer = { supabase, driverId: 'd1', bookingId: BOOKING_ID, assignmentId: ASSIGNMENT_ID, email: offerData() }
 
     await notifyCabinetDriverOfOffer({ ...offer, testFlags: { bookingIsTest: false, driverIsTest: false } })
     await notifyCabinetDriverOfOffer({ ...offer, testFlags: { bookingIsTest: true, driverIsTest: true } })
@@ -319,6 +326,7 @@ describe('notifyCabinetDriverOfOffer (never rejects)', () => {
       notifyCabinetDriverOfOffer({
         supabase,
         driverId: 'd1',
+        bookingId: BOOKING_ID,
         assignmentId: ASSIGNMENT_ID,
         email: offerData(),
         testFlags: { bookingIsTest: true, driverIsTest: false },
@@ -333,7 +341,7 @@ describe('notifyCabinetDriverOfOffer (never rejects)', () => {
     h.pushSend.mockRejectedValue(new Error('push down'))
     const { notifyCabinetDriverOfOffer } = await loadActual()
     await expect(
-      notifyCabinetDriverOfOffer({ supabase, driverId: 'd1', assignmentId: ASSIGNMENT_ID, email: offerData() }),
+      notifyCabinetDriverOfOffer({ supabase, driverId: 'd1', bookingId: BOOKING_ID, assignmentId: ASSIGNMENT_ID, email: offerData() }),
     ).resolves.toBeUndefined()
     expect(h.resendSend).toHaveBeenCalledTimes(1)
     spy.mockRestore()

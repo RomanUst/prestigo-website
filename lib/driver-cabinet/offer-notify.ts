@@ -12,6 +12,8 @@ import { getPragueTodayISO } from '@/lib/prague-date'
 import { pragueDayLabel, placeLabel } from '@/lib/driver-cabinet/format'
 import { sendDriverPush, type DriverPushPayload } from '@/lib/driver-cabinet/push'
 import { canNotifyDriver } from '@/lib/gnet-test-flag'
+import { alertKey } from '@/lib/driver-alerts/store'
+import { alertPlace, alertRoute } from '@/lib/driver-alerts/text'
 
 // Minimal structural type of the service client, like lib/driver-cabinet/push.ts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -20,6 +22,7 @@ type ServiceClient = { from: (table: string) => any }
 const PLACE_MAX = 28
 
 export function buildOfferPushPayload(input: {
+  bookingId: string
   assignmentId: string
   pickupDate: string
   pickupTime: string
@@ -31,13 +34,12 @@ export function buildOfferPushPayload(input: {
   tourTitle?: string | null
 }): DriverPushPayload {
   const when = `${pragueDayLabel(input.pickupDate, input.todayIso)} ${input.pickupTime}`
-  const from = placeLabel(input.originAddress, PLACE_MAX)
-  const to = placeLabel(input.destinationAddress, PLACE_MAX)
+  const from = alertPlace(input.originAddress)
   const tour = typeof input.tourTitle === 'string' ? placeLabel(input.tourTitle, PLACE_MAX) : null
   const route =
     tour !== null
       ? `${tour === '' ? 'Day trip' : `Day trip: ${tour}`} from ${from}`
-      : to === '' ? `${from}, as directed` : `${from} to ${to}`
+      : alertRoute(input.originAddress, input.destinationAddress)
   const cls = input.vehicleClass ? formatVehicleLabel(input.vehicleClass) : ''
   const body = [`${when}.`, `${route}.`, cls ? `${cls}.` : ''].filter((s) => s !== '').join(' ')
 
@@ -46,6 +48,12 @@ export function buildOfferPushPayload(input: {
     body,
     url: '/driver/offers',
     tag: `offer-${input.assignmentId}`,
+    alert: {
+      kind: 'offer',
+      bookingId: input.bookingId,
+      assignmentId: input.assignmentId,
+      eventKey: alertKey.offer(input.assignmentId),
+    },
   }
 }
 
@@ -56,6 +64,7 @@ export function buildOfferPushPayload(input: {
 export async function notifyCabinetDriverOfOffer(input: {
   supabase: ServiceClient
   driverId: string
+  bookingId: string
   assignmentId: string
   email: DriverCabinetOfferEmailData
   testFlags?: { bookingIsTest: boolean; driverIsTest: boolean }
@@ -73,6 +82,7 @@ export async function notifyCabinetDriverOfOffer(input: {
       input.supabase,
       input.driverId,
       buildOfferPushPayload({
+        bookingId: input.bookingId,
         assignmentId: input.assignmentId,
         pickupDate: input.email.pickupDate,
         pickupTime: input.email.pickupTime,

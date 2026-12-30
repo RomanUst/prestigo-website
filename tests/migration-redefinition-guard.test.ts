@@ -30,8 +30,11 @@ const ADDITIONS: Record<string, string[]> = {
     "'gnet_partner_events', 'driver_app_actions'",
     "ARRAY['booking_stop_marks', 'gnet_partner_events', 'driver_app_actions'",
     "'driver_app_actions.booking_id'",
+    "'driver_app_actions', 'driver_alerts'",
+    "'driver_alerts.booking_id'",
   ],
-  gnet_test_purge_delete: ['DELETE FROM public.driver_app_actions'],
+  // migration 127 (Phase 106): and the alerts to drivers
+  gnet_test_purge_delete: ['DELETE FROM public.driver_app_actions', 'DELETE FROM public.driver_alerts'],
 }
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim()

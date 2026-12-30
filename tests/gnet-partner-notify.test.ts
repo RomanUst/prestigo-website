@@ -198,6 +198,7 @@ describe('notifyPartnerCancel: the assigned driver (D-11, D-14, CHG-03)', () => 
       body: 'PRG-C-1 on 2099-05-10 at 14:30 was cancelled by the partner. You do not need to go.',
       url: '/driver/rides',
       tag: 'partner-cancel-b-1',
+      alert: { kind: 'trip_cancelled', bookingId: 'b-1', assignmentId: 'as-1', eventKey: 'cancel:as-1' },
     })
     expect(reads).toContainEqual({ table: 'drivers', column: 'id', value: 'd-1' })
     expect(reads).toContainEqual({ table: 'driver_assignments', column: 'id', value: 'as-1' })
@@ -594,6 +595,7 @@ describe('notifyPartnerUpdate: the assigned driver (D-08, D-11, D-12)', () => {
       body: 'PRG-U-1: Pickup time changed. Open the trip.',
       url: '/driver/rides/as-1',
       tag: 'partner-change-ev-u-1',
+      alert: { kind: 'trip_changed', bookingId: 'b-1', assignmentId: 'as-1', eventKey: 'partner-change:ev-u-1' },
     })
     expect(reads).toContainEqual({ table: 'drivers', column: 'id', value: 'd-1' })
     expect(reads).toContainEqual({ table: 'driver_assignments', column: 'id', value: 'as-1' })
@@ -922,6 +924,7 @@ describe('notifyPartnerUpdate: the removed driver (D-09)', () => {
       body: 'PRG-U-1 was taken off your list: the partner changed the vehicle class.',
       url: '/driver/rides',
       tag: 'trip-removed-b-1',
+      alert: { kind: 'trip_removed', bookingId: 'b-1', assignmentId: 'as-9', eventKey: 'removed:as-9' },
     })
     expect(mockLogEmail).toHaveBeenCalledWith({ bookingId: 'b-1', emailType: 'fleet_release:as-9', recipient: 'driver@example.com' })
     expect(mockRemovedEmail).toHaveBeenCalledTimes(1)

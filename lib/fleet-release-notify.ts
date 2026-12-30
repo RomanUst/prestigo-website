@@ -9,6 +9,7 @@ import { sendDriverPush } from '@/lib/driver-cabinet/push'
 import { logEmail } from '@/lib/email-log'
 import { sendPartnerNoticeEmail } from '@/lib/partner-notice-email'
 import { sendDriverTripRemovedEmail } from '@/lib/email'
+import { alertKey } from '@/lib/driver-alerts/store'
 import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
 
 /** One trip released by fleet_deactivate_vehicle (migration 113), camelCase. */
@@ -130,6 +131,12 @@ export async function notifyReleasedDrivers(
           body: PUSH_BODY[reason](r.reference),
           url: '/driver/rides',
           tag: `trip-removed-${r.bookingId}`,
+          alert: {
+            kind: 'trip_removed',
+            bookingId: r.bookingId,
+            assignmentId: r.assignmentId || null,
+            eventKey: alertKey.removed(r.assignmentId),
+          },
         }),
       )
 

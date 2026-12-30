@@ -166,6 +166,7 @@ describe('notifyReleasedDrivers', () => {
       body: 'PRG-100 was taken off your list by the office.',
       url: '/driver/rides',
       tag: 'trip-removed-b1',
+      alert: { kind: 'trip_removed', bookingId: 'b1', assignmentId: 'as1', eventKey: 'removed:as1' },
     })
     expect(mockPush.mock.calls[1][1]).toBe(D2)
   })
