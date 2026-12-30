@@ -63,7 +63,11 @@ export type Executed = {
   keep?: boolean
   /** Returned only by the run that made the change. */
   effects?: () => Promise<void>
-  /** Only on a take-over: the function answered "already done", an earlier run did the work. */
+  /**
+   * Only on a take-over: the function answered "already done", so this run did not do the work. An earlier run did, or
+   * someone else. The row then keeps received_at of the first run while claimed_at is this run's: that difference is the
+   * sign of the doubt, and the office's list of steps reads it.
+   */
   doneBefore?: boolean
 }
 

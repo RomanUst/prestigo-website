@@ -12,9 +12,9 @@ import { DRIVER_STEPS, DRIVER_STEP_TARGET, type DriverStep } from '@/lib/booking
 //   2xx without a replay mark        this action made the step, also after a failure that was repeated
 //   2xx with a replay mark, or a     this action changed nothing
 //   refusal given in the first run
-//   no answer, or a refusal given    the first attempt may have changed the status before it failed: it counts when
-//   on a take-over                   booking_status_log holds this driver's entry for this step, written while that
-//                                    attempt was running
+//   no answer, or any answer of a    the first attempt may have changed the status before it failed, but the office or
+//   take-over that did not make      the web cabinet may have made the step as well: it counts when booking_status_log
+//   the change itself                holds this driver's entry for this step, written while that attempt was running
 //
 // An error, also a table that is not there yet, answers an empty list: the booking card never breaks.
 
@@ -26,8 +26,9 @@ export interface AppStep {
   receivedAt: string
 }
 
-// A run may take 25 seconds (maxDuration of the write routes), so a change made by it is logged within 30. The seconds
-// before the arrival cover a difference between the clocks of the server and the database.
+// A run makes its change within seconds of the arrival. One that hung for longer than 30 is left out: a missing line is
+// better than one for a step that was made elsewhere. The seconds before the arrival cover a difference between the
+// clocks of the server and the database.
 const LOG_BEFORE_MS = 5_000
 const LOG_AFTER_MS = 30_000
 
@@ -60,12 +61,19 @@ const stepOf = (row: ActionRow): DriverStep | null =>
 /** One driver's one step: repeated attempts share it. */
 const stepKey = (row: ActionRow) => `${row.driver_id}|${row.kind}|${row.detail ?? ''}`
 
-const madeByItsAnswer = (row: ActionRow) =>
+/**
+ * A take-over that did not make the change itself. Only such a one leaves claimed_at later than received_at: a run that
+ * made the change writes its own arrival into both (runOnce), and a released claim has 1970 and no answer.
+ */
+const foundByTakeover = (row: ActionRow) => Date.parse(row.claimed_at) > Date.parse(row.received_at)
+
+const answeredDone = (row: ActionRow) =>
   row.http_status !== null && row.http_status >= 200 && row.http_status < 300 && row.response?.replay !== true
 
-/** Only a take-over moves claimed_at past received_at; a released claim has it at 1970 and no answer. */
+const madeByItsAnswer = (row: ActionRow) => answeredDone(row) && !foundByTakeover(row)
+
 const mayHaveActed = (row: ActionRow) =>
-  row.http_status === null || (row.http_status >= 400 && Date.parse(row.claimed_at) > Date.parse(row.received_at))
+  row.http_status === null || (foundByTakeover(row) && (row.http_status >= 400 || answeredDone(row)))
 
 function loggedForAttempt(row: ActionRow, log: LogRow[]): boolean {
   const arrived = Date.parse(row.received_at)

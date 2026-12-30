@@ -118,8 +118,10 @@ async function execute(run: Run, takeover: boolean): Promise<Executed> {
   }
   const done = toExecuted(result.httpStatus, { ...result.body })
 
-  // On a take-over "already done" means that the first run of this very action did the work and only its answer was
-  // lost: the driver gets the answer of the first time, and the record keeps the first times.
+  // On a take-over "already done" most likely means that the first run of this very action did the work and only its
+  // answer was lost: the driver gets the answer of the first time, and the record keeps the first times. The office or
+  // the web cabinet may have made the step instead. The record shows that doubt (claimed_at later than received_at), and
+  // the office's list of steps asks the status log before it names the app (driver-app-steps).
   if (takeover && done.body.replay === true) {
     const { replay: _replay, ...body } = done.body
     return { ...done, body, doneBefore: true }

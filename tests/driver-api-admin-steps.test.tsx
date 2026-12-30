@@ -380,6 +380,33 @@ describe('with rows written by the real runOnce', () => {
     expect(await steps()).toEqual(oneLine)
   })
 
+  // Finding 5: "already done" on a repeat does not say who did it.
+  it.each([
+    ['the office made the step', [entry({ actor_type: 'admin', actor_id: 'admin-1', in: 20 })]],
+    ['the web cabinet made it later', [entry({ in: 35 })]],
+    ['another driver made it', [entry({ actor_id: OTHER_DRIVER, in: 1 })]],
+    ['the log knows nothing of it', []],
+  ])('shows nothing when the first run failed before the change and %s', async (_name, log) => {
+    await run(key(0), async () => {
+      throw new Error('boom')
+    })
+    db.tables.booking_status_log.push(...log)
+    const repeat = await run(key(40), async () => ({ status: 200, body: { ok: true }, doneBefore: true }))
+    // The driver's answer stays that of a step made.
+    expect(repeat).toEqual({ status: 200, body: { ok: true } })
+    expect(await steps()).toEqual([])
+  })
+
+  it('shows the later tap that made the step, not the earlier one that only found it done', async () => {
+    await run(key(0), async () => {
+      throw new Error('boom')
+    })
+    await run(key(40), async () => ({ status: 200, body: { ok: true }, doneBefore: true }))
+    db.tables.driver_app_actions.push(action({ in: 20 }))
+    expect(await steps()).toEqual([line('en_route', 20)])
+    expect(logReads()).toEqual([])
+  })
+
   it('shows one line with the first tap and arrival after a repeat that came too late', async () => {
     await changeThenThrow()
     const repeat = await run(key(3600), async () => ({ status: 409, body: { error: 'step_conflict' } }))
