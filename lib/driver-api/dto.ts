@@ -93,8 +93,10 @@ export interface ActiveTripOptions extends DtoOptions {
 /**
  * The trip from the props of the web screen (lib/driver-trip-view.ts), which already hold only what a driver may see.
  *
- * Two things differ from the web. The sign token is not passed on (the app gets the sign's text). The answer does not
- * say where the order came from: what the screen decides by that, no waiting text at the stops, is decided here.
+ * Two things differ from the web. The sign token is not passed on (the app gets the sign's text). No field names the
+ * order's source: what the screen decides by it, no waiting text at the stops, is decided here. The source is not a
+ * secret, though: tripChange and positionSharing are set on partner trips only (and positionSharing on a demo ride), so
+ * whoever reads the answer can tell such a trip.
  */
 export function toActiveTripDto(
   assignmentId: string,
