@@ -190,7 +190,7 @@ describe('setup-env.sh: what it refuses to start', () => {
     expect(result.stderr).toContain('Ничего не изменено')
     expect(calls(c).map(call => call.args[0])).not.toContain('link')
     expect(envAdds(c)).toEqual([])
-    expect(result.stdout).not.toContain('SUPABASE_SERVICE_ROLE_KEY')
+    expect(result.stdout).not.toContain('1 из 5')
     expect(existsSync(loginFile(c, 'staging'))).toBe(false)
   })
 
@@ -322,7 +322,7 @@ describe('setup-env.sh production', () => {
     expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(existsSync(loginFile(c, 'staging'))).toBe(false)
     expectNowhere(c, result, [MAILBOX, set.DRIVER_DEMO_CODE])
-    expect(result.stdout).not.toContain('SUPABASE')
+    expect(result.stdout).not.toMatch(/Supabase|Upstash|Resend/)
   })
 
   it('says that the new code works after the next deployment, then where the file lies and Готово', () => {
