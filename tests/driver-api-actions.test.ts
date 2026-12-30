@@ -522,6 +522,9 @@ describe('an assignment that is not the driver\'s to act on', () => {
     ['declined', { assignment: { status: 'declined' } }, {}],
     ['taken off the driver', { booking: { driver_id: null } }, {}],
     ['without a trip token', { assignment: { trip_token: null } }, {}],
+    ['an offer he has not accepted', { assignment: { status: 'pending' } }, {}],
+    ['an offer on a confirmed booking', { assignment: { status: 'pending' }, booking: { status: 'confirmed' } }, {}],
+    ['an offer on a cancelled booking', { assignment: { status: 'pending' }, booking: { status: 'cancelled' } }, {}],
   ])('is the same 409 not_available with no record: %s', async (_name, world, options) => {
     seed(world)
     const res = await send(action(stepEnRoute), options)
@@ -529,6 +532,35 @@ describe('an assignment that is not the driver\'s to act on', () => {
     expect(res.body).toEqual({ error: 'not_available' })
     expect(actionRows()).toHaveLength(0)
     expect(h.advance).not.toHaveBeenCalled()
+  })
+})
+
+describe('an offer that was never accepted (security F-1)', () => {
+  const pending = { assignment: { status: 'pending' } }
+
+  it.each<[string, Body]>([
+    ['a note', { type: 'note', note: 'x' }],
+    ['a changed trip', { type: 'ack_trip_change', at: iso(NOW) }],
+    ['a no-show request', { type: 'request_no_show' }],
+  ])('takes no other action before the start either: %s', async (_name, content) => {
+    seed(pending)
+    expect(await send(action(content))).toMatchObject({ status: 409, body: { error: 'not_available' } })
+    expect(actionRows()).toHaveLength(0)
+    expect(assignmentRow().trip_note ?? null).toBeNull()
+  })
+
+  it.each([
+    ['en_route', 'on_site', 'on_location'],
+    ['on_location', 'on_board', 'on_board'],
+    ['on_board', 'completed', 'completed'],
+  ])('a trip already %s, started through the mailed link, goes on: %s', async (status, step, next) => {
+    seed({ ...pending, booking: { status } })
+    expect(await send(action({ type: 'step', step }))).toMatchObject({ status: 200, body: { status: next } })
+  })
+
+  it('a completed trip started through the mailed link still takes the cash confirmation', async () => {
+    seed({ ...pending, booking: { status: 'completed', payment_mode: 'cash_guarantee', payment_state: 'card_saved' } })
+    expect(await send(action({ type: 'confirm_cash' }))).toMatchObject({ status: 200, body: { cash: 'settled' } })
   })
 })
 

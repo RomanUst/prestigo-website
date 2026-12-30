@@ -6,7 +6,7 @@ import {
   loadDriverTripForStep,
   type DriverTripRecord,
 } from '@/lib/driver-trip-step'
-import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
+import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { requestNoShowForDriver } from '@/lib/no-show'
 import { markStop, parseStopGeo } from '@/lib/stop-marks'
 import { ackPartnerChange } from '@/lib/gnet-partner-driver'
@@ -21,7 +21,8 @@ import { tripActionSchema, type TripAction } from '@/shared/driver-api'
  *
  * Order: guard, id, body, the stored answer of this action id (so that a repeat is answered also when the trip was
  * given to someone else in the meantime), ownership, then the run. Each action ends in the function the web cabinet's
- * trip link uses, with that function's own status rules; this route adds none and filters no closed trip.
+ * trip link uses, with that function's own status rules. This route filters no closed trip and adds one rule: an offer
+ * the driver has not accepted cannot be started from the app (security F-1).
  *
  * The moment of arrival is taken before anything else. The tap age the phone sends goes into the record of the action
  * and nowhere else. The trip token of the assignment is used here and never sent.
@@ -91,13 +92,23 @@ async function isClosedForDriver({ supabase, driverId, assignmentId, tripToken }
   return !hasTripIdentity(trip) || (TERMINAL_BOOKING_STATUSES as ReadonlySet<string>).has(trip.booking.status)
 }
 
+/**
+ * An offer the driver has not accepted gives him nothing to drive. Once the trip has started it does: trips started
+ * through the mailed link keep the assignment pending.
+ */
+function isUnansweredOffer({ assignmentStatus, booking }: DriverTripRecord): boolean {
+  if (assignmentStatus !== 'pending') return false
+  const started = (IN_PROGRESS_BOOKING_STATUSES as ReadonlySet<string>).has(booking.status)
+  return !started && booking.status !== 'completed' && booking.status !== 'no_show'
+}
+
 async function execute(run: Run, takeover: boolean): Promise<Executed> {
   const { supabase, tripToken, action } = run
   if (!tripToken) return nothingRun(409, 'not_available')
   // Ownership has just passed, so no trip here means that the read failed.
   const trip = await loadDriverTripForStep(supabase, tripToken)
   if (!trip) return nothingRun(503, 'unavailable')
-  if (!hasTripIdentity(trip)) return nothingRun(409, 'not_available')
+  if (!hasTripIdentity(trip) || isUnansweredOffer(trip)) return nothingRun(409, 'not_available')
 
   const result = await perform(supabase, trip, action)
   if ('error' in result.body && result.body.error === 'invalid_token' && !(await isClosedForDriver(run))) {
