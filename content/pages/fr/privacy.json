@@ -8,7 +8,7 @@
     "label": "Politique de confidentialité",
     "headlineLine1": "Vos données, protégées.",
     "headlineItalic": "Par conception.",
-    "lastUpdated": "Dernière mise à jour : 19 octobre 2026"
+    "lastUpdated": "Dernière mise à jour : 30 décembre 2026"
   },
   "section1": {
     "title": "Responsable du traitement",
@@ -239,6 +239,30 @@
     "authorityName": "Úřad pro ochranu osobních údajű",
     "authorityAddress": "Pplk. Sochora 27, 170 00 Prague 7, République tchèque",
     "authorityUrlLabel": "www.uoou.cz"
+  },
+  "appSection": {
+    "title": "Application Prestigo Chauffeur",
+    "intro": "Prestigo Chauffeur est l’application destinée aux chauffeurs qui travaillent avec Prestigo. Elle est fournie par chelautotrans s.r.o. Cette section décrit ce que l’application fait des données.",
+    "collected": {
+      "heading": "Ce que l’application collecte",
+      "text": "La version de test actuelle ne comporte pas de connexion à un compte et ne demande ni votre nom, ni votre e-mail, ni votre numéro de téléphone, ni vos contacts, ni vos photos, ni votre position GPS. Si l’application plante, elle nous envoie un rapport d’incident. Ce rapport contient le type d’erreur et l’endroit du code où elle s’est produite, la version de l’application, le modèle du téléphone et la version du système, des informations techniques sur l’état du téléphone (comme la mémoire libre, l’espace de stockage et le niveau de batterie), ainsi qu’un numéro aléatoire qui identifie l’installation. La ville et le pays approximatifs sont déduits de l’adresse IP depuis laquelle le rapport a été envoyé. L’adresse IP elle-même n’est pas conservée dans le rapport."
+    },
+    "purpose": {
+      "heading": "Pourquoi nous les collectons",
+      "text": "Nous utilisons les rapports d’incident uniquement pour trouver et corriger les défauts de l’application. La base juridique est notre intérêt légitime à disposer d’une application sûre et qui fonctionne, art. 6, § 1, f) du RGPD."
+    },
+    "recipients": {
+      "heading": "Qui les reçoit",
+      "text": "Les rapports d’incident sont traités pour notre compte par Sentry (Functional Software, Inc.) sur des serveurs situés en Allemagne. Ils sont transmis par une connexion chiffrée. Nous ne vendons pas ces données et ne les utilisons pas à des fins publicitaires. Google Play et l’App Store collectent également leurs propres données techniques lorsque vous y installez une application."
+    },
+    "retention": {
+      "heading": "Combien de temps nous les conservons",
+      "text": "Les rapports d’incident sont supprimés automatiquement au plus tard après 90 jours."
+    },
+    "rights": {
+      "heading": "Vos droits dans l’application",
+      "text": "Les droits décrits à la section 8 s’appliquent également à l’application. Pour toute question ou demande, écrivez à info@rideprestigo.com."
+    }
   },
   "section10": {
     "title": "Modifications de la présente politique",

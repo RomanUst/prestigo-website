@@ -8,7 +8,7 @@
     "label": "隐私政策",
     "headlineLine1": "您的数据，受到保护。",
     "headlineItalic": "始于设计之初。",
-    "lastUpdated": "最后更新：2026年10月19日"
+    "lastUpdated": "最后更新：2026年12月30日"
   },
   "section1": {
     "title": "数据控制者",
@@ -239,6 +239,30 @@
     "authorityName": "Úřad pro ochranu osobních údajű",
     "authorityAddress": "Pplk. Sochora 27, 170 00 布拉格 7 区, 捷克共和国",
     "authorityUrlLabel": "www.uoou.cz"
+  },
+  "appSection": {
+    "title": "Prestigo Chauffeur 应用",
+    "intro": "Prestigo Chauffeur 是供与 Prestigo 合作的司机使用的应用，由 chelautotrans s.r.o. 提供。本节说明该应用如何处理数据。",
+    "collected": {
+      "heading": "应用收集哪些数据",
+      "text": "当前测试版本没有登录功能，也不会要求提供您的姓名、电子邮件、电话号码、联系人、照片或 GPS 位置。如果应用崩溃，它会向我们发送崩溃报告。报告包含错误类型及其在代码中的位置、应用版本、手机型号和系统版本、有关手机状态的技术信息（例如可用内存、存储空间和电池电量），以及用于标识该次安装的随机编号。大致的城市和国家根据发送报告的 IP 地址推断得出。IP 地址本身不会保存在报告中。"
+    },
+    "purpose": {
+      "heading": "我们为何收集",
+      "text": "我们仅使用崩溃报告来查找和修复应用中的故障。法律依据是我们在确保应用正常、安全运行方面的合法利益，即 GDPR 第 6(1)(f) 条。"
+    },
+    "recipients": {
+      "heading": "谁会接收这些数据",
+      "text": "崩溃报告由 Sentry（Functional Software, Inc.）代表我们在位于德国的服务器上处理，并通过加密连接发送。我们不会出售这些数据，也不会将其用于广告。当您从 Google Play 或 App Store 安装应用时，它们也会收集各自的技术数据。"
+    },
+    "retention": {
+      "heading": "我们保留多久",
+      "text": "崩溃报告最迟在 90 天后自动删除。"
+    },
+    "rights": {
+      "heading": "您在应用方面的权利",
+      "text": "第 8 节所述权利同样适用于该应用。如有任何问题或请求，请发送邮件至 info@rideprestigo.com。"
+    }
   },
   "section10": {
     "title": "本政策的变更",
