@@ -34,9 +34,11 @@ const FAIL_CLOSED_ROUTES = ['auth/request-code', 'auth/verify']
 // Plans 104-07 and 104-09 extend this list with their routes.
 const SCOPE_FLOOR_ROUTES = [
   'auth/request-code', 'auth/verify', 'auth/sign-out', 'offers', 'rides', 'trips/[assignmentId]', 'me', 'meta',
-  'trips/[assignmentId]/actions', 'offers/[assignmentId]/respond',
+  'trips/[assignmentId]/actions', 'offers/[assignmentId]/respond', 'trips/[assignmentId]/position',
 ].map((route) => `${ROUTES_ROOT}/${route}/route.ts`)
-const SCOPE_FLOOR_LIB = ['auth', 'config', 'dto', 'guard', 'http', 'ownership', 'replay'].map((name) => `${LIB_ROOT}/${name}.ts`)
+const SCOPE_FLOOR_LIB = ['auth', 'config', 'dto', 'guard', 'http', 'ownership', 'position', 'replay'].map(
+  (name) => `${LIB_ROOT}/${name}.ts`,
+)
 
 interface Source {
   file: string
