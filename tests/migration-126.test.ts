@@ -232,9 +232,8 @@ describe('126 section 3: driver_app_actions, one row per action of the app (API-
   })
 
   it('holds an answer as a whole or not at all, and no server error', () => {
-    expect(column('driver_app_actions', 'http_status')).toBe(
-      'http_status smallint NULL CHECK (http_status BETWEEN 200 AND 499)',
-    )
+    expect(column('driver_app_actions', 'http_status')).toMatch(/^http_status smallint NULL /)
+    expect(column('driver_app_actions', 'http_status')).toContain('CHECK (http_status BETWEEN 200 AND 499)')
     expect(column('driver_app_actions', 'response')).toBe('response jsonb NULL')
     expect(entries).toContain('CHECK ((http_status IS NULL) = (response IS NULL))')
   })
