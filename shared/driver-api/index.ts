@@ -7,6 +7,7 @@ export { DRIVER_API_VERSION } from './version'
 export * from './headers'
 export * from './auth'
 export * from './views'
+export * from './meta'
 
 // Describes the app build that talks to the API.
 export const clientInfoSchema = z.strictObject({

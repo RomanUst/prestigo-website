@@ -31,11 +31,11 @@ const PUBLIC_ROUTES = ['auth/request-code', 'auth/verify', 'auth/sign-out', 'met
 const FAIL_CLOSED_ROUTES = ['auth/request-code', 'auth/verify']
 
 // The scan cannot silently shrink: a moved file fails here instead of dropping out of the gate.
-// Plans 104-06, 104-07 and 104-09 extend this list with their routes.
-const SCOPE_FLOOR_ROUTES = ['auth/request-code', 'auth/verify', 'auth/sign-out', 'offers'].map(
-  (route) => `${ROUTES_ROOT}/${route}/route.ts`,
-)
-const SCOPE_FLOOR_LIB = ['auth', 'config', 'dto', 'guard', 'http'].map((name) => `${LIB_ROOT}/${name}.ts`)
+// Plans 104-07 and 104-09 extend this list with their routes.
+const SCOPE_FLOOR_ROUTES = [
+  'auth/request-code', 'auth/verify', 'auth/sign-out', 'offers', 'rides', 'trips/[assignmentId]', 'me', 'meta',
+].map((route) => `${ROUTES_ROOT}/${route}/route.ts`)
+const SCOPE_FLOOR_LIB = ['auth', 'config', 'dto', 'guard', 'http', 'ownership'].map((name) => `${LIB_ROOT}/${name}.ts`)
 
 interface Source {
   file: string
@@ -245,7 +245,7 @@ describe('every route', () => {
   it('goes through requireAppDriver unless it is on the public list', () => {
     const open = routes.filter((s) => !/\brequireAppDriver\(/.test(s.src)).map(routeName)
     expect(open.filter((name) => !PUBLIC_ROUTES.includes(name))).toEqual([])
-    expect(open).toEqual(expect.arrayContaining(['auth/request-code', 'auth/verify', 'auth/sign-out']))
+    expect(open).toEqual(expect.arrayContaining(['auth/request-code', 'auth/verify', 'auth/sign-out', 'meta']))
   })
 
   it('the sign-in routes deny when the limiter cannot answer', () => {
