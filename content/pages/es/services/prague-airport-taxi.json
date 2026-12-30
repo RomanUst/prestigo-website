@@ -7,9 +7,9 @@
   "breadcrumbName": "Taxi aeropuerto de Praga",
   "hero": {
     "label": "Taxi al aeropuerto · Praga PRG",
-    "headlineLine1": "Un taxi desde el aeropuerto de Praga,",
-    "headlineItalic": "con precio antes de aterrizar.",
-    "intro": "¿Busca un taxi desde el aeropuerto Václav Havel de Praga (PRG)? Prestigo es la alternativa reservada a la parada de taxis: un Mercedes privado con un precio fijo acordado al reservar, un chófer que le espera dentro de la sala de Llegadas con su nombre y sin colas en la acera. De día o de noche, a cualquier dirección de Praga, desde {businessPrice} € por vehículo.",
+    "headlineLine1": "Taxi al aeropuerto de Praga (PRG),",
+    "headlineItalic": "con precio fijo antes de viajar.",
+    "intro": "¿Busca un taxi al aeropuerto de Praga (PRG) o desde el aeropuerto Václav Havel a la ciudad? Prestigo es la alternativa reservada a la parada de taxis: un Mercedes privado con un precio fijo acordado al reservar, un chófer que le espera dentro de la sala de Llegadas con su nombre y sin colas en la acera. De día o de noche, a cualquier dirección de Praga, desde {businessPrice} € por vehículo.",
     "ctaPrimary": "Reservar coche al aeropuerto",
     "ctaSecondary": "Hacer una pregunta",
     "imageAlt": "Cabina trasera de un Mercedes S-Class al atardecer con el perfil de Praga tras la ventanilla"
@@ -107,6 +107,16 @@
       "Sea cual sea el coche que tome en cualquier aeropuerto, unos pocos hábitos mantienen la tarifa justa: acuerde el precio antes de salir, utilice un servicio con licencia que pueda identificar y pida un recibo al final. La reserva anticipada cumple los tres por usted: el precio, la empresa y el chófer figuran en su confirmación antes de viajar."
     ]
   },
+  "spotlight": {
+    "label": "Al aeropuerto",
+    "headingLine1": "Taxi al aeropuerto de Praga (PRG):",
+    "headingItalic": "cuándo salir de la ciudad.",
+    "paragraphs": [
+      "El mismo servicio funciona en sentido contrario. Su chófer llega a su hotel o a su domicilio en Praga a la hora que usted elija, carga el equipaje y le lleva a la sala de Salidas de la terminal correcta. Igual que a la llegada, el precio queda fijado al reservar.",
+      "El aeropuerto de Praga tiene dos terminales de pasajeros. La Terminal 1 atiende los vuelos a países de fuera del espacio Schengen, como el Reino Unido; la Terminal 2, los vuelos dentro de Schengen. Su billete o su tarjeta de embarque indican la terminal, y el chófer se detiene en la entrada correspondiente.",
+      "Para elegir la hora de recogida, cuente hacia atrás desde su vuelo. El trayecto desde el centro de Praga dura unos 25–30 minutos, con cinco a diez minutos más en la hora punta de la mañana y de la tarde. Las aerolíneas suelen recomendar estar en la terminal unas dos horas antes de un vuelo Schengen y unas tres horas antes de un vuelo fuera de Schengen. Salir del centro unas dos horas y media antes de un vuelo desde la Terminal 2, y tres horas y media antes de uno desde la Terminal 1, permite viajar sin prisas."
+    ]
+  },
   "faqsHeading": "Preguntas sobre el taxi del aeropuerto de Praga",
   "faqs": [
     {
@@ -140,6 +150,18 @@
     {
       "q": "¿Cómo puedo pagar?",
       "a": "Con Visa o Mastercard al reservar en línea, o por transferencia bancaria. Las empresas pueden recibir factura."
+    },
+    {
+      "q": "¿Puedo reservar un taxi al aeropuerto de Praga (PRG) desde mi hotel?",
+      "a": "Sí. Reserve en línea con la dirección de recogida, la fecha y la hora con al menos 12 horas de antelación. Su chófer llega a la puerta, le ayuda con el equipaje y le lleva a la sala de Salidas de su terminal, con el precio fijado al reservar."
+    },
+    {
+      "q": "¿Con cuánta antelación debo salir del centro de Praga hacia el aeropuerto?",
+      "a": "El trayecto dura unos 25–30 minutos con tráfico normal y 5–10 minutos más en hora punta. Para estar en la terminal unas dos horas antes de un vuelo Schengen, salga unas dos horas y media antes del despegue; para un vuelo fuera de Schengen, calcule unas tres horas y media."
+    },
+    {
+      "q": "¿Qué terminal del aeropuerto de Praga necesito: la 1 o la 2?",
+      "a": "La Terminal 1 atiende los vuelos fuera del espacio Schengen y la Terminal 2, los vuelos dentro de Schengen. Compruébelo en su billete o tarjeta de embarque; su chófer le deja en la sala de Salidas de esa terminal."
     }
   ],
   "related": {

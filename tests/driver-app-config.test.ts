@@ -182,6 +182,26 @@ describe('driver app: package.json', () => {
   })
 })
 
+// Packages with native code that nobody lists by hand come in as peers, and npm
+// takes their newest version. `expo install --check` looks at direct packages
+// only, so a mismatch shows up first as a failed cloud build (2026-12-30:
+// react-native-worklets 0.15.0 with an SDK made for 0.13.3).
+describe('driver app: versions the Expo SDK was made for', () => {
+  const NATIVE_PEERS: Record<string, string> = {
+    'react-native-gesture-handler': '3.3.0',
+    'react-native-reanimated': '4.7.1',
+    'react-native-worklets': '0.13.3',
+  }
+  const locked = obj(readJson('apps/driver/package-lock.json'), 'packages')
+
+  it.each(Object.entries(NATIVE_PEERS))('%s is held at %s', (name, version) => {
+    expect(obj(appPkg, 'overrides')[name]).toBe(version)
+    const copies = Object.keys(locked).filter(key => key.endsWith(`node_modules/${name}`))
+    expect(copies).toEqual([`node_modules/${name}`])
+    expect(obj(locked, copies[0]).version).toBe(version)
+  })
+})
+
 describe('driver app: eas.json', () => {
   const cli = obj(easJson, 'cli')
   const build = obj(easJson, 'build')
