@@ -5,6 +5,7 @@ import { enforceMaxBody } from '@/lib/request-guards'
 import { sendDriverLoginCodeEmail } from '@/lib/email'
 import { issueLoginCode, normalizeDriverEmail, sha256Hex } from '@/lib/driver-cabinet/auth'
 import { apiError, apiJson, withApiHeaders } from '@/lib/driver-api/http'
+import { isDemoAddress } from '@/lib/driver-api/demo'
 import { requestCodeSchema } from '@/shared/driver-api'
 
 /**
@@ -14,6 +15,10 @@ import { requestCodeSchema } from '@/shared/driver-api'
  * no email, and the email is sent inside after() so the answer time does not depend on whether the address exists.
  * The two limit keys are the cabinet's own and fail closed, so web and app share one budget. The address is never
  * logged. No session is needed: this is how one is asked for.
+ *
+ * Plan 104-11 (API-08, O-2): the demo address of the store reviewers gets the same answer and nothing else. Its code is
+ * fixed, so no code is made and no email is sent, and the budget by address is not spent: nobody can use it up for the
+ * reviewer. The limit by the caller's address counts as for everybody.
  */
 export const dynamic = 'force-dynamic'
 
@@ -34,6 +39,8 @@ export async function POST(request: Request) {
   const parsed = requestCodeSchema.safeParse(body)
   if (!parsed.success) return apiError('invalid_email', 400)
   const email = normalizeDriverEmail(parsed.data.email)
+
+  if (isDemoAddress(email)) return apiJson({ ok: true })
 
   const perEmail = await checkRateLimit('/api/driver/cabinet/request-code#email', sha256Hex(email), { failClosed: true })
   if (!perEmail.allowed) return apiError('rate_limited', 429)
