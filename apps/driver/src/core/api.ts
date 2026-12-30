@@ -132,7 +132,7 @@ export function createApi(ports: ApiPorts) {
     // A refusal of the API always has a word. A page of something in between (a proxy, a hotel's Wi-Fi) has none:
     // it must neither sign the driver out nor delete a ride.
     const refusal = apiErrorSchema.safeParse(json)
-    if (status < 400 || status >= 500 || !refusal.success || refusal.data.error === 'in_progress') {
+    if (status < 400 || status >= 500 || status === 408 || !refusal.success || refusal.data.error === 'in_progress') {
       return { kind: 'busy', limited: false, retryAfterMs: wait }
     }
     if (status === 401 && token !== null) ports.onUnauthorized(token)

@@ -1,4 +1,4 @@
-/** Phase 105 plan 02 (D-07, D-15): what the logic of the app may import and do. */
+/** Phase 105 plan 02 (D-07, D-15): what the logic of the app may import and do. The words come from strings.ts (D-07). */
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -22,7 +22,8 @@ describe('src/core', () => {
       if (name === 'zod') continue
       expect(name, 'only relative imports').toMatch(/^\./)
       const target = path.resolve(path.dirname(file), name)
-      expect(target.startsWith(CORE + path.sep) || target.startsWith(SHARED + path.sep), name).toBe(true)
+      const strings = target === path.join(SRC, 'strings')
+      expect(strings || target.startsWith(CORE + path.sep) || target.startsWith(SHARED + path.sep), name).toBe(true)
     }
     expect(withoutComments(text)).not.toMatch(/\bconsole\b/)
   })
