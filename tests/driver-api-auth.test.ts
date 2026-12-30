@@ -34,6 +34,7 @@ vi.mock('@/lib/email', async () => {
 import { POST as requestCode } from '@/app/api/driver/v1/auth/request-code/route'
 import { POST as verify } from '@/app/api/driver/v1/auth/verify/route'
 import { GET as getOffers } from '@/app/api/driver/v1/offers/route'
+import { POST as signOut } from '@/app/api/driver/v1/auth/sign-out/route'
 import { DRIVER_SESSION_COOKIE, createDriverSession, sha256Hex } from '@/lib/driver-cabinet/auth'
 import { listLiveOffers } from '@/lib/driver-cabinet/offers'
 import {
@@ -440,5 +441,192 @@ describe('the shared contract', () => {
     body.serverNote = 'new field'
     expect(offersResponseSchema.safeParse(body).success).toBe(true)
     expect(apiErrorSchema.safeParse({ error: 'a_new_word', retryAfter: 3 }).success).toBe(true)
+  })
+})
+
+describe('the life of an app session (API-02, O-1)', () => {
+  const MINUTE_MS = 60 * 1000
+  const NOW = new Date('2027-03-01T12:00:00.000Z')
+  const iso = (ms: number) => new Date(NOW.getTime() + ms).toISOString()
+
+  let token: string
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    token = await signIn()
+    db.calls.length = 0
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const session = () => db.tables.driver_sessions[0]
+  const writes = () => db.calls.filter((c) => c.table === 'driver_sessions' && c.op !== 'select')
+  const later = { ...APP_HEADERS, [APP_VERSION_HEADER]: '1.2.0' }
+  const use = (headers: Record<string, string> = later) => reqOffers({ ...headers, Authorization: `Bearer ${token}` })
+  const signOutWith = (headers: Record<string, string>) => signOut(post('/api/driver/v1/auth/sign-out', '', headers))
+
+  /** A client whose driver_sessions queries answer with a database error, or throw. */
+  function breakSessionReads(how: 'error' | 'throw') {
+    const real = db.client
+    const answer = { data: null, error: { code: '57014', message: 'canceling statement' } }
+    const chain: Record<string, unknown> = {}
+    for (const name of ['select', 'eq', 'gt', 'delete', 'update']) chain[name] = () => chain
+    chain.maybeSingle = () => chain
+    chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve(answer).then(resolve)
+    h.db = {
+      client: {
+        rpc: real.rpc,
+        from: (table: string) => {
+          if (table !== 'driver_sessions') return real.from(table)
+          if (how === 'throw') throw new Error('socket hang up')
+          return chain
+        },
+      },
+    }
+  }
+
+  it('59 minutes after the last extension a request writes nothing', async () => {
+    session().last_seen_at = iso(-59 * MINUTE_MS)
+    const before = { ...session() }
+    expect((await use()).status).toBe(200)
+    expect(writes()).toHaveLength(0)
+    expect(session()).toEqual(before)
+  })
+
+  it('61 minutes after it: last_seen_at now, the end 90 days from now, the version from the header', async () => {
+    session().last_seen_at = iso(-61 * MINUTE_MS)
+    session().expires_at = iso(DAY_MS)
+    expect((await use()).status).toBe(200)
+    expect(writes()).toHaveLength(1)
+    expect(session().last_seen_at).toBe(NOW.toISOString())
+    expect(session().expires_at).toBe(iso(NINETY_DAYS_MS))
+    expect(session().app_version).toBe('1.2.0')
+  })
+
+  it('a session that was never extended is extended, and a missing version header keeps the stored version', async () => {
+    session().last_seen_at = null
+    expect((await use({})).status).toBe(200)
+    expect(session().last_seen_at).toBe(NOW.toISOString())
+    expect(session().app_version).toBe('1.0.3')
+  })
+
+  it('a failed extension write does not change the answer of the request', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    session().last_seen_at = iso(-2 * 60 * MINUTE_MS)
+    db.failWritesOn.add('driver_sessions')
+    const res = await use()
+    expect(res.status).toBe(200)
+    expect((await res.json()).offers).toHaveLength(1)
+    expect(log).toHaveBeenCalledWith('[driver-api/auth] session extend failed code=XX000')
+    expect(JSON.stringify(log.mock.calls)).not.toContain(token)
+  })
+
+  it('expires_at equal to now: 401', async () => {
+    session().expires_at = NOW.toISOString()
+    expect((await use()).status).toBe(401)
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('expires_at one second later than now: 200', async () => {
+    session().expires_at = iso(1000)
+    expect((await use()).status).toBe(200)
+  })
+
+  it('a driver disabled with the session row still there: 401 on the next request', async () => {
+    expect((await use()).status).toBe(200)
+    db.tables.drivers[0].cabinet_enabled = false
+    expect((await use()).status).toBe(401)
+    expect(db.tables.driver_sessions).toHaveLength(1)
+  })
+
+  it.each(['error', 'throw'] as const)('a session lookup that ends in %s: 503, the row untouched', async (how) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    session().last_seen_at = iso(-61 * MINUTE_MS)
+    const before = { ...session() }
+    breakSessionReads(how)
+    const res = await use()
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'unavailable' })
+    expectApiHeaders(res)
+    expect(writes()).toHaveLength(0)
+    expect(session()).toEqual(before)
+  })
+
+  it('a service client that cannot be made: 503, not 401', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.db = {
+      get client(): unknown {
+        throw new Error('missing settings')
+      },
+    }
+    expect((await use()).status).toBe(503)
+  })
+
+  it('sign-out: 200 ok, the row is gone, the next request is 401', async () => {
+    const res = await signOutWith(bearer(token))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+    expectApiHeaders(res)
+    expect(db.tables.driver_sessions).toHaveLength(0)
+    expect((await use()).status).toBe(401)
+    expect(h.checkRateLimit).toHaveBeenCalledWith('/api/driver/v1/auth/sign-out', '203.0.113.7')
+  })
+
+  it('a second sign-out, a missing header and a malformed token also answer 200', async () => {
+    await signOutWith(bearer(token))
+    for (const headers of [bearer(token), APP_HEADERS, { Authorization: 'Bearer short' }]) {
+      const res = await signOutWith(headers)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ ok: true })
+    }
+  })
+
+  it('a malformed token or a missing header never reaches the database', async () => {
+    for (const headers of [APP_HEADERS, { Authorization: 'Bearer short' }]) await signOutWith(headers)
+    expect(db.calls).toHaveLength(0)
+    expect(db.tables.driver_sessions).toHaveLength(1)
+  })
+
+  it('a sign-out the database refuses is 503, so the app can repeat it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.failWritesOn.add('driver_sessions')
+    const res = await signOutWith(bearer(token))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'unavailable' })
+    expect(db.tables.driver_sessions).toHaveLength(1)
+
+    db.failWritesOn.clear()
+    breakSessionReads('throw')
+    expect((await signOutWith(bearer(token))).status).toBe(503)
+  })
+
+  it('sign-out: a denied limit is 429 and an oversized body 413, the row stays', async () => {
+    h.checkRateLimit.mockResolvedValueOnce({ allowed: false })
+    expect((await signOutWith(bearer(token))).status).toBe(429)
+    const big = await signOutWith({ ...bearer(token), 'content-length': '5000' })
+    expect(big.status).toBe(413)
+    expectApiHeaders(big)
+    expect(db.tables.driver_sessions).toHaveLength(1)
+  })
+
+  it('a cabinet session sent as Bearer is 401, and sign-out with it does not delete the row', async () => {
+    const web = await createDriverSession(db.client as never, DRIVER_ID)
+    expect((await reqOffers(bearer(web.token))).status).toBe(401)
+    expect((await signOutWith(bearer(web.token))).status).toBe(200)
+    expect(db.tables.driver_sessions.map((r) => r.client)).toEqual(['app', 'web'])
+  })
+
+  it('two verify requests with one code at the same time: one token, one code_expired', async () => {
+    db.tables.driver_sessions.length = 0
+    await reqCode(INVITED_EMAIL)
+    const code = lastCode()
+    const both = await Promise.all([reqVerify(INVITED_EMAIL, code), reqVerify(INVITED_EMAIL, code)])
+    expect(both.map((r) => r.status).sort()).toEqual([200, 400])
+    const refused = both.find((r) => r.status === 400) as Response
+    expect(await refused.json()).toEqual({ error: 'code_expired' })
+    expect(db.tables.driver_sessions).toHaveLength(1)
   })
 })
