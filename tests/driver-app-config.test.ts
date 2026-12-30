@@ -283,3 +283,11 @@ describe('driver app: icon', () => {
     }
   })
 })
+
+describe('driver app: privacy policy link (Google Play wants it inside the app)', () => {
+  it('the first screen opens the app section of the policy', () => {
+    const home = readFileSync(appFile('./src/app/index.tsx'), 'utf8')
+    expect(home).toContain("'https://rideprestigo.com/privacy#app'")
+    expect(home).toContain('Privacy policy')
+  })
+})
