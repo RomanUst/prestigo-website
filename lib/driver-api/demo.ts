@@ -56,13 +56,13 @@ const errorCode = (error: unknown): string => {
 
 /**
  * The demo driver, when the address and the code are the demo ones and he may sign in: marked demo and test, enabled,
- * and stored under the demo address. Every miss, a read that fails included, is the same null. No other driver can come
- * out of this, whatever the settings say.
+ * and stored under the demo address. Every miss is the same null. No other driver can come out of this, whatever the
+ * settings say. 'unavailable' when the driver could not be read: the code was right, so it must not be called wrong.
  */
 export async function verifyDemoCode(
   supabase: ServiceClient,
   input: { email: string; code: string },
-): Promise<{ driverId: string } | null> {
+): Promise<{ driverId: string } | null | 'unavailable'> {
   const demo = demoCredentials()
   if (!demo || normalizeDriverEmail(input.email) !== demo.email || !sameCode(input.code, demo.code)) return null
 
@@ -76,14 +76,14 @@ export async function verifyDemoCode(
       .maybeSingle()
     if (error) {
       console.error(`[driver-api/demo] driver read failed reason=${errorCode(error)}`)
-      return null
+      return 'unavailable'
     }
     const driver = data as { id: string; email: string | null } | null
     if (!driver?.email || normalizeDriverEmail(driver.email) !== demo.email) return null
     return { driverId: driver.id }
   } catch {
     console.error('[driver-api/demo] driver read failed reason=thrown')
-    return null
+    return 'unavailable'
   }
 }
 

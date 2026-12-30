@@ -50,6 +50,7 @@ export async function POST(request: Request) {
     if (!tries.allowed) return apiError('rate_limited', 429)
 
     const found = await verifyDemoCode(supabase, { email, code })
+    if (found === 'unavailable') return apiError('unavailable', 503)
     if (!found) return apiError('wrong_code', 400)
     driverId = found.driverId
   } else {

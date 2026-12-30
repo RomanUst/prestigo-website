@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createFakeDriverCabinetDb, type FakeDriverCabinetDb, type Row } from './helpers/fake-driver-cabinet-db'
-import { expectApiHeaders } from './helpers/driver-api-answers'
+import { expectApiHeaders, failingReads } from './helpers/driver-api-answers'
 
 // Phase 104 plan 104-11 (API-08; O-2, O-3): the sign-in of the store reviewers. A fixed address and an 8-digit code
 // open the one demo driver and nothing else, only while both server settings are there and the office has not disabled
@@ -447,14 +447,21 @@ describe('switched off means off', () => {
     expect(codeChecks()).toBe(0)
   })
 
-  it('a driver table that cannot be read gives the same wrong_code', async () => {
-    h.client = {
+  it.each(['answers an error', 'throws'])('a driver table that %s is 503 unavailable, never wrong_code', async (how) => {
+    if (how === 'answers an error') h.client = failingReads(db.client, (table) => table === 'drivers')
+    else h.client = {
       from: () => {
         throw new Error(`boom about ${'secret'}@example.com`)
       },
       rpc: db.client.rpc,
     }
-    expect(await answer(await reqVerify(DEMO_EMAIL, DEMO_CODE))).toEqual(WRONG)
+    expect(await answer(await reqVerify(DEMO_EMAIL, DEMO_CODE))).toEqual({
+      status: 503,
+      text: JSON.stringify({ error: 'unavailable' }),
+    })
+    expect(db.tables.driver_sessions).toEqual([])
+    // A wrong code is told so without the table being asked.
+    expect(await answer(await reqVerify(DEMO_EMAIL, '00000001'))).toEqual(WRONG)
     expect(printed.join('\n')).not.toContain('secret@example.com')
   })
 
