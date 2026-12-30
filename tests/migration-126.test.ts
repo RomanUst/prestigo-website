@@ -2,6 +2,8 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { haversineDistanceKm } from '@/lib/geo-distance'
+import { CENTRE_RADIUS_KM, PRAGUE_CENTRE, START_LEAD_MINUTES } from '@/lib/start-gate'
 import { latestCheckValues, loadMigration } from './helpers/latest-migration'
 
 // Phase 104, plans 104-03 and 104-05: comment-stripped text contract of migration 126 (the driver app's API).
@@ -333,6 +335,371 @@ describe('126 section 5: the demo driver and the demo rides only with each other
     expect(flat).not.toBe('')
     expect(flat).not.toContain('driver_assignments_test_rule')
     expect(flat).not.toContain('test_driver_rule')
+  })
+})
+
+const DEMO = fn('driver_demo_ensure')
+
+/** The statements of the demo function, without the plpgsql frame around them. */
+const demoStatements = DEMO.split(';').map((s) => s.trim())
+
+/** One row of the slot list of the demo function, by the column names of its alias. */
+function demoSlots(): Array<Record<string, string>> {
+  const found = /FROM \(VALUES ([\s\S]*?)\) AS s\(([^)]*)\) LOOP/.exec(DEMO)
+  if (!found) return []
+  const names = found[2].split(',').map((n) => n.trim())
+  return topLevel(found[1]).map((row) => {
+    const fields = topLevel(row.replace(/^\(/, '').replace(/\)$/, ''))
+    return Object.fromEntries(names.map((name, i) => [name, fields[i] ?? '']))
+  })
+}
+
+const text = (value = '') => value.replace(/^'/, '').replace(/'(::\w+)?$/, '')
+const slot = (name: string) => demoSlots().find((s) => text(s.slot) === name) ?? {}
+
+describe('126 section 6: driver_demo_ensure, who may call it (API-08)', () => {
+  it('is a definer function with an empty search path and a two second lock timeout', () => {
+    expect(DEMO).toContain(
+      'CREATE OR REPLACE FUNCTION public.driver_demo_ensure(p_full boolean) RETURNS jsonb LANGUAGE plpgsql ' +
+        "SECURITY DEFINER SET search_path = '' SET lock_timeout = '2s' AS $$",
+    )
+  })
+
+  it('is executable by service_role only', () => {
+    const revoke = 'REVOKE EXECUTE ON FUNCTION public.driver_demo_ensure(boolean) FROM PUBLIC, anon, authenticated;'
+    const grant = 'GRANT EXECUTE ON FUNCTION public.driver_demo_ensure(boolean) TO service_role;'
+    expect(flat).toContain(revoke)
+    expect(flat.indexOf(grant)).toBeGreaterThan(flat.indexOf(revoke))
+    expect(flat.match(/GRANT [^;]*driver_demo_ensure[^;]*;/g)).toEqual([grant])
+  })
+
+  it('takes the advisory lock before any read', () => {
+    const lock = DEMO.indexOf("PERFORM pg_advisory_xact_lock(hashtextextended('driver:demo-rides', 0));")
+    expect(lock).toBeGreaterThan(0)
+    expect(DEMO.indexOf('SELECT')).toBeGreaterThan(lock)
+    expect(DEMO.indexOf('public.', DEMO.indexOf('AS $$'))).toBeGreaterThan(lock)
+  })
+
+  it('answers no_driver when there is no usable demo driver', () => {
+    expect(DEMO).toContain(
+      'SELECT d.id, d.default_vehicle_id INTO v_driver, v_vehicle FROM public.drivers d ' +
+        'WHERE d.is_demo AND d.is_test AND d.cabinet_enabled; ' +
+        "IF NOT FOUND THEN RETURN jsonb_build_object('status', 'no_driver'); END IF;",
+    )
+  })
+
+  it('returns the number of renewed rides', () => {
+    expect(DEMO).toContain('v_renewed := v_renewed + 1; END LOOP;')
+    expect(DEMO).toContain("RETURN jsonb_build_object('status', 'ok', 'renewed', v_renewed);")
+  })
+})
+
+describe('126 section 6: the demo reset reaches the three demo bookings and nothing else (T-104-17)', () => {
+  const ids = () => demoSlots().map((s) => text(s.id))
+  const references = () => demoSlots().map((s) => text(s.reference))
+
+  it('has three slots with literal ids and references, each written once', () => {
+    expect(demoSlots().map((s) => text(s.slot))).toEqual(['offer', 'upcoming', 'ready'])
+    expect(references()).toEqual(['PRG-DEMO-OFFER', 'PRG-DEMO-NEXT', 'PRG-DEMO-READY'])
+    expect(new Set(ids()).size).toBe(3)
+    for (const id of ids()) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/)
+    for (const literal of [...ids(), ...references()]) {
+      expect(DEMO.split(literal).length - 1, literal).toBe(1)
+    }
+    expect(DEMO.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g)).toHaveLength(3)
+    expect(DEMO.match(/\bFOR r IN\b/g)).toHaveLength(1)
+    expect(DEMO).not.toMatch(/\br\.id :?=/)
+  })
+
+  it('limits every update, delete and row lock to the booking of the slot', () => {
+    const writes = demoStatements.filter((s) => /(^|\s)(UPDATE public\.|DELETE FROM public\.)/.test(s))
+    expect(writes).toHaveLength(4)
+    for (const statement of writes) expect(statement, statement).toMatch(/ WHERE \w\.(id|booking_id) = r\.id$/)
+    for (const statement of demoStatements.filter((s) => / FOR UPDATE$/.test(s))) {
+      expect(statement).toMatch(/ WHERE b\.id = r\.id FOR UPDATE$/)
+    }
+  })
+
+  it('writes four tables and calls one function, and builds no statement from text', () => {
+    const written = [...DEMO.matchAll(/\b(?:INSERT INTO|DELETE FROM|UPDATE) public\.(\w+)/g)].map((m) => m[1])
+    expect([...new Set(written)].sort()).toEqual([
+      'booking_status_log',
+      'booking_stop_marks',
+      'bookings',
+      'driver_assignments',
+    ])
+    expect(DEMO.match(/public\.\w+\(/g)).toEqual(['public.driver_demo_ensure(', 'public.advance_booking_status('])
+    expect(DEMO).not.toMatch(/\b(EXECUTE|TRUNCATE)\b/)
+  })
+
+  it('inserts with the slot id only', () => {
+    expect(DEMO).toContain('INSERT INTO public.bookings ( id, booking_reference,')
+    expect(DEMO).toContain(') VALUES ( r.id, r.reference,')
+    expect(DEMO).toContain('ON CONFLICT (id) DO NOTHING;')
+    expect(DEMO).toContain(
+      'INSERT INTO public.driver_assignments (booking_id, driver_id, status, vehicle_id, token_used_at) ' +
+        "VALUES (r.id, v_driver, r.assignment_status, v_vehicle, CASE WHEN r.assignment_status = 'accepted' THEN v_now END);",
+    )
+  })
+})
+
+describe('126 section 6: when a ride is renewed (API-08, O-3)', () => {
+  it('reads the newest assignment of the slot', () => {
+    expect(DEMO).toContain(
+      'SELECT a.status, a.driver_id, a.created_at INTO v_assignment_status, v_assignment_driver, v_assignment_created ' +
+        'FROM public.driver_assignments a WHERE a.booking_id = r.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1; ' +
+        'v_has_assignment := FOUND;',
+    )
+  })
+
+  it('calls a slot fresh only as the demo driver can use it, the pickup read from pickup_utc', () => {
+    expect(DEMO).toContain(
+      'SELECT b.status, b.driver_id, b.pickup_utc INTO v_status, v_booking_driver, v_pickup_utc ' +
+        'FROM public.bookings b WHERE b.id = r.id FOR UPDATE;',
+    )
+    expect(DEMO).toContain(
+      'v_fresh := v_has_assignment AND v_assignment_status = r.assignment_status ' +
+        "AND v_status = 'assigned' AND v_assignment_driver = v_driver AND v_booking_driver = v_driver " +
+        'AND v_pickup_utc >= v_now + r.min_ahead AND (r.max_ahead IS NULL OR v_pickup_utc <= v_now + r.max_ahead); ' +
+        'IF COALESCE(v_fresh, false) THEN CONTINUE; END IF;',
+    )
+  })
+
+  it('leaves a slot alone on a list read while its assignment is younger than 12 hours', () => {
+    expect(DEMO).toContain(
+      'IF NOT COALESCE(p_full, false) AND v_has_assignment ' +
+        "AND v_assignment_created > v_now - interval '12 hours' THEN CONTINUE; END IF;",
+    )
+  })
+
+  it('asks for a pending offer and two accepted rides, at least 12 hours and 15 minutes to 2 hours ahead', () => {
+    expect(
+      demoSlots().map((s) => [text(s.slot), text(s.assignment_status), s.min_ahead, s.max_ahead]),
+    ).toEqual([
+      ['offer', 'pending', "interval '12 hours'", 'NULL::interval'],
+      ['upcoming', 'accepted', "interval '12 hours'", 'NULL::interval'],
+      ['ready', 'accepted', "interval '15 minutes'", "interval '2 hours'"],
+    ])
+  })
+})
+
+describe('126 section 6: the renewal of one slot', () => {
+  it('goes in this order, the log last so that a ride can be completed again', () => {
+    const steps = [
+      'INSERT INTO public.bookings',
+      "IF v_status <> 'assigned' THEN PERFORM public.advance_booking_status(",
+      'UPDATE public.bookings b SET',
+      'DELETE FROM public.booking_stop_marks m',
+      'DELETE FROM public.driver_assignments a',
+      'DELETE FROM public.booking_status_log l',
+      'INSERT INTO public.driver_assignments',
+    ]
+    const at = steps.map((s) => DEMO.indexOf(s))
+    expect(at.every((i) => i >= 0), JSON.stringify(at)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+  })
+
+  it('changes a status only through the one status writer', () => {
+    expect(DEMO).toContain(
+      "PERFORM public.advance_booking_status(r.id, v_status, 'assigned', 'system', 'driver_demo', 'demo_reset');",
+    )
+    expect(DEMO.match(/advance_booking_status\(/g)).toHaveLength(1)
+    const updates = demoStatements.filter((s) => s.includes('UPDATE public.bookings'))
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).not.toMatch(/\bstatus\b/)
+  })
+
+  it('writes the fixed row values again, so that an edit in the admin is undone', () => {
+    const update = demoStatements.find((s) => s.includes('UPDATE public.bookings')) ?? ''
+    for (const assignment of [
+      'pickup_date = v_date',
+      'pickup_time = v_time',
+      'driver_id = v_driver',
+      'completed_at = NULL',
+      'no_show_requested_at = NULL',
+      'operator_notes = NULL',
+      "booking_type = 'confirmed'",
+      "leg = 'outbound'",
+      "trip_type = 'transfer'",
+      "booking_source = 'manual'",
+      'is_test = true',
+      'is_demo = true',
+      "vehicle_class = 'business'",
+      'passengers = 2',
+      'luggage = 2',
+      'amount_czk = 0',
+      'amount_eur = NULL',
+      'driver_price_czk = NULL',
+      'flight_number = NULL',
+      'origin_address = r.origin',
+      'destination_address = r.destination',
+      'client_first_name = r.first_name',
+      'client_last_name = r.last_name',
+      'client_email = r.email',
+      'client_phone = r.phone',
+    ]) {
+      expect(update, assignment).toContain(assignment)
+    }
+  })
+
+  it('inserts a new row as an assigned test and demo booking of the office', () => {
+    const columns = /INSERT INTO public\.bookings \(([^)]*)\) VALUES \(/.exec(DEMO)?.[1] ?? ''
+    const values = DEMO.slice(DEMO.indexOf(') VALUES ( r.id') + ') VALUES ('.length, DEMO.indexOf(') ON CONFLICT (id)'))
+    const names = topLevel(columns)
+    const given = topLevel(values)
+    expect(given).toHaveLength(names.length)
+    const row = Object.fromEntries(names.map((name, i) => [name, given[i]]))
+    expect(row).toMatchObject({
+      id: 'r.id',
+      booking_reference: 'r.reference',
+      booking_type: "'confirmed'",
+      status: "'assigned'",
+      leg: "'outbound'",
+      trip_type: "'transfer'",
+      booking_source: "'manual'",
+      is_test: 'true',
+      is_demo: 'true',
+      vehicle_class: "'business'",
+      passengers: '2',
+      luggage: '2',
+      amount_czk: '0',
+      pickup_date: 'v_date',
+      pickup_time: 'v_time',
+    })
+  })
+
+  it('names no payment column, so the defaults pay_now and none stay', () => {
+    expect(DEMO).not.toBe('')
+    expect(DEMO).not.toMatch(/payment|stripe|recovery_link|setup_intent|hold_|paid_at|invoice|quote_id|captured|fee_case/i)
+  })
+
+  it('writes the pickup as the Prague wall clock of an instant', () => {
+    expect(DEMO).toContain(
+      "v_local := r.pickup AT TIME ZONE 'Europe/Prague'; v_date := to_char(v_local, 'YYYY-MM-DD'); " +
+        "v_time := to_char(v_local, 'HH24:MI');",
+    )
+    expect(DEMO).not.toContain("date_trunc('day'")
+    expect(DEMO).not.toMatch(/'\d{1,2}:\d{2}'|current_date|\btime '/i)
+  })
+})
+
+describe('126 section 6: the people and places of the demo rides', () => {
+  const kmFromCentre = (lat: number, lng: number) =>
+    haversineDistanceKm(PRAGUE_CENTRE.lat, PRAGUE_CENTRE.lng, lat, lng)
+
+  it('uses addresses that can never receive a message and numbers reserved for fiction', () => {
+    expect(demoSlots()).toHaveLength(3)
+    for (const s of demoSlots()) {
+      expect(text(s.email)).toMatch(/^[a-z.-]+@[a-z.-]+\.invalid$/)
+      expect(text(s.phone)).toMatch(/^\+447700900\d{3}$/)
+      expect(text(s.first_name)).not.toBe('')
+      expect(text(s.last_name)).not.toBe('')
+    }
+  })
+
+  it('picks up in central Prague, so the start gate needs no map request', () => {
+    expect(demoSlots()).toHaveLength(3)
+    for (const s of demoSlots()) {
+      expect(kmFromCentre(Number(s.origin_lat), Number(s.origin_lng)), s.origin).toBeLessThan(CENTRE_RADIUS_KM)
+    }
+  })
+
+  it('takes the ready ride to the airport', () => {
+    expect(text(slot('ready').destination)).toContain('Airport')
+    expect(new Set(demoSlots().map((s) => text(s.destination))).size).toBe(3)
+  })
+})
+
+describe('126 section 6: a ride is fresh right after it is renewed, at any time (no database)', () => {
+  const MINUTE = 60_000
+  const UNIT: Record<string, number> = { minutes: MINUTE, hours: 60 * MINUTE }
+  const prague = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Prague',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+
+  /** The Prague wall clock of an instant, written as if it were UTC, to the minute. */
+  function wallOf(instant: number): number {
+    const p = Object.fromEntries(prague.formatToParts(instant).map((x) => [x.type, x.value]))
+    return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute))
+  }
+
+  /** What Postgres makes of that wall clock in Prague: of two instants with the same clock, the later one. */
+  function instantOf(wall: number): number {
+    const same = [wall - 60 * MINUTE, wall - 120 * MINUTE].filter((i) => wallOf(i) === wall)
+    expect(same.length, new Date(wall).toISOString()).toBeGreaterThan(0)
+    return Math.max(...same)
+  }
+
+  const ms = (value: string) => {
+    const found = /interval '(\d+) (minutes|hours)'/.exec(value)
+    return found ? Number(found[1]) * UNIT[found[2]] : null
+  }
+
+  /** The pickup expression of a slot, evaluated as the SQL does. */
+  function pickupAt(expression: string, now: number): number {
+    const found =
+      /^date_trunc\('(hour|minute)', v_now \+ interval '(\d+) (minutes|hours)'\)( \+ interval '1 hour')?$/.exec(expression)
+    if (!found) throw new Error(`not a pickup counted from now: ${expression}`)
+    const step = found[1] === 'hour' ? 60 * MINUTE : MINUTE
+    return Math.floor((now + Number(found[2]) * UNIT[found[3]]) / step) * step + (found[4] ? 60 * MINUTE : 0)
+  }
+
+  // A plain winter day, both clock-change days of 2027, and the two days before each, from which the offer and the
+  // upcoming ride land on the change day.
+  const DAYS = [
+    '2027-01-15',
+    '2027-03-26',
+    '2027-03-27',
+    '2027-03-28',
+    '2027-10-29',
+    '2027-10-30',
+    '2027-10-31',
+  ]
+
+  it('computes the three pickups from now', () => {
+    expect(demoSlots().map((s) => s.pickup)).toEqual([
+      "date_trunc('hour', v_now + interval '48 hours') + interval '1 hour'",
+      "date_trunc('hour', v_now + interval '24 hours') + interval '1 hour'",
+      "date_trunc('minute', v_now + interval '45 minutes')",
+    ])
+  })
+
+  it.each(['offer', 'upcoming', 'ready'])(
+    'the %s slot is inside its own window for every minute of those days',
+    (name) => {
+      const s = slot(name)
+      const min = ms(s.min_ahead ?? '')
+      const max = ms(s.max_ahead ?? '')
+      expect(min).not.toBeNull()
+      const outside: string[] = []
+      for (const day of DAYS) {
+        for (let minute = 0; minute < 24 * 60; minute += 1) {
+          for (const rest of [0, MINUTE - 1]) {
+            const now = Date.parse(`${day}T00:00:00Z`) + minute * MINUTE + rest
+            const stored = instantOf(wallOf(pickupAt(s.pickup, now)))
+            const ahead = stored - now
+            if (ahead < (min as number) || (max !== null && ahead > max)) {
+              outside.push(`${new Date(now).toISOString()} ${ahead / MINUTE} min`)
+            }
+          }
+        }
+      }
+      expect(outside.slice(0, 5)).toEqual([])
+    },
+    60_000,
+  )
+
+  it('leaves the ready ride open for "On my way" at once', () => {
+    const now = Date.parse('2027-01-15T10:00:00Z')
+    expect(pickupAt(slot('ready').pickup ?? "date_trunc('minute', v_now + interval '999 hours')", now) - now).toBeLessThan(
+      START_LEAD_MINUTES * MINUTE,
+    )
   })
 })
 
