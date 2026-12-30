@@ -374,7 +374,8 @@ describe('with rows written by the real runOnce', () => {
 
   it('shows one line with the first tap and arrival after the repeat', async () => {
     await changeThenThrow()
-    const repeat = await run(key(40), async () => ({ status: 200, body: { ok: true, replay: true }, doneBefore: true }))
+    // What the actions route hands over on a take-over: "already done" without its replay mark.
+    const repeat = await run(key(40), async () => ({ status: 200, body: { ok: true }, doneBefore: true }))
     expect(repeat.status).toBe(200)
     expect(await steps()).toEqual(oneLine)
   })
@@ -595,7 +596,7 @@ describe('the booking panel', () => {
     stubSteps((url) => reply(url === stepsUrl(BOOKING) ? { steps: ONE } : {}))
 
   it.each(['assigned', 'completed', 'cancelled', 'no_show'] as const)(
-    'holds the steps of a %s booking under the driver section and before the payment',
+    'holds the steps of a booking that is %s under the driver section and before the invoice link',
     async (status) => {
       stubPanel()
       render(panel(status))
@@ -603,7 +604,7 @@ describe('the booking panel', () => {
       const found = screen.getByTestId('driver-app-steps')
       const after = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
       expect(after(screen.getByText('Driver Price (CZK)'), found)).toBe(true)
-      expect(after(found, await screen.findByTestId('payment-panel'))).toBe(true)
+      expect(after(found, screen.getByTestId('issue-invoice-link'))).toBe(true)
     },
   )
 

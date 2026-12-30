@@ -1,13 +1,148 @@
 import { NextResponse } from 'next/server'
-import type { DriverStep } from '@/lib/booking-status'
+import { z } from 'zod'
+import { getAdminUser } from '@/lib/supabase/server'
+import { createSupabaseServiceClient } from '@/lib/supabase'
+import { DRIVER_STEPS, DRIVER_STEP_TARGET, type DriverStep } from '@/lib/booking-status'
+
+// Phase 104 plan 104-10 (API-06, O-9): the steps of one booking that were made in the driver app, each with the moment of
+// the tap and the moment it reached the server. Evidence for the office only: waiting and no-show count from the
+// server's own clock, and nothing here decides anything.
+//
+// Which rows of public.driver_app_actions (migration 126, lib/driver-api/replay.ts) are steps the app made:
+//   2xx without a replay mark        this action made the step, also after a failure that was repeated
+//   2xx with a replay mark, or a     this action changed nothing
+//   refusal given in the first run
+//   no answer, or a refusal given    the first attempt may have changed the status before it failed: it counts when
+//   on a take-over                   booking_status_log holds this driver's entry for this step, written while that
+//                                    attempt was running
+//
+// An error, also a table that is not there yet, answers an empty list: the booking card never breaks.
 
 export interface AppStep {
   kind: 'step' | 'request_no_show'
+  /** The step for kind 'step', null for a no-show request. */
   step: DriverStep | null
   tappedAt: string
   receivedAt: string
 }
 
-export async function GET(_request: Request, _context: { params: Promise<{ id: string }> }) {
-  return NextResponse.json({ steps: [] as AppStep[] })
+// A run may take 25 seconds (maxDuration of the write routes), so a change made by it is logged within 30. The seconds
+// before the arrival cover a difference between the clocks of the server and the database.
+const LOG_BEFORE_MS = 5_000
+const LOG_AFTER_MS = 30_000
+
+const NO_STORE = { 'Cache-Control': 'no-store' }
+const idSchema = z.string().uuid()
+
+interface ActionRow {
+  kind: AppStep['kind']
+  detail: string | null
+  driver_id: string
+  tapped_at: string
+  received_at: string
+  claimed_at: string
+  action_id: string
+  http_status: number | null
+  response: { replay?: unknown } | null
+}
+
+interface LogRow {
+  event: string
+  to_status: string | null
+  actor_type: string
+  actor_id: string | null
+  created_at: string
+}
+
+const stepOf = (row: ActionRow): DriverStep | null =>
+  row.kind === 'step' ? (DRIVER_STEPS.find((step) => step === row.detail) ?? null) : null
+
+/** One driver's one step: repeated attempts share it. */
+const stepKey = (row: ActionRow) => `${row.driver_id}|${row.kind}|${row.detail ?? ''}`
+
+const madeByItsAnswer = (row: ActionRow) =>
+  row.http_status !== null && row.http_status >= 200 && row.http_status < 300 && row.response?.replay !== true
+
+/** Only a take-over moves claimed_at past received_at; a released claim has it at 1970 and no answer. */
+const mayHaveActed = (row: ActionRow) =>
+  row.http_status === null || (row.http_status >= 400 && Date.parse(row.claimed_at) > Date.parse(row.received_at))
+
+function loggedForAttempt(row: ActionRow, log: LogRow[]): boolean {
+  const arrived = Date.parse(row.received_at)
+  const step = stepOf(row)
+  return log.some((entry) => {
+    if (entry.actor_type !== 'driver' || entry.actor_id !== row.driver_id) return false
+    // A no-show entry carries the status 'on_location' too, so the event decides what an entry is about.
+    const about =
+      row.kind === 'request_no_show'
+        ? entry.event === 'no_show_requested'
+        : step !== null && entry.event === 'status_change' && entry.to_status === DRIVER_STEP_TARGET[step]
+    const after = Date.parse(entry.created_at) - arrived
+    return about && after >= -LOG_BEFORE_MS && after <= LOG_AFTER_MS
+  })
+}
+
+const byArrival = (a: ActionRow, b: ActionRow) =>
+  Date.parse(a.received_at) - Date.parse(b.received_at) || (a.action_id < b.action_id ? -1 : 1)
+
+/** Attempts without a good answer whose step has none either: only these need the status log. */
+function openAttempts(rows: ActionRow[]): ActionRow[] {
+  const answered = new Set(rows.filter(madeByItsAnswer).map(stepKey))
+  return rows.filter((row) => mayHaveActed(row) && !answered.has(stepKey(row)))
+}
+
+function appSteps(rows: ActionRow[], log: LogRow[]): AppStep[] {
+  const earliest = new Map<string, ActionRow>()
+  for (const row of openAttempts(rows).sort(byArrival)) {
+    if (!earliest.has(stepKey(row)) && loggedForAttempt(row, log)) earliest.set(stepKey(row), row)
+  }
+  return [...rows.filter(madeByItsAnswer), ...earliest.values()].sort(byArrival).map((row) => ({
+    kind: row.kind,
+    step: stepOf(row),
+    tappedAt: row.tapped_at,
+    receivedAt: row.received_at,
+  }))
+}
+
+const codeOf = (error: unknown) => (error as { code?: string } | null)?.code ?? 'unknown'
+
+async function readSteps(bookingId: string): Promise<AppStep[]> {
+  const supabase = createSupabaseServiceClient()
+  const { data, error } = await supabase
+    .from('driver_app_actions')
+    .select('kind, detail, driver_id, tapped_at, received_at, claimed_at, action_id, http_status, response')
+    .eq('booking_id', bookingId)
+    .in('kind', ['step', 'request_no_show'])
+  if (error) {
+    console.error(`[driver-app-steps] actions read failed booking=${bookingId} code=${codeOf(error)}`)
+    return []
+  }
+  const rows = (data ?? []) as ActionRow[]
+  if (openAttempts(rows).length === 0) return appSteps(rows, [])
+
+  const log = await supabase
+    .from('booking_status_log')
+    .select('event, to_status, actor_type, actor_id, created_at')
+    .eq('booking_id', bookingId)
+    .eq('actor_type', 'driver')
+  // Without the log the answered steps are still shown.
+  if (log.error) console.error(`[driver-app-steps] log read failed booking=${bookingId} code=${codeOf(log.error)}`)
+  return appSteps(rows, (log.data ?? []) as LogRow[])
+}
+
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { error } = await getAdminUser()
+  if (error === '401') return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (error === '403') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+
+  const { id: bookingId } = await params
+  if (!idSchema.safeParse(bookingId).success) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
+
+  let steps: AppStep[] = []
+  try {
+    steps = await readSteps(bookingId)
+  } catch {
+    console.error(`[driver-app-steps] read failed booking=${bookingId} code=exception`)
+  }
+  return NextResponse.json({ steps }, { headers: NO_STORE })
 }
