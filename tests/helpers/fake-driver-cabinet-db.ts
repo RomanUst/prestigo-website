@@ -45,6 +45,8 @@ const DEFAULTS: Record<string, () => Row> = {
     default_vehicle_id: null,
     cabinet_enabled: false,
     cabinet_invited_at: null,
+    // Phase 104 (migration 126): the store reviewers' demo driver.
+    is_demo: false,
     created_at: nowIso(),
   }),
   driver_login_codes: () => ({
@@ -55,6 +57,10 @@ const DEFAULTS: Record<string, () => Row> = {
   }),
   driver_sessions: () => ({
     id: randomUUID(),
+    // Phase 104 (migration 126): a row written without these is a web session.
+    client: 'web',
+    app_version: null,
+    last_seen_at: null,
     created_at: nowIso(),
   }),
   driver_push_subscriptions: () => ({

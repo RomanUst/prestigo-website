@@ -52,6 +52,20 @@ const LIMITS: Record<string, number> = {
   '/api/driver/cabinet/push':               10, // Phase 94 (DCAB-13): push subscribe / unsubscribe, a few per device
   '/api/driver/cabinet/help':               10, // Phase 94 (DCAB-13): cabinet Help chat identity mint, a few per session
   '/api/chatwoot/dashboard-app': 30, // operator panel: conversation switches + 30 s refresh per open tab; used fail-closed because the route proxies token checks to Chatwoot
+  // Phase 104: the driver app's API. A signed-in route is limited twice, by address (the plain key) and by session
+  // ('#session'). The numbers for addresses are generous because a mobile operator puts many phones behind one address.
+  // Sign-in by code reuses the cabinet's keys above, so web and app share one guessing budget.
+  '/api/driver/v1/auth/verify#demo':          30, // Phase 104: tries per demo address per hour (see WINDOWS_MS)
+  '/api/driver/v1/auth/sign-out':             30, // Phase 104
+  '/api/driver/v1/meta':                      60, // Phase 104: no session
+  '/api/driver/v1/read':                     200, // Phase 104: all signed-in reads
+  '/api/driver/v1/read#session':              60,
+  '/api/driver/v1/offers/respond':           100, // Phase 104
+  '/api/driver/v1/offers/respond#session':    20,
+  '/api/driver/v1/trips/actions':            120, // Phase 104
+  '/api/driver/v1/trips/actions#session':     30,
+  '/api/driver/v1/trips/position':           120, // Phase 104
+  '/api/driver/v1/trips/position#session':    30,
 }
 
 /**
@@ -61,6 +75,7 @@ const LIMITS: Record<string, number> = {
 const WINDOWS_MS: Record<string, number> = {
   '/api/custom-tour#ack': 24 * 60 * 60 * 1000,
   '/api/driver/cabinet/request-code#email': 10 * 60 * 1000, // Phase 94 (research Pitfall 7)
+  '/api/driver/v1/auth/verify#demo': 60 * 60 * 1000, // Phase 104: the demo code does not change, so count per hour
 }
 
 export interface RateLimitResult {

@@ -1,8 +1,49 @@
-import { NextResponse } from 'next/server'
+import { after } from 'next/server'
+import { createSupabaseServiceClient } from '@/lib/supabase'
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
+import { enforceMaxBody } from '@/lib/request-guards'
+import { sendDriverLoginCodeEmail } from '@/lib/email'
+import { issueLoginCode, normalizeDriverEmail, sha256Hex } from '@/lib/driver-cabinet/auth'
+import { apiError, apiJson, withApiHeaders } from '@/lib/driver-api/http'
+import { requestCodeSchema } from '@/shared/driver-api'
 
-// Phase 104 plan 104-03: placeholder while the end-to-end test is red.
+/**
+ * Phase 104 plan 104-03 (API-01): the app's twin of the cabinet's request-code route.
+ *
+ * Every well-formed address gets the identical 200 { ok: true }: an unknown or disabled one creates no row and sends
+ * no email, and the email is sent inside after() so the answer time does not depend on whether the address exists.
+ * The two limit keys are the cabinet's own and fail closed, so web and app share one budget. The address is never
+ * logged. No session is needed: this is how one is asked for.
+ */
 export const dynamic = 'force-dynamic'
 
-export async function POST(_request: Request) {
-  return NextResponse.json({ error: 'not_implemented' }, { status: 501 })
+export async function POST(request: Request) {
+  const tooBig = enforceMaxBody(request, 1_000)
+  if (tooBig) return withApiHeaders(tooBig)
+
+  const ip = await checkRateLimit('/api/driver/cabinet/request-code', getClientIp(request), { failClosed: true })
+  if (!ip.allowed) return apiError('rate_limited', 429)
+
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return apiError('invalid_json', 400)
+  }
+
+  const parsed = requestCodeSchema.safeParse(body)
+  if (!parsed.success) return apiError('invalid_email', 400)
+  const email = normalizeDriverEmail(parsed.data.email)
+
+  const perEmail = await checkRateLimit('/api/driver/cabinet/request-code#email', sha256Hex(email), { failClosed: true })
+  if (!perEmail.allowed) return apiError('rate_limited', 429)
+
+  const issued = await issueLoginCode(createSupabaseServiceClient(), email)
+  if (issued) {
+    after(async () => {
+      await sendDriverLoginCodeEmail({ to: issued.to, code: issued.code })
+    })
+  }
+
+  return apiJson({ ok: true })
 }

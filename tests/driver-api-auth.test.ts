@@ -194,3 +194,251 @@ describe('driver API: code, token, offers (API-01, API-03)', () => {
     expect(h.cookiesRead).not.toHaveBeenCalled()
   })
 })
+
+describe('asking for a code and sending it back (API-01)', () => {
+  it('unknown and disabled addresses get the byte-identical answer, no row, no email', async () => {
+    const invited = await reqCode(INVITED_EMAIL)
+    const invitedBody = await invited.text()
+    db.tables.driver_login_codes.length = 0
+    h.sendCode.mockClear()
+
+    for (const email of ['nobody@example.com', 'off@example.com']) {
+      const res = await reqCode(email)
+      expect(res.status).toBe(invited.status)
+      expect(await res.text()).toBe(invitedBody)
+      expectApiHeaders(res)
+    }
+    expect(h.sendCode).not.toHaveBeenCalled()
+    expect(db.tables.driver_login_codes).toHaveLength(0)
+  })
+
+  it('both sign-in routes spend the cabinet limit keys, fail-closed', async () => {
+    await signIn()
+    const closed = { failClosed: true }
+    expect(h.checkRateLimit).toHaveBeenCalledWith('/api/driver/cabinet/request-code', '203.0.113.7', closed)
+    expect(h.checkRateLimit).toHaveBeenCalledWith(
+      '/api/driver/cabinet/request-code#email',
+      sha256Hex(INVITED_EMAIL.toLowerCase()),
+      closed,
+    )
+    expect(h.checkRateLimit).toHaveBeenCalledWith('/api/driver/cabinet/verify', '203.0.113.7', closed)
+  })
+
+  it('a denied limit is 429 rate_limited: no code, no email, no session', async () => {
+    h.checkRateLimit.mockResolvedValue({ allowed: false })
+    for (const res of [await reqCode(INVITED_EMAIL), await reqVerify(INVITED_EMAIL, '123456')]) {
+      expect(res.status).toBe(429)
+      expect(await res.json()).toEqual({ error: 'rate_limited' })
+      expectApiHeaders(res)
+    }
+    expect(h.sendCode).not.toHaveBeenCalled()
+    expect(db.calls).toHaveLength(0)
+  })
+
+  it('wrong code is wrong_code, a dead one is code_expired, neither makes a session', async () => {
+    await reqCode(INVITED_EMAIL)
+    const wrong = lastCode() === '000000' ? '000001' : '000000'
+    const first = await reqVerify(INVITED_EMAIL, wrong)
+    expect(first.status).toBe(400)
+    expect(await first.json()).toEqual({ error: 'wrong_code' })
+
+    db.tables.driver_login_codes[0].expires_at = new Date(Date.now() - 1000).toISOString()
+    const dead = await reqVerify(INVITED_EMAIL, lastCode())
+    expect(dead.status).toBe(400)
+    expect(await dead.json()).toEqual({ error: 'code_expired' })
+    expectApiHeaders(dead)
+    expect(db.tables.driver_sessions).toHaveLength(0)
+  })
+
+  it('a session that cannot be written is 503 unavailable, and the code is used up', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await reqCode(INVITED_EMAIL)
+    db.failWritesOn.add('driver_sessions')
+    const res = await reqVerify(INVITED_EMAIL, lastCode())
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'unavailable' })
+
+    db.failWritesOn.clear()
+    const again = await reqVerify(INVITED_EMAIL, lastCode())
+    expect(await again.json()).toEqual({ error: 'code_expired' })
+  })
+
+  it('bad bodies are refused: not JSON, a bad address, an unknown key', async () => {
+    const notJson = await requestCode(post('/api/driver/v1/auth/request-code', 'not json{'))
+    expect(notJson.status).toBe(400)
+    expect(await notJson.json()).toEqual({ error: 'invalid_json' })
+
+    const bad = await reqCode('not-an-email')
+    expect(await bad.json()).toEqual({ error: 'invalid_email' })
+
+    const extra = await verify(
+      post('/api/driver/v1/auth/verify', { email: INVITED_EMAIL, code: '123456', remember: true }),
+    )
+    expect(extra.status).toBe(400)
+    expect(await extra.json()).toEqual({ error: 'invalid_payload' })
+    expect(db.tables.driver_login_codes).toHaveLength(0)
+  })
+
+  it('an oversized body is 413 and still carries the API headers', async () => {
+    for (const route of [requestCode, verify]) {
+      const res = await route(
+        post('/api/driver/v1/auth/verify', '{}', { ...APP_HEADERS, 'content-length': '5000' }),
+      )
+      expect(res.status).toBe(413)
+      expectApiHeaders(res)
+    }
+  })
+})
+
+describe('only the token opens the API (API-01)', () => {
+  async function refused(headers: Record<string, string>) {
+    const res = await reqOffers(headers)
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: 'unauthorized' })
+    expectApiHeaders(res)
+  }
+
+  it('no Authorization header: 401', async () => {
+    await refused(APP_HEADERS)
+  })
+
+  it('a valid cabinet cookie without the header: 401, and the cookie is never read', async () => {
+    const { token } = await createDriverSession(db.client as never, DRIVER_ID)
+    h.cookieJar.set(DRIVER_SESSION_COOKIE, token)
+    await refused({ ...APP_HEADERS, Cookie: `${DRIVER_SESSION_COOKIE}=${token}` })
+    expect(h.cookiesRead).not.toHaveBeenCalled()
+  })
+
+  it('a cabinet session token sent as Bearer: 401', async () => {
+    const { token } = await createDriverSession(db.client as never, DRIVER_ID)
+    expect(db.tables.driver_sessions[0].client).toBe('web')
+    await refused(bearer(token))
+  })
+
+  it('another scheme, a short token or a second word: 401 without asking the database', async () => {
+    const token = await signIn()
+    db.calls.length = 0
+    for (const value of [`Basic ${token}`, `Bearer ${token.slice(1)}`, `Bearer ${token} x`, token]) {
+      await refused({ Authorization: value })
+    }
+    expect(db.calls).toHaveLength(0)
+  })
+
+  it('the scheme is accepted in any letter case', async () => {
+    const token = await signIn()
+    expect((await reqOffers({ Authorization: `bEaReR ${token}` })).status).toBe(200)
+  })
+
+  it('the offers of the signed-in driver only', async () => {
+    await reqCode('other@example.com')
+    const res = await reqVerify('other@example.com', lastCode())
+    const { token } = (await res.json()) as { token: string }
+    expect(await (await reqOffers(bearer(token))).json()).toEqual({ offers: [] })
+  })
+})
+
+describe('limits of a signed-in route', () => {
+  it('by address first, then by session', async () => {
+    const token = await signIn()
+    const sessionId = db.tables.driver_sessions[0].id as string
+    h.checkRateLimit.mockClear()
+    await reqOffers(bearer(token))
+    expect(h.checkRateLimit.mock.calls).toEqual([
+      ['/api/driver/v1/read', '203.0.113.7'],
+      ['/api/driver/v1/read#session', sessionId],
+    ])
+  })
+
+  it('denied by address: 429 before the session is looked up', async () => {
+    const token = await signIn()
+    db.calls.length = 0
+    h.checkRateLimit.mockResolvedValue({ allowed: false })
+    const res = await reqOffers(bearer(token))
+    expect(res.status).toBe(429)
+    expect(await res.json()).toEqual({ error: 'rate_limited' })
+    expectApiHeaders(res)
+    expect(db.calls).toHaveLength(0)
+  })
+
+  it('denied by session: 429, no offers read', async () => {
+    const token = await signIn()
+    db.calls.length = 0
+    h.checkRateLimit.mockResolvedValueOnce({ allowed: true }).mockResolvedValueOnce({ allowed: false })
+    const res = await reqOffers(bearer(token))
+    expect(res.status).toBe(429)
+    expect(db.calls.map((c) => c.table)).not.toContain('driver_assignments')
+  })
+})
+
+describe('the demo driver (O-5)', () => {
+  it('sees no fee and no TEST mark', async () => {
+    seed({ is_demo: true, is_test: true })
+    db.tables.bookings[0].is_test = true
+    const token = await signIn()
+    const body = await (await reqOffers(bearer(token))).json()
+    expect(body.offers).toHaveLength(1)
+    expect(body.offers[0].feeLabel).toBeNull()
+    expect(body.offers[0].isTest).toBe(false)
+  })
+
+  it('a test driver who is not the demo one sees both', async () => {
+    db.tables.bookings[0].is_test = true
+    const token = await signIn()
+    const body = await (await reqOffers(bearer(token))).json()
+    expect(body.offers[0].feeLabel).not.toBeNull()
+    expect(body.offers[0].isTest).toBe(true)
+  })
+})
+
+describe('the app version (API-07, O-8)', () => {
+  it.each([
+    ['missing', {}],
+    ['malformed', { [APP_PLATFORM_HEADER]: 'ios', [APP_VERSION_HEADER]: 'beta', [APP_BUILD_HEADER]: '1' }],
+    ['longer than the column', { ...APP_HEADERS, [APP_VERSION_HEADER]: '1000000000.1000000000.1' }],
+  ])('a %s client version signs in and stores no version', async (_name, headers) => {
+    const token = await signIn(headers as Record<string, string>)
+    expect(db.tables.driver_sessions[0].app_version).toBeNull()
+    expect((await reqOffers({ ...(headers as Record<string, string>), Authorization: `Bearer ${token}` })).status).toBe(200)
+  })
+
+  it('an old client version is not refused', async () => {
+    vi.stubEnv('DRIVER_APP_MIN_IOS', '9.0.0')
+    const token = await signIn()
+    const res = await reqOffers(bearer(token))
+    expect(res.status).toBe(200)
+    expect(res.headers.get(MIN_APP_IOS_HEADER)).toBe('9.0.0')
+  })
+
+  it('the minimum comes from the settings, per platform; anything else is 1.0.0', async () => {
+    vi.stubEnv('DRIVER_APP_MIN_IOS', '2.1.0\\n')
+    vi.stubEnv('DRIVER_APP_MIN_ANDROID', 'latest')
+    const res = await reqOffers(APP_HEADERS)
+    expect(res.status).toBe(401)
+    expect(res.headers.get(MIN_APP_IOS_HEADER)).toBe('2.1.0')
+    expect(res.headers.get(MIN_APP_ANDROID_HEADER)).toBe('1.0.0')
+  })
+})
+
+describe('the shared contract', () => {
+  it('requests are strict', () => {
+    expect(requestCodeSchema.safeParse({ email: ' a@example.com ' }).data).toEqual({ email: 'a@example.com' })
+    expect(requestCodeSchema.safeParse({ email: 'a@example.com', x: 1 }).success).toBe(false)
+    expect(requestCodeSchema.safeParse({ email: 'a@example.com\r\nBcc: b@example.com' }).success).toBe(false)
+    expect(requestCodeSchema.safeParse({ email: `${'a'.repeat(250)}@example.com` }).success).toBe(false)
+    for (const code of ['123456', '12345678', '1234567890']) {
+      expect(verifyCodeSchema.safeParse({ email: 'a@example.com', code }).success).toBe(true)
+    }
+    for (const code of ['12345', '12345678901', '12345a']) {
+      expect(verifyCodeSchema.safeParse({ email: 'a@example.com', code }).success).toBe(false)
+    }
+  })
+
+  it('answers are tolerant: an unknown key is accepted', async () => {
+    const token = await signIn()
+    const body = await (await reqOffers(bearer(token))).json()
+    body.offers[0].seatKind = 'new field'
+    body.serverNote = 'new field'
+    expect(offersResponseSchema.safeParse(body).success).toBe(true)
+    expect(apiErrorSchema.safeParse({ error: 'a_new_word', retryAfter: 3 }).success).toBe(true)
+  })
+})
