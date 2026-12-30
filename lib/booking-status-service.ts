@@ -7,6 +7,7 @@ import { deactivateBookingPaymentLink } from '@/lib/stripe-payment-links'
 import { PENDING_PARTNER_CANCEL_MESSAGE, VALID_TRANSITIONS, isPendingPartnerReservation } from '@/lib/booking-transitions'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 import { isPartnerBooking } from '@/lib/booking-status'
+import { isTestBooking } from '@/lib/gnet-test-flag'
 import { emitBookingCompleted } from '@/lib/booking-events'
 import { buildPolicyBlockHtml } from '@/lib/payments/emails/policy-block'
 
@@ -284,7 +285,12 @@ export async function advanceBookingStatus(
   // D-11: Only fire email when status actually changed. Partner (GNet) passengers are the
   // partner's clients: their address is the partner's or a noreply@gnet.local placeholder, so
   // no confirmed / cancelled / post-trip email goes to them (WR-03).
-  if (previousStatus !== to && !isPartnerBooking(current as { booking_source?: string | null })) {
+  // Phase 104 (O-7): nor to the client of any test booking. Only is_test stored as true counts.
+  if (
+    previousStatus !== to &&
+    !isPartnerBooking(current as { booking_source?: string | null }) &&
+    !isTestBooking(current)
+  ) {
     // D-12: Check notification_flags from pricing_globals
     const { data: flagsRow } = await supabase
       .from('pricing_globals')
@@ -408,7 +414,8 @@ export interface CancelNotice {
  * after its refund or release succeeded). Rendered through the payment email renderer in the booking's language and
  * delivered once per ledger key `email:cancelled:<bookingId>`. The notification flag `cancelled` still silences it, and
  * partner passengers get none. An `unpaid` row is an abandoned checkout the client never completed, so it gets none
- * either. Never throws into the caller: the cancel stands.
+ * either. Phase 104 (O-7): the client of a test booking gets none; the row handed in must carry is_test. Never throws
+ * into the caller: the cancel stands.
  */
 export function scheduleCancelRouteEmail(
   booking: Record<string, unknown>,
@@ -418,6 +425,7 @@ export function scheduleCancelRouteEmail(
   const recipient = booking.client_email
   if (typeof recipient !== 'string' || !recipient) return
   if (previousStatus === 'unpaid' || isPartnerBooking(booking as { booking_source?: string | null })) return
+  if (isTestBooking(booking)) return
 
   after(async () => {
     try {

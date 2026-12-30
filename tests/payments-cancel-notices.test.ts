@@ -78,10 +78,9 @@ function driverFlagQuery() {
  * the cancel path forgets to read is missing here as well.
  */
 function namedColumnsQuery(table: string) {
-  type Result = { data: unknown }
   type Loose = {
     select: (columns?: string) => unknown
-    then: (onfulfilled?: (value: Result) => unknown, onrejected?: (reason: unknown) => unknown) => PromiseLike<unknown>
+    then: (onfulfilled?: (value: unknown) => unknown, onrejected?: (reason: unknown) => unknown) => PromiseLike<unknown>
   }
   const query = world.db.client.from(table) as unknown as Loose
   const select = query.select.bind(query)
@@ -95,8 +94,11 @@ function namedColumnsQuery(table: string) {
     names = columns && columns !== '*' ? columns.split(',').map((c) => c.trim()) : null
     return select(columns)
   }
-  query.then = (onfulfilled, onrejected) =>
-    then((result) => ({ ...result, data: pick(result.data) })).then(onfulfilled, onrejected)
+  const narrow = (result: unknown) => {
+    const { data, ...rest } = result as { data: unknown }
+    return { ...rest, data: pick(data) }
+  }
+  query.then = (onfulfilled, onrejected) => then(narrow).then(onfulfilled, onrejected)
   return query
 }
 
@@ -478,7 +480,7 @@ describe('D-09: the driver cancel mail and the test flags', () => {
   }
   const driverLogged = () => emailLog.has(`${ID}|driver_cancelled|${DRIVER_EMAIL}`)
 
-  it('a test booking with a real driver: no driver mail, everything else of the cancel as before', async () => {
+  it('a test booking with a real driver: no driver mail and no client mail, the rest of the cancel as before', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     seed({ is_test: true })
 
@@ -489,7 +491,8 @@ describe('D-09: the driver cancel mail and the test flags', () => {
     expect(sentTo(DRIVER_EMAIL)).toHaveLength(0)
     expect(driverLogged()).toBe(false)
     expect(world.driverFlagReads).toEqual(['drv-1'])
-    expect(sentTo(CLIENT_EMAIL)).toHaveLength(1)
+    // Phase 104 (O-7): the client of a test booking is no longer mailed; up to Phase 103 he was.
+    expect(sentTo(CLIENT_EMAIL)).toHaveLength(0)
     expect(mockAlert).toHaveBeenCalledTimes(1)
     expect(mockAlert.mock.calls[0][0]).toBe('fee_decision_needed')
     expect(log).toHaveBeenCalledWith(`[cancel] driver notice skipped booking=${ID} code=test_booking_real_driver`)

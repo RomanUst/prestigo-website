@@ -102,9 +102,11 @@ function statusAllowsCancel(status: string, isClient: boolean): boolean {
   return !(isClient && status === 'on_board')
 }
 
+// Phase 104 (O-7): is_test is read for the client email guard in scheduleCancelRouteEmail, which sees only the columns
+// named here; without it a test booking's client would be mailed.
 const BOOKING_COLUMNS =
   'id, status, payment_intent_id, outbound_amount_czk, return_amount_czk, payment_mode, payment_state, ' +
-  'payment_currency, payment_amount_minor, booking_reference, booking_source, amount_eur, amount_czk, ' +
+  'payment_currency, payment_amount_minor, booking_reference, booking_source, is_test, amount_eur, amount_czk, ' +
   'client_first_name, client_last_name, client_email, origin_address, destination_address, vehicle_class, ' +
   'pickup_date, pickup_time, hold_payment_intent_id, hold_amount_minor, hold_attempts, recovery_link_id, ' +
   'recovery_link_url, captured_amount_minor, payment_lease_until, cancel_policy, cancel_policy_version, trip_type, ' +
