@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { requireDriver } from '@/lib/driver-cabinet/auth'
 import { resolveCabinetRide } from '@/lib/driver-cabinet/ride-detail'
+import { noteSeenOnWeb, readingFrom } from '@/lib/driver-alerts/web-seen'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import ClosedRideView from '@/components/driver/ClosedRideView'
 import InvalidTripLinkView from '@/app/(internal)/driver/trip/[token]/InvalidTripLinkView'
@@ -11,7 +12,8 @@ import TripScreenForToken from '@/app/(internal)/driver/trip/[token]/TripScreenF
 // Phase 94 plan 94-07 (DCAB-05, DCAB-09; D-01, D-12): one ride of the signed-in driver. Per request (reads the session
 // cookie), gated by this page itself (a layout is not a gate, Pitfall 4). The URL holds the assignment id only; the
 // trip token stays on the server and reaches the browser only the way the token page already does, for the existing
-// token-gated step routes. This page and its resolver never write.
+// token-gated step routes. This page and its resolver never write a trip: the one thing it records, after the answer, is
+// that the driver has seen the alerts about this ride (Phase 106).
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
@@ -31,7 +33,10 @@ export default async function DriverRideDetailPage({ params }: PageProps) {
   const parsedId = z.string().uuid().safeParse(assignmentId)
   if (!parsedId.success) return <InvalidTripLinkView cabinetBackHref="/driver/rides" />
 
+  const loadedAtMs = readingFrom()
   const ride = await resolveCabinetRide(createSupabaseServiceClient(), driverId, parsedId.data)
+
+  if (ride.kind === 'trip' || ride.kind === 'closed') await noteSeenOnWeb(driverId, [parsedId.data], loadedAtMs)
 
   if (ride.kind === 'trip') {
     return <TripScreenForToken token={ride.tripToken} backHref="/driver/rides" showDriverFee />

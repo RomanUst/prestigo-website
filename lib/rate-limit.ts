@@ -66,6 +66,10 @@ const LIMITS: Record<string, number> = {
   '/api/driver/v1/trips/actions#session':     30,
   '/api/driver/v1/trips/position':           120, // Phase 104
   '/api/driver/v1/trips/position#session':    30,
+  '/api/driver/v1/device':                   100, // Phase 106: the phone registers on every start
+  '/api/driver/v1/device#session':            10,
+  '/api/driver/v1/alerts/seen':              120, // Phase 106
+  '/api/driver/v1/alerts/seen#session':       30,
 }
 
 /**

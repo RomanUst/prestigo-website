@@ -19,7 +19,8 @@ export default function CabinetRefresh() {
     const onVisibility = () => {
       if (visible()) router.refresh()
     }
-    const onOnline = () => router.refresh()
+    // A hidden tab must not refresh: what the server renders counts as seen by the driver (Phase 106).
+    const onOnline = onVisibility
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('online', onOnline)
     return () => {
