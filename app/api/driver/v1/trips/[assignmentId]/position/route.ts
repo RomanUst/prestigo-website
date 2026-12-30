@@ -5,6 +5,7 @@ import { requireAppDriver } from '@/lib/driver-api/guard'
 import { apiError } from '@/lib/driver-api/http'
 import { findOwnedAssignment } from '@/lib/driver-api/ownership'
 import {
+  demoPositionReply,
   MAX_POSITION_BODY_BYTES,
   positionReply,
   readCappedBody,
@@ -25,6 +26,9 @@ import {
  *
  * Order: arrival time, declared size, guard (its limiter fails open after 1.5 s, as on the web), switch, ownership,
  * capped read, JSON, schema, gate, relay, answer.
+ *
+ * The demo driver of the store reviewers (O-6) skips the switch and stops after the schema: see demoPositionReply in
+ * lib/driver-api/position.ts. The review notes of Phase 107 must say that demo positions are thrown away.
  */
 export const dynamic = 'force-dynamic'
 // Worst path: 3 s of limiter (two checks), 2 s body and 2 s gate, then after the answer 8 s send, 2 s outcome and 2 s
@@ -45,10 +49,11 @@ export async function POST(request: Request, ctx: { params: Promise<{ assignment
     limiterBudgetMs: LIMITER_BUDGET_MS,
   })
   if (!gate.ok) return gate.response
-  const { driverId } = gate.session
+  const { driverId, isDemo } = gate.session
 
-  // Off means off before anything that costs: no read of the trip, no body, no gate.
-  if (!isGnetPositionEnabled()) return sayPosition('unavailable')
+  // Off means off before anything that costs: no read of the trip, no body, no gate. A demo ride does not depend on the
+  // switch: it sends nothing anywhere, and a store reviewer must be able to see the location prompt while it is off.
+  if (!isDemo && !isGnetPositionEnabled()) return sayPosition('unavailable')
 
   const { assignmentId } = await ctx.params
   const found = await findOwnedAssignment(gate.supabase, driverId, assignmentId)
@@ -72,6 +77,9 @@ export async function POST(request: Request, ctx: { params: Promise<{ assignment
   const parsed = positionBodySchema.safeParse(raw)
   if (!parsed.success) return apiError('invalid_payload', 400)
   const body = parsed.data
+
+  // The demo driver's position ends here (O-6): checked like any other, then forgotten. No gate, no relay, no write.
+  if (isDemo) return demoPositionReply(gate.supabase, tripToken)
 
   const reported = await reportPosition(gate.supabase, tripToken, 'state' in body ? body.state : 'position')
 

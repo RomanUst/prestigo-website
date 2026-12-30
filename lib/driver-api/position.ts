@@ -5,11 +5,14 @@
 // source, window, pacing) are in the database function both of them call, and tests/driver-api-position.test.ts runs
 // both routes on the same answers of it, so a drift turns red.
 //
+// The one addition is the demo ride (O-6), which never reaches the gate.
+//
 // Nothing here stores or logs a position. A log line is the tag and a short reason.
 
 import type { NextResponse } from 'next/server'
 import type { createSupabaseServiceClient } from '@/lib/supabase'
-import type { PositionAnswer } from '@/lib/gnet-position-rules'
+import { isPositionWindowStatus, type PositionAnswer } from '@/lib/gnet-position-rules'
+import { hasTripIdentity, loadDriverTripForStep } from '@/lib/driver-trip-step'
 import { within } from '@/lib/driver-api/guard'
 import { apiError, apiJson } from '@/lib/driver-api/http'
 
@@ -116,4 +119,31 @@ function gateReply(answer: GateAnswer | null) {
 
 export function positionReply(reported: PositionReport): NextResponse {
   return 'failure' in reported ? failureReply(reported.failure) : gateReply(reported.data as GateAnswer | null)
+}
+
+/**
+ * A demo ride (O-6): the answer a partner trip would get for its stage, and the position is thrown away. Nothing is
+ * stored, nothing is sent to anyone and the gate is not asked. It exists so that a store reviewer can reach the
+ * location prompt, which the app shows while a trip is on the way or at the pickup.
+ *
+ * THE REVIEW NOTES OF PHASE 107 MUST SAY THIS: a demo ride asks for location and the server throws the positions away.
+ *
+ * The caller decides "demo" by the session (the demo driver of the sign-in), never by a flag read here, so no failed
+ * read can send a demo position on; the database rule of migration 126 keeps the demo driver on demo rides only.
+ * The identity rule is the one of the other trip routes, because no gate checks it here.
+ */
+export async function demoPositionReply(
+  supabase: ReturnType<typeof createSupabaseServiceClient>,
+  tripToken: string,
+): Promise<NextResponse> {
+  try {
+    // One read: the stage of the ride and whose it is. Ownership has just passed, so no trip means a failed read.
+    const trip = await loadDriverTripForStep(supabase, tripToken)
+    if (!trip) return unavailableError()
+    if (!hasTripIdentity(trip)) return apiError('not_available', 409)
+    return sayPosition(isPositionWindowStatus(trip.booking.status) ? 'accepted' : 'closed')
+  } catch {
+    console.error('[driver-api/position] demo ride read failed reason=thrown')
+    return unavailableError()
+  }
 }
