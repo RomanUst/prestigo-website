@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { haversineDistanceKm } from '@/lib/geo-distance'
 import { CENTRE_RADIUS_KM, PRAGUE_CENTRE, START_LEAD_MINUTES } from '@/lib/start-gate'
-import { latestCheckValues, loadMigration } from './helpers/latest-migration'
+import { latestCheckValues, latestFunctionDefinition, loadMigration } from './helpers/latest-migration'
 
 // Phase 104, plans 104-03 and 104-05: comment-stripped text contract of migration 126 (the driver app's API).
 // Nothing here touches a database; the live proof is plan 104-13 (apply and smoke on staging) and plan 104-14 (two
@@ -700,6 +700,68 @@ describe('126 section 6: a ride is fresh right after it is renewed, at any time 
     expect(pickupAt(slot('ready').pickup ?? "date_trunc('minute', v_now + interval '999 hours')", now) - now).toBeLessThan(
       START_LEAD_MINUTES * MINUTE,
     )
+  })
+})
+
+describe('126 section 7: the purge of GNet test reservations knows the new table (T-104-18)', () => {
+  const PURGE = '122_gnet_purge_exchange_log.sql'
+  const before = (name: string) => norm(bodyIn(tryLoad(PURGE), name))
+  const scan = () => norm(latestFunctionDefinition('gnet_test_purge_scan').text)
+  const remove = () => norm(latestFunctionDefinition('gnet_test_purge_delete').text)
+
+  /** `text` without one occurrence of each addition, which must be there exactly once. */
+  function without(text: string, additions: Array<[string, string]>): string {
+    return additions.reduce((rest, [added, instead]) => {
+      expect(rest.split(added).length - 1, added).toBe(1)
+      return rest.replace(added, instead)
+    }, text)
+  }
+
+  const DELETE = 'DELETE FROM public.driver_app_actions aa WHERE aa.booking_id = ANY (v_ids);'
+
+  it('lists the table among the children of a booking and of an assignment, and its booking column', () => {
+    const list = (variable: string) =>
+      new RegExp(`${variable} text\\[\\] := ARRAY\\[([^\\]]*)\\]`).exec(scan())?.[1] ?? ''
+    expect(list('v_booking_children')).toContain("'driver_app_actions'")
+    expect(list('v_assignment_children')).toContain("'driver_app_actions'")
+    expect(list('v_booking_columns')).toContain("'driver_app_actions.booking_id'")
+    expect(list('v_gnet_children')).not.toContain('driver_app_actions')
+  })
+
+  it('removes its rows by booking before the assignments they point at', () => {
+    const text = remove()
+    expect(text).toContain(`${DELETE} DELETE FROM public.driver_assignments d WHERE d.booking_id = ANY (v_ids);`)
+  })
+
+  it('changes nothing else in the scan of migration 122', () => {
+    expect(before('gnet_test_purge_scan')).not.toBe('')
+    expect(
+      without(fn('gnet_test_purge_scan'), [
+        ["'gnet_partner_events', 'driver_app_actions' ]; v_assignment_children", "'gnet_partner_events' ]; v_assignment_children"],
+        ["ARRAY['booking_stop_marks', 'gnet_partner_events', 'driver_app_actions'];", "ARRAY['booking_stop_marks', 'gnet_partner_events'];"],
+        ["'gnet_partner_events.booking_id', 'driver_app_actions.booking_id' ];", "'gnet_partner_events.booking_id' ];"],
+      ]),
+    ).toBe(before('gnet_test_purge_scan'))
+  })
+
+  it('changes nothing else in the removal of migration 122', () => {
+    expect(before('gnet_test_purge_delete')).not.toBe('')
+    expect(without(fn('gnet_test_purge_delete'), [[`${DELETE} `, '']])).toBe(before('gnet_test_purge_delete'))
+  })
+
+  it('keeps the scan from service_role and the removal for it', () => {
+    expect(flat).toContain(
+      'REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_scan() FROM PUBLIC, anon, authenticated, service_role;',
+    )
+    expect(flat).not.toMatch(/GRANT [^;]*gnet_test_purge_scan/)
+    expect(flat).toContain(
+      'REVOKE EXECUTE ON FUNCTION public.gnet_test_purge_delete(integer, text, text) FROM PUBLIC, anon, authenticated; ' +
+        'GRANT EXECUTE ON FUNCTION public.gnet_test_purge_delete(integer, text, text) TO service_role;',
+    )
+  })
+
+  it('says why in the file', () => {
+    expect(tryRead(FILE)).toMatch(/^--.*refuses every (purge|run)/m)
   })
 })
 

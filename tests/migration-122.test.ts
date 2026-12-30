@@ -821,7 +821,8 @@ describe('the detector of new booking references', () => {
 describe('122 scan: the allow-list guard reads every migration from 116 on (WR-01)', () => {
   // Booking id columns that a migration written AFTER the apply of 122 creates. Such a migration re-creates the scan
   // with a longer list; the parity cases above stay on the text of 122.
-  const BOOKING_ID_COLUMNS_AFTER_APPLY: string[] = []
+  // driver_app_actions.booking_id: migration 126 (the action record of the driver app).
+  const BOOKING_ID_COLUMNS_AFTER_APPLY: string[] = ['driver_app_actions.booking_id']
 
   const files = readdirSync(join(process.cwd(), 'supabase', 'migrations'))
     .filter((f) => f.endsWith('.sql') && Number(f.split('_')[0]) >= 116)
