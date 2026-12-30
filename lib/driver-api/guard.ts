@@ -7,28 +7,14 @@ import type { NextResponse } from 'next/server'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 import { enforceMaxBody } from '@/lib/request-guards'
-import {
-  APP_BUILD_HEADER,
-  APP_PLATFORM_HEADER,
-  APP_VERSION_HEADER,
-  clientInfoSchema,
-  type ClientInfo,
-} from '@/shared/driver-api'
 import { findAppSession, type AppSession, type AppSessionLookup } from '@/lib/driver-api/auth'
 import { apiError, withApiHeaders } from '@/lib/driver-api/http'
 import type { DriverApiLimitKey } from '@/lib/driver-api/config'
 
-const DEFAULT_MAX_BODY = 1_000
+// Lives beside the session, which also reads it; routes take it from here.
+export { clientInfoFrom } from '@/lib/driver-api/auth'
 
-/** The build that is talking, from its three headers; null when any of them is missing or malformed. */
-export function clientInfoFrom(request: Request): ClientInfo | null {
-  const parsed = clientInfoSchema.safeParse({
-    platform: request.headers.get(APP_PLATFORM_HEADER),
-    appVersion: request.headers.get(APP_VERSION_HEADER),
-    buildNumber: request.headers.get(APP_BUILD_HEADER),
-  })
-  return parsed.success ? parsed.data : null
-}
+const DEFAULT_MAX_BODY = 1_000
 
 export type AppDriverGate =
   | { ok: true; supabase: ReturnType<typeof createSupabaseServiceClient>; session: AppSession }

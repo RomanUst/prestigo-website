@@ -10,8 +10,14 @@
 
 import { randomBytes } from 'node:crypto'
 import { isDriverSessionTokenShape, sha256Hex } from '@/lib/driver-cabinet/auth'
-import { APP_SESSION_IDLE_MS } from '@/lib/driver-api/config'
-import type { ClientInfo } from '@/shared/driver-api'
+import { APP_SESSION_IDLE_MS, APP_SESSION_TOUCH_MS } from '@/lib/driver-api/config'
+import {
+  APP_BUILD_HEADER,
+  APP_PLATFORM_HEADER,
+  APP_VERSION_HEADER,
+  clientInfoSchema,
+  type ClientInfo,
+} from '@/shared/driver-api'
 
 // Minimal structural type of the service client: the tests pass an in-memory stand-in.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,6 +38,16 @@ const APP_VERSION_MAX = 20
 
 function storedVersion(client: ClientInfo | null): string | null {
   return client && client.appVersion.length <= APP_VERSION_MAX ? client.appVersion : null
+}
+
+/** The build that is talking, from its three headers; null when any of them is missing or malformed. */
+export function clientInfoFrom(request: Request): ClientInfo | null {
+  const parsed = clientInfoSchema.safeParse({
+    platform: request.headers.get(APP_PLATFORM_HEADER),
+    appVersion: request.headers.get(APP_VERSION_HEADER),
+    buildNumber: request.headers.get(APP_BUILD_HEADER),
+  })
+  return parsed.success ? parsed.data : null
 }
 
 /** The token of an Authorization header: the Bearer scheme in any letter case, then one 43-character token. */
@@ -69,14 +85,46 @@ interface SessionRow {
   drivers: { cabinet_enabled: boolean; is_demo?: boolean | null } | null
 }
 
-function lookupFailed(code: unknown): AppSessionLookup {
-  console.error(`[driver-api/auth] session lookup failed code=${typeof code === 'string' ? code : 'unknown'}`)
+function lookupFailed(code: string): AppSessionLookup {
+  console.error(`[driver-api/auth] session lookup failed code=${code}`)
   return { kind: 'error' }
+}
+
+const errorCode = (error: unknown): string => {
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === 'string' ? code : 'unknown'
+}
+
+/**
+ * The sliding end (O-1): a use more than an hour after the last extension moves the end to 90 days from now. Two
+ * requests at once may both write, with the same values. A failed write is logged and never changes the answer: the
+ * session is still good until its stored end.
+ */
+async function extendSession(supabase: ServiceClient, row: SessionRow, request: Request): Promise<void> {
+  const now = Date.now()
+  const last = row.last_seen_at ? Date.parse(row.last_seen_at) : Number.NaN
+  if (now - last <= APP_SESSION_TOUCH_MS) return
+
+  const version = storedVersion(clientInfoFrom(request))
+  try {
+    const { error } = await supabase
+      .from('driver_sessions')
+      .update({
+        last_seen_at: new Date(now).toISOString(),
+        expires_at: new Date(now + APP_SESSION_IDLE_MS).toISOString(),
+        ...(version ? { app_version: version } : {}),
+      })
+      .eq('id', row.id)
+    if (error) console.error(`[driver-api/auth] session extend failed code=${errorCode(error)}`)
+  } catch {
+    console.error('[driver-api/auth] session extend failed code=thrown')
+  }
 }
 
 /**
  * The signed-in driver of this request. Checked on every call: the session exists, is an app session, has not reached
- * its end, and the driver is still enabled, so disabling a driver cuts the app off on the very next request.
+ * its end, and the driver is still enabled, so disabling a driver cuts the app off on the very next request. A good
+ * session is extended by its use.
  */
 export async function findAppSession(supabase: ServiceClient, request: Request): Promise<AppSessionLookup> {
   const token = bearerFrom(request.headers.get('authorization'))
@@ -90,18 +138,35 @@ export async function findAppSession(supabase: ServiceClient, request: Request):
       .eq('client', 'app')
       .gt('expires_at', new Date().toISOString())
       .maybeSingle()
-    if (error) return lookupFailed((error as { code?: unknown }).code)
+    if (error) return lookupFailed(errorCode(error))
 
     const row = data as SessionRow | null
     if (!row) return { kind: 'none' }
     if (row.drivers?.cabinet_enabled !== true) return { kind: 'none' }
     if (!(new Date(row.expires_at).getTime() > Date.now())) return { kind: 'none' }
 
+    await extendSession(supabase, row, request)
     return {
       kind: 'ok',
       session: { sessionId: row.id, driverId: row.driver_id, isDemo: row.drivers.is_demo === true },
     }
   } catch {
     return lookupFailed('thrown')
+  }
+}
+
+/** Sign-out: removes the app session of this token and no other. False when the database could not do it. */
+export async function deleteAppSession(supabase: ServiceClient, token: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('driver_sessions')
+      .delete()
+      .eq('token_hash', sha256Hex(token))
+      .eq('client', 'app')
+    if (error) console.error(`[driver-api/auth] session delete failed code=${errorCode(error)}`)
+    return !error
+  } catch {
+    console.error('[driver-api/auth] session delete failed code=thrown')
+    return false
   }
 }
