@@ -185,7 +185,7 @@ BEGIN
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.driver_assignments_demo_rule() FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.driver_assignments_demo_rule() FROM PUBLIC, anon, authenticated, service_role;
 
 DROP TRIGGER IF EXISTS driver_assignments_demo_rule ON public.driver_assignments;
 CREATE TRIGGER driver_assignments_demo_rule

@@ -331,6 +331,12 @@ describe('126 section 5: the demo driver and the demo rides only with each other
     )
   })
 
+  it('can be called by nobody: a trigger needs no EXECUTE to fire', () => {
+    expect(flat).toContain(
+      'REVOKE EXECUTE ON FUNCTION public.driver_assignments_demo_rule() FROM PUBLIC, anon, authenticated, service_role;',
+    )
+  })
+
   it('leaves the test rule of migration 121 alone', () => {
     expect(flat).not.toBe('')
     expect(flat).not.toContain('driver_assignments_test_rule')
