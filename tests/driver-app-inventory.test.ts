@@ -141,9 +141,9 @@ describe('keys-inventory.md: keys, certificates and credentials (FND-05)', () =>
     expect(headerOf(text(), '№').map(name => name.toLowerCase())).toEqual(COLUMNS)
   })
 
-  it('has every row from K-01 to K-15 exactly once', () => {
+  it('has every row from K-01 to K-16 exactly once', () => {
     const found = rows()
-    expect([...found.keys()].sort()).toEqual(ids('K', 15))
+    expect([...found.keys()].sort()).toEqual(ids('K', 16))
     for (const [id, same] of found) expect(same.length, `${id} appears ${same.length} times`).toBe(1)
   })
 
