@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { Metadata } from 'next'
 
 export const dynamic = 'force-static'
@@ -70,6 +71,15 @@ type PrivacyContent = {
     authorityAddress: string
     authorityUrlLabel: string
   }
+  appSection: {
+    title: string
+    intro: string
+    collected: { heading: string; text: string }
+    purpose: { heading: string; text: string }
+    recipients: { heading: string; text: string }
+    retention: { heading: string; text: string }
+    rights: { heading: string; text: string }
+  }
   section10: { title: string; text: string }
   cta: { headingLine1: string; headingItalic: string; buttonPrimary: string; buttonSecondary: string }
 }
@@ -90,7 +100,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
   }
 }
 
-function buildSections(content: PrivacyContent) {
+function buildSections(content: PrivacyContent): { id?: string; number: string; title: string; content: ReactNode }[] {
   return [
     {
       number: '1',
@@ -341,7 +351,36 @@ function buildSections(content: PrivacyContent) {
       ),
     },
     {
+      // The driver app and its store pages link to /privacy#app: keep the id.
+      id: 'app',
       number: '10',
+      title: content.appSection.title,
+      content: (
+        <>
+          <p className="body-text text-[13px]" style={{ lineHeight: '1.9' }}>
+            {content.appSection.intro}
+          </p>
+          {[
+            content.appSection.collected,
+            content.appSection.purpose,
+            content.appSection.recipients,
+            content.appSection.retention,
+            content.appSection.rights,
+          ].map((block) => (
+            <div key={block.heading} className="mt-5">
+              <h4 className="font-body font-medium text-[11px] tracking-[0.08em] uppercase text-offwhite mb-2">
+                {block.heading}
+              </h4>
+              <p className="body-text text-[13px]" style={{ lineHeight: '1.9' }}>
+                {block.text}
+              </p>
+            </div>
+          ))}
+        </>
+      ),
+    },
+    {
+      number: '11',
       title: content.section10.title,
       content: (
         <p className="body-text text-[13px]" style={{ lineHeight: '1.9' }}>
@@ -381,7 +420,8 @@ export default async function PrivacyPage({ params }: { params: Promise<{ locale
           {sections.map((section, i) => (
             <div
               key={section.number}
-              className={`py-10 border-b border-anthracite-light ${i === 0 ? 'border-t' : ''}`}
+              id={section.id}
+              className={`scroll-mt-24 py-10 border-b border-anthracite-light ${i === 0 ? 'border-t' : ''}`}
             >
               <p className="label mb-6">
                 {section.number}. {section.title}

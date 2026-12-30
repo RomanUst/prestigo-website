@@ -7370,8 +7370,8 @@
       "lastTranslatedAt": "2026-09-18T20:21:00.828Z"
     },
     "content/pages/en/privacy.json::hero.lastUpdated": {
-      "enHash": "sha256:ac984970578705b3fb7731eeb55baed22e2d93ba3bab9c61c7d3e597745d8ca0",
-      "lastTranslatedAt": "2026-10-19T19:52:29.431Z"
+      "enHash": "sha256:ca62b2a92e43d7fb5f1c2e220e293a79af39b3493746344a4ddf38997b902b6c",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
     },
     "content/pages/en/privacy.json::section1.title": {
       "enHash": "sha256:aae34017dad2b5e72f188b8e605ef17374effeb5052787e50cbd88012c905345",
@@ -10284,6 +10284,54 @@
     "content/pages/en/privacy.json::section8.erasureNote": {
       "enHash": "sha256:374b93d5341b648abe69419c54b400152e541e831349f111c9321afd8d8aa811",
       "lastTranslatedAt": "2026-10-19T19:52:29.431Z"
+    },
+    "content/pages/en/privacy.json::appSection.title": {
+      "enHash": "sha256:36f816d664ad30a0fc278e73f42f1eac9e404d6093ec96020b153c0ef768b0b6",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.intro": {
+      "enHash": "sha256:48f05bd4d10edf12df485ab5f26352a29afee9e26cbcdcc1e19e80645539607b",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.collected.heading": {
+      "enHash": "sha256:df70b6f69c5180c4d6888bacc62178e9463406b44b28e876a40ce212e6874061",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.collected.text": {
+      "enHash": "sha256:8eec48cd2f6f707948f29c79f928d1d2679e79e15e33c41e7158f99cfce91805",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.purpose.heading": {
+      "enHash": "sha256:086ddf92841c6a9dc4853cb92000bb5caa59a887e627b3999105921ba80f8778",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.purpose.text": {
+      "enHash": "sha256:bc56a83f208700181282cf333111e12680dcd508226563c61c4b4d5546085722",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.recipients.heading": {
+      "enHash": "sha256:3b60ede235b972d66d203d45a430c1621bbc5e36b16a6bf98ec14097b7d8e728",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.recipients.text": {
+      "enHash": "sha256:16acb9aab369ea8eac4108febfef4f357cb0c963cfdda362733f31212f19bd6e",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.retention.heading": {
+      "enHash": "sha256:a37efe89b9d228de92a171d552292264c57d9d45511f9ec1460f1e22e81eeea0",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.retention.text": {
+      "enHash": "sha256:67e2f0e1fca0f449f9adf5df4b3e6a0b38bbf8b77fe5a5bfce8d2f835f704bd0",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.rights.heading": {
+      "enHash": "sha256:3de611f48ef427d4ecf0776a6a57e6d2270642d552d7464cbe2744d22b5ff28d",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
+    },
+    "content/pages/en/privacy.json::appSection.rights.text": {
+      "enHash": "sha256:40288eec902dc7dbbb621d48620e6e568a7b03c38d75974f1ed458270f2656fd",
+      "lastTranslatedAt": "2026-12-30T16:15:10.767Z"
     }
   }
 }

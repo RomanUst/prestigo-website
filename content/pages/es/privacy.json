@@ -8,7 +8,7 @@
     "label": "Política de Privacidad",
     "headlineLine1": "Sus datos, protegidos.",
     "headlineItalic": "Por diseño.",
-    "lastUpdated": "Última actualización: 19 de octubre de 2026"
+    "lastUpdated": "Última actualización: 30 de diciembre de 2026"
   },
   "section1": {
     "title": "Responsable del tratamiento",
@@ -239,6 +239,30 @@
     "authorityName": "Úřad pro ochranu osobních údajű",
     "authorityAddress": "Pplk. Sochora 27, 170 00 Praga 7, República Checa",
     "authorityUrlLabel": "www.uoou.cz"
+  },
+  "appSection": {
+    "title": "Aplicación Prestigo Chauffeur",
+    "intro": "Prestigo Chauffeur es la aplicación para los chóferes que trabajan con Prestigo. La ofrece chelautotrans s.r.o. Esta sección describe qué hace la aplicación con los datos.",
+    "collected": {
+      "heading": "Qué recopila la aplicación",
+      "text": "La versión de prueba actual no tiene inicio de sesión y no solicita su nombre, correo electrónico, número de teléfono, contactos, fotos ni ubicación GPS. Si la aplicación falla, nos envía un informe de fallo. El informe contiene el tipo de error y el lugar del código donde se produjo, la versión de la aplicación, el modelo del teléfono y la versión del sistema, datos técnicos sobre el estado del teléfono (como la memoria libre, el almacenamiento y el nivel de batería) y un número aleatorio que identifica la instalación. La ciudad y el país aproximados se deducen de la dirección IP desde la que se envió el informe. La dirección IP en sí no se guarda en el informe."
+    },
+    "purpose": {
+      "heading": "Por qué los recopilamos",
+      "text": "Utilizamos los informes de fallo únicamente para encontrar y corregir errores de la aplicación. La base jurídica es nuestro interés legítimo en una aplicación segura y que funcione correctamente, art. 6.1.f) del RGPD."
+    },
+    "recipients": {
+      "heading": "Quién los recibe",
+      "text": "Sentry (Functional Software, Inc.) trata los informes de fallo por cuenta nuestra en servidores situados en Alemania. Se envían mediante una conexión cifrada. No vendemos estos datos ni los utilizamos con fines publicitarios. Google Play y App Store también recopilan sus propios datos técnicos cuando instala una aplicación desde ellos."
+    },
+    "retention": {
+      "heading": "Cuánto tiempo los conservamos",
+      "text": "Los informes de fallo se eliminan automáticamente en un plazo máximo de 90 días."
+    },
+    "rights": {
+      "heading": "Sus derechos en la aplicación",
+      "text": "Los derechos de la sección 8 también se aplican a la aplicación. Para cualquier pregunta o solicitud, escriba a info@rideprestigo.com."
+    }
   },
   "section10": {
     "title": "Modificaciones de esta política",
