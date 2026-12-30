@@ -583,7 +583,8 @@ describe('the same action id again', () => {
     expect(h.advance).toHaveBeenCalledTimes(1)
     expect(driverTripStep).toHaveBeenCalledTimes(1)
     await runAfter()
-    expect(h.push).toHaveBeenCalledTimes(1)
+    // The push of the change itself belongs to the status service. A step that ran again would offer it a second time.
+    expect(h.push).not.toHaveBeenCalled()
     expect(theRow()).toMatchObject({ received_at: iso(NOW), tapped_at: iso(NOW - 4_000) })
   })
 
@@ -760,8 +761,9 @@ describe('a lost answer', () => {
       ok: true,
       status: 'on_location',
       nextStep: 'on_board',
-      noShowRequestedAt: iso(NOW + 60 * MIN),
+      noShowRequestedAt: booking().no_show_requested_at,
     })
+    expect(rpcCalls).toHaveLength(1)
     expect(theRow()).toMatchObject({ received_at: iso(NOW + 60 * MIN) })
   })
 
