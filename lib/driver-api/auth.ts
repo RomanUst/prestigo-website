@@ -85,8 +85,9 @@ interface SessionRow {
   drivers: { cabinet_enabled: boolean; is_demo?: boolean | null } | null
 }
 
-function lookupFailed(code: string): AppSessionLookup {
-  console.error(`[driver-api/auth] session lookup failed code=${code}`)
+// `reason` is a database error code or 'thrown', never a sign-in code.
+function lookupFailed(reason: string): AppSessionLookup {
+  console.error(`[driver-api/auth] session lookup failed code=${reason}`)
   return { kind: 'error' }
 }
 
