@@ -556,8 +556,8 @@ describe('D-09: the 2h driver reminder and the test flags', () => {
     expect(driverEq).toHaveBeenCalledWith('id', 'drv-1')
     expect(mockSendDriverReminderEmail).not.toHaveBeenCalled()
     expect(mockLogEmail).not.toHaveBeenCalledWith(expect.objectContaining({ recipient: 'driver2@example.com' }))
-    // The client reminder is not part of the rule.
-    expect(mockSendClientReminderEmail).toHaveBeenCalledTimes(1)
+    // Phase 104 (O-7): the client of a test booking is no longer reminded; up to Phase 103 he was.
+    expect(mockSendClientReminderEmail).not.toHaveBeenCalled()
     expect(log).toHaveBeenCalledWith(
       `[cron/reminder-2h] driver notice skipped booking=${TEST_BOOKING.id} code=test_booking_real_driver`,
     )
@@ -594,5 +594,43 @@ describe('D-09: the 2h driver reminder and the test flags', () => {
     const columns = String(bookingSelect.mock.calls[0][0])
     expect(columns).toMatch(/\bis_test\b/)
     expect(columns).toContain('drivers!inner(name, email)')
+  })
+
+  // ── Phase 104 plan 104-16 (O-7, API-08): the client of a test booking ────────────────────────────────────────────────
+
+  const MANUAL_TEST = { ...TEST_BOOKING, booking_source: 'manual' }
+  const clientLogRow = expect.objectContaining({ recipient: 'client@example.com' })
+
+  it('O-7: a manual test booking reminds its test driver and sends the client nothing', async () => {
+    mountFlagged(MANUAL_TEST, { isTest: true })
+
+    const res = await POST(makeRequest())
+
+    expect(await res.json()).toEqual({ ok: true })
+    expect(mockSendClientReminderEmail).not.toHaveBeenCalled()
+    expect(mockBuildPolicyBlock).not.toHaveBeenCalled()
+    expect(mockLogEmail).not.toHaveBeenCalledWith(clientLogRow)
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it('O-7: the same manual booking without the mark reminds the client and the driver', async () => {
+    mountFlagged({ ...MANUAL_TEST, is_test: false })
+    await POST(makeRequest())
+    expect(mockSendClientReminderEmail).toHaveBeenCalledTimes(1)
+    expect(mockLogEmail).toHaveBeenCalledWith(clientLogRow)
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([undefined, null, 'true', 1])('O-7: only is_test stored as true counts: is_test %j still reminds the client', async (value) => {
+    mountFlagged({ ...MANUAL_TEST, is_test: value })
+    await POST(makeRequest())
+    expect(mockSendClientReminderEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it('a partner booking marked test still reminds only the driver', async () => {
+    mountFlagged({ ...TEST_BOOKING, booking_source: 'gnet' }, { isTest: true })
+    await POST(makeRequest())
+    expect(mockSendClientReminderEmail).not.toHaveBeenCalled()
+    expect(mockSendDriverReminderEmail).toHaveBeenCalledTimes(1)
   })
 })
