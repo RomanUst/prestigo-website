@@ -3,6 +3,7 @@ import { createSupabaseServiceClient } from '@/lib/supabase'
 import { advanceBookingStatus, type AdvanceBookingStatusResult, type StatusActor } from '@/lib/booking-status-service'
 import { logEmail } from '@/lib/email-log'
 import { sendNoShowRequestAlert } from '@/lib/email'
+import { loadBookingIsDemo } from '@/lib/driver-demo-flag'
 import { dispatchAfterResponse, enqueueOutboxEvent, noShowAlertKey } from '@/lib/outbox'
 import { getNoShowThresholds, isAirportPickup } from '@/lib/no-show-wait'
 import { pickupInstantMs } from '@/lib/prague-date'
@@ -148,13 +149,17 @@ function conflict(status: string): NoShowRequestResult {
   }
 }
 
-/** Operator email + outbox row for an accepted request. Never throws, never fails the request. */
+/**
+ * Operator email + outbox row for an accepted request. Never throws, never fails the request. A demo ride raises neither
+ * (Phase 104, O-4): the request of a store reviewer is stored and answered, and the office and Chatwoot hear nothing.
+ */
 async function raiseAlerts(
   supabase: ServiceClient,
   trip: DriverTripRecord,
   requestedAt: string,
 ): Promise<void> {
   const booking = trip.booking
+  if (await loadBookingIsDemo(supabase, booking.id)) return
   const requestedMs = Date.parse(requestedAt)
   if (!Number.isFinite(requestedMs)) return
 
