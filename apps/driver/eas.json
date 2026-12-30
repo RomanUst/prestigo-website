@@ -18,7 +18,10 @@
       "extends": "base",
       "developmentClient": true,
       "distribution": "internal",
-      "environment": "development"
+      "environment": "development",
+      "env": {
+        "EXPO_PUBLIC_DRIVER_API_URL": "https://prestigo-staging.vercel.app"
+      }
     },
     "preview": {
       "extends": "base",
@@ -26,12 +29,18 @@
       "environment": "preview",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_DRIVER_API_URL": "https://prestigo-staging.vercel.app"
       }
     },
     "production": {
       "extends": "base",
       "environment": "production",
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_DRIVER_API_URL": "https://rideprestigo.com"
+      }
     }
   },
   "submit": {
