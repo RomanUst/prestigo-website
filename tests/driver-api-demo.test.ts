@@ -5,8 +5,11 @@ import { expectApiHeaders } from './helpers/driver-api-answers'
 
 // Phase 104 plan 104-11 (API-08; O-2, O-3): the sign-in of the store reviewers. A fixed address and an 8-digit code
 // open the one demo driver and nothing else, only while both server settings are there and the office has not disabled
-// him. The routes and the modules behind them are the real ones; the database, the limiter's store and the mail senders
-// are doubled.
+// him. The three demo rides stay fresh, and a whole trip on them reaches nobody outside.
+//
+// The routes and the modules behind them are the real ones (status service, offer, step and no-show rules, accept
+// letter, client notice, completion event). Doubled is only what is outside: the database, the limiter's store, every
+// mail sender, the email log, the outbox, the payment modules, the GNet push, the reminder queue and fetch.
 //
 // The address and the code of this file are invented and built from pieces. No line that is printed while these tests
 // run may hold either of them: every test checks that after itself.
@@ -19,6 +22,24 @@ const h = vi.hoisted(() => ({
   }>,
   /** Every function of lib/email whose name starts with 'send', by name. */
   mails: {} as Record<string, ReturnType<typeof vi.fn>>,
+  after: [] as Array<Promise<unknown>>,
+  logEmail: vi.fn(),
+  enqueue: vi.fn(),
+  dispatch: vi.fn(),
+  gnetPush: vi.fn(),
+  reminder: vi.fn(),
+  fetch: vi.fn(),
+  /** Everything that could ask for money, move it or write to a payer or the office about it. */
+  money: {
+    paymentEmail: vi.fn(),
+    operatorAlert: vi.fn(),
+    stripe: vi.fn(),
+    deactivateLink: vi.fn(),
+    settleCash: vi.fn(),
+    openFeeCase: vi.fn(),
+    transition: vi.fn(),
+    ledger: vi.fn(),
+  },
 }))
 
 vi.mock('@/lib/supabase', () => ({ createSupabaseServiceClient: () => h.client }))
@@ -29,8 +50,48 @@ vi.mock('@/lib/rate-limit', async (importOriginal) => {
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }))
 vi.mock('next/server', async () => {
   const actual = await vi.importActual<typeof import('next/server')>('next/server')
-  return { ...actual, after: (fn: () => unknown) => void fn() }
+  return { ...actual, after: (fn: () => unknown) => void h.after.push(Promise.resolve(fn())) }
 })
+vi.mock('@/lib/email-log', () => ({ logEmail: h.logEmail }))
+vi.mock('@/lib/outbox', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/outbox')>()),
+  enqueueOutboxEvent: h.enqueue,
+  dispatchAfterResponse: h.dispatch,
+}))
+vi.mock('@/lib/gnet-push', () => ({ pushGnetForTransition: h.gnetPush }))
+vi.mock('@/lib/qstash', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/qstash')>()),
+  scheduleQStashReminder: h.reminder,
+}))
+vi.mock('@/lib/payments/emails/send', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/emails/send')>()),
+  sendPaymentEmail: h.money.paymentEmail,
+}))
+vi.mock('@/lib/payments/alerts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/alerts')>()),
+  sendPaymentOperatorAlert: h.money.operatorAlert,
+}))
+vi.mock('@/lib/payments/stripe', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/stripe')>()),
+  getPaymentsStripe: h.money.stripe,
+}))
+vi.mock('@/lib/stripe-payment-links', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/stripe-payment-links')>()),
+  deactivateBookingPaymentLink: h.money.deactivateLink,
+}))
+vi.mock('@/lib/payments/cash', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/cash')>()),
+  settleCash: h.money.settleCash,
+}))
+vi.mock('@/lib/payments/fee', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/fee')>()),
+  openFeeCase: h.money.openFeeCase,
+}))
+vi.mock('@/lib/payments/state', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/state')>()),
+  applyTransition: h.money.transition,
+  appendPaymentEvent: h.money.ledger,
+}))
 vi.mock('@/lib/email', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/email')>()
   const doubled: Record<string, unknown> = { ...actual }
@@ -48,12 +109,24 @@ vi.mock('@/lib/supabase/server', () => ({
 import { POST as requestCode } from '@/app/api/driver/v1/auth/request-code/route'
 import { POST as verify } from '@/app/api/driver/v1/auth/verify/route'
 import { GET as getOffers } from '@/app/api/driver/v1/offers/route'
+import { GET as getRides } from '@/app/api/driver/v1/rides/route'
+import { GET as getMe } from '@/app/api/driver/v1/me/route'
+import { GET as getTrip } from '@/app/api/driver/v1/trips/[assignmentId]/route'
+import { POST as postAction } from '@/app/api/driver/v1/trips/[assignmentId]/actions/route'
+import { POST as postPosition } from '@/app/api/driver/v1/trips/[assignmentId]/position/route'
+import { POST as postRespond } from '@/app/api/driver/v1/offers/[assignmentId]/respond/route'
 import { POST as webVerify } from '@/app/api/driver/cabinet/verify/route'
 import { POST as adminCabinet } from '@/app/api/admin/drivers/[id]/cabinet/route'
 import { demoCredentials, isDemoAddress, verifyDemoCode } from '@/lib/driver-api/demo'
 import { hashLoginCode, sha256Hex } from '@/lib/driver-cabinet/auth'
 import { findAppSession } from '@/lib/driver-api/auth'
-import { verifyCodeResponseSchema } from '@/shared/driver-api'
+import {
+  offersResponseSchema,
+  ridesPastResponseSchema,
+  ridesUpcomingResponseSchema,
+  tripResponseSchema,
+  verifyCodeResponseSchema,
+} from '@/shared/driver-api'
 
 const DEMO_EMAIL = ['store.review', 'example.org'].join('@')
 const DEMO_CODE = ['7302', '9514'].join('')
@@ -145,10 +218,21 @@ beforeEach(() => {
   }
   h.checkRateLimit.mockReset()
   h.checkRateLimit.mockResolvedValue({ allowed: true })
-  for (const fn of Object.values(h.mails)) {
+  h.after = []
+  for (const fn of [
+    ...Object.values(h.mails),
+    ...Object.values(h.money),
+    h.logEmail,
+    h.enqueue,
+    h.dispatch,
+    h.gnetPush,
+    h.reminder,
+    h.fetch,
+  ]) {
     fn.mockReset()
     fn.mockResolvedValue(true)
   }
+  vi.stubGlobal('fetch', h.fetch)
   vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
   setting(DEMO_EMAIL, DEMO_CODE)
@@ -159,6 +243,7 @@ afterEach(() => {
   const all = printed.join('\n').toLowerCase()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   expect(all, 'the demo address was printed').not.toContain(DEMO_EMAIL)
   expect(all, 'the demo code was printed').not.toContain(DEMO_CODE)
@@ -419,5 +504,364 @@ describe('guessing the fixed code', () => {
     expect((await reqVerify(DEMO_EMAIL, DEMO_CODE)).status).toBe(429)
     expect(db.tables.driver_sessions).toEqual([])
     expect(db.calls).toEqual([])
+  })
+})
+
+// == Task 2: three rides always there, and a whole trip without a sound ===============================================
+
+// Wednesday 10 March 2027, 10:00 in Prague.
+const NOW = Date.parse('2027-03-10T09:00:00.000Z')
+const MIN = 60_000
+const iso = (ms: number) => new Date(ms).toISOString()
+
+interface Ride {
+  booking: string
+  assignment: string
+  trip: string
+}
+
+const ride = (n: 1 | 2 | 3): Ride => ({
+  booking: `de300000-0000-4000-8000-00000000000${n}`,
+  assignment: `de300000-0000-4000-8000-0000000000a${n}`,
+  trip: `de300000-0000-4000-8000-0000000000c${n}`,
+})
+const OFFER = ride(1)
+const UPCOMING = ride(2)
+const READY = ride(3)
+const PASSENGER_PHONE = '+447700900103'
+const clientAddress = (slot: string) => `demo.${slot}@passenger.invalid`
+const OFFICE = 'office@example.com'
+
+/** The pickup as the database holds it: the instant and the Prague wall clock. */
+function pickup(utc: string, date: string, time: string): Row {
+  return { pickup_utc: utc, pickup_date: date, pickup_time: time }
+}
+
+function demoBooking(which: Ride, slot: string, when: Row): Row {
+  return {
+    id: which.booking,
+    booking_reference: `PRG-DEMO-${slot.toUpperCase()}`,
+    booking_source: 'manual',
+    status: 'assigned',
+    driver_id: DEMO_DRIVER,
+    is_test: true,
+    is_demo: true,
+    vehicle_class: 'business',
+    trip_type: 'transfer',
+    passengers: 2,
+    luggage: 2,
+    amount_czk: 0,
+    driver_price_czk: null,
+    payment_mode: null,
+    payment_state: null,
+    completed_at: null,
+    no_show_requested_at: null,
+    // Columns the real row holds as NULL.
+    distance_km: null,
+    hours: null,
+    flight_number: null,
+    special_requests: null,
+    client_first_name: 'Maria',
+    client_last_name: 'Preview',
+    client_email: clientAddress(slot),
+    client_phone: PASSENGER_PHONE,
+    origin_address: 'Old Town Square, 110 00 Prague 1',
+    origin_lat: 50.0875,
+    origin_lng: 14.4213,
+    destination_address: 'Vaclav Havel Airport Prague, Terminal 1',
+    destination_lat: 50.1067,
+    destination_lng: 14.2668,
+    ...when,
+  }
+}
+
+function demoAssignment(which: Ride, status: string): Row {
+  return {
+    id: which.assignment,
+    booking_id: which.booking,
+    driver_id: DEMO_DRIVER,
+    status,
+    trip_token: which.trip,
+    created_at: iso(Date.now()),
+  }
+}
+
+/** The database functions the real modules call, over the fake tables. */
+function withDatabaseFunctions(fake: FakeDriverCabinetDb) {
+  return {
+    from: fake.client.from,
+    rpc: (name: string, args: Record<string, unknown>) => {
+      const booking = fake.tables.bookings.find((b) => b.id === args.p_booking_id)
+      if (name === 'advance_booking_status' && booking) {
+        if (booking.status !== args.p_from) {
+          return Promise.resolve({ data: { applied: false, current_status: booking.status }, error: null })
+        }
+        booking.status = args.p_to
+        if (args.p_to === 'completed') booking.completed_at = iso(Date.now())
+        fake.tables.booking_status_log.push({
+          booking_id: booking.id,
+          event: 'status_change',
+          to_status: args.p_to,
+          created_at: iso(Date.now()),
+        })
+        return Promise.resolve({ data: { applied: true, current_status: args.p_to, booking: { ...booking } }, error: null })
+      }
+      if (name === 'set_no_show_request' && booking) {
+        booking.no_show_requested_at = iso(Date.now())
+        return Promise.resolve({
+          data: { applied: true, no_show_requested_at: booking.no_show_requested_at, status: booking.status },
+          error: null,
+        })
+      }
+      return fake.client.rpc(name, args)
+    },
+  }
+}
+
+/** The three demo rides as driver_demo_ensure leaves them, at the current time of the test. */
+function seedRides(readyPickup: Row = pickup('2027-03-10T09:45:00.000Z', '2027-03-10', '10:45')) {
+  db = createFakeDriverCabinetDb({
+    drivers: [demoDriver(), { id: REAL_DRIVER, name: 'Ana', email: REAL_EMAIL, cabinet_enabled: true, is_test: false }],
+    driver_login_codes: [pendingCode(REAL_DRIVER)],
+    bookings: [
+      demoBooking(OFFER, 'offer', pickup('2027-03-12T10:00:00.000Z', '2027-03-12', '11:00')),
+      demoBooking(UPCOMING, 'upcoming', pickup('2027-03-11T10:00:00.000Z', '2027-03-11', '11:00')),
+      demoBooking(READY, 'ready', readyPickup),
+    ],
+    driver_assignments: [
+      demoAssignment(OFFER, 'pending'),
+      demoAssignment(UPCOMING, 'accepted'),
+      demoAssignment(READY, 'accepted'),
+    ],
+    pricing_globals: [{ id: 1, notification_flags: null, noshow_wait_city_min: 30, noshow_wait_airport_min: 60 }],
+    booking_status_log: [],
+  })
+  h.client = withDatabaseFunctions(db)
+}
+
+function at(ms: number) {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(ms)
+}
+
+async function flush() {
+  while (h.after.length > 0) await Promise.all(h.after.splice(0))
+}
+
+const bearer = (token: string): Record<string, string> => ({ Authorization: `Bearer ${token}` })
+const read = (path: string, token: string) => new Request(`http://localhost${path}`, { headers: bearer(token) })
+const ctx = (assignmentId: string) => ({ params: Promise.resolve({ assignmentId }) })
+
+let actions = 0
+const actionId = () => {
+  actions += 1
+  return `f0000000-0000-4000-8000-${String(actions).padStart(12, '0')}`
+}
+
+async function offers(token: string) {
+  const res = await getOffers(read('/api/driver/v1/offers', token))
+  expect(res.status).toBe(200)
+  return offersResponseSchema.parse(await res.json()).offers
+}
+
+async function upcoming(token: string) {
+  const res = await getRides(read('/api/driver/v1/rides', token))
+  expect(res.status).toBe(200)
+  return ridesUpcomingResponseSchema.parse(await res.json()).groups.flatMap((group) => group.rows)
+}
+
+async function past(token: string, month = '2027-03') {
+  const res = await getRides(read(`/api/driver/v1/rides?view=past&month=${month}`, token))
+  expect(res.status).toBe(200)
+  return ridesPastResponseSchema.parse(await res.json()).groups.flatMap((group) => group.rows)
+}
+
+async function trip(token: string, which: Ride) {
+  const res = await getTrip(read(`/api/driver/v1/trips/${which.assignment}`, token), ctx(which.assignment))
+  expect(res.status).toBe(200)
+  return tripResponseSchema.parse(await res.json())
+}
+
+async function respond(token: string, action: 'accepted' | 'declined') {
+  const res = await postRespond(
+    post(`/api/driver/v1/offers/${OFFER.assignment}/respond`, { action, actionId: actionId(), tapAgeMs: 500 }, bearer(token)),
+    ctx(OFFER.assignment),
+  )
+  await flush()
+  expect(res.status).toBe(200)
+}
+
+async function act(token: string, body: Record<string, unknown>) {
+  const res = await postAction(
+    post(`/api/driver/v1/trips/${READY.assignment}/actions`, { actionId: actionId(), tapAgeMs: 500, ...body }, bearer(token)),
+    ctx(READY.assignment),
+  )
+  await flush()
+  const answered = (await res.json()) as Record<string, unknown>
+  expect([res.status, answered.error]).toEqual([200, undefined])
+  return answered
+}
+
+async function position(token: string): Promise<string> {
+  const res = await postPosition(
+    post(
+      `/api/driver/v1/trips/${READY.assignment}/position`,
+      { lat: 50.0875, lng: 14.4213, accuracy: 12, ageMs: 500 },
+      bearer(token),
+    ),
+    ctx(READY.assignment),
+  )
+  await flush()
+  expect(res.status).toBe(200)
+  return ((await res.json()) as { status: string }).status
+}
+
+/** Nothing that leaves the company, or reaches the office about money, was called. */
+function expectSilence() {
+  expect(h.enqueue).not.toHaveBeenCalled()
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.gnetPush).not.toHaveBeenCalled()
+  expect(h.reminder).not.toHaveBeenCalled()
+  expect(h.fetch).not.toHaveBeenCalled()
+  const paid = Object.entries(h.money).filter(([, fn]) => fn.mock.calls.length > 0)
+  expect(paid.map(([name]) => name)).toEqual([])
+  const recipients = h.logEmail.mock.calls.map((c) => (c[0] as { recipient: string }).recipient)
+  expect(recipients.filter((to) => to !== DEMO_EMAIL)).toEqual([])
+}
+
+describe('the demo rides are renewed by the list reads only (O-3)', () => {
+  beforeEach(() => {
+    at(NOW)
+    seedRides()
+  })
+
+  it('offers, upcoming rides and past rides ask for a renewal of stale rides only', async () => {
+    const token = await demoSignIn()
+    db.demoEnsure.asked = []
+    await offers(token)
+    await upcoming(token)
+    await past(token)
+    expect(db.demoEnsure.asked).toEqual([false, false, false])
+  })
+
+  it('the renewal comes before the read of the list', async () => {
+    const token = await demoSignIn()
+    db.calls.length = 0
+    await offers(token)
+    const order = db.calls.map((c) => c.table)
+    expect(order.indexOf('driver_demo_ensure')).toBeGreaterThan(-1)
+    expect(order.indexOf('driver_demo_ensure')).toBeLessThan(order.indexOf('driver_assignments'))
+  })
+
+  it('the trip, the profile and every write never renew: a ride is not replaced while it is open', async () => {
+    const token = await demoSignIn()
+    db.demoEnsure.asked = []
+    await trip(token, READY)
+    expect((await getMe(read('/api/driver/v1/me', token))).status).toBe(200)
+    await respond(token, 'accepted')
+    await act(token, { type: 'step', step: 'en_route' })
+    await position(token)
+    expect(db.demoEnsure.asked).toEqual([])
+  })
+
+  it('another driver never renews', async () => {
+    const signed = await reqVerify(REAL_EMAIL, PENDING_CODE)
+    const { token } = verifyCodeResponseSchema.parse(await signed.json())
+    await offers(token)
+    await upcoming(token)
+    await past(token)
+    expect(db.demoEnsure.asked).toEqual([])
+  })
+
+  it('a failing renewal still answers the list, with one log line that holds a code', async () => {
+    const token = await demoSignIn()
+    db.demoEnsure.failCode = '55P03'
+    printed = []
+    expect(await offers(token)).toHaveLength(1)
+    expect(printed).toEqual(['[driver-api/demo] renewal failed code=55P03'])
+    db.demoEnsure.failCode = null
+    db.demoEnsure.throws = true
+    printed = []
+    expect((await upcoming(token)).length).toBeGreaterThanOrEqual(2)
+    expect(printed).toEqual(['[driver-api/demo] renewal failed code=thrown'])
+  })
+
+  it('past midnight the ready ride of yesterday, not renewed yet, is still listed and can still be started', async () => {
+    // 00:10 on Thursday in Prague; the pickup was 23:50 on Wednesday.
+    at(Date.parse('2027-03-10T23:10:00.000Z'))
+    seedRides(pickup('2027-03-10T22:50:00.000Z', '2027-03-10', '23:50'))
+    const token = await demoSignIn()
+
+    const rows = await upcoming(token)
+    expect(rows.map((row) => row.assignmentId)).toContain(READY.assignment)
+    expect(rows.find((row) => row.assignmentId === READY.assignment)?.pickupDate).toBe('2027-03-10')
+
+    expect(await act(token, { type: 'step', step: 'en_route' })).toMatchObject({ ok: true, status: 'en_route' })
+  })
+})
+
+describe('a reviewer does everything a driver can, and nobody outside notices (API-08, O-4, O-5, O-6)', () => {
+  beforeEach(() => {
+    at(NOW)
+    seedRides()
+    vi.stubEnv('MANAGER_EMAIL', OFFICE)
+    // A map lookup, were one made, would reach the stubbed fetch.
+    vi.stubEnv('GOOGLE_MAPS_API_KEY', 'not-a-key')
+  })
+
+  it('accepts the offer and drives the ready ride to the end', async () => {
+    const token = await demoSignIn()
+
+    const open = await offers(token)
+    expect(open.map((o) => o.assignmentId)).toEqual([OFFER.assignment])
+    expect(open[0]).toMatchObject({ feeLabel: null, isTest: false })
+    await respond(token, 'accepted')
+
+    const listed = await upcoming(token)
+    expect(listed.map((row) => row.assignmentId)).toEqual([READY.assignment, UPCOMING.assignment, OFFER.assignment])
+    expect(listed.map((row) => row.isTest)).toEqual([false, false, false])
+
+    const { kind, trip: active } = await trip(token, READY)
+    expect(kind).toBe('active')
+    expect(active).toMatchObject({ positionSharing: true, driverFee: null, isTest: false, nextStep: 'en_route' })
+    expect(active?.passengers.flatMap((p) => p.phones ?? [])).toContain(PASSENGER_PHONE)
+
+    expect(await position(token)).toBe('closed')
+    expect(await act(token, { type: 'step', step: 'en_route' })).toMatchObject({ status: 'en_route' })
+    expect(await position(token)).toBe('accepted')
+    expect(await act(token, { type: 'step', step: 'on_site' })).toMatchObject({ status: 'on_location' })
+    expect(await act(token, { type: 'step', step: 'on_board' })).toMatchObject({ status: 'on_board' })
+    expect(await act(token, { type: 'step', step: 'completed' })).toMatchObject({ status: 'completed' })
+    expect(await position(token)).toBe('closed')
+
+    expect(await trip(token, READY)).toMatchObject({ kind: 'closed', closed: { state: 'completed', feeLabel: null, isTest: false } })
+    const done = await past(token)
+    expect(done.map((row) => [row.assignmentId, row.bookingStatus])).toEqual([[READY.assignment, 'completed']])
+
+    // The one mail: the driver's own, to the demo driver, for the trip he accepted.
+    expect(sentMails()).toEqual(['sendDriverAcceptedEmail'])
+    expect(h.mails.sendDriverAcceptedEmail).toHaveBeenCalledTimes(1)
+    expect(h.mails.sendDriverAcceptedEmail.mock.calls[0][0]).toMatchObject({ driverEmail: DEMO_EMAIL })
+    expect(h.logEmail.mock.calls.map((c) => (c[0] as { emailType: string }).emailType)).toEqual([
+      `driver_accepted:${OFFER.assignment}`,
+    ])
+    expectSilence()
+  })
+
+  it('declines the offer and asks for a no-show', async () => {
+    const token = await demoSignIn()
+    await respond(token, 'declined')
+    expect(await offers(token)).toEqual([])
+
+    await act(token, { type: 'step', step: 'en_route' })
+    await act(token, { type: 'step', step: 'on_site' })
+    // The city waiting time of 30 minutes counts from the pickup at 10:45.
+    vi.setSystemTime(NOW + 80 * MIN)
+    const asked = await act(token, { type: 'request_no_show' })
+    expect(asked.noShowRequestedAt).toBe(iso(NOW + 80 * MIN))
+
+    expect(sentMails()).toEqual([])
+    expect(h.logEmail).not.toHaveBeenCalled()
+    expectSilence()
   })
 })
