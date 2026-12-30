@@ -129,6 +129,26 @@ function parseEmbeds(columns: string | null): Embed[] {
   return out
 }
 
+// Columns of type jsonb whose key order matters to a test. Postgres does not keep the order an object was written in:
+// jsonb gives keys back shortest first, then by bytes.
+const JSONB_COLUMNS: Record<string, string[]> = { driver_app_actions: ['response'] }
+
+function asJsonb(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(asJsonb)
+  if (value === null || typeof value !== 'object') return value
+  const entries = Object.entries(value as Record<string, unknown>)
+  entries.sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+  return Object.fromEntries(entries.map(([key, item]) => [key, asJsonb(item)]))
+}
+
+function stored(table: string, row: Row): Row {
+  const next = { ...row }
+  for (const column of JSONB_COLUMNS[table] ?? []) {
+    if (column in next) next[column] = asJsonb(next[column])
+  }
+  return next
+}
+
 function cmp(a: unknown, b: unknown): number {
   if (a === b) return 0
   if (a === null || a === undefined) return -1
@@ -282,12 +302,12 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
           const conflictKeys = this.conflict
           const dup = conflictKeys ? rows.find((r) => conflictKeys.every((k) => r[k] === p[k])) : undefined
           if (dup && op === 'upsert') {
-            Object.assign(dup, p)
+            Object.assign(dup, stored(this.table, p))
             affected.push(dup)
             continue
           }
           if (this.uniqueViolation(rows, p)) return this.fail('23505')
-          const row = { ...(DEFAULTS[this.table]?.() ?? {}), ...p }
+          const row = stored(this.table, { ...(DEFAULTS[this.table]?.() ?? {}), ...p })
           rows.push(row)
           affected.push(row)
         }
@@ -297,7 +317,7 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
         for (const r of affected) {
           if (this.uniqueViolation(rows, { ...r, ...patch }, r)) return this.fail('23505')
         }
-        for (const r of affected) Object.assign(r, patch)
+        for (const r of affected) Object.assign(r, stored(this.table, patch))
       } else if (op === 'delete') {
         const keep: Row[] = []
         for (const r of rows) (this.filters.every((f) => f(r)) ? affected : keep).push(r)

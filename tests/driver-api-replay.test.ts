@@ -300,6 +300,18 @@ describe('a repeat', () => {
     expect(await findStoredAnswer(db.client as never, key())).toEqual(first)
   })
 
+  it('is byte for byte the first answer, although the database gives the keys back in another order', async () => {
+    const body = { status: 'on_location', ok: true, noShowRequestedAt: iso(T0), nextStep: 'on_board' }
+    const first = await run(key(), gives({ status: 200, body }))
+    // the database of the record reorders the keys, as jsonb does
+    expect(Object.keys(theRow().response as object)).not.toEqual(Object.keys(body))
+    const second = await run(key({ at: T0 + 1_000 }), gives(OK))
+    expect(JSON.stringify(second.body)).toBe(JSON.stringify(first.body))
+    const found = await findStoredAnswer(db.client as never, key())
+    expect(JSON.stringify((found as { body: object }).body)).toBe(JSON.stringify(first.body))
+    expect(first.body).toEqual(body)
+  })
+
   it.each([
     ['another content', { hash: payloadHash('step', ASSIGNMENT, { step: 'on_site' }) }],
     ['another kind', { kind: 'note' as const }],
