@@ -11,7 +11,27 @@ export function expectApiHeaders(res: Response, min: { ios: string; android: str
   expect(res.headers.get('set-cookie')).toBeNull()
 }
 
-type Client = { from: (table: string) => unknown; rpc: (name: string, args: Record<string, unknown>) => unknown }
+/**
+ * Keys no answer of the API may hold: a trip or sign token, the order source, and anything about the client's money
+ * or contact (API-03). The driver's own `phone` and `email`, and the labels `amountLabel` and `feeLabel`, are other keys.
+ */
+export const FORBIDDEN_ANSWER_KEYS: readonly string[] = [
+  'token', 'tripToken', 'trip_token', 'signToken', 'sign_token', 'isPartner', 'bookingSource', 'booking_source',
+  'source', 'amount', 'amountEur', 'amountCzk', 'amount_eur', 'amount_czk', 'price', 'clientPrice', 'feeCzk',
+  'clientEmail', 'clientPhone',
+]
+
+/** The paths of the forbidden keys anywhere inside a value. */
+export function forbiddenKeys(value: unknown, path = ''): string[] {
+  if (Array.isArray(value)) return value.flatMap((item, index) => forbiddenKeys(item, `${path}[${index}]`))
+  if (value === null || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([key, item]) => {
+    const here = path ? `${path}.${key}` : key
+    return [...(FORBIDDEN_ANSWER_KEYS.includes(key) ? [here] : []), ...forbiddenKeys(item, here)]
+  })
+}
+
+type Client = { from:(table: string) => unknown; rpc: (name: string, args: Record<string, unknown>) => unknown }
 
 /** A query that accepts any chain of filters and ends in a database error. */
 function brokenQuery(): unknown {

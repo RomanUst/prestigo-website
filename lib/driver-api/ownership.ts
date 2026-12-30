@@ -6,6 +6,24 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ServiceClient = { from: (table: string) => any }
 
+export interface OwnedAssignment {
+  assignmentId: string
+  bookingId: string
+  status: string
+  tripToken: string
+}
+
+export type OwnedLookup = { kind: 'ok'; owned: OwnedAssignment } | { kind: 'none' } | { kind: 'error' }
+
+/** Placeholder, the behaviour follows. */
+export async function findOwnedAssignment(
+  _supabase: ServiceClient,
+  _driverId: string,
+  _assignmentId: string,
+): Promise<OwnedLookup> {
+  return { kind: 'none' }
+}
+
 /**
  * Whether this driver's assignments can be read at all. The cabinet's list loaders answer an empty list when the
  * database fails, which is fine for a page and dangerous for an app that keeps a copy: the routes ask this before they
