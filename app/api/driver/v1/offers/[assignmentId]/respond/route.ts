@@ -1,4 +1,5 @@
 import { respondToOffer, type OfferAction } from '@/lib/driver-offer'
+import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 import { requireAppDriver } from '@/lib/driver-api/guard'
 import { apiError, apiJson } from '@/lib/driver-api/http'
 import { findOwnedAssignment } from '@/lib/driver-api/ownership'
@@ -45,6 +46,17 @@ async function takenBack(supabase: ServiceClient, assignmentId: string): Promise
   return Boolean((data as { released_at?: string | null } | null)?.released_at)
 }
 
+/**
+ * Whether the offer can no longer be answered because the trip has started or is over. Null when it cannot be read. The
+ * rule is the offer code's own.
+ */
+async function startedOrOver(supabase: ServiceClient, bookingId: string): Promise<boolean | null> {
+  const { data, error } = await supabase.from('bookings').select('status').eq('id', bookingId).maybeSingle()
+  const status = (data as { status?: BookingStatus } | null)?.status
+  if (error || !status) return null
+  return IN_PROGRESS_BOOKING_STATUSES.has(status) || TERMINAL_BOOKING_STATUSES.has(status)
+}
+
 async function execute(
   supabase: ServiceClient,
   driverId: string,
@@ -71,7 +83,12 @@ async function execute(
       return { status: 200, body: { ok: true, assignmentId, replay: true }, ...(takeover ? { doneBefore: true } : {}) }
     }
   }
-  // The offer code cannot tell a refusal from a failed read, so nothing is recorded and a repeat is judged again.
+  // The offer code cannot tell a refusal from a failed read. An offer that is still his and still open was not refused:
+  // the app must send the answer again.
+  if (again.kind === 'ok' && again.owned.status === 'pending' && !(await startedOrOver(supabase, again.owned.bookingId))) {
+    return { status: 503, body: { error: 'unavailable' }, keep: false }
+  }
+  // A real refusal. Nothing was run, so nothing is recorded.
   return { status: 409, body: { error: 'not_available' }, keep: false }
 }
 

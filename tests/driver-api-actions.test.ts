@@ -1034,6 +1034,12 @@ describe('an offer answered from the app', () => {
     expect(actionRows()).toHaveLength(0)
   })
 
+  it.each(['en_route', 'on_board', 'completed', 'no_show'])('of a booking that is %s: 409 not_available', async (status) => {
+    seed({ ...OFFER, booking: { status } })
+    expect(await respond(accept())).toMatchObject({ status: 409, body: { error: 'not_available' } })
+    expect(actionRows()).toHaveLength(0)
+  })
+
   it('a claim left open by a crash, the assignment already answered: 200 replay true, no effect, first times', async () => {
     const body = accept()
     db.tables.driver_app_actions.push({
@@ -1071,10 +1077,13 @@ describe('an offer answered from the app', () => {
     expect(theRow()).toMatchObject({ received_at: iso(NOW + 2_000) })
   })
 
-  it('a failed read inside the offer code is not recorded, so the repeat is judged again', async () => {
+  it.each<[string, (table: string, columns: string) => boolean]>([
+    ['the offer', (_table, columns) => columns.includes('bookings!inner(id, status)')],
+    ['the offer and then the booking', (table, columns) => columns.includes('bookings!inner(id, status)') || table === 'bookings'],
+  ])('a failed read of %s is 503 and not recorded, so the repeat is judged again', async (_name, broken) => {
     const body = accept()
-    h.client = failingReads(withRpc(db), (_table, columns) => columns.includes('bookings!inner(id, status)'))
-    expect((await respond(body)).status).toBe(409)
+    h.client = failingReads(withRpc(db), broken)
+    expect(await respond(body)).toMatchObject({ status: 503, body: { error: 'unavailable' } })
     expect(actionRows()).toHaveLength(0)
 
     h.client = withRpc(db)
