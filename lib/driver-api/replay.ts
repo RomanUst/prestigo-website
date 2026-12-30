@@ -84,6 +84,26 @@ const inProgress = (): Answer => ({ status: 409, body: { error: 'in_progress' },
 const reused = (): Answer => ({ status: 422, body: { error: 'action_id_reused' } })
 const unavailable = (): Answer => ({ status: 503, body: { error: 'unavailable' } })
 
+/**
+ * The same value with the keys of every object in one order. The record keeps an answer as jsonb, which gives keys back
+ * in an order of its own; both the first answer and every repeat are sent in this one, so they are the same bytes.
+ */
+function ordered(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(ordered)
+  if (value === null || typeof value !== 'object') return value
+  const record = value as Record<string, unknown>
+  return Object.fromEntries(
+    Object.keys(record)
+      .sort()
+      .map((name) => [name, ordered(record[name])]),
+  )
+}
+
+const answerOf = (status: number, body: Record<string, unknown>): Answer => ({
+  status,
+  body: ordered(body) as Record<string, unknown>,
+})
+
 /** JSON text with sorted keys, so that the order of the request's keys does not matter. */
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
@@ -136,7 +156,7 @@ const sameAction = (row: ActionRow, key: Identity) =>
   row.payload_hash === key.hash && row.kind === key.kind && row.assignment_id === key.assignmentId
 
 function storedAnswer(row: ActionRow): Answer | null {
-  return row.http_status === null || row.response === null ? null : { status: row.http_status, body: row.response }
+  return row.http_status === null || row.response === null ? null : answerOf(row.http_status, row.response)
 }
 
 /**
@@ -280,5 +300,5 @@ export async function runOnce(
     })
   }
 
-  return { status: done.status, body: done.body }
+  return answerOf(done.status, done.body)
 }

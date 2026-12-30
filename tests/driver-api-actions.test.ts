@@ -887,7 +887,7 @@ describe('an offer answered from the app', () => {
 
   it('accept: 200 ok with the assignment id, the effects once, the emailed link used up', async () => {
     const res = await respond(accept())
-    expect(res).toMatchObject({ status: 200, text: JSON.stringify({ ok: true, assignmentId: ASSIGNMENT }) })
+    expect(res).toMatchObject({ status: 200, text: JSON.stringify({ assignmentId: ASSIGNMENT, ok: true }) })
     expect(assignmentRow()).toMatchObject({ status: 'accepted', token_used_at: iso(NOW) })
     expect(h.acceptedMail).not.toHaveBeenCalled()
     await runAfter()
