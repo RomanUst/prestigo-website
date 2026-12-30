@@ -14,6 +14,7 @@
 // follows the date and time columns by itself and the calendar trigger fires through it.
 
 import { after } from 'next/server'
+import { alertDriverOfOfficeChange } from '@/lib/driver-alerts/events'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { pickupFromLanding } from '@/lib/airport-pickup'
 import { assertEditablePrecheck, reevaluateAfterEdit } from '@/lib/payments/edit-hook'
@@ -191,6 +192,9 @@ export async function applyLandingChange(input: LandingChangeInput): Promise<Lan
   if (auditError) {
     console.error('[landing-change] audit log insert failed:', auditError.message)
   }
+
+  // Phase 106 (D-17): the driver who accepted the trip hears that the pickup moved.
+  after(() => alertDriverOfOfficeChange(supabase, { bookingId: input.bookingId, fields: changedFields, at: changedAt }))
 
   if (shouldSend) {
     after(() =>

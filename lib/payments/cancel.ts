@@ -38,6 +38,7 @@ import {
 } from '@/lib/booking-status-service'
 import { getAcceptedDriver, sendDriverCancelledEmail } from '@/lib/email'
 import { mayNotifyDriver } from '@/lib/gnet-test-flag-read'
+import { alertDriverOfCancel } from '@/lib/driver-alerts/events'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 import { logEmail } from '@/lib/email-log'
 import { VALID_TRANSITIONS, isPendingPartnerReservation } from '@/lib/booking-transitions'
@@ -267,7 +268,12 @@ function scheduleCancelNotices(input: CancelBookingInput, applied: AppliedCancel
           console.error('[cancel] operator alert failed', { bookingId, reason: err instanceof Error ? err.message : 'unknown' })
         }
       }
-      await Promise.all([driverPart(), ...alerts.map(alertPart)])
+      await Promise.all([
+        // Phase 106: beside the mail, not after it. A suppressed or failed mail does not stop the alert.
+        alertDriverOfCancel(createSupabaseServiceClient(), bookingId),
+        driverPart(),
+        ...alerts.map(alertPart),
+      ])
     })
   } catch (err) {
     console.error('[cancel] notices not scheduled', { bookingId, reason: err instanceof Error ? err.message : 'unknown' })

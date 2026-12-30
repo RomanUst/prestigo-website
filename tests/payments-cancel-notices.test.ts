@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { alertDriverOfCancel } from '@/lib/driver-alerts/events'
 import { createFakePaymentsDb, type FakePaymentsDb } from './helpers/fake-payments-db'
 import { createFakeStripe, type FakeStripe } from './helpers/fake-stripe'
 
@@ -102,6 +103,10 @@ function namedColumnsQuery(table: string) {
   return query
 }
 
+// Phase 106: what these two say and to whom is tested in tests/driver-alerts-events.test.ts.
+vi.mock('@/lib/driver-alerts/events', () => ({
+  alertDriverOfCancel: vi.fn(async () => undefined),
+}))
 vi.mock('next/server', async (importActual) => ({
   ...(await importActual<typeof import('next/server')>()),
   after: (fn: () => Promise<void>) => {
@@ -402,6 +407,7 @@ describe('the assigned driver (D-03, T-89-29)', () => {
     expect(mails).toHaveLength(1)
     const mail = mails[0]
     expect(mail.subject).toBe('Trip cancelled — PRG-20261210-NOTE01')
+    expect(vi.mocked(alertDriverOfCancel).mock.calls.at(-1)?.[1]).toBe(ID)
     expect(mail.html).toContain('The client cancelled this trip. You do not need to go.')
     expect(mail.html).toContain('PRG-20261210-NOTE01')
     expect(mail.html).toContain('13:00')

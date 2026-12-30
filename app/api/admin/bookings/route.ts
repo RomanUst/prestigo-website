@@ -1,4 +1,5 @@
 import { getAdminUser } from '@/lib/supabase/server'
+import { alertDriverOfOfficeChange } from '@/lib/driver-alerts/events'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { NextResponse, after } from 'next/server'
 import { z } from 'zod'
@@ -971,6 +972,11 @@ export async function PATCH(request: Request) {
       if (auditError) {
         console.error('[admin/bookings.PATCH] audit log insert failed:', auditError.message)
       }
+
+      // Phase 106 (D-17): the driver who accepted the trip hears what kind of thing changed.
+      after(() =>
+        alertDriverOfOfficeChange(supabase, { bookingId: current.id, fields: entries.map((e) => e.field), at: changedAt }),
+      )
     }
 
     if (shouldSend) {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { alertDriverOfOfficeChange } from '@/lib/driver-alerts/events'
 
 /**
  * Backlog 999.15: the name sign of every booking. The rules of the text, the read-only sign link and the office route.
@@ -17,6 +18,14 @@ const { state, adminState } = vi.hoisted(() => ({
   adminState: { error: null as null | '401' | '403' },
 }))
 
+// Phase 106: what these two say and to whom is tested in tests/driver-alerts-events.test.ts.
+vi.mock('@/lib/driver-alerts/events', () => ({
+  alertDriverOfOfficeChange: vi.fn(async () => undefined),
+}))
+vi.mock('next/server', async (importActual) => ({
+  ...(await importActual<typeof import('next/server')>()),
+  after: (fn: () => unknown) => void fn(),
+}))
 vi.mock('@/lib/supabase', () => ({
   createSupabaseServiceClient: () => ({
     from: (table: string) => {
@@ -135,6 +144,13 @@ describe('the office route', () => {
     expect(saved.status).toBe(200)
     expect(state.updates).toEqual([{ name_sign_text: 'ACME Group' }])
     expect((await saved.json()).shown).toEqual({ text: 'ACME Group', source: 'office' })
+    expect(alertDriverOfOfficeChange).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(alertDriverOfOfficeChange).mock.calls[0][1]).toMatchObject({ fields: ['name_sign'] })
+    // The same text again is no change.
+    state.booking = { ...(state.booking as object), name_sign_text: 'ACME Group' }
+    await patch({ text: 'ACME Group' })
+    expect(alertDriverOfOfficeChange).toHaveBeenCalledTimes(1)
+    state.updates.pop()
     const cleared = await patch({ text: '   ' })
     expect(state.updates[1]).toEqual({ name_sign_text: null })
     expect((await cleared.json()).shown).toEqual({ text: 'Anna Novak', source: 'client' })

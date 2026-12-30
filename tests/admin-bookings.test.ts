@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { alertDriverOfCancel, alertDriverOfOfficeChange } from '@/lib/driver-alerts/events'
 
 // vi.hoisted ensures stubs are available inside vi.mock factories (hoisted before imports)
 const { supabaseAuthStub, supabaseServiceStub } = vi.hoisted(() => {
@@ -66,6 +67,11 @@ const { stubLoadStops, stubAttachStops } = vi.hoisted(() => ({
 // Phase 96 (RECV-04): the office reservation content loader is replaced by a stub that passes the rows through.
 const { stubAttachReservation } = vi.hoisted(() => ({ stubAttachReservation: vi.fn() }))
 
+// Phase 106: what these two say and to whom is tested in tests/driver-alerts-events.test.ts.
+vi.mock('@/lib/driver-alerts/events', () => ({
+  alertDriverOfCancel: vi.fn(async () => undefined),
+  alertDriverOfOfficeChange: vi.fn(async () => undefined),
+}))
 vi.mock('@/lib/reservation-content', () => ({
   attachReservationContent: stubAttachReservation,
 }))
@@ -992,6 +998,7 @@ describe('PATCH /api/admin/bookings', () => {
     expect(res.status).toBe(200)
     expect(supabaseServiceStub.from.mock.calls.filter((c: unknown[]) => c[0] === 'bookings')).toHaveLength(1)
     expect(supabaseServiceStub.rpc).toHaveBeenCalledWith('advance_booking_status', expect.objectContaining({ p_from: 'confirmed', p_to: 'cancelled' }))
+    expect(vi.mocked(alertDriverOfCancel).mock.calls.at(-1)?.[1]).toBe(PATCH_ID)
   })
 
   it('87-03: expected_status different from the stored status is 409 before any write', async () => {
@@ -1659,6 +1666,10 @@ describe('PATCH /api/admin/bookings — leg isolation, idempotency, precision (P
     }))
 
     expect(res.status).toBe(200)
+    expect(vi.mocked(alertDriverOfOfficeChange).mock.calls.at(-1)?.[1]).toMatchObject({
+      bookingId: OUTBOUND_ID,
+      fields: expect.arrayContaining(['vehicle_class']),
+    })
     // Exactly 3 supabase.from() calls — no extra query was ever issued against
     // the return leg (a payment_intent_id-scoped read/write would show up here).
     expect(supabaseServiceStub.from).toHaveBeenCalledTimes(3)

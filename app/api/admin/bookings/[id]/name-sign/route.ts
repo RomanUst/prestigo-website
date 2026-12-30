@@ -4,10 +4,11 @@
 // Logs carry ids and codes only, never the text of a sign.
 // Deploy order: columns exist after migration 124 is applied; do not merge before that.
 
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { z } from 'zod'
 import { getAdminUser } from '@/lib/supabase/server'
 import { createSupabaseServiceClient } from '@/lib/supabase'
+import { alertDriverOfOfficeChange } from '@/lib/driver-alerts/events'
 import { enforceMaxBody } from '@/lib/request-guards'
 import { NAME_SIGN_MAX, cleanNameSign, loadNameSignForOffice } from '@/lib/name-sign'
 
@@ -67,6 +68,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       .update({ name_sign_text: text === '' ? null : text })
       .eq('id', id.data)
     if (error) throw new Error('write_failed')
+    // Phase 106 (D-17): the driver holds this sign up. The text itself never goes into the alert.
+    if (text !== current.officeText) {
+      const at = new Date().toISOString()
+      after(() => alertDriverOfOfficeChange(supabase, { bookingId: id.data, fields: ['name_sign'], at }))
+    }
     const saved = await loadNameSignForOffice(supabase, id.data)
     console.log(`[name-sign] booking=${id.data} outcome=${text === '' ? 'default' : 'saved'}`)
     return NextResponse.json(saved, { headers: { 'Cache-Control': 'no-store' } })
