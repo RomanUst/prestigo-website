@@ -122,13 +122,17 @@ export async function claimAlert(
     // The event is known. Only an attempt that ended without sending is repeated, and by one caller only.
     const known = await supabase
       .from('driver_alerts')
-      .select('id, claimed_at, sent_at, seen_at, warn_due_at')
+      .select('id, created_at, claimed_at, sent_at, seen_at, warn_due_at')
       .eq('driver_id', driverId)
       .eq('event_key', ref.eventKey)
       .maybeSingle()
     if (known.error || !known.data) return { kind: 'duplicate' }
     const row = known.data
-    if (row.sent_at || row.seen_at || nowMs - Date.parse(row.claimed_at) < CLAIM_TAKEOVER_MS) return { kind: 'duplicate' }
+    // A claim that was taken over before has another claimed_at than created_at: there is one repeat, not one per run.
+    const repeated = Date.parse(row.claimed_at) !== Date.parse(row.created_at)
+    if (row.sent_at || row.seen_at || repeated || nowMs - Date.parse(row.claimed_at) < CLAIM_TAKEOVER_MS) {
+      return { kind: 'duplicate' }
+    }
     const taken = await supabase
       .from('driver_alerts')
       .update({
@@ -191,7 +195,7 @@ export async function recordDeliveries(
           device_id: device.id,
           token_hash: tokenHash(device.token),
           ticket_id: result.ok ? result.ticketId : null,
-          state: result.ok ? 'sent' : 'failed',
+          state: result.ok ? 'sent' : result.unknown ? 'unknown' : 'failed',
           error_code: result.ok ? null : result.code,
         }
       }),

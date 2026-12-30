@@ -44,7 +44,8 @@ export interface AppAlert {
   data: AlertData
 }
 
-export type SendResult = { ok: true; ticketId: string } | { ok: false; code: string }
+/** `unknown`: the message may have been taken. It is not sent again, on any channel. */
+export type SendResult = { ok: true; ticketId: string } | { ok: false; code: string; unknown?: true }
 export type ReceiptResult = { ok: true } | { ok: false; code: string }
 
 /** A code that may be stored and logged; everything else becomes 'unknown'. */
@@ -57,7 +58,10 @@ export function tokenHash(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
-type Answer = { ok: true; body: unknown } | { ok: false; code: string }
+type Answer = { ok: true; body: unknown } | { ok: false; code: string; unknown?: true }
+
+/** Errors from before the request left: nothing can have arrived. */
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'])
 
 async function once(url: string, body: string): Promise<Answer & { retry?: boolean }> {
   const headers: Record<string, string> = { accept: 'application/json', 'content-type': 'application/json' }
@@ -74,12 +78,17 @@ async function once(url: string, body: string): Promise<Answer & { retry?: boole
     })
     if (!res.ok) return { ok: false, code: `http_${res.status}`, retry: res.status === 429 || res.status >= 500 }
     return { ok: true, body: await res.json() }
-  } catch {
-    return { ok: false, code: 'network', retry: true }
+  } catch (err) {
+    const cause = (err as { cause?: { code?: unknown } } | null)?.cause?.code
+    if (typeof cause === 'string' && NOT_CONNECTED.has(cause)) return { ok: false, code: 'network', retry: true }
+    return { ok: false, code: 'no_answer', unknown: true }
   }
 }
 
-/** One request, and one more after a network error, a 429 or a 5xx. Another 4xx would fail again. */
+/**
+ * One request, and one more when there was no connection, or after a 429 or a 5xx. Another 4xx would fail again. A lost
+ * answer is not asked for again: the message may have been taken.
+ */
 async function post(url: string, payload: unknown): Promise<Answer> {
   const body = JSON.stringify(payload)
   const first = await once(url, body)
@@ -123,7 +132,8 @@ export async function sendAppAlert(tokens: string[], alert: AppAlert): Promise<S
     if (!answer.ok || !parsed?.success || parsed.data.data.length !== part.length) {
       const code = answer.ok ? 'bad_answer' : answer.code
       console.error(`[driver-alerts] send failed code=${code}`)
-      results.push(...part.map((): SendResult => ({ ok: false, code })))
+      const unknown = answer.ok || answer.unknown === true
+      results.push(...part.map((): SendResult => (unknown ? { ok: false, code, unknown } : { ok: false, code })))
       continue
     }
     for (const ticket of parsed.data.data) {

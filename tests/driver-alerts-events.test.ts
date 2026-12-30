@@ -124,6 +124,7 @@ describe('office change', () => {
     await change(['pickup_time'])
     seed({ pickup_utc: '2027-01-15T03:00:00.000Z', pickup_date: '2027-01-15' })
     await change(['pickup_time'])
+    await cancel()
     expect(h.push).not.toHaveBeenCalled()
   })
 })
@@ -140,8 +141,8 @@ describe('seen in the web cabinet', () => {
     expect(db.tables.driver_alerts[0]).toMatchObject({ seen_via: 'seen' })
     expect(db.tables.driver_alerts[1].seen_at).toBeNull()
   })
-  it.each(['next-router-prefetch', 'sec-purpose', 'purpose'])('does nothing for a prefetch (%s)', async (name) => {
-    h.headers.set(name, name === 'next-router-prefetch' ? '1' : 'prefetch')
+  it.each(['sec-purpose', 'purpose'])('does nothing for a prefetch (%s)', async (name) => {
+    h.headers.set(name, 'prefetch')
     await noteSeenOnWeb(ANA, [RIDE], NOW)
     expect(h.after).toHaveLength(0)
   })

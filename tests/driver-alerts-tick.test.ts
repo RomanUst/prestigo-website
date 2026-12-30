@@ -228,6 +228,26 @@ describe('warnings', () => {
     expect((await run(EVENING + 5 * MIN)).warned).toBe(1)
   })
 
+  it('tries again after a run that died before its mail, and not while one is at work', async () => {
+    h.mail.mockRejectedValueOnce(new Error('killed'))
+    expect((await run(EVENING)).errors).toEqual(['warnings'])
+    expect(row().warned_at).toBeNull()
+    expect((await run(EVENING + MIN)).warned).toBe(0)
+    expect((await run(EVENING + 5 * MIN)).warned).toBe(1)
+  })
+
+  it('says that a refused alert was not sent', async () => {
+    Object.assign(row(), { failed_at: iso(EVENING - 10 * MIN) })
+    await run(EVENING)
+    expect(h.mail.mock.calls[0][0].state).toBe('not_sent')
+  })
+
+  it('does not call an offer the office took back seen', async () => {
+    Object.assign(db.tables.driver_assignments[0], { status: 'declined', released_at: iso(EVENING - 10 * MIN) })
+    expect((await run(EVENING)).warned).toBe(0)
+    expect(row()).toMatchObject({ seen_at: null, warn_due_at: null })
+  })
+
   it('counts an answered offer as seen', async () => {
     Object.assign(db.tables.driver_assignments[0], { status: 'declined', token_used_at: iso(EVENING - 10 * MIN) })
     expect((await run(EVENING)).warned).toBe(0)
@@ -238,7 +258,7 @@ describe('warnings', () => {
     Object.assign(row(), { kind: 'trip_changed' })
     Object.assign(db.tables.driver_assignments[0], { status: 'accepted', trip_progress_updated_at: iso(EVENING - 40 * MIN) })
     expect((await run(EVENING)).warned).toBe(1)
-    Object.assign(row(), { warned_at: null })
+    Object.assign(row(), { warned_at: null, warn_due_at: iso(EVENING) })
     db.tables.driver_assignments[0].trip_progress_updated_at = iso(EVENING - 20 * MIN)
     expect((await run(EVENING + MIN)).warned).toBe(0)
     expect(row().seen_via).toBe('seen')

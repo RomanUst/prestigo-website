@@ -11,7 +11,7 @@ import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { pickupInstantMs } from '@/lib/prague-date'
 import { alertKey, type ServiceClient } from './store'
 
-/** An edit of a trip this long gone is a correction of the books, not news for a driver. */
+/** An edit or a cancel of a trip this long gone is a correction of the books, not news for a driver. */
 const OLD_TRIP_MS = 6 * 60 * 60_000
 
 /** What the driver can see of an edit, in the words of the partner's notices. Anything else tells him nothing. */
@@ -35,10 +35,9 @@ interface AcceptedTrip {
   reference: string
   pickupDate: string
   pickupTime: string
-  pickupMs: number | null
 }
 
-/** The trip and the driver who accepted it and still holds it; null when there is no such driver. */
+/** The trip and the driver who accepted it and still holds it; null when there is no such driver or the trip is old. */
 async function loadAcceptedTrip(supabase: ServiceClient, bookingId: string): Promise<AcceptedTrip | null> {
   const [booking, assignments] = await Promise.all([
     supabase
@@ -59,6 +58,8 @@ async function loadAcceptedTrip(supabase: ServiceClient, bookingId: string): Pro
     row.driver_id,
   )
   if (!current || current.status !== 'accepted') return null
+  const pickupMs = pickupInstantMs(row)
+  if (pickupMs !== null && Date.now() - pickupMs > OLD_TRIP_MS) return null
   // D-09: a real driver hears nothing about a test reservation.
   if (!(await mayNotifyDriver(supabase, { bookingId, driverId: current.driver_id }))) return null
   return {
@@ -68,7 +69,6 @@ async function loadAcceptedTrip(supabase: ServiceClient, bookingId: string): Pro
     reference: String(row.booking_reference ?? ''),
     pickupDate: String(row.pickup_date ?? ''),
     pickupTime: String(row.pickup_time ?? '').slice(0, 5),
-    pickupMs: pickupInstantMs(row),
   }
 }
 
@@ -104,7 +104,6 @@ export async function alertDriverOfOfficeChange(
   try {
     const trip = await loadAcceptedTrip(supabase, input.bookingId)
     if (!trip || (TERMINAL_BOOKING_STATUSES as ReadonlySet<string>).has(trip.status)) return
-    if (trip.pickupMs !== null && Date.now() - trip.pickupMs > OLD_TRIP_MS) return
     await sendDriverPush(supabase, trip.driverId, {
       title: 'Trip changed',
       body: `${trip.reference}: ${labels.join(', ')} changed. Open the trip.`,

@@ -2,7 +2,7 @@
 //
 // The three steps do not know each other: one that fails is named in the answer and tried again by the next run. A run
 // may repeat or overlap: a reminder has a unique event key, a receipt is read twice without harm, and a warning is
-// claimed with a conditional update before its mail is sent.
+// claimed for a few minutes before its mail is sent.
 
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
@@ -33,6 +33,9 @@ const RECEIPT_GONE_MS = 24 * HOUR
 const RECEIPTS_PER_RUN = 200
 
 const WARNINGS_PER_RUN = 50
+/** A run holds a warning this long by moving its due time. A run that died or whose mail failed is repeated after it. */
+const WARNING_LEASE_MS = 4 * MINUTE
+const MAIL_TIMEOUT_MS = 10_000
 /** A warning this old says nothing useful: the job had not run for a day. */
 const WARNING_STALE_MS = 24 * HOUR
 /** D-22: a trip is over this long after its pickup. A change just before the pickup must still reach the office. */
@@ -76,6 +79,19 @@ function rows<T>(answer: { data: unknown; error: unknown }): T[] {
 async function inParts<T>(items: T[], run: (item: T) => Promise<void>): Promise<void> {
   for (let from = 0; from < items.length; from += AT_ONCE) {
     await Promise.all(items.slice(from, from + AT_ONCE).map(run))
+  }
+}
+
+/** False when the mail did not go out in time. */
+async function inTime(mail: Promise<boolean>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
+  })
+  try {
+    return await Promise.race([mail, late])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -268,6 +284,8 @@ export interface DueAlert {
   created_at: string
   sent_at: string | null
   accepted_at: string | null
+  failed_at: string | null
+  warn_due_at: string
 }
 
 interface WarnedBooking {
@@ -291,7 +309,8 @@ export function judge(
   nowMs: number,
 ): Verdict {
   const own = assignments.find((a) => a.id === alert.assignment_id)
-  if (!booking || !own) return { do: 'close' }
+  // Released: the office took the trip back, also when that ended an open offer. Nobody answered anything.
+  if (!booking || !own || own.released_at) return { do: 'close' }
   // Any answer to an offer means that the driver saw it, also by the link in the email.
   if (alert.kind === 'offer' && own.status !== 'pending') {
     return { do: 'seen', via: 'answered', at: own.token_used_at ?? iso(nowMs) }
@@ -322,7 +341,7 @@ async function warnOffice(supabase: ServiceClient, nowMs: number): Promise<numbe
   const due = rows<DueAlert>(
     await supabase
       .from('driver_alerts')
-      .select('id, driver_id, booking_id, assignment_id, kind, channel, created_at, sent_at, accepted_at')
+      .select('id, driver_id, booking_id, assignment_id, kind, channel, created_at, sent_at, accepted_at, failed_at, warn_due_at')
       .lte('warn_due_at', now)
       .is('seen_at', null)
       .is('warned_at', null)
@@ -357,25 +376,36 @@ async function warnOffice(supabase: ServiceClient, nowMs: number): Promise<numbe
       if (verdict.do === 'close' || !booking) return void (await change(alert.id, { warn_due_at: null }))
       if (verdict.do === 'seen') return void (await change(alert.id, { seen_at: verdict.at, seen_via: verdict.via }))
 
-      if (!(await change(alert.id, { warned_at: now }))) return
-      const mailed = await sendAlertNotSeenEmail({
+      const held = rows<{ id: string }>(
+        await supabase
+          .from('driver_alerts')
+          .update({ warn_due_at: iso(nowMs + WARNING_LEASE_MS) })
+          .eq('id', alert.id)
+          .eq('warn_due_at', alert.warn_due_at)
+          .is('seen_at', null)
+          .is('warned_at', null)
+          .select('id'),
+      )
+      if (held.length === 0) return
+      const mail = sendAlertNotSeenEmail({
         kind: alert.kind,
         driverName: names.get(alert.driver_id) ?? null,
         bookingReference: booking.booking_reference ?? '',
         pickupDate: booking.pickup_date,
         pickupTime: booking.pickup_time.slice(0, 5),
         minutesAgo: Math.round((nowMs - Date.parse(alert.created_at)) / MINUTE),
-        state: alert.accepted_at ? 'accepted' : alert.sent_at ? 'sent' : 'not_sent',
+        state: alert.accepted_at ? 'accepted' : alert.sent_at && !alert.failed_at ? 'sent' : 'not_sent',
         channel: alert.channel === 'app' ? 'app' : 'web',
         isTest: isTestBooking(booking),
       })
-      if (mailed) {
-        warned += 1
+      if (!(await inTime(mail, MAIL_TIMEOUT_MS))) {
+        failures += 1
         return
       }
-      failures += 1
-      // Nobody was warned: the next run tries again.
-      await supabase.from('driver_alerts').update({ warned_at: null }).eq('id', alert.id).eq('warned_at', now)
+      warned += 1
+      // Written after the mail, also when the driver has seen the alert meanwhile: the office did get it.
+      const noted = await supabase.from('driver_alerts').update({ warned_at: now }).eq('id', alert.id)
+      if (noted.error) failures += 1
     } catch {
       failures += 1
     }

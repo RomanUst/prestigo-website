@@ -60,18 +60,22 @@ interface SubscriptionRow {
 }
 
 interface Reach {
+  /** Something could not be read: "nobody to send to" is then not known to be true. */
+  failed: boolean
   devices: AppDevice[]
   subscriptions: SubscriptionRow[]
 }
 
 /**
- * PUSH-07: who may be reached at this moment. Null when nothing may be sent: the driver is not enabled, or that could
- * not be read. App: phones with a token whose session has not ended. Web: the stored browsers, only while the driver
+ * PUSH-07: who may be reached at this moment. Null when the driver is not enabled. Nobody, with `failed`, when that
+ * could not be read. App: phones with a token whose session has not ended. Web: the stored browsers, only while the driver
  * has a web session that has not ended.
  */
 async function loadReach(supabase: ServiceClient, driverId: string): Promise<Reach | null> {
   const driver = await supabase.from('drivers').select('id, cabinet_enabled').eq('id', driverId).maybeSingle()
-  if (driver.error || driver.data?.cabinet_enabled !== true) return null
+  // Nothing is sent on a failed read, but the office has to hear that this alert reached nobody.
+  if (driver.error) return { failed: true, devices: [], subscriptions: [] }
+  if (driver.data?.cabinet_enabled !== true) return null
 
   const now = new Date().toISOString()
   const [devices, webSessions, subscriptions] = await Promise.all([
@@ -100,6 +104,7 @@ async function loadReach(supabase: ServiceClient, driverId: string): Promise<Rea
   const live = devices.error ? [] : ((devices.data ?? []) as DeviceRow[])
   const signedInOnWeb = !webSessions.error && (webSessions.data ?? []).length > 0
   return {
+    failed: Boolean(devices.error || webSessions.error || subscriptions.error),
     devices: live.flatMap((row) => {
       const session = row.driver_sessions
       const ok =
@@ -190,11 +195,17 @@ export async function sendDriverPush(
     if (reach === null) return none
     const { devices, subscriptions } = reach
 
-    channel = devices.length > 0 ? 'app' : subscriptions.length > 0 ? 'web' : 'none'
+    // 'none' asks for no warning, so it is only for a driver who is known to have no phone and no browser.
+    const unread = reach.failed && devices.length === 0 && subscriptions.length === 0
+    channel = devices.length > 0 || unread ? 'app' : subscriptions.length > 0 ? 'web' : 'none'
     const claim = await claimAlert(supabase, driverId, payload.alert, channel)
     if (claim.kind === 'duplicate' || claim.kind === 'refused') return none
     alertId = claim.kind === 'claimed' ? claim.id : null
     if (channel === 'none') return none
+    if (unread) {
+      await recordOutcome(supabase, alertId, { channel, sent: false, accepted: false, code: 'read_failed' })
+      return none
+    }
 
     let code: string | null = null
     if (devices.length > 0) {
@@ -210,7 +221,8 @@ export async function sendDriverPush(
       )
       const taken = results.filter((r) => r.ok).length
       // The outcome first: it is what stops a second alert.
-      if (taken > 0) await recordOutcome(supabase, alertId, { channel: 'app', sent: true, accepted: false, code: null })
+      const settled = taken > 0 || results.some((r) => !r.ok && r.unknown)
+      if (settled) await recordOutcome(supabase, alertId, { channel: 'app', sent: true, accepted: false, code: null })
       await recordDeliveries(supabase, alertId, devices, results)
       for (let i = 0; i < results.length; i += 1) {
         const result = results[i]
@@ -218,7 +230,8 @@ export async function sendDriverPush(
         code = result.code
         if (result.code === DEVICE_GONE) await forgetToken(supabase, devices[i].id, tokenHash(devices[i].token))
       }
-      if (taken > 0) return { sent: taken, pruned: 0 }
+      // Also when the answer was lost: the phone may have rung, so the web must not ring as well (PUSH-06).
+      if (settled) return { sent: taken, pruned: 0 }
     }
 
     if (subscriptions.length > 0) {

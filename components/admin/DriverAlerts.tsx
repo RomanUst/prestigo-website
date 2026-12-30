@@ -29,7 +29,7 @@ function stateOf(alert: BookingAlert, moment: (iso: string) => string): string {
   return alert.sentAt ? `Sent ${moment(alert.sentAt)}, not confirmed yet` : 'Not sent'
 }
 
-const flagStyle: React.CSSProperties = { ...mutedStyle, color: '#f87171' }
+const flagStyle: React.CSSProperties = { ...mutedStyle, color: 'var(--status-danger-fg)' }
 
 interface DriverAlertsProps {
   bookingId: string

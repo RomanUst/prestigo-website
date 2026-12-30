@@ -126,13 +126,13 @@ describe('the app', () => {
     expect(h.fetch.mock.calls[1][1].headers.authorization).toBe('Bearer secret-token')
   })
 
-  it('tries once more after a 5xx, a 429 and a network error, and not after a 400', async () => {
+  it('tries once more after a 5xx, a 429 and a refused connection, and not after a 400', async () => {
     phone(ANA, 'ana')
     h.fetch.mockResolvedValueOnce(new Response('', { status: 503 }))
     expect((await send(payload('offer', 'e1'))).sent).toBe(1)
     h.fetch.mockResolvedValueOnce(new Response('', { status: 429 }))
     expect((await send(payload('offer', 'e2'))).sent).toBe(1)
-    h.fetch.mockRejectedValueOnce(new Error('socket'))
+    h.fetch.mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }))
     expect((await send(payload('offer', 'e3'))).sent).toBe(1)
     expect(h.fetch).toHaveBeenCalledTimes(6)
     h.fetch.mockResolvedValueOnce(new Response('', { status: 400 }))
@@ -141,11 +141,48 @@ describe('the app', () => {
     expect(alerts()[3]).toMatchObject({ sent_at: null, failed_at: at(0), fail_code: 'http_400' })
   })
 
-  it('takes an answer of another shape as a failure', async () => {
+  it.each([
+    ['a timeout', async () => { throw new DOMException('late', 'TimeoutError') }],
+    ['an answer of another shape', async () => tickets()],
+    ['an answer that is cut off', async () => new Response('{"da', { status: 200 })],
+  ])('asks once and rings nothing else after %s: the phone may have rung', async (_name, answer) => {
     phone(ANA, 'ana')
-    h.fetch.mockResolvedValue(tickets())
+    browser(ANA, 'chrome')
+    h.fetch.mockImplementation(answer)
     expect((await send()).sent).toBe(0)
-    expect(alerts()[0].fail_code).toBe('bad_answer')
+    vi.setSystemTime(NOW.getTime() + 5 * MIN)
+    await send()
+    expect(h.fetch).toHaveBeenCalledTimes(1)
+    expect(h.sendNotification).not.toHaveBeenCalled()
+    expect(alerts()[0]).toMatchObject({ sent_at: at(0), accepted_at: null, warn_due_at: at(30 * MIN) })
+    expect(db.tables.driver_alert_deliveries[0]).toMatchObject({ state: 'unknown', ticket_id: null })
+  })
+
+  it('repeats a reminder that could not be sent once, not with every run', async () => {
+    phone(ANA, 'ana')
+    h.fetch.mockResolvedValue(new Response('', { status: 400 }))
+    for (let run = 0; run < 5; run += 1) {
+      vi.setSystemTime(NOW.getTime() + run * 5 * MIN)
+      await send(payload('reminder_2h', 'r1'))
+    }
+    expect(h.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['drivers', 'driver_devices', 'driver_sessions'])('sends nothing when %s can not be read, and has the office warned', async (table) => {
+    phone(ANA, 'ana')
+    const client = {
+      from: (name: string) => {
+        if (name !== table) return (db.client as unknown as { from: (t: string) => unknown }).from(name)
+        const failed = { data: null, error: { code: 'XX000' } }
+        const query: Record<string, unknown> = { then: (ok: (v: unknown) => unknown) => Promise.resolve(failed).then(ok) }
+        for (const step of ['select', 'eq', 'gt', 'limit', 'maybeSingle']) query[step] = () => query
+        return query
+      },
+    }
+    if (table === 'driver_sessions') db.tables.driver_devices.length = 0
+    expect((await sendDriverPush(client as never, ANA, payload())).sent).toBe(0)
+    expect(h.fetch).not.toHaveBeenCalled()
+    expect(alerts()[0]).toMatchObject({ channel: 'app', sent_at: null, fail_code: 'read_failed', warn_due_at: at(30 * MIN) })
   })
 
   it('forgets a dead token and keeps the living phone', async () => {
