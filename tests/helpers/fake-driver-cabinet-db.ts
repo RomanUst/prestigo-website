@@ -1,6 +1,6 @@
 // Phase 94 (plan 94-01): an in-memory PostgREST stand-in for the driver cabinet tables.
 // Tables: drivers, driver_login_codes, driver_sessions, driver_push_subscriptions, driver_assignments, bookings,
-// fleet_vehicles (Phase 98).
+// fleet_vehicles (Phase 98), driver_app_actions (Phase 104).
 // Supports from().select / insert / update / upsert / delete with eq, neq, in, is, gt, gte, lt, lte, order, limit,
 // single, maybeSingle, a chained select() after writes, and thenable awaits. Embedded selects resolve by naming
 // convention (an embed of 'drivers' joins on driver_id, 'bookings' on booking_id, 'fleet_vehicles' on vehicle_id of an
@@ -86,6 +86,12 @@ const DEFAULTS: Record<string, () => Row> = {
     id: randomUUID(),
     created_at: nowIso(),
   }),
+  // Phase 104 (migration 126): the three times have no default, the code supplies them on every claim.
+  driver_app_actions: () => ({
+    detail: null,
+    http_status: null,
+    response: null,
+  }),
   fleet_vehicles: () => ({
     id: randomUUID(),
     color: null,
@@ -103,9 +109,10 @@ const UNIQUE: Record<string, string[][]> = {
   driver_assignments: [['id']],
   bookings: [['id']],
   fleet_vehicles: [['id']],
+  driver_app_actions: [['driver_id', 'action_id']],
 }
 
-const CASCADE_FROM_DRIVERS = ['driver_login_codes', 'driver_sessions', 'driver_push_subscriptions']
+const CASCADE_FROM_DRIVERS = ['driver_login_codes', 'driver_sessions', 'driver_push_subscriptions', 'driver_app_actions']
 
 const EMBED_FK: Record<string, string> = { drivers: 'driver_id', bookings: 'booking_id', fleet_vehicles: 'vehicle_id' }
 // A driver points at its default vehicle; an assignment points at the vehicle of that assignment.
@@ -138,6 +145,7 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     driver_assignments: [],
     bookings: [],
     fleet_vehicles: [],
+    driver_app_actions: [],
   }
   for (const [name, rows] of Object.entries(seed)) {
     tables[name] = (rows ?? []).map((r) => ({ ...(DEFAULTS[name]?.() ?? {}), ...r }))
@@ -294,6 +302,10 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
         const keep: Row[] = []
         for (const r of rows) (this.filters.every((f) => f(r)) ? affected : keep).push(r)
         tables[this.table] = keep
+        if (this.table === 'driver_assignments') {
+          const gone = new Set(affected.map((r) => r.id))
+          tables.driver_app_actions = tables.driver_app_actions.filter((r) => !gone.has(r.assignment_id))
+        }
         if (this.table === 'drivers') {
           const gone = new Set(affected.map((r) => r.id))
           for (const child of CASCADE_FROM_DRIVERS) {

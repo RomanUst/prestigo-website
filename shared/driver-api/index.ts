@@ -8,6 +8,7 @@ export * from './headers'
 export * from './auth'
 export * from './views'
 export * from './meta'
+export * from './actions'
 
 // Describes the app build that talks to the API.
 export const clientInfoSchema = z.strictObject({
