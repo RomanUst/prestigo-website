@@ -361,9 +361,11 @@ describe('TripSheetPage (app/(internal)/driver/trip/[token]/page.tsx)', () => {
     await renderPage()
     const cols = String(selectFn.mock.calls[0][0])
     expect(cols).not.toMatch(/client_phone|\bphone\b/)
-    const src = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'), 'utf8')
+    const src = fs.readFileSync(path.resolve(__dirname, '../lib/driver-trip-view.ts'), 'utf8')
     expect(src).not.toMatch(/client_phone|passengerPhone/)
     expect(src).toContain('loadDriverReservationContent(')
+    const component = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'), 'utf8')
+    expect(component).not.toMatch(/client_phone|passengerPhone/)
   })
 
   it('the select string has no special_requests column and the page passes no clientNotes (T-96-48)', async () => {
@@ -372,8 +374,10 @@ describe('TripSheetPage (app/(internal)/driver/trip/[token]/page.tsx)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show trip details' }))
     const cols = String(selectFn.mock.calls[0][0])
     expect(cols).not.toMatch(/special_requests/)
-    const src = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'), 'utf8')
+    const src = fs.readFileSync(path.resolve(__dirname, '../lib/driver-trip-view.ts'), 'utf8')
     expect(src).not.toMatch(/special_requests|clientNotes/)
+    const component = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'), 'utf8')
+    expect(component).not.toMatch(/special_requests|clientNotes/)
     expect(container.textContent ?? '').not.toMatch(/Notes from the client/)
   })
 

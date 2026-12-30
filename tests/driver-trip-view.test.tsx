@@ -44,6 +44,7 @@ import TripScreenForToken from '@/app/(internal)/driver/trip/[token]/TripScreenF
 import InvalidTripLinkView from '@/app/(internal)/driver/trip/[token]/InvalidTripLinkView'
 import TripCompleted from '@/app/(internal)/driver/trip/[token]/TripCompleted'
 import TripScreen from '@/app/(internal)/driver/trip/[token]/TripScreen'
+import { loadDriverTripView } from '@/lib/driver-trip-view'
 
 const TOKEN = 'a0000004-0000-4000-8000-000000000004'
 const UNKNOWN_TOKEN = 'a0000004-0000-4000-8000-00000000ffff'
@@ -496,5 +497,53 @@ describe('gates', () => {
     vi.clearAllMocks()
     await open({})
     expect(h.getStartGate.mock.calls).toMatchSnapshot()
+  })
+})
+
+// The same loader as the driver API will call it: data only, no element.
+describe('loadDriverTripView, called directly', () => {
+  async function load(scenario: Scenario, options?: { showDriverFee?: boolean }) {
+    setUp(scenario)
+    h.reads.length = 0
+    return loadDriverTripView(scenario.token ?? TOKEN, options)
+  }
+
+  it('a malformed token is invalid and asks no table', async () => {
+    expect(await load({ token: 'not-a-token' })).toStrictEqual({ kind: 'invalid' })
+    expect(h.reads).toEqual([])
+  })
+
+  it('an unknown token and another driver\'s trip are invalid', async () => {
+    expect(await load({ token: UNKNOWN_TOKEN })).toStrictEqual({ kind: 'invalid' })
+    expect(await load({ booking: { driver_id: OTHER_DRIVER } })).toStrictEqual({ kind: 'invalid' })
+    expect(h.reads).toEqual(['driver_assignments'])
+  })
+
+  it('a cancelled trip of the current driver gives the reference only', async () => {
+    expect(await load({ booking: { status: 'cancelled' } })).toStrictEqual({ kind: 'cancelled', bookingReference: 'PRG-100' })
+    expect(h.reads).toEqual(['driver_assignments'])
+  })
+
+  it('a completed trip gives the cash label or null', async () => {
+    expect(await load({ booking: { ...CASH, status: 'completed' } })).toStrictEqual({
+      kind: 'completed',
+      token: TOKEN,
+      cash: { amountLabel: '\u20ac89', state: 'due' },
+    })
+    expect(await load({ booking: { status: 'completed' } })).toStrictEqual({ kind: 'completed', token: TOKEN, cash: null })
+  })
+
+  it('an active trip gives the props of the screen without the token and the Back target', async () => {
+    const view = await load({})
+    const { record } = await open({})
+    const { token, ...props } = record.props
+    expect(view).toStrictEqual({ kind: 'active', token, props })
+  })
+
+  it('the fee is there only when asked for', async () => {
+    const without = await load({})
+    const withFee = await load({}, { showDriverFee: true })
+    expect(without.kind === 'active' && 'driverFee' in without.props).toBe(false)
+    expect(withFee.kind === 'active' && withFee.props.driverFee).toMatch(/^1\s850\sK\u010d$/)
   })
 })

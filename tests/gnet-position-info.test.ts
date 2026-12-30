@@ -778,7 +778,7 @@ describe('source scan: where the delivery-fact columns may be named', () => {
   it.each([
     ['lib/gnet-booking-info.ts', 'GNET_INFO_SELECT'],
     ['lib/fleet-vehicle.ts', 'ASSIGNMENT_SELECT'],
-    ['app/(internal)/driver/trip/[token]/TripScreenForToken.tsx', 'TRIP_SELECT'],
+    ['lib/driver-trip-view.ts', 'TRIP_SELECT'],
   ])('%s keeps %s free of them', (file, constant) => {
     const source = read(file)
     const start = source.indexOf(`const ${constant} =`)

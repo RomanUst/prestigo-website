@@ -501,7 +501,7 @@ describe('123: guards around the new file', () => {
   it.each([
     ['GNET_INFO_SELECT', 'lib/gnet-booking-info.ts', 'exchange_closed_at'],
     ['ASSIGNMENT_SELECT', 'lib/fleet-vehicle.ts', 'released_at'],
-    ['TRIP_SELECT', 'app/(internal)/driver/trip/[token]/TripScreenForToken.tsx', 'bookings!inner'],
+    ['TRIP_SELECT', 'lib/driver-trip-view.ts', 'bookings!inner'],
   ])('%s of %s asks for no gps_ column', (constant, file, known) => {
     const source = readFileSync(join(process.cwd(), file), 'utf8')
     const value = new RegExp(`const ${constant} =([\\s\\S]*?)\\n(?=\\n|\\S)`).exec(source)?.[1] ?? ''
