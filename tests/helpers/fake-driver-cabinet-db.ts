@@ -6,6 +6,7 @@
 // convention (an embed of 'drivers' joins on driver_id, 'bookings' on booking_id, 'fleet_vehicles' on vehicle_id of an
 // assignment and on default_vehicle_id of a driver; '!inner' drops parent rows with no match) and return the FULL related row (column gates are asserted on the recorded select strings in `calls`).
 // rpc('consume_driver_login_code') mirrors the SQL contract of migration 100. Defaults mirror migration 100.
+// rpc('driver_demo_ensure') (Phase 104) only records its argument and can be told to fail: it renews nothing.
 // Every later cabinet test imports this helper unchanged.
 
 import { randomUUID } from 'node:crypto'
@@ -28,6 +29,11 @@ export type FakeDriverCabinetDb = {
   failWritesOn: Set<string>
   /** When true, rpc() answers with an error instead of a result. */
   failRpc: { value: boolean }
+  /**
+   * driver_demo_ensure of migration 126: `asked` holds the p_full of every call, `failCode` makes it answer a database
+   * error with that code, `throws` makes the call reject.
+   */
+  demoEnsure: { asked: unknown[]; failCode: string | null; throws: boolean }
   client: {
     from: (table: string) => unknown
     rpc: (name: string, args: Record<string, unknown>) => PromiseLike<Result>
@@ -84,6 +90,8 @@ const DEFAULTS: Record<string, () => Row> = {
   }),
   bookings: () => ({
     id: randomUUID(),
+    // Phase 104 (migration 126): a ride of the store reviewers.
+    is_demo: false,
     created_at: nowIso(),
   }),
   // Phase 104 (migration 126): the three times have no default, the code supplies them on every claim.
@@ -173,6 +181,7 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
   const calls: FakeCall[] = []
   const failWritesOn = new Set<string>()
   const failRpc = { value: false }
+  const demoEnsure: FakeDriverCabinetDb['demoEnsure'] = { asked: [], failCode: null, throws: false }
 
   class Query {
     private op: 'select' | 'insert' | 'update' | 'upsert' | 'delete' | null = null
@@ -367,6 +376,14 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     calls.push({ table: name, op: 'rpc', columns: null, filters: [] })
     const done = (r: Result): PromiseLike<Result> => Promise.resolve(r)
     if (failRpc.value) return done({ data: null, error: { code: 'XX000', message: 'rpc boom' } })
+    if (name === 'driver_demo_ensure') {
+      demoEnsure.asked.push(args.p_full)
+      if (demoEnsure.throws) return Promise.reject(new Error('boom with secret@example.com'))
+      if (demoEnsure.failCode) {
+        return done({ data: null, error: { code: demoEnsure.failCode, message: 'boom with secret@example.com' } })
+      }
+      return done({ data: { status: 'ok', renewed: 0 }, error: null })
+    }
     if (name !== 'consume_driver_login_code') {
       return done({ data: null, error: { code: '42883', message: `unknown function ${name}` } })
     }
@@ -388,5 +405,5 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     return done({ data: 'wrong', error: null })
   }
 
-  return { tables, calls, failWritesOn, failRpc, client: { from: (table: string) => new Query(table), rpc } }
+  return { tables, calls, failWritesOn, failRpc, demoEnsure, client: { from: (table: string) => new Query(table), rpc } }
 }
