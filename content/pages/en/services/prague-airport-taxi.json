@@ -65,6 +65,16 @@
       "Whatever car you take from any airport, a few habits keep the fare fair: agree the price before you set off, use a licensed service you can identify, and ask for a receipt at the end. Pre-booking does all three for you — the price, the company and the driver are on your confirmation before you travel."
     ]
   },
+  "spotlight": {
+    "label": "To the airport",
+    "headingLine1": "A taxi to Prague Airport (PRG):",
+    "headingItalic": "when to leave the city.",
+    "paragraphs": [
+      "The same service runs in the other direction. Your chauffeur comes to your hotel or home address in Prague at the time you choose, loads the luggage and drives you to the departures hall of the right terminal. As on the way in, the price is fixed when you book.",
+      "Prague Airport has two passenger terminals. Terminal 1 handles flights to countries outside the Schengen area, the United Kingdom for example; Terminal 2 handles flights within Schengen. Your ticket or boarding pass shows the terminal, and the chauffeur stops at the right entrance.",
+      "For the pickup time, count back from your flight. The drive from central Prague takes about 25–30 minutes, with five to ten minutes more in the morning and evening peak. Airlines generally advise being at the terminal about two hours before a Schengen flight and about three hours before a flight outside Schengen. Leaving the centre roughly two and a half hours before a Terminal 2 departure, and three and a half hours before a Terminal 1 departure, keeps the trip unhurried."
+    ]
+  },
   "faqsHeading": "Prague airport taxi questions",
   "faqs": [
     { "q": "How much is a taxi from Prague airport to the city centre?", "a": "With Prestigo, a private Mercedes E-Class from PRG to any address in central Prague costs from €{businessPrice} per car, fixed at booking. A V-Class for up to six is from €{vClassAirport} and an S-Class from €{sClassAirport}. Tolls are included and there is no night surcharge." },
@@ -74,7 +84,10 @@
     { "q": "Can I pre-book a taxi from Prague airport?", "a": "Yes. Book online with your flight number and destination at least 12 hours ahead. Your driver tracks the flight and waits inside Arrivals with a name board, with 60 minutes free waiting after landing." },
     { "q": "Is there a taxi big enough for 6 people and luggage?", "a": "Yes. The Mercedes V-Class seats up to six passengers with six large bags, from €{vClassAirport} per car to central Prague. For larger groups we send more than one vehicle." },
     { "q": "What if my flight is cancelled or I need to cancel?", "a": "If your flight is cancelled, you can reschedule free of charge or receive a full refund. Otherwise, cancellation is free until the deadline shown at checkout and in your confirmation email." },
-    { "q": "How can I pay?", "a": "By Visa or Mastercard when you book online, or by bank transfer. Companies can receive invoices." }
+    { "q": "How can I pay?", "a": "By Visa or Mastercard when you book online, or by bank transfer. Companies can receive invoices." },
+    { "q": "Can I book a taxi to Prague Airport (PRG) from my hotel?", "a": "Yes. Book online with your pickup address, date and time at least 12 hours ahead. Your chauffeur comes to the door, helps with the luggage and drives you to the departures hall of your terminal, at a price fixed when you book." },
+    { "q": "How early should I leave central Prague for the airport?", "a": "The drive takes about 25–30 minutes in normal traffic, and 5–10 minutes more at peak hours. To be at the terminal about two hours before a Schengen flight, leave around two and a half hours before departure; for a flight outside Schengen, allow about three and a half hours." },
+    { "q": "Which terminal do I need at Prague Airport: 1 or 2?", "a": "Terminal 1 serves flights outside the Schengen area, Terminal 2 serves flights within Schengen. Check your ticket or boarding pass; your chauffeur drops you at the departures hall of that terminal." }
   ],
   "related": {
     "label": "Related",

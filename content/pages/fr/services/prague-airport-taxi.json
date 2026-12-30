@@ -7,9 +7,9 @@
   "breadcrumbName": "Taxi aéroport de Prague",
   "hero": {
     "label": "Taxi aéroport · Prague PRG",
-    "headlineLine1": "Un taxi depuis l'aéroport de Prague,",
-    "headlineItalic": "au prix fixé avant l'atterrissage.",
-    "intro": "Vous cherchez un taxi depuis l'aéroport Václav Havel de Prague (PRG) ? Prestigo est l'alternative réservée à l'avance à la station de taxis : une Mercedes privée à prix fixe convenu à la réservation, un chauffeur qui vous attend dans le hall des arrivées avec votre nom, et aucune file d'attente sur le trottoir. De jour comme de nuit, vers n'importe quelle adresse de Prague, à partir de {businessPrice} € par voiture.",
+    "headlineLine1": "Taxi pour l'aéroport de Prague (PRG),",
+    "headlineItalic": "au prix fixé avant le départ.",
+    "intro": "Vous cherchez un taxi pour l'aéroport de Prague (PRG), ou depuis l'aéroport Václav Havel vers la ville ? Prestigo est l'alternative réservée à l'avance à la station de taxis : une Mercedes privée à prix fixe convenu à la réservation, un chauffeur qui vous attend dans le hall des arrivées avec votre nom, et aucune file d'attente sur le trottoir. De jour comme de nuit, vers n'importe quelle adresse de Prague, à partir de {businessPrice} € par voiture.",
     "ctaPrimary": "Réserver votre voiture",
     "ctaSecondary": "Poser une question",
     "imageAlt": "Habitacle arrière d'une Mercedes S-Class au coucher du soleil, avec la silhouette de Prague à travers la vitre"
@@ -65,6 +65,16 @@
       "Quelle que soit la voiture que vous prenez, dans n'importe quel aéroport, quelques réflexes garantissent un prix juste : convenez du prix avant de partir, faites appel à un service agréé et identifiable, et demandez un reçu à l'arrivée. La réservation à l'avance s'en charge pour vous — le prix, la société et le chauffeur figurent sur votre confirmation avant le voyage."
     ]
   },
+  "spotlight": {
+    "label": "Vers l'aéroport",
+    "headingLine1": "Taxi pour l'aéroport de Prague (PRG) :",
+    "headingItalic": "quand quitter la ville.",
+    "paragraphs": [
+      "Le même service fonctionne dans l'autre sens. Votre chauffeur se présente à votre hôtel ou à votre domicile à Prague à l'heure que vous choisissez, charge les bagages et vous conduit au hall des départs du bon terminal. Comme à l'arrivée, le prix est fixé à la réservation.",
+      "L'aéroport de Prague compte deux terminaux passagers. Le terminal 1 accueille les vols vers les pays hors espace Schengen, le Royaume-Uni par exemple ; le terminal 2, les vols au sein de Schengen. Votre billet ou votre carte d'embarquement indique le terminal, et le chauffeur s'arrête devant la bonne entrée.",
+      "Pour choisir l'heure de prise en charge, comptez à rebours depuis votre vol. Le trajet depuis le centre de Prague dure environ 25 à 30 minutes, avec cinq à dix minutes de plus aux heures de pointe du matin et du soir. Les compagnies recommandent généralement d'être au terminal environ deux heures avant un vol Schengen et environ trois heures avant un vol hors Schengen. Quitter le centre environ deux heures et demie avant un départ du terminal 2, et trois heures et demie avant un départ du terminal 1, permet de voyager sans précipitation."
+    ]
+  },
   "faqsHeading": "Questions sur le taxi à l'aéroport de Prague",
   "faqs": [
     { "q": "Combien coûte un taxi de l'aéroport de Prague au centre-ville ?", "a": "Avec Prestigo, une Mercedes E-Class privée de PRG vers n'importe quelle adresse du centre de Prague coûte à partir de {businessPrice} € par voiture, prix fixé à la réservation. Une V-Class jusqu'à six personnes est à partir de {vClassAirport} € et une S-Class à partir de {sClassAirport} €. Les péages sont inclus et il n'y a pas de majoration de nuit." },
@@ -74,7 +84,10 @@
     { "q": "Puis-je réserver à l'avance un taxi depuis l'aéroport de Prague ?", "a": "Oui. Réservez en ligne avec votre numéro de vol et votre destination au moins 12 heures à l'avance. Votre chauffeur suit le vol et vous attend dans le hall des arrivées avec une pancarte nominative ; 60 minutes d'attente sont offertes après l'atterrissage." },
     { "q": "Existe-t-il un taxi assez grand pour 6 personnes et leurs bagages ?", "a": "Oui. La Mercedes V-Class accueille jusqu'à six passagers avec six grandes valises, à partir de {vClassAirport} € par voiture jusqu'au centre de Prague. Pour les groupes plus importants, nous envoyons plusieurs véhicules." },
     { "q": "Que se passe-t-il si mon vol est annulé ou si je dois annuler ?", "a": "Si votre vol est annulé, vous pouvez reprogrammer gratuitement ou obtenir un remboursement intégral. Dans les autres cas, l'annulation est gratuite jusqu'à l'échéance indiquée lors du paiement et dans l'e-mail de confirmation." },
-    { "q": "Comment puis-je payer ?", "a": "Par Visa ou Mastercard lors de la réservation en ligne, ou par virement bancaire. Les entreprises peuvent recevoir des factures." }
+    { "q": "Comment puis-je payer ?", "a": "Par Visa ou Mastercard lors de la réservation en ligne, ou par virement bancaire. Les entreprises peuvent recevoir des factures." },
+    { "q": "Puis-je réserver un taxi pour l'aéroport de Prague (PRG) depuis mon hôtel ?", "a": "Oui. Réservez en ligne avec l'adresse de prise en charge, la date et l'heure au moins 12 heures à l'avance. Votre chauffeur se présente à la porte, vous aide avec les bagages et vous conduit au hall des départs de votre terminal, à un prix fixé à la réservation." },
+    { "q": "Combien de temps à l'avance faut-il quitter le centre de Prague pour l'aéroport ?", "a": "Le trajet dure environ 25 à 30 minutes en circulation normale, et 5 à 10 minutes de plus aux heures de pointe. Pour être au terminal environ deux heures avant un vol Schengen, partez environ deux heures et demie avant le décollage ; pour un vol hors Schengen, prévoyez environ trois heures et demie." },
+    { "q": "De quel terminal ai-je besoin à l'aéroport de Prague : le 1 ou le 2 ?", "a": "Le terminal 1 accueille les vols hors espace Schengen, le terminal 2 les vols au sein de Schengen. Vérifiez sur votre billet ou votre carte d'embarquement ; votre chauffeur vous dépose au hall des départs de ce terminal." }
   ],
   "related": {
     "label": "À voir aussi",
