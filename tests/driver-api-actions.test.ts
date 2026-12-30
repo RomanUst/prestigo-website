@@ -700,10 +700,13 @@ describe('a second run beside one that is still running', () => {
     const first = send(body)
     await vi.waitFor(() => expect(h.advance).toHaveBeenCalledTimes(1))
     at(NOW + 31_000)
-    const answers = await Promise.all([first, send(body)])
-    expect(answers.map((a) => a.status).sort()).toEqual([200, 409])
+    const [, second] = await Promise.all([first, send(body)])
+    // Whichever run made the change, the repeat of the phone hears that the step is done, and that answer is kept.
+    expect(second.status).toBe(200)
     expect(booking().status).toBe('en_route')
     expect(actionRows()).toHaveLength(1)
+    expect(actionRows()[0]).toMatchObject({ http_status: 200 })
+    expect((await send(body)).status).toBe(200)
   })
 
   it('offer: one change and one set of mails', async () => {
