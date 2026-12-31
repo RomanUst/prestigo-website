@@ -9,9 +9,11 @@ import type { Extras } from '@/types/booking'
 
 interface Props {
   selectedCurrency?: 'eur' | 'czk'
+  /** The trip has no automatic price: the block says so and shows no amount at all. */
+  priceOnRequest?: boolean
 }
 
-export default function BookingSummaryBlock({ selectedCurrency = 'eur' }: Props) {
+export default function BookingSummaryBlock({ selectedCurrency = 'eur', priceOnRequest = false }: Props) {
   const t = useTranslations('Booking')
   const tripType = useBookingStore((s) => s.tripType)
   const origin = useBookingStore((s) => s.origin)
@@ -70,8 +72,9 @@ export default function BookingSummaryBlock({ selectedCurrency = 'eur' }: Props)
 
   const selectedExtras = EXTRAS_CONFIG.filter(({ key }) => extras[key as keyof Extras])
 
-  const primaryAmount =
-    selectedCurrency === 'czk'
+  const primaryAmount = priceOnRequest
+    ? t('stickyPanel.priceOnRequest')
+    : selectedCurrency === 'czk'
       ? totalCzk > 0
         ? formatCZK(totalCzk)
         : '\u2014'
@@ -192,7 +195,7 @@ export default function BookingSummaryBlock({ selectedCurrency = 'eur' }: Props)
                     lineHeight: 1.5,
                   }}
                 >
-                  {t(`extras.${key}.label`)} +{formatEUR(price)}
+                  {t(`extras.${key}.label`)}{priceOnRequest ? '' : ` +${formatEUR(price)}`}
                 </p>
               ))}
             </div>
@@ -206,6 +209,21 @@ export default function BookingSummaryBlock({ selectedCurrency = 'eur' }: Props)
             }}
           />
 
+          {priceOnRequest && (
+            <p
+              style={{
+                fontSize: 20,
+                fontWeight: 400,
+                color: 'var(--offwhite)',
+                fontFamily: 'var(--font-montserrat)',
+              }}
+            >
+              {primaryAmount}
+            </p>
+          )}
+
+          {!priceOnRequest && (
+          <>
           {/* Outbound line */}
           <div
             style={{
@@ -383,6 +401,8 @@ export default function BookingSummaryBlock({ selectedCurrency = 'eur' }: Props)
               </p>
             </>
           )}
+          </>
+          )}
         </>
       ) : (
         <>
@@ -449,7 +469,7 @@ export default function BookingSummaryBlock({ selectedCurrency = 'eur' }: Props)
                     lineHeight: 1.5,
                   }}
                 >
-                  {t(`extras.${key}.label`)} +{formatEUR(price)}
+                  {t(`extras.${key}.label`)}{priceOnRequest ? '' : ` +${formatEUR(price)}`}
                 </p>
               ))}
             </div>
@@ -477,7 +497,7 @@ export default function BookingSummaryBlock({ selectedCurrency = 'eur' }: Props)
           </p>
 
           {/* Secondary total */}
-          {secondaryAmount && (
+          {secondaryAmount && !priceOnRequest && (
             <p
               style={{
                 fontSize: 14,
