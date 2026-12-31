@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { googleMapsDirectionsUrl, wazeNavigationUrl } from '@/lib/driver-nav-url'
 import { formatPickupDate } from '@/lib/driver-trip-format'
+import { activeTripSchema } from '@/shared/driver-api'
 import { dialable, googleMapsUrl, wazeUrl } from '@/apps/driver/src/core/navigation'
 import { closedView, dateText, signFontSize, tripView } from '@/apps/driver/src/core/trip-view'
 
@@ -35,6 +36,19 @@ describe('links out of the app', () => {
 })
 
 describe('the trip screen', () => {
+  it('offers the sign page for a tablet, and nothing else that comes as a path', () => {
+    const path = '/driver/sign/33333333-3333-4333-8333-333333333333'
+    expect(tripView(activeTrip({ signPath: path })).signPath).toBe(path)
+    for (const signPath of [null, '', '.example.com/x', '@example.com/', `${path}/x`, '/driver/trip/33333333-3333-4333-8333-333333333333']) {
+      expect(tripView(activeTrip({ signPath })).signPath).toBeNull()
+    }
+  })
+
+  it('reads the answer of a server that does not send the sign page yet', () => {
+    const { signPath: _none, ...old } = activeTrip()
+    expect(activeTripSchema.parse(old).signPath).toBeNull()
+  })
+
   it('has date, status and route in order', () => {
     const view = tripView(
       activeTrip({

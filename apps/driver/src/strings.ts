@@ -176,6 +176,7 @@ export const S = {
     messageWho: (who: string) => `Message ${who}`,
     nameSign: 'Name sign',
     showSign: 'Show name sign',
+    sendSign: 'Send to tablet',
 
     details: 'Details',
     booking: 'Booking',

@@ -77,6 +77,7 @@ export function activeTrip(change: Partial<ActiveTrip> = {}): ActiveTrip {
     phonesUnlockAt: '2027-01-10T08:00:00.000Z',
     contentFailed: false,
     nameSign: 'Testa Example',
+    signPath: '/driver/sign/33333333-3333-4333-8333-333333333333',
     notes: [],
     airport: { pickup: null, dropoff: null },
     bookedMinutes: null,

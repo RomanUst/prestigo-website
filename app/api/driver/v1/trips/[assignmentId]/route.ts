@@ -76,7 +76,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ assignmentI
         if (readFailed) return unavailable()
         return apiJson({
           kind: 'active',
-          trip: toActiveTripDto(owned.assignmentId, view.props, { isDemo, nameSign: sign?.text ?? null }),
+          trip: toActiveTripDto(owned.assignmentId, view.props, { isDemo, nameSign: sign?.text ?? null, signToken: signToken ?? null }),
         })
       }
     }

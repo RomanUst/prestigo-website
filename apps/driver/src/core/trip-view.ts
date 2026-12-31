@@ -4,6 +4,9 @@ import type { ActiveTrip, ClosedRide } from '../../../../shared/driver-api'
 import { S } from '../strings'
 import { dialable, type Place } from './navigation'
 
+// Joined to the address of the site and handed to other apps: nothing but the sign page gets through.
+const SIGN_PATH = /^\/driver\/sign\/[0-9a-f-]{36}$/
+
 export interface DetailRow {
   caption: string
   lines: string[]
@@ -39,6 +42,8 @@ export interface TripView {
     hint: string | null
   }
   nameSign: string | null
+  /** The page of the site that shows the sign on another screen. */
+  signPath: string | null
   details: DetailRow[]
 }
 
@@ -163,6 +168,7 @@ export function tripView(trip: ActiveTrip): TripView {
     route: route(trip),
     passengers: passengers(trip),
     nameSign: trip.nameSign?.trim() ? trip.nameSign : null,
+    signPath: SIGN_PATH.test(trip.signPath ?? '') ? trip.signPath : null,
     details: details(trip),
   }
 }

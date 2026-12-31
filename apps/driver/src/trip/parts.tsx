@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native'
 
 import { googleMapsUrl, wazeUrl } from '@/core/navigation'
 import type { ClosedView, DetailRow, PhoneLine, RoutePoint, TripView } from '@/core/trip-view'
-import { openLink } from '@/platform/links'
+import { openLink, sharePage } from '@/platform/links'
 import { S } from '@/strings'
 import { Badge, Button, Card, Row, Sheet, Words } from '@/ui/kit'
 import { color, space } from '@/ui/theme'
@@ -92,6 +92,9 @@ export function Passengers({ assignmentId, view }: { assignmentId: string; view:
             label={S.trip.showSign}
             onPress={() => router.push({ pathname: '/sign/[id]', params: { id: assignmentId } })}
           />
+          {view.signPath ? (
+            <Button kind="plain" label={S.trip.sendSign} onPress={() => void sharePage(view.signPath!)} />
+          ) : null}
         </>
       ) : null}
     </Card>
