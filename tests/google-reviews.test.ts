@@ -62,7 +62,17 @@ afterEach(() => {
   process.env = { ...ORIGINAL_ENV }
 })
 
-import { getReviews, getCachedAggregateRating, HARDCODED_TESTIMONIALS, MAX_POOL } from '@/lib/google-reviews'
+import {
+  getReviews,
+  getCachedAggregateRating,
+  resetPlacesMemoForTests,
+  HARDCODED_TESTIMONIALS,
+  MAX_POOL,
+} from '@/lib/google-reviews'
+
+beforeEach(() => {
+  resetPlacesMemoForTests()
+})
 
 // ─── GRVW-01: API call parameters ────────────────────────────────────────────
 
@@ -371,5 +381,61 @@ describe('Places API (New) fallback', () => {
     const reviews = await getReviews()
     expect(fetchMock).not.toHaveBeenCalled()
     expect(reviews).toEqual(HARDCODED_TESTIMONIALS.slice(0, MAX_POOL))
+  })
+})
+
+// ── One billed Place Details call per process, however many pages render at once ──
+
+describe('Places API (New) call is shared inside a process', () => {
+  it('issues one Places call for 30 parallel readers', async () => {
+    usePlacesOnly()
+    fetchMock.mockResolvedValue({ ok: true, json: async () => PLACES_RESPONSE })
+    const results = await Promise.all([
+      ...Array.from({ length: 15 }, () => getReviews()),
+      ...Array.from({ length: 15 }, () => getCachedAggregateRating()),
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(results[0]).toHaveLength(1 + HARDCODED_TESTIMONIALS.length)
+    expect(results[29]).toEqual({ ratingValue: 5, reviewCount: 7 })
+  })
+
+  it('reuses the result for later readers in the same process', async () => {
+    usePlacesOnly()
+    fetchMock.mockResolvedValue({ ok: true, json: async () => PLACES_RESPONSE })
+    await getReviews()
+    await getReviews()
+    await getCachedAggregateRating()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again after an hour', async () => {
+    vi.useFakeTimers()
+    try {
+      usePlacesOnly()
+      fetchMock.mockResolvedValue({ ok: true, json: async () => PLACES_RESPONSE })
+      await getReviews()
+      vi.advanceTimersByTime(60 * 60 * 1000 + 1)
+      await getReviews()
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries a failed call after a minute, not sooner', async () => {
+    vi.useFakeTimers()
+    try {
+      usePlacesOnly()
+      fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({}) })
+      fetchMock.mockResolvedValue({ ok: true, json: async () => PLACES_RESPONSE })
+      expect((await getReviews()).some((r) => r.source === 'google')).toBe(false)
+      await getReviews()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(60 * 1000 + 1)
+      expect((await getReviews()).some((r) => r.source === 'google')).toBe(true)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
