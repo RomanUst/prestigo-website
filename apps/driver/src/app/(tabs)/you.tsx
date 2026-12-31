@@ -1,3 +1,4 @@
+import { router } from 'expo-router'
 import { useState } from 'react'
 
 import { OFFICE_PHONE_DISPLAY, PRIVACY_URL } from '@/config'
@@ -61,6 +62,7 @@ export default function YouScreen() {
       )}
       <Card>
         <Words as="heading">{S.you.help}</Words>
+        <Button kind="plain" label={S.help.title} onPress={() => router.push('/help')} />
         <Words>{OFFICE_PHONE_DISPLAY}</Words>
         <Button kind="plain" label={S.common.callOffice} onPress={callOffice} />
       </Card>

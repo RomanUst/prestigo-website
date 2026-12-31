@@ -67,6 +67,7 @@ function RootLayout() {
         <Stack.Protected guard={!outdated && signedIn}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="ride/[id]" options={{ headerShown: true, title: S.trip.title }} />
+          <Stack.Screen name="help" options={{ headerShown: true, title: S.help.title }} />
           <Stack.Screen name="sign/[id]" options={{ animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={!outdated && !signedIn}>

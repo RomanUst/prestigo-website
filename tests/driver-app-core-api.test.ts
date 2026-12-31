@@ -40,6 +40,8 @@ const ROUTES: Route[] = [
   ['signOut', api => api.signOut('token-now'), 'POST', '/auth/sign-out', { ok: true }, true],
   ['meta', api => api.meta(), 'GET', '/meta', { apiVersion: 'v1', minAppVersion: { ios: '1.0.0', android: '1.0.0' } }, false],
   ['me', api => api.me(), 'GET', '/me', me, true],
+  ['help', api => api.help(null), 'GET', '/help', { enabled: false }, true],
+  ['help about a ride', api => api.help(RIDE_ID), 'GET', `/help?assignmentId=${RIDE_ID}`, { enabled: false }, true],
   ['offers', api => api.offers(), 'GET', '/offers', { offers: [] }, true],
   ['ridesUpcoming', api => api.ridesUpcoming(), 'GET', '/rides', { groups: [] }, true],
   ['ridesPast', api => api.ridesPast('2027-01'), 'GET', '/rides?view=past&month=2027-01', past, true],

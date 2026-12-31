@@ -41,7 +41,7 @@ describe('words', () => {
       const code = withoutComments(read(file))
       const inTags = [...code.matchAll(/<\/?[A-Za-z.]+[^<>{}=]*>\s*([A-Za-z][^<>{}]*?)\s*<\//g)].map(match => match[1])
       const inProps = [...code.matchAll(/\b(?:label|title|name|hint|yes|no|placeholder|accessibility(?:Label|Hint))="([^"]+)"/g)].map(match => match[1])
-      const routes = new Set(['index', 'update', '(tabs)', 'ride/[id]', 'sign/[id]', 'sign-in', 'diagnostics', 'offers', 'you'])
+      const routes = new Set(['index', 'update', '(tabs)', 'ride/[id]', 'sign/[id]', 'sign-in', 'diagnostics', 'offers', 'you', 'help'])
       expect([...inTags, ...inProps].filter(text => !routes.has(text)), file).toEqual([])
     }
   })
@@ -76,12 +76,20 @@ describe('look', () => {
 })
 
 describe('limits of the code', () => {
-  it('asks for no position in the background and has no map and no web view', () => {
+  it('asks for no position in the background and has no map', () => {
     for (const file of files) {
       expect(withoutComments(read(file)), file).not.toMatch(
-        /BackgroundPermission|startLocationUpdates|startGeofencing|react-native-maps|expo-maps|react-native-webview/,
+        /BackgroundPermission|startLocationUpdates|startGeofencing|react-native-maps|expo-maps/,
       )
     }
+  })
+
+  it('has one web view, the help chat: it keeps nothing and gets no key of the session', () => {
+    const holders = files.filter(file => /react-native-webview/.test(withoutComments(read(file))))
+    expect(holders).toEqual([path.join('app', 'help.tsx')])
+    const code = withoutComments(read(holders[0]))
+    expect(code).toMatch(/^\s+incognito$/m)
+    expect(code).not.toMatch(/token|session|Authorization|sharedCookies|headers|webviewDebugging|allowFileAccess/i)
   })
 
   it('draws no icon that needs a package the app does not have', () => {
