@@ -6,6 +6,7 @@ import { enforceMaxBody } from '@/lib/request-guards'
 import { logEmail } from '@/lib/email-log'
 import { sendDriverAssignmentEmail } from '@/lib/email'
 import { notifyCabinetDriverOfOffer } from '@/lib/driver-cabinet/offer-notify'
+import { notifyPreviousDriver } from '@/lib/driver-alerts/reassigned'
 import { VALID_TRANSITIONS } from '@/lib/booking-transitions'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { advanceBookingStatus } from '@/lib/booking-status-service'
@@ -72,7 +73,7 @@ export async function POST(
   // 5b. Verify booking exists and get trip details for email (blocking — required for email)
   const { data: booking, error: bookingError } = await supabase
     .from('bookings')
-    .select('id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, status, booking_source, amount_eur, amount_czk, driver_price_czk, landing_date, landing_time, pickup_offset_min, vehicle_class, trip_type, tour_title, is_test')
+    .select('id, booking_reference, pickup_date, pickup_time, origin_address, destination_address, status, driver_id, booking_source, amount_eur, amount_czk, driver_price_czk, landing_date, landing_time, pickup_offset_min, vehicle_class, trip_type, tour_title, is_test')
     .eq('id', bookingId)
     .single()
 
@@ -289,6 +290,15 @@ export async function POST(
     // driver_assignments row is still created; bookings.status untouched (admin must
     // first confirm the booking via PATCH /api/admin/bookings before assigning).
   }
+
+  // Phase 106: the driver who had accepted this trip hears that it is no longer his. The helper checks what was saved.
+  after(() =>
+    notifyPreviousDriver({
+      bookingId,
+      newAssignmentId: assignment.id as string,
+      previousDriverId: (booking.driver_id as string | null | undefined) ?? null,
+    }),
+  )
 
   // 5c-tris (GNet ASSIGNED push on first assign, D-05/D-07) now runs inside
   // advanceBookingStatus — one GNet push implementation (Phase 87 D-04).

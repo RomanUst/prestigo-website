@@ -49,12 +49,13 @@ export function parseReleasedTrips(raw: unknown): ReleasedTrip[] {
 const AUDIT_NEW_VALUE = 'Driver and vehicle removed: vehicle switched off'
 
 /** Why the trip was taken off the driver's list. */
-export type ReleaseReason = 'vehicle_off' | 'partner_class_change'
+export type ReleaseReason = 'vehicle_off' | 'partner_class_change' | 'reassigned'
 
 /** Fixed words only: the push carries our reference and nothing else. */
 const PUSH_BODY: Record<ReleaseReason, (reference: string) => string> = {
   vehicle_off: (reference) => `${reference} was taken off your list by the office.`,
   partner_class_change: (reference) => `${reference} was taken off your list: the partner changed the vehicle class.`,
+  reassigned: (reference) => `${reference} was given to another driver by the office. You do not need to go.`,
 }
 
 /** One step. False when it threw or a sender answered false. */

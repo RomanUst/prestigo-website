@@ -12,7 +12,7 @@ import { pickupInstantMs } from '@/lib/prague-date'
 import { alertKey, type ServiceClient } from './store'
 
 /** An edit or a cancel of a trip this long gone is a correction of the books, not news for a driver. */
-const OLD_TRIP_MS = 6 * 60 * 60_000
+export const OLD_TRIP_MS = 6 * 60 * 60_000
 
 /** What the driver can see of an edit, in the words of the partner's notices. Anything else tells him nothing. */
 const FIELD_LABELS: Record<string, string> = {

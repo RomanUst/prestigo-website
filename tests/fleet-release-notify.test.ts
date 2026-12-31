@@ -151,7 +151,7 @@ describe('notifyReleasedDrivers: no notice to a real driver about a test booking
     expect(flagReads).toEqual([['bookings', 'b-1'], ['drivers', 'd-1'], ['bookings', 'b-2'], ['drivers', 'd-2']])
   })
 
-  it.each(['vehicle_off', 'partner_class_change'] as const)(
+  it.each(['vehicle_off', 'partner_class_change', 'reassigned'] as const)(
     '%s: a test booking with a real driver gets no push and no e-mail, the other trip is told, and it is complete',
     async (reason) => {
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
