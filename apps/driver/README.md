@@ -51,6 +51,11 @@ The scripts hold no secret and read none. Passwords, codes and tokens are typed
 by the owner into the build tool's own prompts. The build tool is always
 `eas-cli` at the one version written in the scripts.
 
+Alerts on Android need the Firebase file. It is not in git: the build service keeps
+it as a file variable `GOOGLE_SERVICES_JSON`, and `app.config.js` hands it to the
+build. Without it the app works, but the phone gets no push token and the profile
+says that it is not connected to the alerts yet.
+
 ## Never
 
 - No npm workspaces, and no install from the repository root that includes this folder.

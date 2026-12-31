@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar'
 import { useEffect, useRef } from 'react'
 import { View } from 'react-native'
 
+import { AlertsHost } from '@/alerts/host'
 import { testCrashEnabled } from '@/crash/test-crash'
 import { driver } from '@/platform/driver'
 import { REFRESH_MS, useAppOpen, useWatched } from '@/platform/hooks'
@@ -77,6 +78,7 @@ function RootLayout() {
           <Stack.Screen name="diagnostics" options={{ headerShown: true, title: S.diagnostics.title }} />
         </Stack.Protected>
       </Stack>
+      <AlertsHost ready={signedIn && !outdated} />
     </>
   )
 }

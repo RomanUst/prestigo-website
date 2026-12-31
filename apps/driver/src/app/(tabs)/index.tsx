@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native'
 
 import type { RideDayGroup, RideRow } from '@shared/driver-api'
 
+import { AlertsQuestion } from '@/alerts/card'
 import { rideRowText, savedLine, shiftMonth } from '@/core/lists'
 import { driver } from '@/platform/driver'
 import { useNow, useRefresh, useWatched } from '@/platform/hooks'
@@ -24,6 +25,7 @@ export default function RidesScreen() {
   return (
     <Screen top onPull={refresh}>
       <Words as="display">{S.tabs.rides}</Words>
+      <AlertsQuestion />
       <NoticeCards />
       <UnsentCard />
       <View style={styles.switch} accessibilityRole="tablist">

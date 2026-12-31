@@ -6,7 +6,7 @@ import type { ActiveTrip } from '@shared/driver-api'
 import { savedLine } from '@/core/lists'
 import { closedView, tripView } from '@/core/trip-view'
 import { driver } from '@/platform/driver'
-import { useNow, useRefresh, useWatched } from '@/platform/hooks'
+import { useNow, useRefresh, useSeen, useWatched } from '@/platform/hooks'
 import { callOffice } from '@/platform/links'
 import { S } from '@/strings'
 import { Cash, Change, NoShow, Note, Step, Stops } from '@/trip/actions'
@@ -28,6 +28,8 @@ function Ride({ id }: { id: string }) {
   const now = useNow()
   const refresh = useCallback(() => driver.trip(id).refresh(), [id])
   useRefresh(refresh, true)
+  // An offer is seen on its own screen only.
+  useSeen(id, data?.kind === 'offer' ? null : data, [id])
 
   const trip = data?.kind === 'active' ? data.trip : undefined
   const closed = data?.kind === 'closed' ? data.closed : undefined

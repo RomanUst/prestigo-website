@@ -144,6 +144,29 @@ export const S = {
     failed: 'The chat is not available right now. Call the office instead.',
   },
 
+  alerts: {
+    title: 'Alerts',
+    why: 'Turn on alerts to hear at once about new rides, changes and cancellations.',
+    turnOn: 'Turn on alerts',
+    on: 'Alerts are on for this phone.',
+    off: 'Alerts are off for this phone. You may miss a new ride or a change.',
+    some: 'Some alerts are switched off in the settings of this phone. You may miss a new ride or a change.',
+    waiting: 'Alerts are allowed, but this phone is not connected to them yet. The app keeps trying by itself.',
+    helpOpen: 'Alerts come late or not at all?',
+    helpIntro: 'Your phone may stop this app in the background. Change this in the settings of the phone:',
+    openSettings: 'Open phone settings',
+    lockInRecents: 'Open the list of recent apps and lock this app there, if your phone offers it.',
+    makers: {
+      xiaomi: ['Turn on Autostart for this app.', 'Under Battery saver, choose No restrictions.'],
+      huawei: ['Under App launch, switch this app to manual and allow all three options.', 'Leave this app out of battery optimization.'],
+      samsung: ['Under Battery, choose Unrestricted for this app.', 'Add this app to the apps that never sleep.'],
+      oneplus: ['Under Battery, allow background activity for this app.', 'Turn on Auto launch, and turn off Sleep standby optimization.'],
+      oppo: ['Under Battery, allow background activity for this app.', 'Turn on Auto launch for this app.'],
+      vivo: ['Under Battery, allow high background power use for this app.', 'Turn on Autostart for this app.'],
+    },
+    channels: { offers: 'New rides', trips: 'Ride changes', reminders: 'Reminders' },
+  },
+
   trip: {
     title: 'Ride',
     status: {

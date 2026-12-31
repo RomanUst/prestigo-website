@@ -13,7 +13,8 @@
 //   - no background mode, no location key or permission written by hand, and the
 //     plugin expo-location only with every background switch off (D-04);
 //   - no package of a forbidden kind among the direct dependencies (D-04, D-05);
-//     expo-location is the one location package allowed (Phase 105);
+//     expo-location is the one location package allowed (Phase 105), and
+//     expo-notifications is allowed without alerts in the background (Phase 106);
 //   - the crash settings in src/crash/init.ts as they were reviewed: nothing
 //     personal, no trail, no screenshot, no view tree, and every event sent
 //     through scrubEvent of shared/crash-scrub (FND-04);
@@ -37,6 +38,8 @@ const FORBIDDEN_PLUGIN_WORDS = ['location', 'task-manager', 'background']
 const FORBIDDEN_PACKAGE_WORDS = ['location', 'task-manager', 'notifications', 'maps', 'updates', 'background']
 // Phase 105: the position while the trip screen is open. Allowed by its full name only.
 const LOCATION_PACKAGE = 'expo-location'
+// Phase 106: alerts the phone itself shows. Nothing of the app runs when one arrives.
+const ALERTS_PACKAGE = 'expo-notifications'
 const LOCATION_TEXT = 'locationWhenInUsePermission'
 // Left out, most of these mean "yes" or "with a default text", so each has to be written.
 const LOCATION_OFF = [
@@ -196,6 +199,9 @@ function checkNoBackgroundOrLocation(appJson, expo, problems) {
       }
       continue
     }
+    if (name === ALERTS_PACKAGE && !(Array.isArray(plugin) && isObject(plugin[1]) && plugin[1].enableBackgroundRemoteNotifications === false)) {
+      problems.push(`The plugin ${name} has to switch off enableBackgroundRemoteNotifications (app.json, plugins)`)
+    }
     if (FORBIDDEN_PLUGIN_WORDS.some(word => name.toLowerCase().includes(word))) {
       problems.push(`A plugin that is not allowed is listed (app.json, plugins: ${name})`)
     }
@@ -219,7 +225,7 @@ function checkNoForbiddenPackage(root, problems) {
   for (const section of DEPENDENCY_SECTIONS) {
     const listed = isObject(packages) && isObject(packages[section]) ? Object.keys(packages[section]) : []
     for (const name of listed) {
-      if (name === LOCATION_PACKAGE && section === 'dependencies') continue
+      if ((name === LOCATION_PACKAGE || name === ALERTS_PACKAGE) && section === 'dependencies') continue
       if (FORBIDDEN_PACKAGE_WORDS.some(word => name.toLowerCase().includes(word))) {
         problems.push(`A package that is not allowed is listed (package.json, ${section}: ${name})`)
       }

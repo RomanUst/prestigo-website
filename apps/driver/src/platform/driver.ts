@@ -6,6 +6,7 @@ import { getClientInfo } from '@/build-info'
 import { API_ADDRESS } from '@/config'
 import { createDriverApp } from '@/core/driver-app'
 
+import { alertsPhone } from './alerts'
 import { plainStore, ridesTextStore, secureStore } from './stores'
 
 const client = getClientInfo()
@@ -18,6 +19,8 @@ export const driver = createDriverApp({
   secure: secureStore,
   plain: plainStore,
   rides: ridesTextStore,
+  alerts: alertsPhone,
   newId: randomUUID,
   now: Date.now,
+  clock: () => performance.now(),
 })

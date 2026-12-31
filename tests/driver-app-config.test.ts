@@ -46,11 +46,14 @@ function keysDeep(value: Json): string[] {
   return Object.entries(value).flatMap(([key, inner]) => [key, ...keysDeep(inner)])
 }
 
-// Release 1 has no position in the background, no map, no notifications and
-// no over-the-air updates (D-04, D-05). A package of one of these kinds is
+// Release 1 has no position in the background, no map and no over-the-air
+// updates (D-04, D-05). A package of one of these kinds is
 // found by its name. Since Phase 105 the app reads the position while it is in
-// use: expo-location is allowed by its full name, and its options are pinned.
+// use, and since Phase 106 it gets alerts: these two are allowed by their full
+// names, and their options are pinned.
 const LOCATION_PACKAGE = 'expo-location'
+const ALERTS_PACKAGE = 'expo-notifications'
+const ALLOWED = [LOCATION_PACKAGE, ALERTS_PACKAGE]
 const FORBIDDEN_WORDS = ['location', 'task-manager', 'notifications', 'maps', 'updates', 'background']
 
 function forbiddenIn(names: string[]): string[] {
@@ -136,7 +139,7 @@ describe('driver app: app.json', () => {
   it('has no plugin of a forbidden kind (D-04, D-05)', () => {
     const names = pluginNames(expo.plugins)
     expect(names).toContain('expo-router')
-    const bad = forbiddenIn(names).filter(name => name !== LOCATION_PACKAGE)
+    const bad = forbiddenIn(names).filter(name => !ALLOWED.includes(name))
     expect(bad, `forbidden plugins: ${bad.join(', ')}`).toEqual([])
   })
 
@@ -160,6 +163,28 @@ describe('driver app: app.json', () => {
     const texts = obj(obj(expo, 'ios'), 'infoPlist')
     expect(Object.keys(texts).sort()).toEqual(['NSCameraUsageDescription', 'NSMicrophoneUsageDescription'])
     for (const text of Object.values(texts)) expect(text).toContain('to send to the office in the chat')
+  })
+
+  it('gets alerts that the phone itself shows: nothing runs in the background or after a restart', () => {
+    const entry = list(expo.plugins).find(plugin => Array.isArray(plugin) && plugin[0] === ALERTS_PACKAGE)
+    const options = (entry as [string, JsonObject])[1]
+    expect(options.enableBackgroundRemoteNotifications).toBe(false)
+    expect(pngHeader(appFile(options.icon))).toEqual({ width: 96, height: 96, colourType: 6 })
+    expect(list(obj(expo, 'android').blockedPermissions)).toContain('android.permission.RECEIVE_BOOT_COMPLETED')
+  })
+
+  it('takes the Firebase file from the build service only, and changes nothing else', () => {
+    expect(JSON.stringify(appJson)).not.toMatch(/googleServicesFile/i)
+    const code = readFileSync(path.join(ROOT, 'apps/driver/app.config.js'), 'utf8')
+    const holder = { exports: (_given: { config: JsonObject }): JsonObject => ({}) }
+    const run = (env: Record<string, string>) => {
+      new Function('module', 'process', code)(holder, { env })
+      return holder.exports({ config: expo })
+    }
+    expect(run({})).toEqual(expo)
+    expect(run({ GOOGLE_SERVICES_JSON: '/tmp/file.json' })).toEqual({
+      ...expo, android: { ...obj(expo, 'android'), googleServicesFile: '/tmp/file.json' },
+    })
   })
 
   it('keeps the rides on the phone out of the Android backup, and has one light look', () => {
@@ -191,7 +216,7 @@ describe('driver app: package.json', () => {
   it('has no dependency of a forbidden kind (D-04, D-05)', () => {
     const names = dependencyNames(appPkg)
     expect(names).toContain('expo')
-    const bad = forbiddenIn(names).filter(name => name !== LOCATION_PACKAGE)
+    const bad = forbiddenIn(names).filter(name => !ALLOWED.includes(name))
     expect(bad, `forbidden packages: ${bad.join(', ')}`).toEqual([])
   })
 

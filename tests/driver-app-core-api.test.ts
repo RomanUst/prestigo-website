@@ -49,6 +49,8 @@ const ROUTES: Route[] = [
   ['tripAction', api => api.tripAction(RIDE_ID, { type: 'confirm_cash', ...envelope }), 'POST', `/trips/${RIDE_ID}/actions`, { ok: true }, true],
   ['respond', api => api.respond(RIDE_ID, { action: 'accepted', ...envelope }), 'POST', `/offers/${RIDE_ID}/respond`, { ok: true }, true],
   ['position', api => api.position(RIDE_ID, { state: 'denied' }), 'POST', `/trips/${RIDE_ID}/position`, { status: 'wait' }, true],
+  ['registerDevice', api => api.registerDevice({ platform: 'ios', appVersion: '1.0.0', buildNumber: '5', pushToken: null }), 'PUT', '/device', { ok: true }, true],
+  ['alertSeen', api => api.alertSeen({ via: 'opened', alertId: ACTION_ID }), 'POST', '/alerts/seen', { ok: true }, true],
 ]
 
 describe('the routes', () => {

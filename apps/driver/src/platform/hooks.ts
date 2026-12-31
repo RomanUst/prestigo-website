@@ -5,6 +5,8 @@ import { AppState } from 'react-native'
 
 import type { Watched } from '@/core/ports'
 
+import { driver } from './driver'
+
 export const REFRESH_MS = 30_000
 
 export function useWatched<T>(watched: Watched<T>): T {
@@ -48,6 +50,16 @@ export function useRefresh(refresh: () => Promise<void>, repeat = false): void {
     const timer = setInterval(() => void refresh(), REFRESH_MS)
     return () => clearInterval(timer)
   }, [shown, open, refresh, repeat])
+}
+
+/** Tells the office that these offers, or this trip, are on the screen in front of the driver. */
+export function useSeen(screen: string, data: object | null, assignmentIds: string[]): void {
+  const shown = useInFront()
+  const open = useAppOpen()
+  useEffect(() => {
+    if (shown && open && data !== null) driver.alerts.shown(screen, data, assignmentIds)
+    // The ids come from the data.
+  }, [shown, open, data])
 }
 
 /** The time, renewed every 30 seconds and exactly at the given instant: a lock opens without a new answer. */
