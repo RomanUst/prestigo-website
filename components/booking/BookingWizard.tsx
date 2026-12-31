@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { useRouter } from '@/i18n/routing'
 import { useTranslations } from 'next-intl'
 import { useBookingStore } from '@/lib/booking-store'
 import { isAirportPlace, VEHICLE_CLASS_KEY } from '@/types/booking'
@@ -22,12 +21,13 @@ import Step3Auth from './steps/Step3Auth'
 import Step4Extras from './steps/Step4Extras'
 import Step5Passenger from './steps/Step5Passenger'
 import Step6Checkout from './steps/Step6Checkout'
+import Step6QuoteRequest from './steps/Step6QuoteRequest'
 
 export default function BookingWizard() {
   const t = useTranslations('Booking.bookingWizard')
   const tClass = useTranslations('Booking.vehicleClasses')
+  const tQuote = useTranslations('Booking.multiDayForm')
   const { currentStep, completedSteps, nextStep, prevStep, goToStep } = useBookingStore()
-  const router = useRouter()
   const quoteMode = useBookingStore((s) => s.quoteMode)
 
   // On mount: reset to step 1 unless arriving via deeplink (homepage widget or calculator)
@@ -196,12 +196,12 @@ export default function BookingWizard() {
           `view_item_${vehicleClass}`,
         )
       }
-    } else if (currentStep === 6 && vehicleClass) {
+    } else if (currentStep === 6 && vehicleClass && !quoteMode) {
       // InitiateCheckout (plan 59-04) — fires in StickyBookingPanel on vehicle select
       push('add_payment_info', { currency, value: totalEur, items, payment_type: 'stripe' })
       trackMetaEvent('AddPaymentInfo', { value: totalEur, currency })
     }
-  }, [currentStep, vehicleClass, priceBreakdown, extras, promoDiscount, tripType, tClass])
+  }, [currentStep, vehicleClass, priceBreakdown, extras, promoDiscount, tripType, tClass, quoteMode])
 
   const isAirportRide = isAirportPlace(origin) || isAirportPlace(destination)
 
@@ -241,41 +241,10 @@ export default function BookingWizard() {
       case 5:
         return <Step5Passenger />
       case 6:
-        return <Step6Checkout />
+        return quoteMode ? <Step6QuoteRequest /> : <Step6Checkout />
       default:
         return <StepStub step={currentStep} />
     }
-  }
-
-  const handleNext = async () => {
-    if (currentStep === 6 && quoteMode) {
-      // Quote mode: skip payment, submit quote, go to confirmation
-      try {
-        const store = useBookingStore.getState()
-        const res = await fetch('/api/submit-quote', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            tripType: store.tripType,
-            origin: store.origin?.address,
-            destination: store.destination?.address,
-            pickupDate: store.pickupDate,
-            pickupTime: store.pickupTime,
-            vehicleClass: store.vehicleClass,
-            passengers: store.passengers,
-            extras: store.extras,
-            passengerDetails: store.passengerDetails,
-          }),
-        })
-        const data = await res.json()
-        router.push(`/book/confirmation?type=quote&ref=${data.quoteReference}`)
-      } catch {
-        // On error, still navigate with a fallback reference
-        router.push('/book/confirmation?type=quote&ref=QR-error')
-      }
-      return
-    }
-    nextStep()
   }
 
   const buttons = (
@@ -292,7 +261,7 @@ export default function BookingWizard() {
       <button
         type="button"
         className="btn-primary"
-        onClick={handleNext}
+        onClick={nextStep}
         disabled={!canProceed}
         style={!canProceed ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
       >
@@ -336,6 +305,8 @@ export default function BookingWizard() {
                 ? t('addExtras')
                 : currentStep === 5
                 ? t('passengerDetails')
+                : quoteMode
+                ? tQuote('requestQuote')
                 : t('payment')}
             </h2>}
           </div>

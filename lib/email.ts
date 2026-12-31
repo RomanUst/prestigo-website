@@ -100,6 +100,16 @@ export interface BookingEmailData {
    */
   tourTitle?: string | null
   tourExtraHours?: number | null
+  /**
+   * Set only for a price request (app/api/submit-quote): the office email then says that a price is needed and lists what
+   * only the request carries. Absent for every booking, whose email stays byte-identical.
+   */
+  quoteRequest?: {
+    returnTime?: string
+    infantSeat?: boolean
+    boosterSeat?: boolean
+    stops?: ReadonlyArray<{ address: string; waitMinutes: number }>
+  }
 }
 
 /** Escape user-supplied strings before embedding in HTML */
@@ -538,12 +548,26 @@ export async function sendClientConfirmation(data: BookingEmailData): Promise<vo
   }
 }
 
+/** Lines that only a price request has: trip type, hours, return, stops and terminal, each only when the client gave it. */
+function quoteRequestTextLines(data: BookingEmailData, quote: NonNullable<BookingEmailData['quoteRequest']>): string {
+  const lines = [`Trip type: ${data.tripType.replace('_', ' ')}`]
+  if (data.hours) lines.push(`Hours: ${data.hours}`)
+  if (data.returnDate) lines.push(`Return: ${data.returnDate}${quote.returnTime ? ` at ${quote.returnTime}` : ''}`)
+  quote.stops?.forEach((stop, i) =>
+    lines.push(`Stop ${i + 1}: ${stop.address || 'Pinned on the map'}${stopWaitText(stop.waitMinutes)}`),
+  )
+  if (data.terminal) lines.push(`Terminal: ${data.terminal}`)
+  return lines.map((line) => `${line}\n`).join('')
+}
+
 export async function sendManagerAlert(data: BookingEmailData): Promise<void> {
   const selectedExtras = EXTRAS_CONFIG
     .filter((extra) => {
       if (extra.key === 'childSeat') return data.extraChildSeat
       if (extra.key === 'meetAndGreet') return data.extraMeetGreet
       if (extra.key === 'extraLuggage') return data.extraLuggage
+      if (extra.key === 'infantSeat') return data.quoteRequest?.infantSeat === true
+      if (extra.key === 'boosterSeat') return data.quoteRequest?.boosterSeat === true
       return false
     })
     .map((extra) => extra.label)
@@ -553,9 +577,18 @@ export async function sendManagerAlert(data: BookingEmailData): Promise<void> {
   const routeLines = tripRouteTextLines(await loadEmailTripRoute(data))
   // Phase 93: a tour reads as a day trip (title, hours at the destination, pickup and return) in place of the Route line.
   const tour = tourFactsOf(data.tripType, data.tourTitle, data.hours, data.tourExtraHours, data.originAddress)
-  const routeText = tour ? tourTextLines(tour) : `Route: ${data.originAddress} → ${data.destinationAddress}`
+  const quote = data.quoteRequest
+  const routeText = tour
+    ? tourTextLines(tour)
+    : quote && !data.destinationAddress
+      ? `Pickup address: ${data.originAddress}`
+      : `Route: ${data.originAddress} → ${data.destinationAddress}`
+  const quoteLines = quote ? quoteRequestTextLines(data, quote) : ''
+  const totalText = quote
+    ? 'Price on request'
+    : `€${czkToEur(data.amountCzk)} (${data.amountCzk.toLocaleString('cs-CZ')} Kč)`
 
-  const text = `New booking received. Details below.
+  const text = `${quote ? 'New price request. The client is waiting for a fixed price.' : 'New booking received.'} Details below.
 
 Booking Reference: ${data.bookingReference}
 Client: ${data.firstName} ${data.lastName}
@@ -564,19 +597,19 @@ Phone: ${data.phone}
 ${routeText}
 Vehicle: ${formatVehicleLabel(data.vehicleClass)}
 Pickup: ${data.pickupDate} at ${data.pickupTime}
-${routeLines}Passengers: ${data.passengers}
+${routeLines}${quoteLines}Passengers: ${data.passengers}
 Luggage: ${data.luggage}
 Flight Number: ${data.flightNumber || 'N/A'}
 Extras: ${extrasText}
 Special Requests: ${data.specialRequests || 'None'}
-Total: €${czkToEur(data.amountCzk)} (${data.amountCzk.toLocaleString('cs-CZ')} Kč)`
+Total: ${totalText}`
 
   try {
     const { error } = await getResend().emails.send({
       from: 'PRESTIGO Bookings <bookings@rideprestigo.com>',
       to: [process.env.MANAGER_EMAIL!],
       replyTo: 'roman@rideprestigo.com',
-      subject: `New booking: ${data.bookingReference} — ${data.firstName} ${data.lastName}`,
+      subject: `${quote ? 'New price request' : 'New booking'}: ${data.bookingReference} — ${data.firstName} ${data.lastName}`,
       text,
     })
     if (error) console.error('Resend manager alert error:', error)
