@@ -156,8 +156,9 @@ const ONE_WAY_ROWS = [
 // The webhook calls: supabase.from('bookings').select(...).eq('payment_intent_id', pi)
 //         then:      supabase.from('bookings').update({status: 'cancelled'}).eq('id'|'payment_intent_id', ...)
 function mockFromChain(rows: Array<Record<string, unknown>>) {
-  // .eq() is awaitable and also chains .not('status', 'in', '(completed,no_show)') (refund guard).
-  const updateNot = vi.fn().mockResolvedValue({ data: null, error: null })
+  // .eq() is awaitable and also chains .not('status', 'in', '(completed,no_show,cancelled)').select() (refund guard).
+  // Who hears about the changed rows is tested in tests/webhooks-stripe-refund-driver.test.ts.
+  const updateNot = vi.fn().mockReturnValue({ select: vi.fn().mockResolvedValue({ data: [], error: null }) })
   const updateEq = vi.fn().mockImplementation(() =>
     Object.assign(Promise.resolve({ data: null, error: null }), { not: updateNot }),
   )
@@ -986,7 +987,7 @@ describe('Round-trip (Phase 27)', () => {
     expect(chain.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled' }))
     expect(chain.updateEq).toHaveBeenCalledWith('id', 'uuid-single')
     // A refund never un-does a finished trip (completed / no_show)
-    expect(chain.updateNot).toHaveBeenCalledWith('status', 'in', '(completed,no_show)')
+    expect(chain.updateNot).toHaveBeenCalledWith('status', 'in', '(completed,no_show,cancelled)')
   })
 
   it('refund on a completed trip: the cancel is guarded and the kept status is logged by id', async () => {
@@ -1006,7 +1007,7 @@ describe('Round-trip (Phase 27)', () => {
     })
     const res = await POST(makeRequest())
     expect(res.status).toBe(200)
-    expect(chain.updateNot).toHaveBeenCalledWith('status', 'in', '(completed,no_show)')
+    expect(chain.updateNot).toHaveBeenCalledWith('status', 'in', '(completed,no_show,cancelled)')
     expect(warn).toHaveBeenCalledWith('charge.refunded: refund on a finished trip, status kept', {
       paymentIntentId: 'pi_test_oneway',
       bookings: [{ id: 'uuid-single', status: 'completed' }],

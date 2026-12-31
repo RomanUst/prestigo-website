@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
   push: vi.fn(),
+  previous: vi.fn(),
   afterCallbacks: [] as Array<() => unknown>,
 }))
 
@@ -28,6 +29,7 @@ vi.mock('@/lib/email-log', () => ({ logEmail: vi.fn().mockResolvedValue(true) })
 vi.mock('@/lib/email', () => ({ sendDriverAssignmentEmail: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/lib/driver-cabinet/offer-notify', () => ({ notifyCabinetDriverOfOffer: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/lib/gnet-push', () => ({ pushGnetForTransition: h.push }))
+vi.mock('@/lib/driver-alerts/reassigned', () => ({ notifyPreviousDriver: h.previous }))
 
 import { POST } from '@/app/api/admin/bookings/[id]/assign/route'
 
@@ -455,5 +457,28 @@ describe('POST /api/admin/bookings/[id]/assign: the demo driver rule (104-08)', 
     expect(res.status).toBe(500)
     expect(await res.json()).toEqual({ error: 'Failed to create assignment' })
     errorSpy.mockRestore()
+  })
+})
+
+describe('the driver who had the trip before (Phase 106)', () => {
+  it('is handed over after the answer, with the driver the booking named before', async () => {
+    install({ status: 'assigned', booking_source: 'website', driver_id: 'a0000009-0000-4000-8000-000000000009' })
+    h.previous.mockReset().mockResolvedValue(undefined)
+    const res = await POST(req(), { params: Promise.resolve({ id: bookingId }) })
+    expect(res.status).toBe(201)
+    const { assignment } = await res.json()
+    expect(h.previous).not.toHaveBeenCalled()
+    for (const fn of h.afterCallbacks) await fn()
+    expect(h.previous.mock.calls).toEqual([
+      [{ bookingId, newAssignmentId: assignment.id, previousDriverId: 'a0000009-0000-4000-8000-000000000009' }],
+    ])
+  })
+
+  it('hears nothing about a refused assignment', async () => {
+    install({ status: 'completed' })
+    h.previous.mockReset()
+    expect((await POST(req(), { params: Promise.resolve({ id: bookingId }) })).status).toBe(422)
+    for (const fn of h.afterCallbacks) await fn()
+    expect(h.previous).not.toHaveBeenCalled()
   })
 })

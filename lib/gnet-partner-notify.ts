@@ -17,6 +17,7 @@
 
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
+import { alertKey } from '@/lib/driver-alerts/store'
 import { sendPartnerNoticeEmail } from '@/lib/partner-notice-email'
 import {
   sendDriverCancelledEmail,
@@ -171,6 +172,12 @@ async function tellDriverOfCancel(
       body: `${outcome.reference} on ${outcome.pickupDate} at ${outcome.pickupTime} was cancelled by the partner. You do not need to go.`,
       url: '/driver/rides',
       tag: `partner-cancel-${bookingId}`,
+      alert: {
+        kind: 'trip_cancelled',
+        bookingId,
+        assignmentId: assignment.assignmentId,
+        eventKey: alertKey.cancel(assignment.assignmentId),
+      },
     }),
   )
 
@@ -306,6 +313,12 @@ async function tellDriverOfChange(
       body: `${outcome.reference}: ${labels.join(', ')} changed. Open the trip.`,
       url: `/driver/rides/${assignment.assignmentId}`,
       tag: `partner-change-${outcome.eventId}`,
+      alert: {
+        kind: 'trip_changed',
+        bookingId,
+        assignmentId: assignment.assignmentId,
+        eventKey: alertKey.partnerChange(outcome.eventId),
+      },
     }),
   )
 

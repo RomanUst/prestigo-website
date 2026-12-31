@@ -178,6 +178,7 @@ describe('PATCH /api/admin/bookings/[id]/vehicle: the change (D-08, D-09, D-10, 
       body: 'PRG-001: Mercedes-Benz S-Class, 1AB 2345. Open the trip to check.',
       url: '/driver/rides',
       tag: `vehicle-changed-${bookingId}`,
+      alert: expect.objectContaining({ kind: 'vehicle_changed', eventKey: expect.stringMatching(/^vehicle:/) }),
     })
   })
 

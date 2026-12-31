@@ -10,6 +10,7 @@ export * from './views'
 export * from './meta'
 export * from './actions'
 export * from './position'
+export * from './alerts'
 export * from './help'
 export * from './account'
 

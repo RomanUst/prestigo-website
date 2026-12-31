@@ -37,6 +37,7 @@ const FAIL_CLOSED_ROUTES = ['auth/request-code', 'auth/verify']
 const SCOPE_FLOOR_ROUTES = [
   'auth/request-code', 'auth/verify', 'auth/sign-out', 'offers', 'rides', 'trips/[assignmentId]', 'me', 'meta',
   'trips/[assignmentId]/actions', 'offers/[assignmentId]/respond', 'trips/[assignmentId]/position',
+  'device', 'alerts/seen',
   'help', 'account-deletion',
 ].map((route) => `${ROUTES_ROOT}/${route}/route.ts`)
 const SCOPE_FLOOR_LIB = ['auth', 'body', 'config', 'demo', 'dto', 'guard', 'http', 'ownership', 'position', 'replay'].map(

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { alertDriverOfOfficeChange } from '@/lib/driver-alerts/events'
 
 // Phase 91 plan 15 (STOP-05, D-08, D-11): applyLandingChange, the one function that moves the landing and the pickup of
 // an airport booking when the operator presses "Move pickup". Supabase, the payment edit hook, the email log and the
@@ -26,6 +27,10 @@ const { stubReevaluate, stubPrecheck, stubLogEmail, stubSendChanged } = vi.hoist
   stubSendChanged: vi.fn(),
 }))
 
+// Phase 106: what these two say and to whom is tested in tests/driver-alerts-events.test.ts.
+vi.mock('@/lib/driver-alerts/events', () => ({
+  alertDriverOfOfficeChange: vi.fn(async () => undefined),
+}))
 vi.mock('next/server', () => ({
   after: (fn: () => unknown) => {
     void fn()
@@ -181,6 +186,11 @@ describe('applyLandingChange (tracer): landing 14:00 + 30 moved to 15:10 -> pick
       expect(row.operator_id).toBe('admin-1')
       expect(row.notified).toBe(false)
     }
+    // Phase 106: and the driver hears which fields, at the moment of the audit rows.
+    expect(vi.mocked(alertDriverOfOfficeChange).mock.calls.at(-1)?.[1]).toMatchObject({
+      fields: world.audits.at(-1)?.map((entry) => entry.field),
+      at: world.audits.at(-1)?.[0].changed_at,
+    })
   })
 
   it('calls reevaluateAfterEdit once with pickupChanged true and priceChanged false, after the update and before the audit', async () => {

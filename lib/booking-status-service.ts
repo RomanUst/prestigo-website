@@ -1,4 +1,5 @@
 import { NextResponse, after } from 'next/server'
+import { alertDriverOfCancel } from '@/lib/driver-alerts/events'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { logEmail } from '@/lib/email-log'
 import { sendStatusConfirmedEmail, sendStatusCancelledEmail, sendPostTripEmail } from '@/lib/email'
@@ -280,6 +281,10 @@ export async function advanceBookingStatus(
   }
 
   // ── profile 'full' ──
+
+  // Phase 106: a booking without money is cancelled here and not by the cancel engine. The driver who accepted it hears
+  // about it on the phone.
+  if (to === 'cancelled' && previousStatus !== to) after(() => alertDriverOfCancel(supabase, bookingId))
 
   // CR-02: deactivate the now-cleared Stripe link (fire-and-forget; failure never
   // blocks the transition — the webhook's stale-capture alert remains the backstop).

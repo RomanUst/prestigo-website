@@ -5,6 +5,7 @@ import { listLiveOffers } from '@/lib/driver-cabinet/offers'
 import OffersList from '@/components/driver/OffersList'
 import OffersNotificationHint from '@/components/driver/OffersNotificationHint'
 import { pushConfigured } from '@/lib/driver-cabinet/push'
+import { noteSeenOnWeb, readingFrom } from '@/lib/driver-alerts/web-seen'
 
 // Phase 94 plan 94-11 (DCAB-07; D-08, D-11, D-12): the live offers of the signed-in driver, earliest pickup first.
 // Per request (reads the session cookie), gated by this page itself (a layout is not a gate, Pitfall 4). The service
@@ -18,7 +19,10 @@ export const metadata: Metadata = {
 
 export default async function DriverOffersPage() {
   const { driverId } = await requireDriver('/driver/offers')
+  const loadedAtMs = readingFrom()
   const offers = await listLiveOffers(createSupabaseServiceClient(), driverId)
+  // Phase 106: the driver has these offers on the screen, so the office need not be warned about their alerts.
+  await noteSeenOnWeb(driverId, offers.map((offer) => offer.assignmentId), loadedAtMs)
 
   return (
     <main style={{ flex: 1, fontFamily: 'var(--font-montserrat)', color: 'var(--admin-text)' }}>

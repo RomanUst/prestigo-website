@@ -19,7 +19,7 @@ const TIME = new Intl.DateTimeFormat('en-GB', {
 const DAY = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', day: 'numeric', month: 'short' })
 
 /** HH:MM:SS in Prague, with the date in front when that is not the pickup day. */
-function formatMoment(iso: string, pickupDate: string): string {
+export function formatMoment(iso: string, pickupDate: string): string {
   const moment = new Date(iso)
   if (Number.isNaN(moment.getTime())) return iso
   const time = TIME.format(moment)
@@ -29,7 +29,7 @@ function formatMoment(iso: string, pickupDate: string): string {
 const labelOf = ({ kind, step }: AppStep) =>
   kind === 'request_no_show' ? 'No-show request' : step ? DRIVER_STEP_LABEL[step] : 'Step'
 
-const headingStyle: React.CSSProperties = {
+export const headingStyle: React.CSSProperties = {
   fontSize: '11px',
   fontWeight: 300,
   color: 'var(--warmgrey)',
@@ -38,12 +38,12 @@ const headingStyle: React.CSSProperties = {
   fontFamily: 'var(--font-montserrat)',
   marginBottom: '8px',
 }
-const textStyle: React.CSSProperties = {
+export const textStyle: React.CSSProperties = {
   fontFamily: 'var(--font-montserrat)',
   fontSize: 'var(--admin-fs-body)',
   color: 'var(--admin-text)',
 }
-const mutedStyle: React.CSSProperties = {
+export const mutedStyle: React.CSSProperties = {
   fontFamily: 'var(--font-montserrat)',
   fontSize: 'var(--admin-fs-label)',
   color: 'var(--admin-text-muted)',

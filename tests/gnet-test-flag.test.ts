@@ -199,6 +199,8 @@ const GUARDED_SENDERS = [
   'app/api/cron/reminder-24h/route.ts',
   'app/api/cron/reminder-2h/route.ts',
   'lib/driver-accept-email.ts',
+  'lib/driver-alerts/events.ts',
+  'lib/driver-alerts/tick.ts',
   'lib/driver-cabinet/offer-notify.ts',
   'lib/fleet-release-notify.ts',
   'lib/gnet-partner-notify.ts',

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { alertDriverOfCancel } from '@/lib/driver-alerts/events'
 
 // Phase 87 Plan 01 — unit tests for lib/booking-status-service.ts (D-01) and the
 // single GNet push helper lib/gnet-push.ts (D-04). The PATCH / GNet / assignment
@@ -43,6 +44,10 @@ async function flushAfterCallbacks() {
 
 // The push helper is asserted at its seam (plan 97-12): how it talks to GNet is covered by
 // tests/gnet-push.test.ts and, after plan 97-04, tests/gnet-push-engine.test.ts.
+// Phase 106: what these two say and to whom is tested in tests/driver-alerts-events.test.ts.
+vi.mock('@/lib/driver-alerts/events', () => ({
+  alertDriverOfCancel: vi.fn(async () => undefined),
+}))
 vi.mock('@/lib/gnet-push', () => ({ pushGnetForTransition: mockPushGnetForTransition }))
 
 vi.mock('@/lib/supabase', () => ({
@@ -1216,5 +1221,22 @@ describe('O-7: the client status email and the test mark', () => {
     await move(MOVES[0], { is_test: true })
     expect(mockEmitCompleted).toHaveBeenCalledTimes(1)
     expect(mockEmitCompleted.mock.calls[0][0]).toMatchObject({ bookingId: BOOKING_ID, partner: false })
+  })
+})
+
+describe('advanceBookingStatus: the alert to the driver about a cancel (Phase 106)', () => {
+  const move = async (to: 'cancelled' | 'confirmed', profile: 'full' | 'cancel-route') => {
+    vi.mocked(alertDriverOfCancel).mockClear()
+    buildSupabaseMock()
+    await advanceBookingStatus({ bookingId: BOOKING_ID, to, actor: { type: 'admin', id: null }, source: 'admin_patch', profile })
+    await flushAfterCallbacks()
+  }
+  it('is sent by the full profile, and by the cancel engine itself for its own profile', async () => {
+    await move('cancelled', 'full')
+    expect(vi.mocked(alertDriverOfCancel).mock.calls.map((call) => call[1])).toEqual([BOOKING_ID])
+    await move('cancelled', 'cancel-route')
+    expect(alertDriverOfCancel).not.toHaveBeenCalled()
+    await move('confirmed', 'full')
+    expect(alertDriverOfCancel).not.toHaveBeenCalled()
   })
 })

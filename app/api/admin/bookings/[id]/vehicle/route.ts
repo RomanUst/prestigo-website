@@ -11,6 +11,7 @@ import { enforceMaxBody } from '@/lib/request-guards'
 import { TERMINAL_BOOKING_STATUSES } from '@/lib/booking-status'
 import { pushGnetForTransition } from '@/lib/gnet-push'
 import { sendDriverPush } from '@/lib/driver-cabinet/push'
+import { alertKey } from '@/lib/driver-alerts/store'
 import { loadCurrentAssignment } from '@/lib/fleet-vehicle'
 import { FLEET_VEHICLE_COLUMNS, isVehicleAllowedForBooking, vehicleShortLabel, type FleetVehicleRow } from '@/lib/fleet'
 import { isTestBooking } from '@/lib/gnet-test-flag'
@@ -159,6 +160,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // D-11: the current driver hears about it on the phone. No email (96 D-06).
   if (newVehicle) {
     const nv = newVehicle
+    const changedAt = new Date().toISOString()
     const reference = String(booking.booking_reference ?? '')
     after(async () => {
       try {
@@ -173,6 +175,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
           body: `${reference}: ${nv.make} ${nv.model}, ${nv.plate}. Open the trip to check.`,
           url: '/driver/rides',
           tag: `vehicle-changed-${bookingId}`,
+          alert: {
+            kind: 'vehicle_changed',
+            bookingId,
+            assignmentId: current.assignmentId,
+            eventKey: alertKey.vehicle(current.assignmentId, nv.id, changedAt),
+          },
         })
       } catch {
         console.error('[vehicle] driver push failed')

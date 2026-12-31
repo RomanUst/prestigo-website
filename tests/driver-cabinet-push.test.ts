@@ -45,6 +45,12 @@ const ENDPOINT_B = 'https://updates.push.services.mozilla.com/wpush/v2/endpoint-
 const KEYS = { p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM', auth: 'tBHItJI5svbpez7KI4CCXg' }
 
 const PAYLOAD = { title: 'New offer', body: 'Tomorrow 09:30, Prague to Vienna, Business', url: '/driver/offers', tag: 'offer-1' }
+const BOOKING = 'b0000001-0000-4000-8000-000000000001'
+const ASSIGNMENT = 'c0000001-0000-4000-8000-000000000001'
+const SENT = {
+  ...PAYLOAD,
+  alert: { kind: 'offer' as const, bookingId: BOOKING, assignmentId: ASSIGNMENT, eventKey: `offer:${ASSIGNMENT}` },
+}
 
 let db: FakeDriverCabinetDb
 let consoleError: ReturnType<typeof vi.spyOn>
@@ -97,6 +103,17 @@ function req(method: 'POST' | 'DELETE', body: unknown, raw = false) {
   })
 }
 
+/** A web session that has not ended: without one no browser is alerted (Phase 106, PUSH-07). */
+function seedWebSession(driverId: string) {
+  db.tables.driver_sessions.push({
+    id: `web-${driverId}`,
+    driver_id: driverId,
+    token_hash: `hash-${driverId}`,
+    client: 'web',
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+  })
+}
+
 function seedSub(driverId: string, endpoint: string) {
   db.tables.driver_push_subscriptions.push({
     id: `sub-${endpoint.length}-${driverId.slice(-2)}`,
@@ -127,12 +144,17 @@ describe('pushConfigured / vapidPublicKey', () => {
 })
 
 describe('sendDriverPush (D-09, DCAB-12)', () => {
-  it('is a silent no-op without keys: no query, no web-push call', async () => {
+  beforeEach(() => {
+    seedWebSession(DRIVER_A)
+    seedWebSession(DRIVER_B)
+  })
+
+  it('sends nothing to a browser without keys', async () => {
     clearVapid()
     seedSub(DRIVER_A, ENDPOINT_A)
-    const result = await sendDriverPush(db.client as never, DRIVER_A, PAYLOAD)
+    const result = await sendDriverPush(db.client as never, DRIVER_A, SENT)
     expect(result).toEqual({ sent: 0, pruned: 0 })
-    expect(db.calls).toHaveLength(0)
+    expect(db.calls.map((c) => c.table)).not.toContain('driver_push_subscriptions')
     expect(h.setVapidDetails).not.toHaveBeenCalled()
     expect(h.sendNotification).not.toHaveBeenCalled()
   })
@@ -140,7 +162,7 @@ describe('sendDriverPush (D-09, DCAB-12)', () => {
   it("sends once per subscription of that driver only, with the VAPID details, JSON payload and { TTL, urgency }", async () => {
     seedSub(DRIVER_A, ENDPOINT_A)
     seedSub(DRIVER_B, ENDPOINT_B)
-    const result = await sendDriverPush(db.client as never, DRIVER_A, PAYLOAD)
+    const result = await sendDriverPush(db.client as never, DRIVER_A, SENT)
     expect(result).toEqual({ sent: 1, pruned: 0 })
     expect(h.setVapidDetails).toHaveBeenCalledWith('mailto:office@example.com', 'pub-key', 'priv-key')
     expect(h.sendNotification).toHaveBeenCalledTimes(1)
@@ -154,7 +176,7 @@ describe('sendDriverPush (D-09, DCAB-12)', () => {
     seedSub(DRIVER_A, ENDPOINT_A)
     seedSub(DRIVER_B, ENDPOINT_B)
     h.sendNotification.mockRejectedValue(Object.assign(new Error('gone'), { statusCode }))
-    const result = await sendDriverPush(db.client as never, DRIVER_A, PAYLOAD)
+    const result = await sendDriverPush(db.client as never, DRIVER_A, SENT)
     expect(result).toEqual({ sent: 0, pruned: 1 })
     const left = db.tables.driver_push_subscriptions.map((r) => r.endpoint)
     expect(left).toEqual([ENDPOINT_B])
@@ -169,7 +191,7 @@ describe('sendDriverPush (D-09, DCAB-12)', () => {
         body: JSON.stringify(PAYLOAD),
       }),
     )
-    const result = await sendDriverPush(db.client as never, DRIVER_A, PAYLOAD)
+    const result = await sendDriverPush(db.client as never, DRIVER_A, SENT)
     expect(result).toEqual({ sent: 0, pruned: 0 })
     expect(db.tables.driver_push_subscriptions).toHaveLength(1)
     expect(consoleError).toHaveBeenCalledTimes(1)
@@ -188,7 +210,7 @@ describe('sendDriverPush (D-09, DCAB-12)', () => {
       throw new Error('bad vapid')
     })
     seedSub(DRIVER_A, ENDPOINT_A)
-    await expect(sendDriverPush(db.client as never, DRIVER_A, PAYLOAD)).resolves.toEqual({ sent: 0, pruned: 0 })
+    await expect(sendDriverPush(db.client as never, DRIVER_A, SENT)).resolves.toEqual({ sent: 0, pruned: 0 })
 
     h.setVapidDetails.mockReset()
     const broken = {
@@ -196,21 +218,21 @@ describe('sendDriverPush (D-09, DCAB-12)', () => {
         throw new Error('db down')
       },
     }
-    await expect(sendDriverPush(broken as never, DRIVER_A, PAYLOAD)).resolves.toEqual({ sent: 0, pruned: 0 })
+    await expect(sendDriverPush(broken as never, DRIVER_A, SENT)).resolves.toEqual({ sent: 0, pruned: 0 })
   })
 
   it.each(['https://evil.example/driver/offers', '//evil.example/driver/', '/admin', '/driver', 'javascript:alert(1)', '/driver/../admin'])(
     'rewrites the url %s to /driver/offers',
     async (url) => {
       seedSub(DRIVER_A, ENDPOINT_A)
-      await sendDriverPush(db.client as never, DRIVER_A, { ...PAYLOAD, url })
+      await sendDriverPush(db.client as never, DRIVER_A, { ...SENT, url })
       expect(JSON.parse(h.sendNotification.mock.calls[0][1]).url).toBe('/driver/offers')
     },
   )
 
   it('keeps a same-origin /driver/ url', async () => {
     seedSub(DRIVER_A, ENDPOINT_A)
-    await sendDriverPush(db.client as never, DRIVER_A, { ...PAYLOAD, url: '/driver/rides/abc' })
+    await sendDriverPush(db.client as never, DRIVER_A, { ...SENT, url: '/driver/rides/abc' })
     expect(JSON.parse(h.sendNotification.mock.calls[0][1]).url).toBe('/driver/rides/abc')
   })
 })

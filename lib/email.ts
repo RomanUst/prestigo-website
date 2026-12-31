@@ -1224,6 +1224,74 @@ export async function sendGnetPartnerChangeAlert(data: GnetPartnerChangeAlert): 
   }
 }
 
+export interface AlertNotSeenEmail {
+  kind: string
+  driverName: string | null
+  bookingReference: string
+  pickupDate: string
+  pickupTime: string
+  minutesAgo: number
+  /** How far the alert got: taken by Apple or Google, taken by the push service only, or by nobody. */
+  state: 'accepted' | 'sent' | 'not_sent'
+  channel: 'app' | 'web'
+  isTest: boolean
+}
+
+const ALERT_NOT_SEEN_WHAT: Record<string, string> = {
+  offer: 'a new offer',
+  trip_changed: 'a changed trip',
+  vehicle_changed: 'a changed vehicle',
+}
+
+/**
+ * Phase 106 (PUSH-05, D-01): the office hears that a driver has not seen an offer or a change in time. MANAGER_EMAIL
+ * only, plain text, nothing about the passenger. Every value is flattened to one line and clamped. Never throws;
+ * resolves true only when Resend accepted the mail.
+ */
+export async function sendAlertNotSeenEmail(data: AlertNotSeenEmail): Promise<boolean> {
+  const manager = process.env.MANAGER_EMAIL
+  if (!manager) {
+    console.error('[email] MANAGER_EMAIL not set, "not seen" warning not sent')
+    return false
+  }
+  try {
+    const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim().replace(/\/+$/, '')
+    const reference = partnerAlertValue(data.bookingReference)
+    const what = ALERT_NOT_SEEN_WHAT[data.kind] ?? 'an alert'
+    const where = data.channel === 'app' ? 'the driver app' : 'the browser'
+    const state = {
+      accepted: `Apple, Google or the browser's service took the alert for ${where}. It is not known whether the phone showed it.`,
+      sent: `The alert was sent to ${where}. Apple or Google has not confirmed it yet.`,
+      not_sent: `The alert could NOT be sent to ${where}.`,
+    }[data.state]
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO System <bookings@rideprestigo.com>',
+      to: [manager],
+      replyTo: manager,
+      subject: testSubject(`Driver has not seen ${what} — ${reference}`, data.isTest),
+      text: [
+        `${partnerAlertValue(data.driverName ?? 'The driver')} has not seen ${what} for ${data.minutesAgo} minutes.`,
+        '',
+        `Booking: ${reference}`,
+        `Pickup: ${partnerAlertValue(data.pickupDate)} at ${partnerAlertValue(data.pickupTime)}`,
+        state,
+        '',
+        'Call the driver.',
+        '',
+        `${base}/admin/bookings?search=${encodeURIComponent(reference)}`,
+      ].join('\n'),
+    })
+    if (error) {
+      console.error('Resend alert not seen error:', error.name ?? 'unknown')
+      return false
+    }
+    return true
+  } catch {
+    console.error('Resend alert not seen exception')
+    return false
+  }
+}
+
 /**
  * Phase 105 (plan 105-13): a driver asked in the app to have his account deleted. Goes to MANAGER_EMAIL only, plain
  * text, the name flattened to one line and kept out of the subject. Never throws; resolves true only when Resend
