@@ -189,6 +189,8 @@ export async function getDriverSession(): Promise<{ driverId: string; sessionId:
     .from('driver_sessions')
     .select('id, driver_id, expires_at, drivers!inner(cabinet_enabled)')
     .eq('token_hash', sha256Hex(raw))
+    // Phase 104 F-2: the token of the app is a bearer for /api/driver/v1 only, it opens no cabinet page as a cookie.
+    .eq('client', 'web')
     .gt('expires_at', nowIso)
     .maybeSingle()
   const row = data as SessionRow | null
