@@ -1292,6 +1292,44 @@ export async function sendAlertNotSeenEmail(data: AlertNotSeenEmail): Promise<bo
   }
 }
 
+/**
+ * Phase 105 (plan 105-13): a driver asked in the app to have his account deleted. Goes to MANAGER_EMAIL only, plain
+ * text, the name flattened to one line and kept out of the subject. Never throws; resolves true only when Resend
+ * accepted the mail, so that the dispatcher can try again.
+ */
+export async function sendAccountDeletionAlert(data: { driverName: string; isTest: boolean }): Promise<boolean> {
+  const manager = process.env.MANAGER_EMAIL
+  if (!manager) {
+    console.error('[email] MANAGER_EMAIL not set, driver deletion alert not sent')
+    return false
+  }
+
+  const base = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rideprestigo.com').trim()
+  try {
+    const { error } = await getResend().emails.send({
+      from: 'PRESTIGO System <bookings@rideprestigo.com>',
+      to: [manager],
+      replyTo: manager,
+      subject: testSubject('Driver asks to delete the account', data.isTest),
+      text: [
+        `${partnerAlertValue(data.driverName) || 'A driver'} asked in the driver app to have the account deleted.`,
+        '',
+        'Nothing was deleted: the account stays open until the office acts.',
+        'The request is marked at the driver in the admin:',
+        `${base}/admin/drivers`,
+      ].join('\n'),
+    })
+    if (error) {
+      console.error('Resend driver deletion alert error:', error.name ?? 'unknown')
+      return false
+    }
+    return true
+  } catch {
+    console.error('Resend driver deletion alert exception')
+    return false
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // ROUND-TRIP (Phase 27) — additive, one-way helpers above remain unchanged
 // ═══════════════════════════════════════════════════════════════════════════

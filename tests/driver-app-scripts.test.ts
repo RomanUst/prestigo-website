@@ -886,6 +886,19 @@ function withExpo(change: (expo: Json) => void): Json {
   return expo
 }
 
+// Phase 105: the position while the app is in use, every other switch off.
+const SAFE_LOCATION = {
+  locationWhenInUsePermission: 'Why the app needs it',
+  locationAlwaysAndWhenInUsePermission: false,
+  locationAlwaysPermission: false,
+  locationFullAccuracyPermission: false,
+  motionUsagePermission: false,
+  isIosBackgroundLocationEnabled: false,
+  isAndroidBackgroundLocationEnabled: false,
+  isAndroidForegroundServiceEnabled: false,
+  isAndroidMotionActivityEnabled: false,
+}
+
 describe('check-release-config.mjs', () => {
   it('a complete example passes', () => {
     const result = checkRelease()
@@ -975,9 +988,27 @@ describe('check-release-config.mjs', () => {
       'ACCESS_FINE_LOCATION',
     ],
     [
-      'a location plugin',
+      'the location plugin without its switches',
       expo => (expo.plugins = [...(expo.plugins as unknown[]), ['expo-location', {}]]),
-      'expo-location',
+      'isIosBackgroundLocationEnabled',
+    ],
+    [
+      'the location plugin with background position',
+      expo =>
+        (expo.plugins = [
+          ...(expo.plugins as unknown[]),
+          ['expo-location', { ...SAFE_LOCATION, isAndroidBackgroundLocationEnabled: true }],
+        ]),
+      'isAndroidBackgroundLocationEnabled',
+    ],
+    [
+      'the location plugin without a text for the driver',
+      expo =>
+        (expo.plugins = [
+          ...(expo.plugins as unknown[]),
+          ['expo-location', { ...SAFE_LOCATION, locationWhenInUsePermission: '' }],
+        ]),
+      'locationWhenInUsePermission',
     ],
   ])('%s fails and is named', (_name, change, word) => {
     const result = checkRelease({ expo: withExpo(change) })
@@ -1146,7 +1177,6 @@ describe('check-release-config.mjs', () => {
 
   // Review L3: a package of a forbidden kind, even before any plugin names it.
   it.each<[string, string]>([
-    ['dependencies', 'expo-location'],
     ['dependencies', 'expo-task-manager'],
     ['dependencies', 'expo-notifications'],
     ['dependencies', 'react-native-maps'],
@@ -1161,6 +1191,15 @@ describe('check-release-config.mjs', () => {
     const result = checkRelease({ packages })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(`package.json, ${section}: ${name}`)
+  })
+
+  it('expo-location with every background switch off passes, as a package and as a plugin', () => {
+    const result = checkRelease({
+      expo: withExpo(expo => (expo.plugins = [...(expo.plugins as unknown[]), ['expo-location', SAFE_LOCATION]])),
+      packages: { ...PACKAGES, dependencies: { ...(PACKAGES.dependencies as Json | undefined), 'expo-location': '1.0.0' } },
+    })
+    expect(result.stderr).toBe('')
+    expect(result.status).toBe(0)
   })
 
   it('a folder without package.json fails', () => {

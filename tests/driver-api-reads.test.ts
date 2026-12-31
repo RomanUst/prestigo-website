@@ -170,7 +170,10 @@ function request(path: string, driverId: string): Request {
 
 type Json = Record<string, unknown>
 
-/** Every trip and sign token of the fake database: no answer may hold one, under any key. */
+/**
+ * Every trip and sign token of the fake database: no answer may hold one, under any key. One exception (owner,
+ * 2026-12-31): signPath of an open trip carries the token of that trip's own sign.
+ */
 const storedTokens = () =>
   db.tables.driver_assignments.flatMap((row) => [row.trip_token, row.sign_token].filter((t) => typeof t === 'string'))
 
@@ -179,7 +182,9 @@ async function answer(res: Response, status = 200): Promise<Json> {
   expectApiHeaders(res)
   const body = (await res.json()) as Json
   expect(forbiddenKeys(body)).toEqual([])
-  const text = JSON.stringify(body)
+  const own = (body.trip as { assignmentId?: string; signPath?: string } | undefined) ?? {}
+  const sign = db.tables.driver_assignments.find((row) => row.id === own.assignmentId)?.sign_token
+  const text = JSON.stringify(body, (key, value) => (key === 'signPath' && value === `/driver/sign/${sign}` ? null : value))
   for (const token of storedTokens()) expect(text).not.toContain(token)
   return body
 }
@@ -628,6 +633,7 @@ const FIELDS: Record<keyof ActiveTrip, (web: Sources) => unknown> = {
   phonesUnlockAt: ({ props }) => content(props).phonesUnlockAt,
   contentFailed: ({ props }) => !props.trip.reservation.ok,
   nameSign: ({ nameSign }) => nameSign,
+  signPath: ({ props, nameSign }) => (nameSign ? `/driver/sign/${props.trip.signToken}` : null),
   notes: ({ props }) => content(props).notes,
   airport: ({ props }) => content(props).airport,
   bookedMinutes: ({ props }) => content(props).bookedMinutes,
@@ -691,6 +697,7 @@ describe('an active trip (API-03)', () => {
     expect(sent.cash).toEqual({ amountLabel: expect.any(String), state: 'due' })
     expect(typeof sent.driverFee).toBe('string')
     expect(sent.nameSign).toBe('Alice Smith')
+    expect(sent.signPath).toMatch(/^\/driver\/sign\/[0-9a-f-]{36}$/)
     expect(sent.note).toBe('Gate B')
     expect(sent.stopMarks).toHaveLength(1)
     // none of the client's money or contact, and not the stop fees

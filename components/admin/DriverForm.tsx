@@ -84,6 +84,8 @@ export interface Driver {
   vehicle_plate?: string | null
   cabinet_enabled: boolean
   cabinet_invited_at: string | null
+  /** Phase 105: when the driver asked in the app to have the account deleted. Only in the list, absent when never. */
+  deletion_requested_at?: string
   created_at: string
 }
 

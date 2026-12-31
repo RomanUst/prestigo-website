@@ -21,6 +21,8 @@ export const DRIVER_API_LIMIT_KEYS = [
   '/api/driver/v1/trips/position',
   '/api/driver/v1/device',
   '/api/driver/v1/alerts/seen',
+  '/api/driver/v1/help',
+  '/api/driver/v1/account-deletion',
 ] as const
 
 export type DriverApiLimitKey = (typeof DRIVER_API_LIMIT_KEYS)[number]

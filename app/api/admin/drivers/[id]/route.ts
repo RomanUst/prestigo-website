@@ -172,22 +172,28 @@ export async function DELETE(
 
   const supabase = createSupabaseServiceClient()
 
-  // 409 guard: check for active assignments (per D-10)
-  const { data: active } = await supabase
-    .from('driver_assignments')
-    .select('id')
-    .eq('driver_id', id)
-    .in('status', ['pending', 'accepted'])
-    .limit(1)
-
-  if (active && active.length > 0) {
-    return NextResponse.json(
-      { error: 'Driver has an active assignment.' },
-      { status: 409 }
-    )
+  // Migration 128 decides in one transaction: open rides refuse the deletion, finished rides stay without the person.
+  const { data, error: dbError } = await supabase.rpc('delete_driver', { p_driver_id: id })
+  const result = data as { status?: string; trips?: string[] } | null
+  if (dbError || !result) {
+    console.error(`[admin-drivers] delete failed driver=${id} code=${dbError?.code ?? 'no_data'}`)
+    return NextResponse.json({ error: 'DB delete failed' }, { status: 500 })
   }
 
-  const { error: dbError } = await supabase.from('drivers').delete().eq('id', id)
-  if (dbError) return NextResponse.json({ error: 'DB delete failed' }, { status: 500 })
-  return NextResponse.json({ ok: true })
+  switch (result.status) {
+    case 'deleted':
+    case 'anonymised':
+      return NextResponse.json({ ok: true })
+    case 'not_found':
+      return NextResponse.json({ error: 'Driver not found' }, { status: 404 })
+    case 'demo_driver':
+      return NextResponse.json({ error: 'The demo driver of the app stores can not be deleted.' }, { status: 409 })
+    case 'open_trips':
+      return NextResponse.json(
+        { error: `This driver still has open rides: ${(result.trips ?? []).join(', ')}. Give them to another driver or close them first.` },
+        { status: 409 },
+      )
+    default:
+      return NextResponse.json({ error: 'DB delete failed' }, { status: 500 })
+  }
 }
