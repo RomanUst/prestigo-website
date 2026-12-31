@@ -10,6 +10,7 @@ const { supabaseAuthStub, supabaseServiceStub } = vi.hoisted(() => {
 
   const supabaseServiceStub = {
     from: vi.fn(),
+    rpc: vi.fn(),
   }
 
   return { supabaseAuthStub, supabaseServiceStub }
@@ -123,7 +124,7 @@ describe('DRIVER-01: GET /api/admin/drivers', () => {
 
   // Phase 105 plan 105-13: who asked in the driver app to have the account deleted.
   function withRequests(answer: { data: unknown; error: unknown }) {
-    const plain = { ...mockDriver, id: 'b1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d' }
+    const plain: typeof mockDriver & { deleted_at?: string } = { ...mockDriver, id: 'b1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d' }
     supabaseServiceStub.from.mockImplementation((table: string) => {
       const order = vi.fn().mockResolvedValue(table === 'drivers' ? { data: [mockDriver, plain], error: null } : answer)
       return { select: vi.fn().mockReturnValue({ order, eq: vi.fn().mockReturnValue({ order }) }) }
@@ -136,6 +137,12 @@ describe('DRIVER-01: GET /api/admin/drivers', () => {
     const plain = withRequests({ data: [{ aggregate_id: driverId, created_at: at }], error: null })
     const json = await (await GET(makeGetRequest())).json()
     expect(json.data).toEqual([{ ...mockDriver, deletion_requested_at: at }, plain])
+  })
+
+  it('does not list a deleted driver', async () => {
+    const plain = withRequests({ data: [], error: null })
+    plain.deleted_at = '2026-12-31T10:00:00Z'
+    expect((await (await GET(makeGetRequest())).json()).data).toEqual([mockDriver])
   })
 
   it('still lists the drivers when the requests cannot be read', async () => {
@@ -627,54 +634,37 @@ describe('DRIVER-01: DELETE /api/admin/drivers/[id]', () => {
     expect(res.status).toBe(401)
   })
 
-  it('Test 10: returns 409 when driver has active assignment', async () => {
-    const limitFn = vi.fn().mockResolvedValue({
-      data: [{ id: 'assignment-1' }],
-      error: null,
-    })
-    const inFn = vi.fn().mockReturnValue({ limit: limitFn })
-    const eqFn = vi.fn().mockReturnValue({ in: inFn })
-    const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-    supabaseServiceStub.from.mockReturnValue({ select: selectFn })
+  const remove = () => DELETE(makeDeleteRequest(driverId), { params: Promise.resolve({ id: driverId }) })
+  const answer = (data: unknown, error: unknown = null) => supabaseServiceStub.rpc.mockResolvedValue({ data, error })
 
-    const res = await DELETE(
-      makeDeleteRequest(driverId),
-      { params: Promise.resolve({ id: driverId }) }
-    )
-
+  it('Test 10: returns 409 with the references while the driver has open rides', async () => {
+    answer({ status: 'open_trips', trips: ['PR-1', 'PR-2'] })
+    const res = await remove()
     expect(res.status).toBe(409)
-    const json = await res.json()
-    expect(json.error).toMatch(/active assignment/i)
+    expect((await res.json()).error).toContain('PR-1, PR-2')
   })
 
-  it('Test 11: removes driver — returns 200 with { ok: true }', async () => {
-    // First call: assignment check returns empty (no active assignments)
-    // Second call: delete the driver
-    let callCount = 0
-    supabaseServiceStub.from.mockImplementation(() => {
-      callCount++
-      if (callCount === 1) {
-        // Assignment check
-        const limitFn = vi.fn().mockResolvedValue({ data: [], error: null })
-        const inFn = vi.fn().mockReturnValue({ limit: limitFn })
-        const eqFn = vi.fn().mockReturnValue({ in: inFn })
-        const selectFn = vi.fn().mockReturnValue({ eq: eqFn })
-        return { select: selectFn }
-      } else {
-        // Delete driver
-        const eqFn = vi.fn().mockResolvedValue({ error: null })
-        const deleteFn = vi.fn().mockReturnValue({ eq: eqFn })
-        return { delete: deleteFn }
-      }
-    })
-
-    const res = await DELETE(
-      makeDeleteRequest(driverId),
-      { params: Promise.resolve({ id: driverId }) }
-    )
-
+  it.each(['deleted', 'anonymised'])('Test 11: removes the driver (%s) in one database call', async (status) => {
+    supabaseServiceStub.from.mockClear()
+    supabaseServiceStub.rpc.mockClear()
+    answer({ status, trips: [] })
+    const res = await remove()
     expect(res.status).toBe(200)
-    const json = await res.json()
-    expect(json).toEqual({ ok: true })
+    expect(await res.json()).toEqual({ ok: true })
+    expect(supabaseServiceStub.rpc.mock.calls).toEqual([['delete_driver', { p_driver_id: driverId }]])
+    expect(supabaseServiceStub.from).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ status: 'not_found', trips: [] }, null, 404],
+    [{ status: 'demo_driver', trips: [] }, null, 409],
+    [{ status: 'something_new' }, null, 500],
+    [null, null, 500],
+    [null, { code: '42883' }, 500],
+  ])('Test 12: never says ok for %j', async (data, error, status) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    answer(data, error)
+    expect((await remove()).status).toBe(status)
+    log.mockRestore()
   })
 })

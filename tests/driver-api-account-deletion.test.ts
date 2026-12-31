@@ -191,8 +191,9 @@ describe('the mail to the office', () => {
     expect(w.outbox.rows.get(KEY)?.status).toBe('pending')
   })
 
-  it('is not sent for a driver who is gone', async () => {
-    db.tables.drivers.length = 0
+  it.each(['gone', 'deleted, the row kept for the rides'])('is not sent for a driver who is %s', async (how) => {
+    if (how === 'gone') db.tables.drivers.length = 0
+    else for (const driver of db.tables.drivers) driver.deleted_at = '2026-12-31T10:00:00Z'
     expect(await makeWorld({}).dispatch(KEY)).toEqual({ outcome: 'skipped', code: 'driver_gone' })
     expect(h.send).not.toHaveBeenCalled()
   })

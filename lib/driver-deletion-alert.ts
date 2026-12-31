@@ -20,11 +20,11 @@ async function loadDriver(driverId: string): Promise<{ name: string; isTest: boo
   try {
     const { data, error } = await createSupabaseServiceClient()
       .from('drivers')
-      .select('name, is_test')
+      .select('name, is_test, deleted_at')
       .eq('id', driverId)
       .maybeSingle()
     if (error) throw new Error('read')
-    return data ? { name: String(data.name ?? ''), isTest: data.is_test === true } : null
+    return data && !data.deleted_at ? { name: String(data.name ?? ''), isTest: data.is_test === true } : null
   } catch {
     throw new OutboxStoreError('db_error')
   }

@@ -33,7 +33,8 @@ export async function GET(_request: Request) {
   const requests = await loadDriverDeletionRequests(supabase)
   if (!requests) console.error('[admin/drivers] deletion requests not read')
   return NextResponse.json({
-    data: (data ?? []).map((driver) => {
+    // A deleted driver (migration 128) is a row without a person, kept for the past rides only.
+    data: (data ?? []).filter((driver) => !driver.deleted_at).map((driver) => {
       const at = requests?.get(driver.id)
       return at ? { ...driver, deletion_requested_at: at } : driver
     }),
