@@ -24,9 +24,11 @@ import {
   ridesUpcomingResponseSchema,
   tripResponseSchema,
   verifyCodeResponseSchema,
+  type AlertSeen,
   type ClientInfo,
   type OfferRespond,
   type PositionRequest,
+  type RegisterDevice,
   type TripAction,
 } from '../../../../shared/driver-api'
 import type { FetchPort } from './ports'
@@ -52,7 +54,7 @@ export interface ApiPorts {
 }
 
 interface Call<T> {
-  method: 'GET' | 'POST'
+  method: 'GET' | 'POST' | 'PUT'
   path: string
   schema: z.ZodType<T>
   body?: unknown
@@ -174,5 +176,7 @@ export function createApi(ports: ApiPorts) {
       call({ method: 'POST', path: `/offers/${id(assignmentId)}/respond`, schema: actionResponseSchema, body: answer }),
     position: (assignmentId: string, position: PositionRequest) =>
       call({ method: 'POST', path: `/trips/${id(assignmentId)}/position`, schema: positionResponseSchema, body: position }),
+    registerDevice: (device: RegisterDevice) => call({ method: 'PUT', path: '/device', schema: okResponseSchema, body: device }),
+    alertSeen: (seen: AlertSeen) => call({ method: 'POST', path: '/alerts/seen', schema: okResponseSchema, body: seen }),
   }
 }

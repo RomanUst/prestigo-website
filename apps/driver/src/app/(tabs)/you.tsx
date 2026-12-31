@@ -1,6 +1,7 @@
 import { router } from 'expo-router'
 import { useState } from 'react'
 
+import { AlertsCard } from '@/alerts/card'
 import { OFFICE_PHONE_DISPLAY, PRIVACY_URL } from '@/config'
 import { profileCounts, profileRows, savedLine } from '@/core/lists'
 import { driver } from '@/platform/driver'
@@ -60,6 +61,7 @@ export default function YouScreen() {
           </Card>
         </>
       )}
+      <AlertsCard />
       <Card>
         <Words as="heading">{S.you.help}</Words>
         <Button kind="plain" label={S.help.title} onPress={() => router.push('/help')} />

@@ -6,7 +6,7 @@ import { createDriverApp } from '@/apps/driver/src/core/driver-app'
 import { chatPage, chatSignal, identityScript, linkTarget, type HelpChat } from '@/apps/driver/src/core/help-chat'
 import type { FetchPort } from '@/apps/driver/src/core/ports'
 
-import { RIDE_ID, fakeStore } from './fixtures/driver-app/core'
+import { RIDE_ID, fakeStore, quietPhone } from './fixtures/driver-app/core'
 
 const PREFIX = 'chatwoot-widget:'
 // A name that would break out of a script when it is not written as a value.
@@ -117,7 +117,7 @@ describe('the app asks for the chat', () => {
     })
     const driver = createDriverApp({
       fetch, baseUrl: 'https://site.example', client: null, newId: () => 'id', now: Date.now,
-      secure: fakeStore(), plain: fakeStore(), rides: fakeStore(),
+      secure: fakeStore(), plain: fakeStore(), rides: fakeStore(), alerts: quietPhone(), clock: Date.now,
     })
     return { driver, paths }
   }

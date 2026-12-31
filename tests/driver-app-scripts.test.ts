@@ -1178,7 +1178,7 @@ describe('check-release-config.mjs', () => {
   // Review L3: a package of a forbidden kind, even before any plugin names it.
   it.each<[string, string]>([
     ['dependencies', 'expo-task-manager'],
-    ['dependencies', 'expo-notifications'],
+    ['devDependencies', 'expo-notifications'],
     ['dependencies', 'react-native-maps'],
     ['dependencies', 'expo-updates'],
     ['dependencies', 'expo-background-task'],
@@ -1200,6 +1200,20 @@ describe('check-release-config.mjs', () => {
     })
     expect(result.stderr).toBe('')
     expect(result.status).toBe(0)
+  })
+
+  it.each([
+    [false, 0],
+    [true, 1],
+    [undefined, 1],
+  ])('expo-notifications with enableBackgroundRemoteNotifications %s: exit %i', (background, status) => {
+    const plugin = ['expo-notifications', { enableBackgroundRemoteNotifications: background }]
+    const result = checkRelease({
+      expo: withExpo(expo => (expo.plugins = [...(expo.plugins as unknown[]), plugin])),
+      packages: { ...PACKAGES, dependencies: { ...(PACKAGES.dependencies as Json | undefined), 'expo-notifications': '1.0.0' } },
+    })
+    expect(result.status).toBe(status)
+    if (status === 1) expect(result.stderr).toContain('enableBackgroundRemoteNotifications')
   })
 
   it('a folder without package.json fails', () => {

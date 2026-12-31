@@ -7,7 +7,7 @@ import { createFeed } from '@/apps/driver/src/core/feed'
 import type { FetchPort } from '@/apps/driver/src/core/ports'
 import type { ApiResult } from '@/apps/driver/src/core/result'
 
-import { RIDE_ID, activeTrip, fakeStore, row } from './fixtures/driver-app/core'
+import { RIDE_ID, activeTrip, fakeStore, quietPhone, row } from './fixtures/driver-app/core'
 
 const NOW = Date.parse('2027-01-10T08:00:00Z')
 beforeEach(() => void vi.useFakeTimers({ now: NOW }))
@@ -137,6 +137,7 @@ function setup() {
   const open = () =>
     createDriverApp({
       ...phone, fetch, baseUrl: 'https://site.example', client: { platform: 'ios', appVersion: '1.0.0', buildNumber: '5' },
+      alerts: quietPhone(), clock: Date.now,
       newId: () => `${String(++ids).padStart(8, '0')}-1111-4111-8111-111111111111`, now: Date.now,
     })
   return { server, phone, open }

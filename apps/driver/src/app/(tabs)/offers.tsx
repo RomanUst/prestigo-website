@@ -5,12 +5,14 @@ import type { Offer } from '@shared/driver-api'
 
 import { offerPassengerLine, savedLine } from '@/core/lists'
 import { driver } from '@/platform/driver'
-import { useNow, useRefresh, useWatched } from '@/platform/hooks'
+import { useNow, useRefresh, useSeen, useWatched } from '@/platform/hooks'
 import { S } from '@/strings'
 import { Badge, Button, Card, LoadFailed, Notice, Problem, Row, Screen, Sheet, Spinner, Words } from '@/ui/kit'
 import { color, tone } from '@/ui/theme'
 
 const BANNER_MS = 8_000
+
+const offerIds = (offers: Offer[] | null) => offers?.map(offer => offer.assignmentId) ?? []
 
 export default function OffersScreen() {
   const router = useRouter()
@@ -18,6 +20,7 @@ export default function OffersScreen() {
   const { dialog, sending, error, banner, gone } = useWatched(driver.answers)
   const now = useNow()
   useRefresh(driver.refresh)
+  useSeen('offers', data, offerIds(data))
 
   useEffect(() => {
     if (banner === null || banner.tone === 'warn') return

@@ -41,6 +41,17 @@ export function fakeStore(initial: Record<string, string> = {}): FakeStore {
   return store
 }
 
+/** A phone that was not asked for alerts yet, in the shape of AlertsPhone in apps/driver/src/core/alerts.ts. */
+export function quietPhone() {
+  return {
+    permission: async (): Promise<'ask' | 'off' | 'on'> => 'ask',
+    request: async () => undefined,
+    token: async (): Promise<string> => {
+      throw new Error('no token')
+    },
+  }
+}
+
 export const RIDE_ID = '11111111-1111-4111-8111-111111111111'
 export const OTHER_RIDE_ID = '22222222-2222-4222-8222-222222222222'
 

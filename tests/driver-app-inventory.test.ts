@@ -200,9 +200,8 @@ describe('data-inventory.md: driver and passenger data (FND-06)', () => {
   const KEPT_FOR = 6
   const SINCE = 9
   const NOBODY = 'никому'
-  // What the code of the app handles, by the phase that built it. The alerts
-  // are still planned.
-  const BUILT: Record<string, string> = { 'P-07': '103', 'P-08': '103' }
+  // What the code of the app handles, by the phase that built it.
+  const BUILT: Record<string, string> = { 'P-06': '106', 'P-07': '103', 'P-08': '103' }
   for (const n of [1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]) BUILT[`P-${String(n).padStart(2, '0')}`] = '105'
 
   const text = (): string => readDoc(FILE)

@@ -5,12 +5,14 @@
 // headless Chrome and cut to size by sharp. The only outside address is Google
 // Fonts, for the Fraunces glyph. Override the browser path with the CHROME env var.
 //
-// Writes two files into apps/driver/assets:
+// Writes three files into apps/driver/assets:
 //   icon.png                 1024x1024, the whole picture on navy, no alpha channel
 //                            (Apple refuses an icon with transparency)
 //   adaptive-foreground.png  1024x1024, the P alone on a transparent ground at 0.6
 //                            scale, so that Android's round mask does not cut it;
 //                            app.json supplies the navy ground as a colour
+//   notification.png         96x96, the P alone in white on a transparent ground: Android
+//                            draws the shape of this picture in the bar at the top
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,6 +40,7 @@ if (!GROUND.test(iconSvg)) {
 const jobs = [
   { name: 'icon.png', svg: iconSvg, scale: 1, alpha: false },
   { name: 'adaptive-foreground.png', svg: iconSvg.replace(GROUND, ''), scale: 0.6, alpha: true },
+  { name: 'notification.png', svg: iconSvg.replace(GROUND, ''), scale: 1.5, alpha: true, white: 96 },
 ]
 
 const HEAD = `<meta charset="utf-8">
@@ -83,7 +86,7 @@ document.fonts.load('${FONT}', 'P').then(
     process.exit(1)
   }
 
-  for (const { name, svg, scale, alpha } of jobs) {
+  for (const { name, svg, scale, alpha, white } of jobs) {
     const sized = svg.replace(/width="\d+" height="\d+"/, `width="${SIZE}" height="${SIZE}"`)
     const html = `<!doctype html><html><head>${HEAD}
 <style>
@@ -98,14 +101,22 @@ svg{display:block}
     // The headless window can be a few px larger than requested: crop to the exact square.
     const cut = sharp(shotPath).extract({ left: 0, top: 0, width: SIZE, height: SIZE })
     const out = join(OUT_DIR, name)
-    if (alpha) await cut.ensureAlpha().png().toFile(out)
+    if (white) {
+      // Only the shape counts: every pixel white, as strong as it was drawn.
+      const shape = await sharp(await cut.ensureAlpha().png().toBuffer()).resize(white, white).extractChannel('alpha').toBuffer()
+      await sharp({ create: { width: white, height: white, channels: 3, background: '#FFFFFF' } })
+        .joinChannel(shape)
+        .png()
+        .toFile(out)
+    } else if (alpha) await cut.ensureAlpha().png().toFile(out)
     else await cut.flatten({ background: NAVY }).removeAlpha().png().toFile(out)
     const meta = await sharp(out).metadata()
-    if (meta.width !== SIZE || meta.height !== SIZE || meta.hasAlpha !== alpha) {
-      console.error(`${out}: expected ${SIZE}x${SIZE}, alpha ${alpha}; got ${meta.width}x${meta.height}, alpha ${meta.hasAlpha}`)
+    const size = white ?? SIZE
+    if (meta.width !== size || meta.height !== size || meta.hasAlpha !== alpha) {
+      console.error(`${out}: expected ${size}x${size}, alpha ${alpha}; got ${meta.width}x${meta.height}, alpha ${meta.hasAlpha}`)
       process.exit(1)
     }
-    console.log(`wrote ${out} (${SIZE}x${SIZE}, ${alpha ? 'with alpha' : 'no alpha'})`)
+    console.log(`wrote ${out} (${size}x${size}, ${alpha ? 'with alpha' : 'no alpha'})`)
   }
 } finally {
   rmSync(work, { recursive: true, force: true })
