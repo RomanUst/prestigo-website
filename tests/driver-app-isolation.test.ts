@@ -89,6 +89,22 @@ describe('the website tools leave apps/ alone', () => {
     expect(tsconfig.exclude).not.toContain('shared')
   })
 
+  it('nothing that the site build type-checks imports from apps/, which is not there on Vercel', () => {
+    const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '*.ts', '*.tsx', '*.mts'], {
+      cwd: ROOT,
+      env: childEnv(),
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+    }).split('\n')
+    // next build skips the type errors of *.test.* files only
+    const checked = files.filter(
+      (file) => file && !file.startsWith('apps/') && !/\.(test|spec)\.\w+$/.test(file) && existsSync(path.join(ROOT, file)),
+    )
+    expect(checked).toContain('tests/fixtures/driver-app/core.ts')
+    const importsApp = /(?:from|import|import\(|require\()\s*['"](?:@\/|(?:\.\.?\/)+)apps\//
+    expect(checked.filter((file) => importsApp.test(readFileSync(path.join(ROOT, file), 'utf8')))).toEqual([])
+  })
+
   it('the test runner keeps its default excludes and adds apps/**', () => {
     const exclude = vitestConfig.test?.exclude ?? []
     for (const pattern of configDefaults.exclude) expect(exclude).toContain(pattern)

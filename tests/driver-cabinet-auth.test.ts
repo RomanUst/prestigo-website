@@ -344,6 +344,13 @@ describe('getDriverSession', () => {
     expect(read?.columns).toContain('drivers!inner(cabinet_enabled)')
   })
 
+  it('null for the token of the driver app, also when it is put into the cookie (Phase 104 F-2)', async () => {
+    h.cookieJar.set(DRIVER_SESSION_COOKIE, await signIn())
+    expect(await getDriverSession()).not.toBeNull()
+    db.tables.driver_sessions[0].client = 'app'
+    expect(await getDriverSession()).toBeNull()
+  })
+
   it('null for: no cookie, wrong shape (no DB call), unknown token, expired row, disabled driver', async () => {
     expect(await getDriverSession()).toBeNull()
 

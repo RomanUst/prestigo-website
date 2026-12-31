@@ -4,7 +4,9 @@
 // Asks Expo for the native settings it would generate from app.json and the
 // installed plugins (no native build, nothing is written) and fails when:
 //   - Android asks for a permission outside the allow list below,
-//   - the iPhone settings hold a background mode or a position text,
+//   - Android may copy the app's data into a backup,
+//   - the iPhone settings hold a background mode, a motion text or a position
+//     text other than the one for "while the app is in use",
 //   - an app id is not the expected one,
 //   - a part of the answer is missing or empty.
 //
@@ -20,14 +22,20 @@ import { fileURLToPath } from 'node:url'
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const APP_ID = 'com.rideprestigo.chauffeur'
 
-// Release 1 needs the network and nothing else. Expo adds VIBRATE; the last
-// two come from libraries.
+// Release 1 needs the network and, since Phase 105, the position while the app is
+// in use (never in the background, D-04). Expo adds VIBRATE; the last two come
+// from libraries.
 const ANDROID_ALLOWED = new Set([
   'android.permission.INTERNET',
   'android.permission.VIBRATE',
   'android.permission.ACCESS_NETWORK_STATE',
   'android.permission.CHANGE_WIFI_MULTICAST_STATE',
+  'android.permission.ACCESS_COARSE_LOCATION',
+  'android.permission.ACCESS_FINE_LOCATION',
 ])
+
+// The one position question of the iPhone, asked while the app is in use.
+const IOS_LOCATION_KEY = 'NSLocationWhenInUseUsageDescription'
 
 function isObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -81,6 +89,11 @@ function check(config) {
     report.push(`Android permissions (${asked.length}): ${asked.join(', ') || 'none'}`)
     report.push(`Android permissions removed (${removed.length}): ${removed.join(', ') || 'none'}`)
 
+    // Passenger data of the rides kept on the phone must not go into a backup.
+    const backup = manifest.application?.[0]?.$?.['android:allowBackup']
+    if (backup !== 'false') problems.push(`Android backup is not switched off (allowBackup = ${backup})`)
+    else report.push('Android backup: off')
+
     const manifestId = manifest.$?.package
     if (manifestId !== undefined && manifestId !== APP_ID) {
       problems.push(`Android manifest package is ${manifestId}, expected ${APP_ID}`)
@@ -102,8 +115,12 @@ function check(config) {
     } else {
       report.push('iPhone background modes: none')
     }
-    for (const key of keys.filter(name => name.startsWith('NSLocation'))) {
-      problems.push(`iPhone position text is set: ${key}`)
+    for (const key of keys.filter(name => /^NS(Location|Motion)/.test(name) && name !== IOS_LOCATION_KEY)) {
+      problems.push(`iPhone position or motion text that is not allowed is set: ${key}`)
+    }
+    const reason = infoPlist[IOS_LOCATION_KEY]
+    if (typeof reason !== 'string' || !reason.includes('trip screen is open')) {
+      problems.push(`${IOS_LOCATION_KEY} has to say that the position is used while the trip screen is open`)
     }
     const usage = keys.filter(name => /^NS.*UsageDescription$/.test(name))
     report.push(`iPhone usage texts (${usage.length}): ${usage.join(', ') || 'none'}`)

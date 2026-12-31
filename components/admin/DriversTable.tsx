@@ -1,9 +1,10 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import { legacyVehicleText, type Driver } from './DriverForm'
 import { vehicleShortLabel } from '@/lib/fleet'
 import { DriverCabinetCell } from './DriverCabinetCell'
+import { Modal } from './Modal'
 import { BadgeShell } from './StatusBadge'
 import { TEST_DRIVER_LABEL } from '@/lib/gnet-test-flag'
 
@@ -39,8 +40,7 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
   // Phase 98 (D-01, D-04): vehicle id -> short label, from the fleet. A failed read leaves the map empty, so the column
   // falls back to the muted dash or the old note instead of breaking the table.
   const [vehicleLabels, setVehicleLabels] = useState<Record<string, string>>({})
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
-  const [deleteError, setDeleteError] = useState<Record<string, string>>({})
+  const [deleting, setDeleting] = useState<Driver | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -60,60 +60,6 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
       cancelled = true
     }
   }, [])
-
-  function handleDeleteClick(id: string) {
-    setConfirmDeleteId(id)
-    setDeleteError(prev => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
-    setTimeout(() => {
-      setConfirmDeleteId(prev => (prev === id ? null : prev))
-    }, 3000)
-  }
-
-  async function handleDeleteConfirm(id: string) {
-    try {
-      const res = await fetch(`/api/admin/drivers/${id}`, { method: 'DELETE' })
-      if (res.ok) {
-        setConfirmDeleteId(null)
-        setDeleteError(prev => {
-          const next = { ...prev }
-          delete next[id]
-          return next
-        })
-        onDeleted(id)
-      } else {
-        const json = await res.json()
-        if (res.status === 409) {
-          setDeleteError(prev => ({
-            ...prev,
-            [id]: json.error ?? 'Cannot delete — driver has an active assignment.',
-          }))
-        } else {
-          setDeleteError(prev => ({
-            ...prev,
-            [id]: 'Something went wrong. Please try again.',
-          }))
-        }
-      }
-    } catch {
-      setDeleteError(prev => ({
-        ...prev,
-        [id]: 'Something went wrong. Please try again.',
-      }))
-    }
-  }
-
-  function handleDeleteCancel(id: string) {
-    setConfirmDeleteId(null)
-    setDeleteError(prev => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
-  }
 
   if (drivers.length === 0) {
     return (
@@ -184,6 +130,12 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
                         <BadgeShell family="neutral" label={TEST_DRIVER_LABEL} />
                       </span>
                     )}
+                    {/* Phase 105 (plan 105-13): asked in the driver app; nothing is deleted until the office acts */}
+                    {driver.deletion_requested_at && (
+                      <span data-testid={`driver-deletion-${driver.id}`} style={{ display: 'inline-flex', maxWidth: '100%' }}>
+                        <BadgeShell family="danger" label={`Asked to delete account, ${pragueDay(driver.deletion_requested_at)}`} />
+                      </span>
+                    )}
                   </div>
                 </td>
                 <td style={cellStyle}>{driver.email}</td>
@@ -227,88 +179,28 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
                         <Pencil size={16} />
                       </button>
 
-                      {/* Delete button / confirm area */}
-                      {confirmDeleteId === driver.id ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <button
-                            onClick={() => handleDeleteConfirm(driver.id)}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              minWidth: '44px',
-                              minHeight: '44px',
-                              padding: '0 8px',
-                              fontFamily: 'var(--font-montserrat)',
-                              fontSize: '11px',
-                              fontWeight: 400,
-                              letterSpacing: '0.08em',
-                              textTransform: 'uppercase',
-                              color: 'var(--status-danger-fg)',
-                            }}
-                          >
-                            Confirm?
-                          </button>
-                          <button
-                            onClick={() => handleDeleteCancel(driver.id)}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              cursor: 'pointer',
-                              fontFamily: 'var(--font-montserrat)',
-                              fontSize: '11px',
-                              fontWeight: 300,
-                              color: 'var(--admin-text-muted)',
-                              minHeight: '44px',
-                              padding: '0 4px',
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => handleDeleteClick(driver.id)}
-                          aria-label="Delete driver"
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            minWidth: '44px',
-                            minHeight: '44px',
-                            padding: '0',
-                            color: 'var(--admin-text-muted)',
-                            transition: 'color 150ms ease',
-                          }}
-                          onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--status-danger-fg)' }}
-                          onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--admin-text-muted)' }}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Inline 409 / error message */}
-                    {deleteError[driver.id] && (
-                      <div
+                      <button
+                        onClick={() => setDeleting(driver)}
+                        aria-label="Delete driver"
                         style={{
-                          fontFamily: 'var(--font-montserrat)',
-                          fontSize: '11px',
-                          fontWeight: 400,
-                          color: 'var(--status-danger-fg)',
-                          padding: '0 8px',
-                          maxWidth: '240px',
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          minWidth: '44px',
+                          minHeight: '44px',
+                          padding: '0',
+                          color: 'var(--admin-text-muted)',
+                          transition: 'color 150ms ease',
                         }}
+                        onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--status-danger-fg)' }}
+                        onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--admin-text-muted)' }}
                       >
-                        {deleteError[driver.id]}
-                      </div>
-                    )}
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
                   </div>
                 </td>
               </tr>
@@ -316,8 +208,96 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
           </tbody>
         </table>
       </div>
+      {deleting && (
+        <DeleteDriverDialog
+          driver={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null)
+            onDeleted(deleting.id)
+          }}
+        />
+      )}
     </div>
   )
+}
+
+const dialogText: React.CSSProperties = {
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: 'var(--admin-fs-body)',
+  fontWeight: 400,
+  margin: '0 0 16px',
+}
+
+const dialogButton: React.CSSProperties = {
+  borderRadius: 'var(--admin-radius-sm)',
+  fontFamily: 'var(--font-montserrat)',
+  fontSize: 'var(--admin-fs-body)',
+  fontWeight: 'var(--admin-fw-strong)',
+  padding: '8px 24px',
+  minHeight: '44px',
+}
+
+/** Migration 128: the person is deleted, the finished rides stay. It can not be undone, so it is asked in full. */
+function DeleteDriverDialog({ driver, onClose, onDeleted }: { driver: Driver; onClose: () => void; onDeleted: () => void }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const keepRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => keepRef.current?.focus(), [])
+
+  async function confirm() {
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/admin/drivers/${driver.id}`, { method: 'DELETE' })
+      // 404: somebody else deleted the driver already.
+      if (res.ok || res.status === 404) return onDeleted()
+      const json = (await res.json().catch(() => null)) as { error?: string } | null
+      setError(res.status === 409 && json?.error ? json.error : 'Could not delete the driver. Try again.')
+    } catch {
+      setError('Could not delete the driver. Try again.')
+    }
+    setSaving(false)
+  }
+
+  const cursor = saving ? 'not-allowed' : 'pointer'
+  const opacity = saving ? 0.7 : 1
+  return (
+    <Modal isOpen onClose={() => { if (!saving) onClose() }} title="Delete driver">
+      <p style={{ ...dialogText, color: 'var(--admin-text)' }}>
+        {`The name, email, phone and access of ${driver.name} are deleted for good. Finished rides stay in the records and show "Deleted driver". This can not be undone.`}
+      </p>
+      {error && (
+        <div role="alert" style={{ ...dialogText, color: 'var(--status-danger-fg)', overflowWrap: 'anywhere' }}>
+          {error}
+        </div>
+      )}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', flexWrap: 'wrap' }}>
+        <button
+          ref={keepRef}
+          type="button"
+          onClick={onClose}
+          disabled={saving}
+          style={{ ...dialogButton, background: 'transparent', border: '1px solid var(--admin-border-strong)', color: 'var(--admin-text)', cursor, opacity }}
+        >
+          Keep driver
+        </button>
+        <button
+          type="button"
+          onClick={confirm}
+          disabled={saving}
+          style={{ ...dialogButton, background: 'var(--admin-danger-solid)', border: 'none', color: 'var(--admin-on-danger)', cursor, opacity }}
+        >
+          {saving ? 'Deleting…' : 'Delete driver'}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+function pragueDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Europe/Prague', day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 /** D-04: the default vehicle's short label; with no default a muted dash, or the old note when one is still on the card. */

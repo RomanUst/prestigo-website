@@ -10,8 +10,10 @@
 //   - the Sentry plugin in app.json with organization and project;
 //   - extra.eas.projectId (a UUID) and owner;
 //   - both app ids;
-//   - no background mode, no location key, permission or plugin (D-04);
+//   - no background mode, no location key or permission written by hand, and the
+//     plugin expo-location only with every background switch off (D-04);
 //   - no package of a forbidden kind among the direct dependencies (D-04, D-05);
+//     expo-location is the one location package allowed (Phase 105);
 //   - the crash settings in src/crash/init.ts as they were reviewed: nothing
 //     personal, no trail, no screenshot, no view tree, and every event sent
 //     through scrubEvent of shared/crash-scrub (FND-04);
@@ -33,6 +35,20 @@ const SENTRY_PLUGINS = ['@sentry/react-native/expo', '@sentry/react-native']
 const FORBIDDEN_PLUGIN_WORDS = ['location', 'task-manager', 'background']
 // The same list as in tests/driver-app-config.test.ts.
 const FORBIDDEN_PACKAGE_WORDS = ['location', 'task-manager', 'notifications', 'maps', 'updates', 'background']
+// Phase 105: the position while the trip screen is open. Allowed by its full name only.
+const LOCATION_PACKAGE = 'expo-location'
+const LOCATION_TEXT = 'locationWhenInUsePermission'
+// Left out, most of these mean "yes" or "with a default text", so each has to be written.
+const LOCATION_OFF = [
+  'locationAlwaysAndWhenInUsePermission',
+  'locationAlwaysPermission',
+  'locationFullAccuracyPermission',
+  'motionUsagePermission',
+  'isIosBackgroundLocationEnabled',
+  'isAndroidBackgroundLocationEnabled',
+  'isAndroidForegroundServiceEnabled',
+  'isAndroidMotionActivityEnabled',
+]
 const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const APP_ID = /^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$/
@@ -170,6 +186,16 @@ function checkNoBackgroundOrLocation(appJson, expo, problems) {
   }
   for (const plugin of Array.isArray(expo.plugins) ? expo.plugins : []) {
     const name = String(Array.isArray(plugin) ? plugin[0] : plugin)
+    if (name === LOCATION_PACKAGE) {
+      const options = Array.isArray(plugin) && isObject(plugin[1]) ? plugin[1] : {}
+      for (const option of LOCATION_OFF.filter(key => options[key] !== false)) {
+        problems.push(`The plugin ${name} has to switch off ${option} (app.json, plugins)`)
+      }
+      if (text(options[LOCATION_TEXT]) === undefined) {
+        problems.push(`The plugin ${name} has no text for the driver (app.json, plugins: ${LOCATION_TEXT})`)
+      }
+      continue
+    }
     if (FORBIDDEN_PLUGIN_WORDS.some(word => name.toLowerCase().includes(word))) {
       problems.push(`A plugin that is not allowed is listed (app.json, plugins: ${name})`)
     }
@@ -193,6 +219,7 @@ function checkNoForbiddenPackage(root, problems) {
   for (const section of DEPENDENCY_SECTIONS) {
     const listed = isObject(packages) && isObject(packages[section]) ? Object.keys(packages[section]) : []
     for (const name of listed) {
+      if (name === LOCATION_PACKAGE && section === 'dependencies') continue
       if (FORBIDDEN_PACKAGE_WORDS.some(word => name.toLowerCase().includes(word))) {
         problems.push(`A package that is not allowed is listed (package.json, ${section}: ${name})`)
       }
@@ -297,7 +324,7 @@ function main() {
       '  Sentry plugin: organization and project set',
       '  Expo project id and owner: set',
       '  App ids: set for iPhone and Android',
-      '  No background mode, no location, no package of a forbidden kind',
+      '  No background mode, position only while the app is in use, no package of a forbidden kind',
       '  Crash settings: nothing personal, no trail, no screenshot, every event filtered',
       '  Nothing handed to the crash tool by the app code',
       ...notes.map(note => `  ${note}`),

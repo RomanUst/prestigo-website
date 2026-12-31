@@ -117,6 +117,11 @@ const VPS_ASYNC_ALLOWLIST: AllowlistEntry[] = [
       'on-demand driver help identity endpoint (Phase 94 cabinet) fetched only after a signed-in driver taps "Chat with the office" on the You tab; reads env and computes an HMAC locally, makes no network call to the VPS, and never runs on page render',
   },
   {
+    path: 'app/api/driver/v1/help/route.ts',
+    reason:
+      'on-demand driver help identity endpoint (Phase 105 driver app) fetched only after a signed-in driver opens the help chat in the app; reads env and computes an HMAC locally, makes no network call to the VPS, and never runs on page render',
+  },
+  {
     path: 'lib/driver-help-inbox.ts',
     reason:
       'pure env read of the driver Help chat inbox (base URL, website token, HMAC secret); no network call to the VPS; imported only by the two on-demand driver help identity routes (trip and cabinet), never on a page render or a booking/payment/contact request path',

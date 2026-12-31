@@ -28,6 +28,7 @@ import { deliverNoShowAlert, type NoShowAlertDeps } from '@/lib/noshow-alert'
 import { deliverCustomTourAlert, type CustomTourAlertDeps } from '@/lib/custom-tour-alert'
 import { deliverContactInquiryToChatwoot, type ContactInquiryChatwootDeps } from '@/lib/contact-inquiry-chatwoot'
 import { deliverChangeRequestToChatwoot, type ChangeRequestChatwootDeps } from '@/lib/change-request-chatwoot'
+import { deliverDriverDeletionAlert, type DriverDeletionAlertDeps } from '@/lib/driver-deletion-alert'
 import { deliverGnetPrice, type GnetPriceDeps } from '@/lib/gnet-price-deliver'
 import { deliverGnetPush, type GnetPushDeliverDeps } from '@/lib/gnet-push-deliver'
 import type { ErasureStore } from '@/lib/erasure-store'
@@ -77,6 +78,8 @@ export interface DispatchDeps {
   contactInquiry?: ContactInquiryChatwootDeps
   /** Manage-link change request -> Chatwoot conversation; undefined = Supabase store and the operator mail. */
   changeRequest?: ChangeRequestChatwootDeps
+  /** Phase 105 (plan 105-13): driver account deletion mail; undefined = Supabase and the operator mail. */
+  driverDeletion?: DriverDeletionAlertDeps
   /** Phase 95 (plan 95-08): GNet price job store, distance and pricing; undefined = Supabase / Google / admin rates. */
   gnetPrice?: GnetPriceDeps
   /** Phase 97 (plan 97-06): GNet status push watchdog; undefined = the Supabase ledger and the live GNet client. */
@@ -115,6 +118,7 @@ function resolveDeps(deps: Partial<DispatchDeps>): DispatchDeps {
     customTourAlert: deps.customTourAlert,
     contactInquiry: deps.contactInquiry,
     changeRequest: deps.changeRequest,
+    driverDeletion: deps.driverDeletion,
     gnetPrice: deps.gnetPrice,
     gnetPush: deps.gnetPush,
   }
@@ -275,6 +279,15 @@ async function handleClaimed(row: OutboxRow, d: DispatchDeps): Promise<DispatchR
   if (row.event_type === 'alert.change_request') {
     try {
       return await deliverChangeRequestToChatwoot(row, d, d.changeRequest)
+    } catch (err) {
+      return handleFailure(row, err, d)
+    }
+  }
+
+  // Phase 105: a driver asked for the deletion of his account -> a mail to the office. Supabase and mail only.
+  if (row.event_type === 'alert.driver_deletion') {
+    try {
+      return await deliverDriverDeletionAlert(row, d, d.driverDeletion)
     } catch (err) {
       return handleFailure(row, err, d)
     }

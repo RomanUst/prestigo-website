@@ -2,6 +2,7 @@ import { getAdminUser } from '@/lib/supabase/server'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { loadDriverDeletionRequests } from '@/lib/driver-deletion'
 import { enforceMaxBody, safeString, safeEmail } from '@/lib/request-guards'
 
 const driverCreateSchema = z.object({
@@ -26,7 +27,18 @@ export async function GET(_request: Request) {
     .order('created_at', { ascending: false })
 
   if (dbError) return NextResponse.json({ error: 'DB read failed' }, { status: 500 })
-  return NextResponse.json({ data })
+
+  // Phase 105 (plan 105-13): who asked in the app to have his account deleted. The list is shown without the marks when
+  // they cannot be read; the office has the mail as well.
+  const requests = await loadDriverDeletionRequests(supabase)
+  if (!requests) console.error('[admin/drivers] deletion requests not read')
+  return NextResponse.json({
+    // A deleted driver (migration 128) is a row without a person, kept for the past rides only.
+    data: (data ?? []).filter((driver) => !driver.deleted_at).map((driver) => {
+      const at = requests?.get(driver.id)
+      return at ? { ...driver, deletion_requested_at: at } : driver
+    }),
+  })
 }
 
 export async function POST(request: Request) {

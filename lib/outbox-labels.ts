@@ -33,6 +33,8 @@ export function outboxEventLabel(eventType: string): string {
       return 'Contact form to Chatwoot'
     case 'alert.change_request':
       return 'Change request to Chatwoot'
+    case 'alert.driver_deletion':
+      return 'Driver account deletion'
     case 'gnet.price':
       return 'GNet price'
     case 'gnet.push':
@@ -85,6 +87,9 @@ export function outboxErrorHint(code: string | null): string | null {
   }
   if (code === 'push_failed' || code === 'push_busy') {
     return 'The status is retried automatically every minute.'
+  }
+  if (code.startsWith('mail_failed')) {
+    return 'The mail to the office was not sent. The request is marked at the driver on /admin/drivers.'
   }
   if (code === 'unsupported_event') {
     return 'This event type is not handled. Ask for a code fix.'

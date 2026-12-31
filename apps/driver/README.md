@@ -56,9 +56,9 @@ by the owner into the build tool's own prompts. The build tool is always
 - No npm workspaces, and no install from the repository root that includes this folder.
 - No import from `lib/` or any other site folder: only from `shared/`.
 - No generated `ios/` or `android/` folder in git. They are made anew on every build.
-- No background location in release 1 builds: no location, task-manager or
-  background package, plugin, permission or mode (the tests and both check scripts
-  fail on them).
+- No background location in release 1 builds: no task-manager or background
+  package, plugin, permission or mode. `expo-location` is the one location package,
+  with every background switch off (the tests and both check scripts fail on more).
 - No trial code here. Spikes live in their own throwaway project outside the
   repository, with their own app id.
 - No key, certificate or store credential file in the repository (the pre-commit

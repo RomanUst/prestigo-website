@@ -48,7 +48,9 @@ function keysDeep(value: Json): string[] {
 
 // Release 1 has no position in the background, no map, no notifications and
 // no over-the-air updates (D-04, D-05). A package of one of these kinds is
-// found by its name.
+// found by its name. Since Phase 105 the app reads the position while it is in
+// use: expo-location is allowed by its full name, and its options are pinned.
+const LOCATION_PACKAGE = 'expo-location'
 const FORBIDDEN_WORDS = ['location', 'task-manager', 'notifications', 'maps', 'updates', 'background']
 
 function forbiddenIn(names: string[]): string[] {
@@ -134,8 +136,29 @@ describe('driver app: app.json', () => {
   it('has no plugin of a forbidden kind (D-04, D-05)', () => {
     const names = pluginNames(expo.plugins)
     expect(names).toContain('expo-router')
-    const bad = forbiddenIn(names)
+    const bad = forbiddenIn(names).filter(name => name !== LOCATION_PACKAGE)
     expect(bad, `forbidden plugins: ${bad.join(', ')}`).toEqual([])
+  })
+
+  it('asks for the position only while the app is in use (D-04)', () => {
+    const entry = list(expo.plugins).find(plugin => Array.isArray(plugin) && plugin[0] === LOCATION_PACKAGE)
+    const { locationWhenInUsePermission: reason, ...switches } = (entry as [string, JsonObject])[1]
+    expect(reason).toContain('while the trip screen is open')
+    expect(switches).toEqual({
+      locationAlwaysAndWhenInUsePermission: false,
+      locationAlwaysPermission: false,
+      locationFullAccuracyPermission: false,
+      motionUsagePermission: false,
+      isIosBackgroundLocationEnabled: false,
+      isAndroidBackgroundLocationEnabled: false,
+      isAndroidForegroundServiceEnabled: false,
+      isAndroidMotionActivityEnabled: false,
+    })
+  })
+
+  it('keeps the rides on the phone out of the Android backup, and has one light look', () => {
+    expect(obj(expo, 'android').allowBackup).toBe(false)
+    expect(expo.userInterfaceStyle).toBe('light')
   })
 
   it('the forbidden list catches what it is meant to catch', () => {
@@ -162,7 +185,7 @@ describe('driver app: package.json', () => {
   it('has no dependency of a forbidden kind (D-04, D-05)', () => {
     const names = dependencyNames(appPkg)
     expect(names).toContain('expo')
-    const bad = forbiddenIn(names)
+    const bad = forbiddenIn(names).filter(name => name !== LOCATION_PACKAGE)
     expect(bad, `forbidden packages: ${bad.join(', ')}`).toEqual([])
   })
 
@@ -299,9 +322,11 @@ describe('driver app: icon', () => {
 })
 
 describe('driver app: privacy policy link (Google Play wants it inside the app)', () => {
-  it('the first screen opens the app section of the policy', () => {
-    const home = readFileSync(appFile('./src/app/index.tsx'), 'utf8')
-    expect(home).toContain("'https://rideprestigo.com/privacy#app'")
-    expect(home).toContain('Privacy policy')
+  it('sign-in and the profile open the app section of the policy', () => {
+    expect(readFileSync(appFile('./src/config.ts'), 'utf8')).toContain("PRIVACY_URL = 'https://rideprestigo.com/privacy#app'")
+    for (const screen of ['sign-in.tsx', '(tabs)/you.tsx']) {
+      const code = readFileSync(appFile(`./src/app/${screen}`), 'utf8')
+      expect(code, screen).toMatch(/label=\{S\.common\.privacy\} onPress=\{\(\) => void openLink\(PRIVACY_URL\)\}/)
+    }
   })
 })

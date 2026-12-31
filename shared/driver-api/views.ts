@@ -106,6 +106,9 @@ export const activeTripSchema = z.object({
   contentFailed: z.boolean(),
   // The text of the board to hold up, so that it can be shown without a connection
   nameSign: z.string().nullable(),
+  // The page of the site that shows this sign and nothing else, to open on a tablet. A server from before Phase 105
+  // does not send it.
+  signPath: z.string().nullable().default(null),
   notes: z.array(z.object({ scope: z.string(), stopPosition: z.number().nullable(), body: z.string() })),
   airport: z.object({ pickup: z.string().nullable(), dropoff: z.string().nullable() }),
   bookedMinutes: z.number().nullable(),

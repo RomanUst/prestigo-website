@@ -88,12 +88,15 @@ function toPassengerDto(passenger: Passenger): Passenger {
 export interface ActiveTripOptions extends DtoOptions {
   /** What the name sign says now; null when there is none. */
   nameSign: string | null
+  /** The token of the read-only sign page; goes out only inside signPath, and only with a sign to show. */
+  signToken: string | null
 }
 
 /**
  * The trip from the props of the web screen (lib/driver-trip-view.ts), which already hold only what a driver may see.
  *
- * Two things differ from the web. The sign token is not passed on (the app gets the sign's text). No field names the
+ * Two things differ from the web. The app gets the sign's text, and the path of the read-only
+ * sign page to send to a tablet (owner, 2026-12-31). No field names the
  * order's source: what the screen decides by it, no waiting text at the stops, is decided here. The source is not a
  * secret, though: tripChange and positionSharing are set on partner trips only (and positionSharing on a demo ride), so
  * whoever reads the answer can tell such a trip.
@@ -101,7 +104,7 @@ export interface ActiveTripOptions extends DtoOptions {
 export function toActiveTripDto(
   assignmentId: string,
   props: DriverTripProps,
-  { isDemo, nameSign }: ActiveTripOptions,
+  { isDemo, nameSign, signToken }: ActiveTripOptions,
 ): ActiveTrip {
   const { view, trip, noShow } = props
   // Null when the passengers and notes could not be loaded.
@@ -127,6 +130,7 @@ export function toActiveTripDto(
     phonesUnlockAt: content ? content.phonesUnlockAt : null,
     contentFailed: content === null,
     nameSign,
+    signPath: nameSign && signToken ? `/driver/sign/${signToken}` : null,
     notes: content
       ? content.notes.map((note) => ({ scope: note.scope, stopPosition: note.stopPosition, body: note.body }))
       : [],

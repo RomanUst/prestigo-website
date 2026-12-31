@@ -568,6 +568,65 @@ describe('DriverForm Test driver switch (S7)', () => {
   })
 })
 
+describe('DriversTable account deletion mark (Phase 105)', () => {
+  it('shows the day of the request, in Prague, at that driver only', () => {
+    routeFetch(FLEET)
+    const other = '22222222-2222-4222-8222-222222222222'
+    render(
+      <DriversTable
+        drivers={[makeDriver({ deletion_requested_at: '2026-12-30T23:30:00Z' }), makeDriver({ id: other, name: 'Ben' })]}
+        onEdit={vi.fn()}
+        onDeleted={vi.fn()}
+        onDriverChanged={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId(`driver-deletion-${DRIVER_ID}`).textContent).toBe('Asked to delete account, 31 Dec 2026')
+    expect(screen.queryByTestId(`driver-deletion-${other}`)).toBeNull()
+  })
+})
+
+describe('DriversTable delete (migration 128)', () => {
+  const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([url]) => url)
+  async function open(status: number, body: unknown) {
+    routeFetch(FLEET, { status, body })
+    const onDeleted = vi.fn()
+    const user = userEvent.setup()
+    render(<DriversTable drivers={[makeDriver()]} onEdit={vi.fn()} onDeleted={onDeleted} onDriverChanged={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'Delete driver' }))
+    const dialog = within(screen.getByRole('dialog'))
+    return { user, onDeleted, dialog, yes: dialog.getByRole('button', { name: 'Delete driver' }) }
+  }
+
+  it('says what goes and what stays, and deletes nothing on Keep driver', async () => {
+    const { user, dialog, onDeleted } = await open(200, { ok: true })
+    expect(dialog.getByText(/Ana Novak are deleted for good\. Finished rides stay/)).toBeTruthy()
+    const keep = dialog.getByRole('button', { name: 'Keep driver' })
+    expect(document.activeElement).toBe(keep)
+    await user.click(keep)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(deletes()).toEqual([])
+    expect(onDeleted).not.toHaveBeenCalled()
+  })
+
+  it('takes the driver off the list after the deletion', async () => {
+    const { user, yes, onDeleted } = await open(200, { ok: true })
+    await user.click(yes)
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(DRIVER_ID))
+    expect(deletes()).toEqual([`/api/admin/drivers/${DRIVER_ID}`])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it.each([
+    [409, { error: 'This driver still has open rides: PR-1.' }, 'This driver still has open rides: PR-1.'],
+    [500, { error: 'DB delete failed' }, 'Could not delete the driver. Try again.'],
+  ])('keeps the driver and says why on %i', async (status, body, text) => {
+    const { user, yes, dialog, onDeleted } = await open(status, body)
+    await user.click(yes)
+    expect((await dialog.findByRole('alert')).textContent).toBe(text)
+    expect(onDeleted).not.toHaveBeenCalled()
+  })
+})
+
 describe('DriversTable Test driver chip (S7)', () => {
   const realId = '22222222-2222-4222-8222-222222222222'
   const plainId = '88888888-8888-4888-8888-888888888888'

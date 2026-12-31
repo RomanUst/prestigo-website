@@ -24,6 +24,7 @@ export type OutboxEventType =
   | 'alert.custom_tour'
   | 'alert.contact_inquiry'
   | 'alert.change_request'
+  | 'alert.driver_deletion'
   | 'gnet.price'
   | 'gnet.push'
 export type OutboxLeadStatus = 'new' | 'in_process' | 'converted' | 'dead'
@@ -50,6 +51,9 @@ const ALERT_CUSTOM_TOUR_KEY = new RegExp(`^alert\\.custom_tour:(${UUID})$`)
 const ALERT_CONTACT_INQUIRY_KEY = new RegExp(`^alert\\.contact_inquiry:(${UUID})$`)
 // 'alert.change_request:<requestId>': a manage-link change request -> a Chatwoot conversation. One row per request.
 const ALERT_CHANGE_REQUEST_KEY = new RegExp(`^alert\\.change_request:(${UUID})$`)
+// Phase 105 (plan 105-13): 'alert.driver_deletion:<driverId>:d<day number>'. The day makes two taps at the same moment
+// one row; lib/driver-deletion.ts keeps later repeats out.
+const ALERT_DRIVER_DELETION_KEY = new RegExp(`^alert\\.driver_deletion:(${UUID}):(d\\d{5,6})$`)
 
 // Phase 95 (plan 95-08, D-15): 'gnet.price:<bookingId>' is the first price job (enqueued by the gnet_intake_new
 // RPC); 'gnet.price:<bookingId>:u<epoch seconds>' is a re-price row of its own.
@@ -101,6 +105,8 @@ export function parseOutboxKey(key: string): ParsedOutboxKey | null {
   if (m) return { eventType: 'alert.contact_inquiry', aggregateId: m[1], leadStatus: null }
   m = ALERT_CHANGE_REQUEST_KEY.exec(key)
   if (m) return { eventType: 'alert.change_request', aggregateId: m[1], leadStatus: null }
+  m = ALERT_DRIVER_DELETION_KEY.exec(key)
+  if (m) return { eventType: DRIVER_DELETION_EVENT, aggregateId: m[1], leadStatus: null, tag: m[2] }
   m = GNET_PRICE_KEY.exec(key)
   if (m) return { eventType: 'gnet.price', aggregateId: m[1], leadStatus: null, tag: m[2] ?? null }
   m = GNET_PUSH_KEY.exec(key)
@@ -149,6 +155,13 @@ export function contactInquiryChatwootKey(inquiryId: string): string {
 /** The single builder of the change-request Chatwoot outbox key (the parser above is its only reader). */
 export function changeRequestChatwootKey(requestId: string): string {
   return `alert.change_request:${requestId}`
+}
+
+export const DRIVER_DELETION_EVENT = 'alert.driver_deletion'
+
+/** The single builder of the account deletion outbox key (the parser above is its only reader). */
+export function driverDeletionKey(driverId: string, nowMs: number): string {
+  return `${DRIVER_DELETION_EVENT}:${driverId}:d${Math.floor(nowMs / 86_400_000)}`
 }
 
 /** The single builder of the no-show alert outbox key (the parser above is its only reader). */
