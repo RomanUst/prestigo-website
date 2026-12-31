@@ -20,7 +20,7 @@ vi.mock('resend', () => ({ Resend: class { emails = { send: h.send } } }))
 import { POST } from '@/app/api/driver/v1/account-deletion/route'
 import { sha256Hex } from '@/lib/driver-cabinet/auth'
 import { loadDriverDeletionRequests } from '@/lib/driver-deletion'
-import { sendDriverDeletionAlert } from '@/lib/email'
+import { sendAccountDeletionAlert } from '@/lib/email'
 import { driverDeletionKey, parseOutboxKey } from '@/lib/outbox'
 import { outboxErrorHint, outboxEventLabel } from '@/lib/outbox-labels'
 import { accountDeletionResponseSchema } from '@/shared/driver-api'
@@ -198,11 +198,11 @@ describe('the mail to the office', () => {
   })
 
   it('keeps a name on one line, marks a test driver, and says false without an address', async () => {
-    await sendDriverDeletionAlert({ driverName: 'Ana\r\nBcc: x', isTest: true })
+    await sendAccountDeletionAlert({ driverName: 'Ana\r\nBcc: x', isTest: true })
     expect(h.send.mock.calls[0][0].subject).toBe('[TEST] Driver asks to delete the account')
     expect(h.send.mock.calls[0][0].text.split('\n')[0]).toContain('Ana Bcc: x asked')
     vi.stubEnv('MANAGER_EMAIL', '')
-    expect(await sendDriverDeletionAlert({ driverName: 'Ana', isTest: false })).toBe(false)
+    expect(await sendAccountDeletionAlert({ driverName: 'Ana', isTest: false })).toBe(false)
   })
 })
 

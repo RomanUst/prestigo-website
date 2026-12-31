@@ -1196,7 +1196,7 @@ export async function sendGnetPartnerChangeAlert(data: GnetPartnerChangeAlert): 
  * text, the name flattened to one line and kept out of the subject. Never throws; resolves true only when Resend
  * accepted the mail, so that the dispatcher can try again.
  */
-export async function sendDriverDeletionAlert(data: { driverName: string; isTest: boolean }): Promise<boolean> {
+export async function sendAccountDeletionAlert(data: { driverName: string; isTest: boolean }): Promise<boolean> {
   const manager = process.env.MANAGER_EMAIL
   if (!manager) {
     console.error('[email] MANAGER_EMAIL not set, driver deletion alert not sent')

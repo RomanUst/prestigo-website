@@ -1,7 +1,7 @@
 import type { OutboxRow } from '@/lib/outbox-store'
 import { OutboxStoreError } from '@/lib/outbox-store'
 import { retryLater, skip, type DispatchResult, type OutcomeDeps } from '@/lib/dispatch-outcomes'
-import { sendDriverDeletionAlert } from '@/lib/email'
+import { sendAccountDeletionAlert } from '@/lib/email'
 import { createSupabaseServiceClient } from '@/lib/supabase'
 
 /**
@@ -13,7 +13,7 @@ import { createSupabaseServiceClient } from '@/lib/supabase'
 export interface DriverDeletionAlertDeps {
   /** null when the driver no longer exists. Throws OutboxStoreError('db_error') on a database error. */
   load?: (driverId: string) => Promise<{ name: string; isTest: boolean } | null>
-  send?: typeof sendDriverDeletionAlert
+  send?: typeof sendAccountDeletionAlert
 }
 
 async function loadDriver(driverId: string): Promise<{ name: string; isTest: boolean } | null> {
@@ -33,7 +33,7 @@ async function loadDriver(driverId: string): Promise<{ name: string; isTest: boo
 export async function deliverDriverDeletionAlert(
   row: OutboxRow,
   d: OutcomeDeps,
-  { load = loadDriver, send = sendDriverDeletionAlert }: DriverDeletionAlertDeps = {},
+  { load = loadDriver, send = sendAccountDeletionAlert }: DriverDeletionAlertDeps = {},
 ): Promise<DispatchResult> {
   const driver = await load(row.aggregate_id)
   if (!driver) return skip(row, d, 'driver_gone')
