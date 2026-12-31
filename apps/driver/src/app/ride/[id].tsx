@@ -58,6 +58,7 @@ function Ride({ id }: { id: string }) {
       ) : (
         <Spinner />
       )}
+      <Button kind="text" label={S.help.title} onPress={() => router.push({ pathname: '/help', params: { ride: id } })} />
       <Button kind="text" label={S.common.callOffice} onPress={callOffice} />
     </Screen>
   )

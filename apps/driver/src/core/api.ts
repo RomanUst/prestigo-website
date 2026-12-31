@@ -14,6 +14,7 @@ import {
   accountDeletionResponseSchema,
   actionResponseSchema,
   apiErrorSchema,
+  helpResponseSchema,
   meResponseSchema,
   metaResponseSchema,
   offersResponseSchema,
@@ -152,6 +153,12 @@ export function createApi(ports: ApiPorts) {
     meta: () => call({ method: 'GET', path: '/meta', schema: metaResponseSchema, token: null }),
     me: () => call({ method: 'GET', path: '/me', schema: meResponseSchema }),
     askDeletion: () => call({ method: 'POST', path: '/account-deletion', schema: accountDeletionResponseSchema }),
+    help: (assignmentId: string | null) =>
+      call({
+        method: 'GET',
+        path: `/help${assignmentId === null ? '' : `?assignmentId=${id(assignmentId)}`}`,
+        schema: helpResponseSchema,
+      }),
     offers: () => call({ method: 'GET', path: '/offers', schema: offersResponseSchema }),
     ridesUpcoming: () => call({ method: 'GET', path: '/rides', schema: ridesUpcomingResponseSchema }),
     ridesPast: (month: string | null) =>

@@ -156,6 +156,12 @@ describe('driver app: app.json', () => {
     })
   })
 
+  it('says why it needs the camera and the microphone: without the texts the iPhone closes the app', () => {
+    const texts = obj(obj(expo, 'ios'), 'infoPlist')
+    expect(Object.keys(texts).sort()).toEqual(['NSCameraUsageDescription', 'NSMicrophoneUsageDescription'])
+    for (const text of Object.values(texts)) expect(text).toContain('to send to the office in the chat')
+  })
+
   it('keeps the rides on the phone out of the Android backup, and has one light look', () => {
     expect(obj(expo, 'android').allowBackup).toBe(false)
     expect(expo.userInterfaceStyle).toBe('light')
@@ -198,6 +204,10 @@ describe('driver app: package.json', () => {
   it('is not a workspace, and neither is the site (D-10)', () => {
     expect(Object.keys(appPkg)).not.toContain('workspaces')
     expect(Object.keys(sitePkg)).not.toContain('workspaces')
+  })
+
+  it('holds the web view at the version the Expo SDK was made for', () => {
+    expect(obj(appPkg, 'dependencies')['react-native-webview']).toBe('14.0.1')
   })
 
   it('has its own lockfile', () => {

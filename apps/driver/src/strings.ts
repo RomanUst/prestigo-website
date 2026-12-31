@@ -138,6 +138,12 @@ export const S = {
     version: (version: string, build: string) => `Version ${version} (${build})`,
   },
 
+  help: {
+    title: 'Chat with the office',
+    opening: 'Opening the chat…',
+    failed: 'The chat is not available right now. Call the office instead.',
+  },
+
   trip: {
     title: 'Ride',
     status: {

@@ -16,6 +16,10 @@
       "supportsTablet": false,
       "config": {
         "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSCameraUsageDescription": "Prestigo Chauffeur uses the camera when you take a photo or a video to send to the office in the chat.",
+        "NSMicrophoneUsageDescription": "Prestigo Chauffeur uses the microphone when you record a video to send to the office in the chat."
       }
     },
     "android": {

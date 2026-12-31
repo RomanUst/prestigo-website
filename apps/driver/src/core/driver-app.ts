@@ -12,6 +12,7 @@ import type {
 } from '../../../../shared/driver-api'
 import { createApi } from './api'
 import { createFeed, type Feed } from './feed'
+import type { HelpChat } from './help-chat'
 import { createOfferAnswers } from './offer-answer'
 import { createOutbox, type Entry } from './outbox'
 import { pragueDay } from './prague'
@@ -247,6 +248,15 @@ export function createDriverApp(ports: DriverAppPorts) {
     async askDeletion(): Promise<string | null> {
       const answer = await api.askDeletion()
       return answer.kind === 'ok' && answer.data.ok ? pragueDay(answer.data.requestedAt) : null
+    },
+    /**
+     * The chat with the office, about a ride when one is given. A ride that is no longer the driver's is left out: the
+     * driver may ask about just that. null: there is no chat now.
+     */
+    async helpChat(assignmentId: string | null): Promise<HelpChat | null> {
+      let answer = await api.help(assignmentId)
+      if (assignmentId !== null && answer.kind === 'refused' && answer.code === 'not_available') answer = await api.help(null)
+      return answer.kind === 'ok' && answer.data.enabled ? answer.data : null
     },
     sendPosition: (assignmentId: string, body: PositionRequest): Promise<ApiResult<{ status: string }>> =>
       api.position(assignmentId, body),
