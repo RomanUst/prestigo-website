@@ -120,6 +120,33 @@ describe('DRIVER-01: GET /api/admin/drivers', () => {
     expect(json.data).toHaveLength(1)
     expect(json.data[0]).toEqual(mockDriver)
   })
+
+  // Phase 105 plan 105-13: who asked in the driver app to have the account deleted.
+  function withRequests(answer: { data: unknown; error: unknown }) {
+    const plain = { ...mockDriver, id: 'b1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d' }
+    supabaseServiceStub.from.mockImplementation((table: string) => {
+      const order = vi.fn().mockResolvedValue(table === 'drivers' ? { data: [mockDriver, plain], error: null } : answer)
+      return { select: vi.fn().mockReturnValue({ order, eq: vi.fn().mockReturnValue({ order }) }) }
+    })
+    return plain
+  }
+
+  it('marks only the driver who asked for the deletion of the account', async () => {
+    const at = '2026-12-31T10:00:00Z'
+    const plain = withRequests({ data: [{ aggregate_id: driverId, created_at: at }], error: null })
+    const json = await (await GET(makeGetRequest())).json()
+    expect(json.data).toEqual([{ ...mockDriver, deletion_requested_at: at }, plain])
+  })
+
+  it('still lists the drivers when the requests cannot be read', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const plain = withRequests({ data: null, error: { code: 'XX000' } })
+    const res = await GET(makeGetRequest())
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toEqual([mockDriver, plain])
+    expect(log).toHaveBeenCalled()
+    log.mockRestore()
+  })
 })
 
 describe('DRIVER-01: POST /api/admin/drivers', () => {

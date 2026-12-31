@@ -568,6 +568,23 @@ describe('DriverForm Test driver switch (S7)', () => {
   })
 })
 
+describe('DriversTable account deletion mark (Phase 105)', () => {
+  it('shows the day of the request, in Prague, at that driver only', () => {
+    routeFetch(FLEET)
+    const other = '22222222-2222-4222-8222-222222222222'
+    render(
+      <DriversTable
+        drivers={[makeDriver({ deletion_requested_at: '2026-12-30T23:30:00Z' }), makeDriver({ id: other, name: 'Ben' })]}
+        onEdit={vi.fn()}
+        onDeleted={vi.fn()}
+        onDriverChanged={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId(`driver-deletion-${DRIVER_ID}`).textContent).toBe('Asked to delete account, 31 Dec 2026')
+    expect(screen.queryByTestId(`driver-deletion-${other}`)).toBeNull()
+  })
+})
+
 describe('DriversTable Test driver chip (S7)', () => {
   const realId = '22222222-2222-4222-8222-222222222222'
   const plainId = '88888888-8888-4888-8888-888888888888'

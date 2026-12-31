@@ -30,7 +30,7 @@ export default function DriversPage() {
     setDrivers(prev => {
       const exists = prev.find(d => d.id === driver.id)
       return exists
-        ? prev.map(d => d.id === driver.id ? driver : d)
+        ? prev.map(d => d.id === driver.id ? { ...d, ...driver } : d)
         : [driver, ...prev]
     })
     setModalOpen(false)

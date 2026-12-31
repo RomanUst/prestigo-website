@@ -66,6 +66,10 @@ const LIMITS: Record<string, number> = {
   '/api/driver/v1/trips/actions#session':     30,
   '/api/driver/v1/trips/position':           120, // Phase 104
   '/api/driver/v1/trips/position#session':    30,
+  '/api/driver/v1/help':                      60, // Phase 105: signed chat identity
+  '/api/driver/v1/help#session':              10,
+  '/api/driver/v1/account-deletion':          30, // Phase 105: the office is told once, whatever the number of tries
+  '/api/driver/v1/account-deletion#session':   5,
 }
 
 /**

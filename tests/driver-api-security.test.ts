@@ -28,7 +28,7 @@ const LIB_ROOT = 'lib/driver-api'
 /** Routes that have no session, by the folder below the API root. Adding one here is a security decision. */
 const PUBLIC_ROUTES = ['auth/request-code', 'auth/verify', 'auth/sign-out', 'meta']
 /** Routes that write and never look at the body. */
-const BODYLESS_ROUTES = ['auth/sign-out']
+const BODYLESS_ROUTES = ['auth/sign-out', 'account-deletion']
 /** The sign-in routes spend a guessing budget, so their limits deny when the limiter cannot answer. */
 const FAIL_CLOSED_ROUTES = ['auth/request-code', 'auth/verify']
 
@@ -37,6 +37,7 @@ const FAIL_CLOSED_ROUTES = ['auth/request-code', 'auth/verify']
 const SCOPE_FLOOR_ROUTES = [
   'auth/request-code', 'auth/verify', 'auth/sign-out', 'offers', 'rides', 'trips/[assignmentId]', 'me', 'meta',
   'trips/[assignmentId]/actions', 'offers/[assignmentId]/respond', 'trips/[assignmentId]/position',
+  'help', 'account-deletion',
 ].map((route) => `${ROUTES_ROOT}/${route}/route.ts`)
 const SCOPE_FLOOR_LIB = ['auth', 'body', 'config', 'demo', 'dto', 'guard', 'http', 'ownership', 'position', 'replay'].map(
   (name) => `${LIB_ROOT}/${name}.ts`,

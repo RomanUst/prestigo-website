@@ -184,6 +184,12 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
                         <BadgeShell family="neutral" label={TEST_DRIVER_LABEL} />
                       </span>
                     )}
+                    {/* Phase 105 (plan 105-13): asked in the driver app; nothing is deleted until the office acts */}
+                    {driver.deletion_requested_at && (
+                      <span data-testid={`driver-deletion-${driver.id}`} style={{ display: 'inline-flex', maxWidth: '100%' }}>
+                        <BadgeShell family="danger" label={`Asked to delete account, ${pragueDay(driver.deletion_requested_at)}`} />
+                      </span>
+                    )}
                   </div>
                 </td>
                 <td style={cellStyle}>{driver.email}</td>
@@ -318,6 +324,10 @@ export function DriversTable({ drivers, onEdit, onDeleted, onDriverChanged }: Dr
       </div>
     </div>
   )
+}
+
+function pragueDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Europe/Prague', day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 /** D-04: the default vehicle's short label; with no default a muted dash, or the old note when one is still on the card. */
