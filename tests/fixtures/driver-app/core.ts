@@ -1,8 +1,13 @@
 // Example data and simple stand-ins for the phone, used by the tests of apps/driver/src/core.
 import type { ActiveTrip, RideRow, TripResponse } from '@/shared/driver-api'
-import type { ListedTextStore } from '@/apps/driver/src/core/ports'
 
-export interface FakeStore extends ListedTextStore {
+// The shape of ListedTextStore in apps/driver/src/core/ports.ts, written out: the site is built without apps/, and the
+// build checks the types of this file (tests/driver-app-isolation.test.ts).
+export interface FakeStore {
+  get(key: string): Promise<string | null>
+  set(key: string, value: string): Promise<void>
+  remove(key: string): Promise<void>
+  keys(): Promise<string[]>
   data: Map<string, string>
   /** While true every call fails. */
   broken: boolean
