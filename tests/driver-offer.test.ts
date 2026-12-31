@@ -372,6 +372,94 @@ describe('respondToOffer runEffects (same for both callers)', () => {
   })
 })
 
+// Phase 104 plan 104-08 (API-08, O-4): a reviewer declines the demo offer. Nobody in the office is to be woken, and a
+// notice about a real passenger's trip must not be silenced by this (T-104-33).
+describe('respondToOffer runEffects and the demo mark (104-08)', () => {
+  const session = { kind: 'session', driverId: DRIVER, assignmentId: ASSIGNMENT } as const
+  const token = { kind: 'token', token: TOKEN } as const
+
+  function seedMarked(marks: Record<string, unknown>): FakeDriverCabinetDb {
+    const db = seedDb()
+    Object.assign(db.tables.bookings[0], marks)
+    return db
+  }
+
+  async function answer(db: FakeDriverCabinetDb, action: 'accepted' | 'declined', caller: typeof session | typeof token) {
+    const r = await respondToOffer(db.client, { action, caller })
+    if (!r.ok) throw new Error('expected ok')
+    await r.runEffects()
+  }
+
+  /** The database before migration 126: the one-column select of is_demo fails. */
+  function withoutDemoColumn(db: FakeDriverCabinetDb) {
+    const real = db.client.from
+    db.client.from = (table: string) => {
+      const q = real(table) as { select: (columns?: string) => unknown }
+      const select = q.select.bind(q)
+      q.select = (columns?: string) =>
+        columns === 'is_demo'
+          ? {
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: { code: '42703', message: 'no column is_demo' } }),
+              }),
+            }
+          : select(columns)
+      return q
+    }
+  }
+
+  it.each([
+    ['the app and the cabinet', session],
+    ['the emailed link', token],
+  ])('declining a demo offer over %s sends no office email, and the answer is stored', async (_label, caller) => {
+    const db = seedMarked({ is_test: true, is_demo: true })
+    await answer(db, 'declined', caller)
+    expect(assignmentRow(db).status).toBe('declined')
+    expect(declineMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a real booking', { booking_source: 'online', is_test: false, is_demo: false }],
+    ['a GNet test booking', { booking_source: 'gnet', is_test: true, is_demo: false }],
+    ['a row without the column', { booking_source: 'online' }],
+  ])('declining %s sends the office email once, as before', async (_label, marks) => {
+    const db = seedMarked(marks)
+    await answer(db, 'declined', session)
+    expect(declineMock).toHaveBeenCalledTimes(1)
+    expect(declineMock.mock.calls[0][0]).toMatchObject({ bookingReference: 'PRG-20260501-ABCDEF' })
+  })
+
+  it('the demo mark is read on its own, after the two reads the email is made of', async () => {
+    const db = seedMarked({ is_demo: false })
+    const r = await respondToOffer(db.client, { action: 'declined', caller: session })
+    if (!r.ok) throw new Error('expected ok')
+    const before = db.calls.length
+    await r.runEffects()
+    expect(db.calls.slice(before).map((c) => [c.table, c.columns])).toEqual([
+      ['drivers', 'name'],
+      ['bookings', 'booking_reference, pickup_date, pickup_time, origin_address, destination_address'],
+      ['bookings', 'is_demo'],
+    ])
+  })
+
+  it('a demo mark that cannot be read sends the office email', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const db = seedMarked({ is_demo: true })
+    withoutDemoColumn(db)
+    await answer(db, 'declined', session)
+    expect(declineMock).toHaveBeenCalledTimes(1)
+    expect(errSpy).toHaveBeenCalledWith(`[driver-demo-flag] booking flag read failed booking=${BOOKING} code=42703`)
+  })
+
+  it('accepting a demo offer is unchanged: the driver gets the trip and the mark is not read', async () => {
+    const db = seedMarked({ is_test: true, is_demo: true })
+    await answer(db, 'accepted', session)
+    expect(acceptedMock).toHaveBeenCalledWith(ASSIGNMENT)
+    expect(declineMock).not.toHaveBeenCalled()
+    expect(db.calls.some((c) => c.columns === 'is_demo')).toBe(false)
+  })
+})
+
 describe('newestAssignmentByBooking', () => {
   it('picks the latest created_at per booking', async () => {
     const db = createFakeDriverCabinetDb({

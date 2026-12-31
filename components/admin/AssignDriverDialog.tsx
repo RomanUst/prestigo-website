@@ -13,6 +13,7 @@ import {
   type FleetVehicleRow,
 } from '@/lib/fleet'
 import { ASSIGN_DRIVER_TEXT, ASSIGNMENT_RULE_MESSAGES, assignmentRuleError } from '@/lib/gnet-test-flag'
+import { DEMO_DRIVER_RULE_MESSAGE } from '@/lib/driver-demo-flag'
 import { VEHICLE_CLASS_LABELS } from '@/lib/panel-dto'
 
 // Phase 98 plan 11 (S5, D-01, D-06 to D-09): one dialog that assigns a driver with a vehicle, changes the driver while
@@ -85,6 +86,9 @@ export function assignRefusalMessage(code: unknown): string {
       return ASSIGNMENT_RULE_MESSAGES.test_driver_not_allowed
     case 'test_driver_rule':
       return TEST_RULE_REFUSED
+    // Phase 104 (O-2): the demo driver and the demo rides of the store review go only with each other.
+    case 'demo_driver_rule':
+      return DEMO_DRIVER_RULE_MESSAGE
     default:
       return GENERIC_ERROR
   }

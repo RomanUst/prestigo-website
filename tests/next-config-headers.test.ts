@@ -12,7 +12,7 @@
  * The live `curl -sI` in plan 84-09 is the behavioural proof against the real
  * deployment.
  */
-import { describe, it, expect } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -44,6 +44,14 @@ function headerOf(entries: HeaderEntry[], key: string): string | undefined {
   )
   return values.length ? values[values.length - 1] : undefined
 }
+
+// A setting of the machine that runs the tests must not change what they see.
+beforeEach(() => {
+  vi.stubEnv('SITE_NOINDEX', undefined)
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 describe('next.config.ts headers() — X-Frame-Options excluded for /embed', () => {
   it.each(['/embed', '/embed/chatwoot-dashboard', '/embed/a/b'])(
@@ -221,5 +229,87 @@ describe('next.config.ts headers(): driver service worker and manifest (94-08)',
     const entries = await loadEntries()
     const all = entries.flatMap((e) => e.headers.map((h) => h.key.toLowerCase()))
     expect(all).not.toContain('service-worker-allowed')
+  })
+})
+
+// Phase 104 plan 104-12 (T-104-47): a staging copy of the site asks search engines not to index it.
+// The live site's headers stay exactly as they are, so the whole list is compared with a recorded copy.
+describe('next.config.ts headers(): noindex on a staging build only (104-12)', () => {
+  const pair = (key: string, value: string) => ({ key, value })
+  const entry = (source: string, ...headers: { key: string; value: string }[]) => ({ source, headers })
+
+  const SECURITY = [
+    pair('X-Content-Type-Options', 'nosniff'),
+    pair('X-XSS-Protection', '0'),
+    pair('Permissions-Policy', 'camera=(), microphone=(), geolocation=()'),
+    pair('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload'),
+  ]
+  const NO_REFERRER = pair('Referrer-Policy', 'no-referrer')
+  const NO_STORE = pair('Cache-Control', 'no-store')
+  const NOINDEX = pair('X-Robots-Tag', 'noindex, nofollow')
+  const LOCALES = '/:locale(ru|es|fr|ar|hi|zh|zh-hant)'
+
+  const RECORDED: HeaderEntry[] = [
+    entry(
+      '/((?!embed(?:/|$)).*)',
+      pair('X-Frame-Options', 'DENY'),
+      pair('Referrer-Policy', 'strict-origin-when-cross-origin'),
+      ...SECURITY,
+    ),
+    entry('/embed', ...SECURITY, NO_REFERRER),
+    entry('/embed/:path*', ...SECURITY, NO_REFERRER),
+    entry('/driver/:path*', NO_REFERRER, pair('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)')),
+    entry(
+      '/driver/sw.js',
+      pair('Cache-Control', 'no-cache, no-store, must-revalidate'),
+      pair('Content-Type', 'application/javascript; charset=utf-8'),
+    ),
+    entry('/driver/manifest.webmanifest', pair('Content-Type', 'application/manifest+json')),
+    entry('/manage/:path*', NO_REFERRER, NO_STORE),
+    entry(`${LOCALES}/manage/:path*`, NO_REFERRER, NO_STORE),
+    entry('/quote/:path*', NO_REFERRER, NO_STORE, NOINDEX),
+    entry(`${LOCALES}/quote/:path*`, NO_REFERRER, NO_STORE, NOINDEX),
+  ]
+
+  it('without the setting the list is the recorded one', async () => {
+    expect(await loadEntries()).toEqual(RECORDED)
+  })
+
+  it.each(['', '0', 'true', 'yes', '11', ' 1', '1 ', '1\n', '1\\n'])(
+    'SITE_NOINDEX=%j changes nothing',
+    async (value) => {
+      vi.stubEnv('SITE_NOINDEX', value)
+      expect(await loadEntries()).toEqual(RECORDED)
+    },
+  )
+
+  it('SITE_NOINDEX=1 adds one last entry for every path and leaves the others alone', async () => {
+    vi.stubEnv('SITE_NOINDEX', '1')
+    expect(await loadEntries()).toEqual([...RECORDED, entry('/:path*', NOINDEX)])
+  })
+
+  it.each([
+    '/',
+    '/book',
+    '/ru/fleet',
+    '/blog/x',
+    '/admin',
+    '/embed',
+    '/driver/rides',
+    '/ru/quote/tok',
+    '/api/driver/v1/meta',
+    '/sitemap.xml',
+    '/robots.txt',
+    '/vienna.jpg',
+  ])(
+    'SITE_NOINDEX=1: %s is not to be indexed',
+    async (pathname) => {
+      vi.stubEnv('SITE_NOINDEX', '1')
+      expect(headerOf(matching(await loadEntries(), pathname), 'X-Robots-Tag')).toBe('noindex, nofollow')
+    },
+  )
+
+  it.each(['/', '/book', '/ru/fleet', '/sitemap.xml'])('without the setting %s has no X-Robots-Tag', async (pathname) => {
+    expect(headerOf(matching(await loadEntries(), pathname), 'X-Robots-Tag')).toBeUndefined()
   })
 })

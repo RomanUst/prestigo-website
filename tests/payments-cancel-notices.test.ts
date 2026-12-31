@@ -22,6 +22,7 @@ const { world, mockResendSend, mockAlert, emailLog, deferred } = vi.hoisted(() =
     driverFlag: { isTest: false, readFails: false },
     driverFlagReads: [] as string[],
     openFeeCaseFails: false,
+    onlyNamedColumns: false,
   },
   mockResendSend: vi.fn(),
   mockAlert: vi.fn(),
@@ -72,6 +73,35 @@ function driverFlagQuery() {
   return chain
 }
 
+/**
+ * PostgREST returns only the columns a select names; the payments fake returns the whole row. With this on, a column
+ * the cancel path forgets to read is missing here as well.
+ */
+function namedColumnsQuery(table: string) {
+  type Loose = {
+    select: (columns?: string) => unknown
+    then: (onfulfilled?: (value: unknown) => unknown, onrejected?: (reason: unknown) => unknown) => PromiseLike<unknown>
+  }
+  const query = world.db.client.from(table) as unknown as Loose
+  const select = query.select.bind(query)
+  const then = query.then.bind(query)
+  let names: string[] | null = null
+  const pick = (data: unknown) =>
+    names && data && !Array.isArray(data)
+      ? Object.fromEntries(Object.entries(data as Record<string, unknown>).filter(([column]) => names!.includes(column)))
+      : data
+  query.select = (columns) => {
+    names = columns && columns !== '*' ? columns.split(',').map((c) => c.trim()) : null
+    return select(columns)
+  }
+  const narrow = (result: unknown) => {
+    const { data, ...rest } = result as { data: unknown }
+    return { ...rest, data: pick(data) }
+  }
+  query.then = (onfulfilled, onrejected) => then(narrow).then(onfulfilled, onrejected)
+  return query
+}
+
 vi.mock('next/server', async (importActual) => ({
   ...(await importActual<typeof import('next/server')>()),
   after: (fn: () => Promise<void>) => {
@@ -83,6 +113,7 @@ vi.mock('@/lib/supabase', () => ({
     from: (table: string) => {
       if (table === 'driver_assignments') return assignmentsQuery()
       if (table === 'drivers') return driverFlagQuery()
+      if (table === 'bookings' && world.onlyNamedColumns) return namedColumnsQuery(table)
       return world.db.client.from(table)
     },
     rpc: (name: string, args?: Record<string, unknown>) =>
@@ -239,6 +270,7 @@ beforeEach(() => {
   world.driverFlag = { isTest: false, readFails: false }
   world.driverFlagReads = []
   world.openFeeCaseFails = false
+  world.onlyNamedColumns = false
   emailLog.clear()
   deferred.length = 0
   mockResendSend.mockResolvedValue({ data: { id: 'email_1' }, error: null })
@@ -448,7 +480,7 @@ describe('D-09: the driver cancel mail and the test flags', () => {
   }
   const driverLogged = () => emailLog.has(`${ID}|driver_cancelled|${DRIVER_EMAIL}`)
 
-  it('a test booking with a real driver: no driver mail, everything else of the cancel as before', async () => {
+  it('a test booking with a real driver: no driver mail and no client mail, the rest of the cancel as before', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     seed({ is_test: true })
 
@@ -459,7 +491,8 @@ describe('D-09: the driver cancel mail and the test flags', () => {
     expect(sentTo(DRIVER_EMAIL)).toHaveLength(0)
     expect(driverLogged()).toBe(false)
     expect(world.driverFlagReads).toEqual(['drv-1'])
-    expect(sentTo(CLIENT_EMAIL)).toHaveLength(1)
+    // Phase 104 (O-7): the client of a test booking is no longer mailed; up to Phase 103 he was.
+    expect(sentTo(CLIENT_EMAIL)).toHaveLength(0)
     expect(mockAlert).toHaveBeenCalledTimes(1)
     expect(mockAlert.mock.calls[0][0]).toBe('fee_decision_needed')
     expect(log).toHaveBeenCalledWith(`[cancel] driver notice skipped booking=${ID} code=test_booking_real_driver`)
@@ -568,5 +601,60 @@ describe('the operator (UI-SPEC 8.3)', () => {
     expect(result).toMatchObject({ kind: 'ok', money: 'kept' })
     await expect(drain()).resolves.toBeUndefined()
     expect(row().status).toBe('cancelled')
+  })
+})
+
+// ── The client of a test booking (Phase 104 plan 104-16, O-7, API-08) ──────────────────────────────────────────────
+
+describe('O-7: the client cancelled email and the test mark', () => {
+  // A manually entered ride with no money on it, the shape of a demo ride.
+  const NO_MONEY = {
+    booking_source: 'manual',
+    payment_mode: 'pay_now',
+    payment_state: 'none',
+    payment_currency: null,
+    payment_amount_minor: null,
+    payment_intent_id: null,
+    stripe_payment_method_id: null,
+  }
+  const PATHS = [
+    { what: 'a late cancel of a card booking', over: { booking_source: 'manual' }, initiator: 'admin_client', nowMs: LATE_NOW },
+    { what: 'an in-time cancel of a ride with no money', over: NO_MONEY, initiator: 'admin_prestigo', nowMs: FREE_NOW },
+  ] as const
+
+  async function cancel({ over, initiator, nowMs }: (typeof PATHS)[number], isTest: boolean) {
+    seed({ ...over, is_test: isTest })
+    world.onlyNamedColumns = true
+    vi.setSystemTime(nowMs)
+    const result = await run(initiator, nowMs)
+    await drain()
+    expect(result).toMatchObject({ kind: 'ok' })
+    expect(row().status).toBe('cancelled')
+  }
+
+  it.each(PATHS)('$what: a test booking sends the client nothing', async (path) => {
+    await cancel(path, true)
+    expect(sentTo(CLIENT_EMAIL)).toHaveLength(0)
+    expect(ledger('email_sent').map((e) => e.event_key)).not.toContain(`email:cancelled:${ID}`)
+  })
+
+  it.each(PATHS)('$what: a real booking sends the client one email', async (path) => {
+    await cancel(path, false)
+    expect(sentTo(CLIENT_EMAIL)).toHaveLength(1)
+    expect(ledger('email_sent').map((e) => e.event_key)).toContain(`email:cancelled:${ID}`)
+  })
+
+  it('the test driver of a test booking is still told', async () => {
+    world.assignments = ACCEPTED_DRIVER
+    world.driverFlag.isTest = true
+    await cancel(PATHS[0], true)
+    expect(sentTo(DRIVER_EMAIL)).toHaveLength(1)
+    expect(sentTo(CLIENT_EMAIL)).toHaveLength(0)
+  })
+
+  it.each([undefined, null, 'true', 1])('only is_test stored as true counts: is_test %j still sends', async (value) => {
+    scheduleCancelRouteEmail({ ...row(), is_test: value }, 'confirmed', { variant: 'free', moneyOutcome: 'none' })
+    await drain()
+    expect(sentTo(CLIENT_EMAIL)).toHaveLength(1)
   })
 })

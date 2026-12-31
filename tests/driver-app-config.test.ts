@@ -231,6 +231,20 @@ describe('driver app: eas.json', () => {
     expect(production.autoIncrement).toBe(true)
     expect(Object.keys(production)).not.toContain('developmentClient')
   })
+
+  it('a store build talks to the live site, every other build to staging', () => {
+    const address = (name: string) => obj(profile(build, name), 'env').EXPO_PUBLIC_DRIVER_API_URL
+    expect(address('production')).toBe('https://rideprestigo.com')
+    for (const name of ['development', 'preview']) {
+      expect(address(name), name).toMatch(/^https:\/\/[a-z0-9.-]*staging[a-z0-9.-]*$/)
+    }
+    // Any other profile that names an address names a staging one.
+    for (const name of Object.keys(build).filter(n => n !== 'production')) {
+      const env = profile(build, name).env
+      if (!isObject(env) || env.EXPO_PUBLIC_DRIVER_API_URL === undefined) continue
+      expect(env.EXPO_PUBLIC_DRIVER_API_URL, name).toMatch(/^https:\/\/[a-z0-9.-]*staging[a-z0-9.-]*$/)
+    }
+  })
 })
 
 // The first bytes of a PNG file: an 8 byte signature, then the IHDR block with

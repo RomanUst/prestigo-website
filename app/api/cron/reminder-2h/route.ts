@@ -139,7 +139,8 @@ export async function POST(request: Request) {
 
   // CR-01 (D-12, D-23): partner passengers are the partner's clients and get no Prestigo mail; their client_email is
   // the partner's lead address or the noreply@gnet.local placeholder. The driver branch below is unchanged.
-  const skipClientMail = isPartnerBooking(booking)
+  // Phase 104 (O-7): the client of a test booking gets none either; only is_test stored as true counts.
+  const skipClientMail = isPartnerBooking(booking) || isTestBooking(booking)
 
   // Phase 100 (D-09): a driver who is not a test driver hears nothing about a test booking. The rule is asked before
   // logEmail, so a reminder that is never sent leaves no log row; this job is published once, so nothing retries it.

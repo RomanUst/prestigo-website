@@ -270,6 +270,11 @@ describe('AssignDriverDialog - loading, errors and submit', () => {
       'test_driver_rule',
       'A TEST booking takes only a test driver, and a real booking never does. Reload the page and choose again.',
     ],
+    // Phase 104 (O-2): the demo driver and the demo rides of the store review go only with each other.
+    [
+      'demo_driver_rule',
+      'The demo driver takes only the three demo rides for store review, and no other driver takes them. Choose another driver.',
+    ],
     ['something_else', 'Could not save. Check your connection and try again.'],
   ])('a 422 %s shows its sentence and re-enables the buttons', async (code, text) => {
     const user = userEvent.setup()

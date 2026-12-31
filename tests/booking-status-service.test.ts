@@ -133,7 +133,7 @@ function buildSupabaseMock({
           eq: () => ({
             single: async () => ({
               data: selectError ? null : bookingData,
-              error: selectError ?? (bookingData ? null : 'not found'),
+              error: selectError ?? (bookingData ? null : { code: 'PGRST116', message: 'no rows' }),
             }),
           }),
         }),
@@ -281,8 +281,8 @@ describe('advanceBookingStatus — profile full (admin PATCH parity)', () => {
     expect(result).toMatchObject({ ok: true, current: 'cancelled' })
   })
 
-  it('select error -> not_found', async () => {
-    buildSupabaseMock({ selectError: { message: 'boom' } })
+  it.each([{ code: '57014', message: 'boom' }, { message: 'fetch failed' }])('a failed read (%o) -> db_error, nothing written', async (selectError) => {
+    buildSupabaseMock({ selectError })
     const result = await advanceBookingStatus({
       bookingId: BOOKING_ID,
       to: 'confirmed',
@@ -290,7 +290,8 @@ describe('advanceBookingStatus — profile full (admin PATCH parity)', () => {
       source: 'admin_patch',
       profile: 'full',
     })
-    expect(result).toMatchObject({ ok: false, code: 'not_found', message: 'Booking not found' })
+    expect(result).toMatchObject({ ok: false, code: 'db_error' })
+    expect(mockRpc).not.toHaveBeenCalled()
   })
 
   it('no row -> not_found', async () => {
@@ -1156,5 +1157,64 @@ describe('advanceBookingStatus — profile payment-engine (Phase 88 card webhook
     })
     expect(result).toMatchObject({ ok: false, code: 'conflict', currentStatus: 'cancelled' })
     expect(mockRpc).not.toHaveBeenCalled()
+  })
+})
+
+// ── Phase 104 plan 104-16 (O-7, API-08): no client status email for a test booking ─────────────────────────────────────
+
+describe('O-7: the client status email and the test mark', () => {
+  const driverActor = { type: 'driver' as const, id: 'drv-1' }
+  const MOVES = [
+    { what: 'completed by the driver', from: 'on_board', to: 'completed', actor: driverActor, source: 'driver_trip', send: mockSendPostTrip },
+    { what: 'confirmed by the office', from: 'pending', to: 'confirmed', actor: adminActor, source: 'admin_patch', send: mockSendConfirmed },
+    { what: 'cancelled by the office', from: 'confirmed', to: 'cancelled', actor: adminActor, source: 'admin_patch', send: mockSendCancelled },
+  ] as const
+
+  async function move({ from, to, actor, source }: (typeof MOVES)[number], extra: Record<string, unknown> = {}) {
+    mockLogEmail.mockResolvedValue(true)
+    buildSupabaseMock({ bookingData: { ...baseRow, status: from, booking_source: 'manual', ...extra } })
+    const result = await advanceBookingStatus({ bookingId: BOOKING_ID, to, actor, source, profile: 'full' })
+    await flushAfterCallbacks()
+    expect(result).toMatchObject({ ok: true, current: to })
+  }
+
+  const clientMails = () =>
+    mockSendPostTrip.mock.calls.length + mockSendConfirmed.mock.calls.length + mockSendCancelled.mock.calls.length
+
+  it.each(MOVES)('a test booking $what: no log entry and no email', async (row) => {
+    await move(row, { is_test: true })
+    expect(mockLogEmail).not.toHaveBeenCalled()
+    expect(clientMails()).toBe(0)
+    expect(mockBuildPolicyBlock).not.toHaveBeenCalled()
+  })
+
+  it.each(MOVES)('the same booking without the mark, $what: one log entry and one email', async (row) => {
+    await move(row)
+    expect(mockLogEmail).toHaveBeenCalledTimes(1)
+    expect(mockLogEmail).toHaveBeenCalledWith({ bookingId: BOOKING_ID, emailType: `booking_${row.to}`, recipient: 'a@b.com' })
+    expect(row.send).toHaveBeenCalledTimes(1)
+    expect(clientMails()).toBe(1)
+  })
+
+  it.each([false, null, 'true', 1])('only is_test stored as true counts: is_test %j still sends every mail', async (value) => {
+    for (const row of MOVES) await move(row, { is_test: value })
+    expect(mockSendPostTrip).toHaveBeenCalledTimes(1)
+    expect(mockSendConfirmed).toHaveBeenCalledTimes(1)
+    expect(mockSendCancelled).toHaveBeenCalledTimes(1)
+  })
+
+  it('a partner booking marked test sends none either', async () => {
+    for (const row of MOVES) await move(row, { is_test: true, booking_source: 'gnet' })
+    expect(mockLogEmail).not.toHaveBeenCalled()
+    expect(clientMails()).toBe(0)
+  })
+
+  it('the rest of a test booking move is untouched: the 2h reminder job and the completion event', async () => {
+    const pickup = '2026-12-01T10:00:00.000Z'
+    await move(MOVES[1], { is_test: true, pickup_utc: pickup })
+    expect(mockScheduleQStash).toHaveBeenCalledWith(BOOKING_ID, new Date(pickup).getTime())
+    await move(MOVES[0], { is_test: true })
+    expect(mockEmitCompleted).toHaveBeenCalledTimes(1)
+    expect(mockEmitCompleted.mock.calls[0][0]).toMatchObject({ bookingId: BOOKING_ID, partner: false })
   })
 })

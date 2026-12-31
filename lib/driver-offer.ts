@@ -12,6 +12,7 @@ import { sendDriverDeclineNotification } from '@/lib/email'
 import { sendDriverAcceptedTripEmail } from '@/lib/driver-accept-email'
 import { sendClientChauffeurAssignedNotice } from '@/lib/client-chauffeur-email'
 import { newestAssignmentByBooking } from '@/lib/driver-cabinet/assignments'
+import { loadBookingIsDemo } from '@/lib/driver-demo-flag'
 import { IN_PROGRESS_BOOKING_STATUSES, TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
 
 export type OfferAction = 'accepted' | 'declined'
@@ -54,6 +55,8 @@ function buildEffects(supabase: ServiceClient, assignment: AssignmentRef, action
           .single()
 
         if (driver && booking) {
+          // Phase 104 (O-4): a store reviewer declining the demo offer wakes nobody. A GNet test trip is not a demo ride.
+          if (await loadBookingIsDemo(supabase, assignment.booking_id)) return
           await sendDriverDeclineNotification({
             bookingReference: booking.booking_reference,
             pickupDate: booking.pickup_date,

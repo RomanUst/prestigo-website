@@ -265,6 +265,12 @@ const nextConfig: NextConfig = {
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
         ],
       },
+      // Phase 104 (plan 104-12, T-104-47): SITE_NOINDEX is set only in the staging project
+      // prestigo-staging, never in prestigo-site. robots.txt is not used for this, because a page
+      // that may not be fetched cannot show its noindex. Only the exact value 1 counts.
+      ...(process.env.SITE_NOINDEX === "1"
+        ? [{ source: "/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] }]
+        : []),
     ];
   },
 };

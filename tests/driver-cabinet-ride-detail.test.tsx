@@ -292,10 +292,12 @@ describe('token page (D-15)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/page.tsx'), 'utf8')
     expect(src).toMatch(/TripScreenForToken/)
     expect(src).not.toMatch(/\.(update|insert|upsert|delete|rpc)\(/)
-    const loader = fs.readFileSync(
+    const component = fs.readFileSync(
       path.resolve(__dirname, '../app/(internal)/driver/trip/[token]/TripScreenForToken.tsx'),
       'utf8',
     )
+    expect(component).not.toMatch(/\.(update|insert|upsert|delete|rpc)\(/)
+    const loader = fs.readFileSync(path.resolve(__dirname, '../lib/driver-trip-view.ts'), 'utf8')
     expect(loader).not.toMatch(/\.(update|insert|upsert|delete|rpc)\(/)
   })
 })

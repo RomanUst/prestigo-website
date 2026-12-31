@@ -25,6 +25,13 @@ const ADDITIONS: Record<string, string[]> = {
   stats_trips: ['AND b.is_test = false'],
   // migration 122: the erasure reaches the exchange log
   erasure_anonymise_person: ['UPDATE public.gnet_exchange_log', "'exchange_log_scrubbed'"],
+  // migration 126 (Phase 104): the purge knows the action record of the driver app
+  gnet_test_purge_scan: [
+    "'gnet_partner_events', 'driver_app_actions'",
+    "ARRAY['booking_stop_marks', 'gnet_partner_events', 'driver_app_actions'",
+    "'driver_app_actions.booking_id'",
+  ],
+  gnet_test_purge_delete: ['DELETE FROM public.driver_app_actions'],
 }
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim()
@@ -40,7 +47,7 @@ function missingAdditions(name: string, later?: Later): { file: string; missing:
 
 const advice = (name: string, file: string, missing: string[]) =>
   `${file} re-creates public.${name} without: ${missing.join(' | ')}. A migration that re-creates this function ` +
-  'must start from its latest definition and keep the Phase 100 additions.'
+  'must start from its latest definition and keep the additions listed here.'
 
 describe('the functions this phase re-creates keep its additions in their latest definition', () => {
   for (const name of Object.keys(ADDITIONS)) {
@@ -60,6 +67,8 @@ describe('the guard bites on a later migration without the additions', () => {
     },
     stats_trips: { base: '084_booking_statuses_status_log.sql', lost: ADDITIONS.stats_trips },
     erasure_anonymise_person: { base: '115_stop_marks.sql', lost: ADDITIONS.erasure_anonymise_person },
+    gnet_test_purge_scan: { base: '122_gnet_purge_exchange_log.sql', lost: ADDITIONS.gnet_test_purge_scan },
+    gnet_test_purge_delete: { base: '122_gnet_purge_exchange_log.sql', lost: ADDITIONS.gnet_test_purge_delete },
   }
 
   for (const [name, { base, lost }] of Object.entries(staleBases)) {

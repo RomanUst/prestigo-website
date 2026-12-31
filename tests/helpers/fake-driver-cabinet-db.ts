@@ -1,11 +1,12 @@
 // Phase 94 (plan 94-01): an in-memory PostgREST stand-in for the driver cabinet tables.
 // Tables: drivers, driver_login_codes, driver_sessions, driver_push_subscriptions, driver_assignments, bookings,
-// fleet_vehicles (Phase 98).
+// fleet_vehicles (Phase 98), driver_app_actions (Phase 104).
 // Supports from().select / insert / update / upsert / delete with eq, neq, in, is, gt, gte, lt, lte, order, limit,
 // single, maybeSingle, a chained select() after writes, and thenable awaits. Embedded selects resolve by naming
 // convention (an embed of 'drivers' joins on driver_id, 'bookings' on booking_id, 'fleet_vehicles' on vehicle_id of an
 // assignment and on default_vehicle_id of a driver; '!inner' drops parent rows with no match) and return the FULL related row (column gates are asserted on the recorded select strings in `calls`).
 // rpc('consume_driver_login_code') mirrors the SQL contract of migration 100. Defaults mirror migration 100.
+// rpc('driver_demo_ensure') (Phase 104) only records its argument and can be told to fail: it renews nothing.
 // Every later cabinet test imports this helper unchanged.
 
 import { randomUUID } from 'node:crypto'
@@ -28,6 +29,11 @@ export type FakeDriverCabinetDb = {
   failWritesOn: Set<string>
   /** When true, rpc() answers with an error instead of a result. */
   failRpc: { value: boolean }
+  /**
+   * driver_demo_ensure of migration 126: `asked` holds the p_full of every call, `failCode` makes it answer a database
+   * error with that code, `throws` makes the call reject.
+   */
+  demoEnsure: { asked: unknown[]; failCode: string | null; throws: boolean }
   client: {
     from: (table: string) => unknown
     rpc: (name: string, args: Record<string, unknown>) => PromiseLike<Result>
@@ -45,6 +51,8 @@ const DEFAULTS: Record<string, () => Row> = {
     default_vehicle_id: null,
     cabinet_enabled: false,
     cabinet_invited_at: null,
+    // Phase 104 (migration 126): the store reviewers' demo driver.
+    is_demo: false,
     created_at: nowIso(),
   }),
   driver_login_codes: () => ({
@@ -55,6 +63,10 @@ const DEFAULTS: Record<string, () => Row> = {
   }),
   driver_sessions: () => ({
     id: randomUUID(),
+    // Phase 104 (migration 126): a row written without these is a web session.
+    client: 'web',
+    app_version: null,
+    last_seen_at: null,
     created_at: nowIso(),
   }),
   driver_push_subscriptions: () => ({
@@ -78,7 +90,15 @@ const DEFAULTS: Record<string, () => Row> = {
   }),
   bookings: () => ({
     id: randomUUID(),
+    // Phase 104 (migration 126): a ride of the store reviewers.
+    is_demo: false,
     created_at: nowIso(),
+  }),
+  // Phase 104 (migration 126): the three times have no default, the code supplies them on every claim.
+  driver_app_actions: () => ({
+    detail: null,
+    http_status: null,
+    response: null,
   }),
   fleet_vehicles: () => ({
     id: randomUUID(),
@@ -97,9 +117,10 @@ const UNIQUE: Record<string, string[][]> = {
   driver_assignments: [['id']],
   bookings: [['id']],
   fleet_vehicles: [['id']],
+  driver_app_actions: [['driver_id', 'action_id']],
 }
 
-const CASCADE_FROM_DRIVERS = ['driver_login_codes', 'driver_sessions', 'driver_push_subscriptions']
+const CASCADE_FROM_DRIVERS = ['driver_login_codes', 'driver_sessions', 'driver_push_subscriptions', 'driver_app_actions']
 
 const EMBED_FK: Record<string, string> = { drivers: 'driver_id', bookings: 'booking_id', fleet_vehicles: 'vehicle_id' }
 // A driver points at its default vehicle; an assignment points at the vehicle of that assignment.
@@ -114,6 +135,26 @@ function parseEmbeds(columns: string | null): Embed[] {
   let m: RegExpExecArray | null
   while ((m = re.exec(columns)) !== null) out.push({ name: m[1], inner: Boolean(m[2]) })
   return out
+}
+
+// Columns of type jsonb whose key order matters to a test. Postgres does not keep the order an object was written in:
+// jsonb gives keys back shortest first, then by bytes.
+const JSONB_COLUMNS: Record<string, string[]> = { driver_app_actions: ['response'] }
+
+function asJsonb(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(asJsonb)
+  if (value === null || typeof value !== 'object') return value
+  const entries = Object.entries(value as Record<string, unknown>)
+  entries.sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+  return Object.fromEntries(entries.map(([key, item]) => [key, asJsonb(item)]))
+}
+
+function stored(table: string, row: Row): Row {
+  const next = { ...row }
+  for (const column of JSONB_COLUMNS[table] ?? []) {
+    if (column in next) next[column] = asJsonb(next[column])
+  }
+  return next
 }
 
 function cmp(a: unknown, b: unknown): number {
@@ -132,6 +173,7 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     driver_assignments: [],
     bookings: [],
     fleet_vehicles: [],
+    driver_app_actions: [],
   }
   for (const [name, rows] of Object.entries(seed)) {
     tables[name] = (rows ?? []).map((r) => ({ ...(DEFAULTS[name]?.() ?? {}), ...r }))
@@ -139,6 +181,7 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
   const calls: FakeCall[] = []
   const failWritesOn = new Set<string>()
   const failRpc = { value: false }
+  const demoEnsure: FakeDriverCabinetDb['demoEnsure'] = { asked: [], failCode: null, throws: false }
 
   class Query {
     private op: 'select' | 'insert' | 'update' | 'upsert' | 'delete' | null = null
@@ -268,12 +311,12 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
           const conflictKeys = this.conflict
           const dup = conflictKeys ? rows.find((r) => conflictKeys.every((k) => r[k] === p[k])) : undefined
           if (dup && op === 'upsert') {
-            Object.assign(dup, p)
+            Object.assign(dup, stored(this.table, p))
             affected.push(dup)
             continue
           }
           if (this.uniqueViolation(rows, p)) return this.fail('23505')
-          const row = { ...(DEFAULTS[this.table]?.() ?? {}), ...p }
+          const row = stored(this.table, { ...(DEFAULTS[this.table]?.() ?? {}), ...p })
           rows.push(row)
           affected.push(row)
         }
@@ -283,11 +326,15 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
         for (const r of affected) {
           if (this.uniqueViolation(rows, { ...r, ...patch }, r)) return this.fail('23505')
         }
-        for (const r of affected) Object.assign(r, patch)
+        for (const r of affected) Object.assign(r, stored(this.table, patch))
       } else if (op === 'delete') {
         const keep: Row[] = []
         for (const r of rows) (this.filters.every((f) => f(r)) ? affected : keep).push(r)
         tables[this.table] = keep
+        if (this.table === 'driver_assignments') {
+          const gone = new Set(affected.map((r) => r.id))
+          tables.driver_app_actions = tables.driver_app_actions.filter((r) => !gone.has(r.assignment_id))
+        }
         if (this.table === 'drivers') {
           const gone = new Set(affected.map((r) => r.id))
           for (const child of CASCADE_FROM_DRIVERS) {
@@ -329,6 +376,14 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     calls.push({ table: name, op: 'rpc', columns: null, filters: [] })
     const done = (r: Result): PromiseLike<Result> => Promise.resolve(r)
     if (failRpc.value) return done({ data: null, error: { code: 'XX000', message: 'rpc boom' } })
+    if (name === 'driver_demo_ensure') {
+      demoEnsure.asked.push(args.p_full)
+      if (demoEnsure.throws) return Promise.reject(new Error('boom with secret@example.com'))
+      if (demoEnsure.failCode) {
+        return done({ data: null, error: { code: demoEnsure.failCode, message: 'boom with secret@example.com' } })
+      }
+      return done({ data: { status: 'ok', renewed: 0 }, error: null })
+    }
     if (name !== 'consume_driver_login_code') {
       return done({ data: null, error: { code: '42883', message: `unknown function ${name}` } })
     }
@@ -350,5 +405,5 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     return done({ data: 'wrong', error: null })
   }
 
-  return { tables, calls, failWritesOn, failRpc, client: { from: (table: string) => new Query(table), rpc } }
+  return { tables, calls, failWritesOn, failRpc, demoEnsure, client: { from: (table: string) => new Query(table), rpc } }
 }

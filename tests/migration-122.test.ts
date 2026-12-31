@@ -283,9 +283,11 @@ describe('122 gnet_test_purge_runs: the run record holds nothing personal (D-17)
 })
 
 describe('122 gnet_test_purge_scan: the five-part match and the hold (D-14, D-16)', () => {
-  it('is the latest definition, internal, SECURITY DEFINER, empty search_path and STABLE (it cannot write)', () => {
+  it('is the base of the latest definition, internal, SECURITY DEFINER, empty search_path and STABLE (it cannot write)', () => {
     expect(scan).not.toBe('')
-    expect(latestFunctionBody('gnet_test_purge_scan')).toBe(scan)
+    // Migration 126 re-created it for the action record of the driver app: tests/migration-126.test.ts holds that the
+    // live text is this one plus those additions and nothing else.
+    expect(latestFunctionDefinition('gnet_test_purge_scan').file).toBe('126_driver_api.sql')
     expect(scanFlat).toContain(
       "CREATE OR REPLACE FUNCTION public.gnet_test_purge_scan() RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = ''",
     )
@@ -821,7 +823,8 @@ describe('the detector of new booking references', () => {
 describe('122 scan: the allow-list guard reads every migration from 116 on (WR-01)', () => {
   // Booking id columns that a migration written AFTER the apply of 122 creates. Such a migration re-creates the scan
   // with a longer list; the parity cases above stay on the text of 122.
-  const BOOKING_ID_COLUMNS_AFTER_APPLY: string[] = []
+  // driver_app_actions.booking_id: migration 126 (the action record of the driver app).
+  const BOOKING_ID_COLUMNS_AFTER_APPLY: string[] = ['driver_app_actions.booking_id']
 
   const files = readdirSync(join(process.cwd(), 'supabase', 'migrations'))
     .filter((f) => f.endsWith('.sql') && Number(f.split('_')[0]) >= 116)
@@ -1029,9 +1032,10 @@ const deletes = delFlat.match(/DELETE FROM [^;]*;/g) ?? []
 const firstDelete = () => delFlat.indexOf('DELETE FROM ')
 
 describe('122 gnet_test_purge_delete: locked, re-scanned and tied to the listing (D-14)', () => {
-  it('is the latest definition: plpgsql, SECURITY DEFINER, empty search_path, three arguments', () => {
+  it('is the base of the latest definition: plpgsql, SECURITY DEFINER, empty search_path, three arguments', () => {
     expect(del).not.toBe('')
-    expect(latestFunctionBody('gnet_test_purge_delete')).toBe(del)
+    // Re-created by migration 126, like the scan.
+    expect(latestFunctionDefinition('gnet_test_purge_delete').file).toBe('126_driver_api.sql')
     expect(delFlat).toContain(
       "CREATE OR REPLACE FUNCTION public.gnet_test_purge_delete( p_expected_count integer, p_fingerprint text, p_actor text ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''",
     )

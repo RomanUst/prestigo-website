@@ -4,6 +4,12 @@
 import { z } from 'zod'
 
 export { DRIVER_API_VERSION } from './version'
+export * from './headers'
+export * from './auth'
+export * from './views'
+export * from './meta'
+export * from './actions'
+export * from './position'
 
 // Describes the app build that talks to the API.
 export const clientInfoSchema = z.strictObject({

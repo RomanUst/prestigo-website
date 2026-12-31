@@ -20,6 +20,7 @@ import { TripEditPanel } from './TripEditPanel'
 import { TripRouteSection } from './TripRouteSection'
 import { PaymentLinkSection } from './PaymentLinkSection'
 import { DriverAssignmentSection } from '@/components/admin/DriverAssignmentSection'
+import { DriverAppSteps } from './DriverAppSteps'
 import { uiTransitionsFor } from '@/lib/booking-transitions'
 import { formatMinor } from '@/lib/payments/money'
 import { TERMINAL_BOOKING_STATUSES, type BookingStatus } from '@/lib/booking-status'
@@ -775,6 +776,9 @@ export function BookingDetailPanel({ booking, moves, onPatched, onSearchReferenc
         bookingIsTest={isTestBooking(booking)}
         onAssigned={handleAssigned}
       />
+
+      {/* Phase 104 API-06: when each step was tapped in the driver app and when it arrived; for every status */}
+      <DriverAppSteps bookingId={booking.id} bookingStatus={booking.status} pickupDate={booking.pickup_date} refreshKey={refreshSignal} />
 
       {/* Phase 92 QUOTE-05: where this booking came from; the deposit is handled on the quote */}
       {booking.quote_id && <QuoteOrigin booking={booking} quoteId={booking.quote_id} />}

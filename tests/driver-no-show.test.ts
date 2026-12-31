@@ -113,6 +113,7 @@ function chain(result: unknown) {
   const c: Record<string, unknown> = {}
   for (const m of ['select', 'eq', 'order', 'limit']) c[m] = vi.fn(() => c)
   c.single = vi.fn(async () => result)
+  c.maybeSingle = vi.fn(async () => result)
   c.then = (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve)
   return c
 }
@@ -122,6 +123,8 @@ interface World {
   onLocationLog?: unknown
   driverName?: string | null
   reference?: string
+  /** The answer of the one-column read of bookings.is_demo (104-08). */
+  demo?: unknown
 }
 
 function installWorld(w: World = {}) {
@@ -141,8 +144,13 @@ function installWorld(w: World = {}) {
         return chain(log)
       case 'drivers':
         return chain({ data: { name: w.driverName === undefined ? 'John Driver' : w.driverName }, error: null })
-      case 'bookings':
-        return chain({ data: { booking_reference: w.reference ?? 'PRG-2026-0042' }, error: null })
+      case 'bookings': {
+        const c = chain({ data: { booking_reference: w.reference ?? 'PRG-2026-0042' }, error: null })
+        c.select = vi.fn((columns: string) =>
+          columns === 'is_demo' ? chain(w.demo ?? { data: { is_demo: false }, error: null }) : c,
+        )
+        return c
+      }
       default:
         throw new Error(`unexpected table ${table}`)
     }
@@ -455,6 +463,74 @@ describe('requestNoShowForDriver', () => {
     expect(r.httpStatus).toBe(200)
     expect(mockLogEmail).not.toHaveBeenCalled()
     expect(mockEnqueue).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Phase 104 plan 104-08 (API-08, O-4): a reviewer reports a no-show on a demo ride. The request is stored and answered as
+// on any trip, the office hears nothing. On every other trip, and when the mark cannot be read, both alerts go out.
+describe('requestNoShowForDriver: the demo ride (104-08)', () => {
+  const OLD_ENV = process.env.MANAGER_EMAIL
+  const nowMs = Date.parse('2026-11-12T13:41:00Z')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    afterCallbacks.length = 0
+    process.env.MANAGER_EMAIL = 'ops@example.com'
+    mockLogEmail.mockResolvedValue(true)
+    mockSendAlert.mockResolvedValue(undefined)
+    mockEnqueue.mockResolvedValue(true)
+    installWorld()
+    rpcApplied()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    if (OLD_ENV === undefined) delete process.env.MANAGER_EMAIL
+    else process.env.MANAGER_EMAIL = OLD_ENV
+  })
+
+  async function expectBothAlerts(trip: DriverTripRecord = tripRecord()) {
+    const r = await requestNoShowForDriver({ supabase: supabase(), trip, nowMs })
+    expect(r.httpStatus).toBe(200)
+    expect(mockLogEmail).toHaveBeenCalledTimes(1)
+    expect(mockEnqueue).toHaveBeenCalledTimes(1)
+    expect(mockDispatch).toHaveBeenCalledTimes(1)
+    await runAfter()
+    expect(mockSendAlert).toHaveBeenCalledTimes(1)
+  }
+
+  it('a demo ride: stored and answered as always, no office email, no email log entry, no outbox row', async () => {
+    installWorld({ demo: { data: { is_demo: true }, error: null } })
+    const r = await requestNoShowForDriver({ supabase: supabase(), trip: tripRecord(), nowMs })
+    expect(r).toEqual({
+      httpStatus: 200,
+      body: { ok: true, status: 'on_location', nextStep: 'on_board', noShowRequestedAt: REQUESTED_AT },
+    })
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(mockRpc.mock.calls[0][0]).toBe('set_no_show_request')
+    expect(mockLogEmail).not.toHaveBeenCalled()
+    expect(mockEnqueue).not.toHaveBeenCalled()
+    expect(mockDispatch).not.toHaveBeenCalled()
+    expect(afterCallbacks).toHaveLength(0)
+    expect(mockSendAlert).not.toHaveBeenCalled()
+  })
+
+  it('a GNet test trip raises both alerts: the office still hears about a certification trip', async () => {
+    await expectBothAlerts(tripRecord({ booking_source: 'gnet' }))
+  })
+
+  it('a real trip raises both alerts', async () => {
+    await expectBothAlerts()
+  })
+
+  it.each([
+    ['the column is missing', { data: null, error: { code: '42703', message: 'no column is_demo' } }],
+    ['the row is missing', { data: null, error: null }],
+  ])('the mark cannot be read (%s): both alerts are sent', async (_label, demo) => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    installWorld({ demo })
+    await expectBothAlerts()
+    expect(errSpy.mock.calls.filter((c) => String(c[0]).startsWith('[driver-demo-flag]'))).toHaveLength(1)
   })
 })
 

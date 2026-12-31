@@ -56,6 +56,15 @@ let driverFlag: FlagRead
 const testDriver = (isTest: boolean): FlagRead => ({ data: { is_test: isTest }, error: null })
 const noColumn: FlagRead = { data: null, error: { code: '42703', message: 'column drivers.is_test does not exist' } }
 
+/** Phase 104: the separate reads of the two demo marks (lib/driver-demo-flag.ts). */
+type DemoRead = { data: { is_demo: boolean } | null; error: { code: string; message: string } | null }
+let driverDemo: DemoRead
+let bookingDemo: DemoRead
+let bookingSelects: string[]
+
+const demoMark = (isDemo: boolean): DemoRead => ({ data: { is_demo: isDemo }, error: null })
+const noDemoColumn: DemoRead = { data: null, error: { code: '42703', message: 'column is_demo does not exist' } }
+
 function install(bookingOverrides: Record<string, unknown>) {
   const booking = {
     id: bookingId,
@@ -88,7 +97,7 @@ function install(bookingOverrides: Record<string, unknown>) {
                 },
                 error: null,
               }),
-              maybeSingle: async () => driverFlag,
+              maybeSingle: async () => (columns === 'is_demo' ? driverDemo : driverFlag),
             }),
           }
         },
@@ -96,7 +105,15 @@ function install(bookingOverrides: Record<string, unknown>) {
     }
     if (table === 'bookings') {
       return {
-        select: () => ({ eq: () => ({ single: async () => ({ data: booking, error: null }) }) }),
+        select: (columns: string) => {
+          bookingSelects.push(columns)
+          return {
+            eq: () => ({
+              single: async () => ({ data: booking, error: null }),
+              maybeSingle: async () => bookingDemo,
+            }),
+          }
+        },
         update: (payload: Record<string, unknown>) => {
           bookingUpdates.push(payload)
           return { eq: async () => ({ data: null, error: updateError }) }
@@ -165,6 +182,9 @@ beforeEach(() => {
   insertError = null
   driverSelects = []
   driverFlag = testDriver(false)
+  bookingSelects = []
+  driverDemo = demoMark(false)
+  bookingDemo = demoMark(false)
   h.adminUser.mockResolvedValue({ user: { id: 'admin-1' }, error: null })
   h.push.mockResolvedValue(undefined)
 })
@@ -314,6 +334,123 @@ describe('POST /api/admin/bookings/[id]/assign: the Test driver rule (D-09)', ()
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     install({})
     insertError = error
+    const res = await run()
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'Failed to create assignment' })
+    errorSpy.mockRestore()
+  })
+})
+
+// Phase 104 plan 104-08 (API-08, O-2; T-104-31): the demo driver of the store review takes the demo rides and nothing
+// else, and no other test driver takes a demo ride. Without this the office could put the reviewer's login on a GNet
+// certification trip, and a reviewer's taps would reach the partner.
+describe('POST /api/admin/bookings/[id]/assign: the demo driver rule (104-08)', () => {
+  const SENTENCE =
+    'The demo driver takes only the three demo rides for store review, and no other driver takes them. Choose another driver.'
+
+  const demoRide = { status: 'assigned', booking_source: 'manual', is_test: true }
+  const partnerTest = { status: 'en_route', booking_source: 'gnet', is_test: true }
+
+  function marks(booking: Record<string, unknown>, bookingIsDemo: boolean, driverIsDemo: boolean) {
+    install(booking)
+    driverFlag = testDriver(true)
+    bookingDemo = demoMark(bookingIsDemo)
+    driverDemo = demoMark(driverIsDemo)
+  }
+
+  const refused = async (res: Response) => {
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: 'demo_driver_rule', message: SENTENCE })
+    expect(assignmentInserts).toBe(0)
+    expect(bookingUpdates).toEqual([])
+    expect(h.afterCallbacks).toHaveLength(0)
+    expect(h.push).not.toHaveBeenCalled()
+    expect(h.rpc).not.toHaveBeenCalled()
+  }
+
+  it('a GNet test booking with the demo driver: 422 demo_driver_rule, no assignment row, no push', async () => {
+    marks(partnerTest, false, true)
+    await refused(await run())
+  })
+
+  it('a demo ride with another test driver: the same', async () => {
+    marks(demoRide, true, false)
+    await refused(await run())
+  })
+
+  it('a demo ride with the demo driver is assigned and nothing goes to GNet', async () => {
+    marks(demoRide, true, true)
+    const res = await run()
+    expect(res.status).toBe(201)
+    expect(assignmentRows).toEqual([{ booking_id: bookingId, driver_id: driverId, vehicle_id: vehicleId }])
+    expect(bookingUpdates).toEqual([{ driver_id: driverId }])
+    expect(h.push).not.toHaveBeenCalled()
+  })
+
+  it('a GNet test booking with an ordinary test driver is assigned and pushed as before', async () => {
+    marks(partnerTest, false, false)
+    const res = await run()
+    expect(res.status).toBe(201)
+    expect(assignmentInserts).toBe(1)
+    expect(h.push).toHaveBeenCalledTimes(1)
+  })
+
+  it('a test pair reads each demo mark on its own, never inside the selects of the route', async () => {
+    marks(demoRide, true, true)
+    await run()
+    expect(driverSelects).toEqual(['id, name, email, cabinet_enabled, phone, default_vehicle_id', 'is_test', 'is_demo'])
+    expect(bookingSelects).toHaveLength(2)
+    expect(bookingSelects[0]).not.toContain('is_demo')
+    expect(bookingSelects[1]).toBe('is_demo')
+  })
+
+  it('a real booking with a real driver: not one additional read', async () => {
+    install({})
+    const res = await run()
+    expect(res.status).toBe(201)
+    expect(driverSelects).toEqual(['id, name, email, cabinet_enabled, phone, default_vehicle_id', 'is_test'])
+    expect(bookingSelects).toHaveLength(1)
+    expect(bookingSelects[0]).not.toContain('is_demo')
+  })
+
+  it('before migration 126 (no is_demo column) a GNet test booking is assigned as today', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    install(partnerTest)
+    driverFlag = testDriver(true)
+    bookingDemo = noDemoColumn
+    driverDemo = noDemoColumn
+    const res = await run()
+    expect(res.status).toBe(201)
+    expect(assignmentInserts).toBe(1)
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('[driver-demo-flag]'))
+    errorSpy.mockRestore()
+  })
+
+  it('the demo driver is refused also when only the mark of the booking cannot be read', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    marks(demoRide, true, true)
+    bookingDemo = noDemoColumn
+    await refused(await run())
+    errorSpy.mockRestore()
+  })
+
+  it('a refusal of the database trigger is 422 with the same body and the log carries ids and the code only', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    install({})
+    insertError = { code: '23514', message: 'demo_driver_rule' }
+    const res = await run()
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: 'demo_driver_rule', message: SENTENCE })
+    expect(bookingUpdates).toEqual([])
+    expect(h.afterCallbacks).toHaveLength(0)
+    expect(errorSpy.mock.calls).toEqual([[`[assign] insert refused booking=${bookingId} driver=${driverId} code=23514`]])
+    errorSpy.mockRestore()
+  })
+
+  it('the demo rule name under another code keeps the existing 500 answer', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    install({})
+    insertError = { code: '23505', message: 'demo_driver_rule' }
     const res = await run()
     expect(res.status).toBe(500)
     expect(await res.json()).toEqual({ error: 'Failed to create assignment' })

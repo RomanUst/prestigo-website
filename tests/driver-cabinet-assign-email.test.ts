@@ -376,9 +376,16 @@ function setupRoute(opts: {
   driverIsTest?: boolean
 }) {
   const assignment = { id: ASSIGNMENT_ID, driver_id: driverId, status: 'pending', token: assignmentToken, trip_token: tripToken }
-  let n = 0
+  // Phase 104 (104-08): a test pair is also asked for its two demo marks, between the test flag and the insert. Neither
+  // the ride nor the driver is demo here. The other calls keep their positions.
+  const testPair = opts.bookingIsTest === true && opts.driverIsTest === true
+  let calls = 0
   h.from.mockImplementation(() => {
-    n++
+    calls++
+    if (testPair && (calls === 4 || calls === 5)) {
+      return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { is_demo: false }, error: null }) }) }) }
+    }
+    const n = testPair && calls > 5 ? calls - 2 : calls
     if (n === 1) {
       return { select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: opts.driver, error: null }) }) }) }
     }
