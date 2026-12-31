@@ -31,6 +31,8 @@ import { dispatchPaymentEvent } from '@/lib/stripe-webhook/dispatch'
 import { buildPolicyBlockHtml } from '@/lib/payments/emails/policy-block'
 import { loadStopsByBookingIds } from '@/lib/booking-stops'
 import { sendPaymentOperatorAlert } from '@/lib/payments/alerts'
+import { tellDriverOfCancel } from '@/lib/payments/cancel'
+import { isOldTrip } from '@/lib/driver-alerts/events'
 
 /**
  * Phase 89 (CANC-02): the cancellation box and Manage booking button for the English confirmation mails, in the
@@ -1031,6 +1033,37 @@ async function handleRoundTripSucceeded(
 // REFUND HANDLER — rewritten per D-16/D-17/D-18/D-19
 // ─────────────────────────────────────────────────────────────────────────
 
+/**
+ * Cancels the bookings a refund is for and tells the accepted driver of each one, after the answer to Stripe. A refund
+ * never un-does a finished trip (completed / no_show). A row that is already cancelled is left out too, so the rows that
+ * come back are the ones this call changed: a redelivered event, or a refund that follows a normal cancel, tells nobody.
+ */
+async function cancelForRefund(
+  supabase: ReturnType<typeof createSupabaseServiceClient>,
+  column: 'id' | 'payment_intent_id',
+  value: string,
+  label: string,
+): Promise<void> {
+  const { data, error } = await supabase
+    .from('bookings')
+    .update({ status: 'cancelled' })
+    .eq(column, value)
+    .not('status', 'in', '(completed,no_show,cancelled)')
+    .select('id, booking_reference, pickup_date, pickup_time, pickup_utc')
+  if (error) {
+    console.error(`${label}: update failed:`, error.message)
+    return
+  }
+  try {
+    // A refund often comes days after a trip that nobody marked as completed: "you do not need to go" would be nonsense.
+    const upcoming = (data ?? []).filter((row) => !isOldTrip(row))
+    if (upcoming.length === 0) return
+    after(() => Promise.all(upcoming.map((row) => tellDriverOfCancel(row.id, row, 'prestigo'))))
+  } catch (err) {
+    console.error(`${label}: driver notice not scheduled:`, err instanceof Error ? err.message : 'unknown')
+  }
+}
+
 async function handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
   if (!charge.payment_intent || !charge.refunded) return
   const pi = charge.payment_intent as string
@@ -1078,12 +1111,7 @@ async function handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
 
   // D-19 fall-through: one-way (single row) — cancel it regardless of partial/full
   if (rows.length === 1) {
-    const { error: updErr } = await supabase
-      .from('bookings')
-      .update({ status: 'cancelled' })
-      .eq('id', rows[0].id)
-      .not('status', 'in', '(completed,no_show)') // a refund never un-does a finished trip (completed / no_show)
-    if (updErr) console.error('charge.refunded one-way: update failed:', updErr.message)
+    await cancelForRefund(supabase, 'id', rows[0].id, 'charge.refunded one-way')
     return
   }
 
@@ -1100,12 +1128,7 @@ async function handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
 
   if (isFullRefund && !taggedLeg) {
     // D-17 'both' equivalent — bulk update on PI
-    const { error: updErr } = await supabase
-      .from('bookings')
-      .update({ status: 'cancelled' })
-      .eq('payment_intent_id', pi)
-      .not('status', 'in', '(completed,no_show)') // a refund never un-does a finished trip (completed / no_show)
-    if (updErr) console.error('charge.refunded full: bulk update failed:', updErr.message)
+    await cancelForRefund(supabase, 'payment_intent_id', pi, 'charge.refunded full')
     return
   }
 
@@ -1113,12 +1136,7 @@ async function handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
 
   // D-17 explicit 'both' signal
   if (legFromMeta === 'both') {
-    const { error: updErr } = await supabase
-      .from('bookings')
-      .update({ status: 'cancelled' })
-      .eq('payment_intent_id', pi)
-      .not('status', 'in', '(completed,no_show)') // a refund never un-does a finished trip (completed / no_show)
-    if (updErr) console.error('charge.refunded partial "both": bulk update failed:', updErr.message)
+    await cancelForRefund(supabase, 'payment_intent_id', pi, 'charge.refunded partial "both"')
     return
   }
 
@@ -1162,12 +1180,7 @@ async function handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
           outboundAmount: outAmount,
           returnAmount: retAmount,
         })
-        const { error: updErr } = await supabase
-          .from('bookings')
-          .update({ status: 'cancelled' })
-          .eq('payment_intent_id', pi)
-          .not('status', 'in', '(completed,no_show)') // a refund never un-does a finished trip (completed / no_show)
-        if (updErr) console.error('charge.refunded ambiguous: bulk update failed:', updErr.message)
+        await cancelForRefund(supabase, 'payment_intent_id', pi, 'charge.refunded ambiguous')
         return
       }
     } else {
@@ -1175,12 +1188,7 @@ async function handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
       console.warn('charge.refunded: partial refund with unresolvable leg (no amount data)', {
         paymentIntentId: pi,
       })
-      const { error: updErr } = await supabase
-        .from('bookings')
-        .update({ status: 'cancelled' })
-        .eq('payment_intent_id', pi)
-        .not('status', 'in', '(completed,no_show)') // a refund never un-does a finished trip (completed / no_show)
-      if (updErr) console.error('charge.refunded no-data: bulk update failed:', updErr.message)
+      await cancelForRefund(supabase, 'payment_intent_id', pi, 'charge.refunded no-data')
       return
     }
   }
@@ -1191,10 +1199,5 @@ async function handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
     console.error('charge.refunded partial: target leg row missing', { pi, targetLeg })
     return
   }
-  const { error: updErr } = await supabase
-    .from('bookings')
-    .update({ status: 'cancelled' })
-    .eq('id', targetRow.id)
-    .not('status', 'in', '(completed,no_show)') // a refund never un-does a finished trip (completed / no_show)
-  if (updErr) console.error('charge.refunded partial: update failed:', updErr.message)
+  await cancelForRefund(supabase, 'id', targetRow.id, 'charge.refunded partial')
 }

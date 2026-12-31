@@ -28,6 +28,12 @@ const FIELD_LABELS: Record<string, string> = {
   name_sign: 'Name sign',
 }
 
+/** The pickup is so long gone that no driver needs to hear about the trip. An unknown pickup is not old. */
+export function isOldTrip(row: Parameters<typeof pickupInstantMs>[0]): boolean {
+  const pickupMs = pickupInstantMs(row)
+  return pickupMs !== null && Date.now() - pickupMs > OLD_TRIP_MS
+}
+
 interface AcceptedTrip {
   assignmentId: string
   driverId: string
@@ -58,8 +64,7 @@ async function loadAcceptedTrip(supabase: ServiceClient, bookingId: string): Pro
     row.driver_id,
   )
   if (!current || current.status !== 'accepted') return null
-  const pickupMs = pickupInstantMs(row)
-  if (pickupMs !== null && Date.now() - pickupMs > OLD_TRIP_MS) return null
+  if (isOldTrip(row)) return null
   // D-09: a real driver hears nothing about a test reservation.
   if (!(await mayNotifyDriver(supabase, { bookingId, driverId: current.driver_id }))) return null
   return {
