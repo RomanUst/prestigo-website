@@ -1,380 +1,422 @@
-# Architecture Patterns
+# Architecture Research
 
-**Domain:** Premium chauffeur booking platform (Next.js App Router + Supabase + Stripe), milestone v5.0 "Payments, Quotes & Day Trips" added to the shipped v4.0 codebase
-**Researched:** 2026-11-02
-**Mode:** Integration architecture for a SUBSEQUENT milestone (what is new vs modified, not a greenfield design)
-**Overall confidence:** HIGH on codebase integration points (read from source); MEDIUM on Stripe/QStash/Vercel limits (official docs, a few conflicting third-party numbers); LOW only where flagged (GNet no-show semantics).
+**Domain:** Native driver app (iOS + Android) on the existing Next.js + Supabase chauffeur platform (milestone v7.0)
+**Researched:** 2026-12-25
+**Mode:** Integration architecture for a subsequent milestone: only what the new app needs
+**Confidence:** HIGH for codebase integration points (read from source in `Prestigo-wt-phase97`, branch `docs/v7-milestone`). External claims (Expo, Apple, Google, Supabase, Vercel) are tagged LOW by the GSD confidence seam (official pages read through a fetch or search summariser); re-check them before they drive an irreversible choice.
 
-> `.planning/codebase/ARCHITECTURE.md` is stale (dated 2026-03-20, describes a pre-booking marketing site). Everything below is derived from the current source tree, not from that file.
+This file replaces the v5.0 architecture research (recoverable from git, commit `bb63edd9`).
 
----
-
-## Executive Position (read this first)
-
-1. **Payment lifecycle is a second state machine next to `bookings.status`, never folded into it.** `status` stays the operational vocabulary (dispatch, driver, GNet, CRM, calendar). A new `payment_state` column family carries money. Seven downstream systems hard-code the status list; adding payment meaning to it multiplies that fan-out.
-2. **The "hold ~5 days before" requirement is unsafe as stated.** Stripe documents that a Visa merchant-initiated (off-session) authorization lives **4 days 18 hours** (5 days nominal); Mastercard/Amex/Discover 7. A hold placed at T-5d on a Visa card expires before pickup. Default the lead to **72 h** (configurable in `pricing_globals`), place the hold immediately when the booking is already inside the lead window, and add a capture-before watchdog. (HIGH, official Stripe doc: docs.stripe.com/payments/place-a-hold-on-a-payment-method)
-3. **The scheduler is a DB-as-queue plus a signed tick endpoint, not per-booking delayed messages.** Existing QStash per-booking delay is capped at 7 days (`MAX_DELAY_SECONDS` in `lib/outbox.ts`, free plan), and Vercel Hobby crons run at most once a day with +/-59 min precision (all 4 existing crons are daily). Use a QStash Schedule (every 15-30 min) hitting `/api/cron/payment-tick` as primary, with the existing Vercel daily cron as a backstop calling the same endpoint. Do NOT put payment jobs into the CRM integration outbox (its key regexes, dispatcher and "imports no CRM code" guard are CRM-specific).
-4. **Reverse DTRIP-04 by extracting the status mutation logic that today lives inline in `app/api/admin/bookings/route.ts` PATCH (~200 lines: transition check, payment-link deactivation, emails, QStash reminder, GNet push) into one service, `advanceBookingStatus()`.** Admin PATCH, the driver progress route, cancel, and the payment engine all call it. Without this extraction the driver sync would be a third copy of that logic.
-5. **Admin theming is cheaper than it looks** because `.theme-light` already exists in `app/globals.css` and remaps the token vars (`--anthracite`, `--offwhite`, `--copper`, ...) that admin components use ~800 times via `var()`. The real work is ~234 hard-coded hex literals in 33 admin files (many are the *retired* old palette `#28282B/#4E4E56/#B87333`) plus status-badge colors.
-6. **Build order:** admin shell (theme + sidebar) -> status vocabulary + driver sync -> payments -> dispatch views (board/calendar) -> multi-stop/airport/waiting -> quotes -> day trips. Rationale in the Build Order section.
+**Assumption:** the app is Expo / React Native in TypeScript (STACK.md owns that choice). Everything about the server holds for any stack.
 
 ---
 
-## Recommended Architecture
+## Executive position (read first)
 
-### Layered view (what exists, what v5.0 adds)
-
-```
-                       PUBLIC (app/[locale]/…, next-intl, 7 locales)
- /book wizard ──────────────────────────  /day-trips (NEW)  /quote/[token] (NEW, noindex)
-   Step6Payment: pay now | card hold | cash (MOD)           custom-tour form (NEW)
-        │                                        │                    │
-        ▼                                        ▼                    ▼
- /api/create-payment-intent (MOD)    /api/submit-custom-tour (NEW)   /api/quote/[token]/checkout (NEW)
- /api/create-setup-intent   (NEW)    → storeInquiry('custom_tour')   → Stripe Checkout Session (deposit)
-        │  both call ▼                       │ (existing trigger → outbox → EspoCRM Lead)
- lib/checkout/compute.ts (NEW, extracted from create-payment-intent)
-        │
-        ▼
- ┌────────────────────────── SUPABASE (source of truth) ──────────────────────────┐
- │ bookings (+payment_*, +stripe_*, +quote_id, +day_trip_id, +free_wait_min …)    │
- │ booking_stops (NEW)  booking_status_log (NEW)  booking_payment_events (NEW)    │
- │ quotes (NEW) quote_items (NEW) quote_payments (NEW)                            │
- │ day_trips (NEW; 3 price columns like route_prices)                             │
- │ pricing_globals (+hold lead, waiting fee, airport offset, deposit defaults)    │
- │ inquiries (kind CHECK += 'custom_tour')                                        │
- └────────────────────────────────────────────────────────────────────────────────┘
-        ▲                       ▲                              ▲
-        │                       │                              │
- lib/booking-status-service.ts   lib/payments/* (NEW engine)    lib/quotes/* (NEW)
-  advanceBookingStatus()         setup/hold/capture/noshow/      materialize quote → bookings
-  (NEW, extracted from PATCH)    recover/release + events log
-        ▲        ▲        ▲               ▲            ▲
-        │        │        │               │            │
-  admin PATCH  driver   cancel     /api/webhooks/stripe (MOD: thin dispatcher     /api/cron/payment-tick (NEW)
-  (MOD)        progress (MOD)      → lib/stripe-webhook/* handlers, by metadata.kind)   QStash Schedule + Vercel daily backstop
-               (MOD)
-```
-
-### Component Boundaries
-
-| Component | Responsibility | Status | Communicates With |
-|-----------|---------------|--------|-------------------|
-| `lib/stripe.ts` | ONE lazy Stripe client (today 3-4 divergent copies: create-payment-intent, stripe-payment-links, webhook route, cancel route) | NEW (consolidation) | every payments module |
-| `lib/booking-status.ts` | Single TS source for status vocabulary: `BOOKING_STATUSES`, `TERMINAL`, `VALUE_STATUSES`, driver-step map | NEW | transitions, trip-token, mappings, StatusBadge; SQL parity tests |
-| `lib/booking-status-service.ts` | `advanceBookingStatus(id, to, {actor})`: compare-and-set UPDATE, status log row, emails, GNet push, reminders, link deactivation, payment hooks (capture / no-show / release) | NEW (extracted from `app/api/admin/bookings/route.ts` PATCH) | admin PATCH, driver progress, cancel, payments engine, GNet client |
-| `lib/payments/*` | Payment state machine: `setup`, `scheduleHold`, `placeHold`, `capture`, `release`, `chargeNoShow`, `recoverViaLink`, `chargeExtras`; writes `booking_payment_events` | NEW | Stripe, Supabase, email, status service |
-| `lib/stripe-webhook/*` | One file per event family; `app/api/webhooks/stripe/route.ts` shrinks to signature check + idempotency + dispatch | NEW (split of a 1034-line file) | payments engine, existing handlers |
-| `lib/checkout/compute.ts` | Validation + server pricing + metadata building extracted from `create-payment-intent` (~300 lines) so setup-intent, admin create, day-trip and quote paths share ONE pricing authority | NEW (extracted) | server-pricing, route-prices, pricing-config |
-| `lib/route-distance.ts` | Google Routes call with intermediates, extracted from `calculate-price`; also used to *verify* client `distanceKm` | NEW (extracted) | calculate-price, create-*-intent, admin create |
-| `lib/stops.ts` | Waiting-time + fee math (free minutes, per-15-min fee) from status/stop timestamps | NEW | driver stop route, admin extras-due |
-| `lib/quotes/*` | Token generation, deposit math, item pricing, `materializeQuote()` → bookings | NEW | payments engine, server-pricing |
-| `lib/day-trips.ts`, `lib/day-trip-prices.ts` | DB structural data + live prices (clone of `lib/route-prices.ts`, same ISR/fallback behavior) | NEW | pages, calculate-price, create-*-intent |
-| `app/api/cron/payment-tick` | Claims due work: place holds, retry transient failures, capture-after-complete retries, expiring-hold watchdog, no-show charge reminders | NEW | `lib/payments/*` |
-| Admin shell (layout + `AdminSidebar` + theme) | Collapsible sidebar, light theme via cookie → `data-admin-theme` | MODIFIED | all admin pages |
-| `BookingDetailPanel` (extracted from `BookingsTable`) | Reusable booking drawer for list, board, calendar | NEW (extracted from 2886-line file) | list/board/calendar |
-| Board + Calendar views | Read-mostly dispatch views on a slim range endpoint | NEW | `GET /api/admin/bookings/board` (NEW) |
-| Driver trip page + progress route | Single next-step flow, writes through status service | MODIFIED | status service |
-
-### Data Flow
-
-**Card-hold booking (Feature 1):**
-1. Wizard Step 6 → `POST /api/create-setup-intent` (CSRF-strict, same guards as create-payment-intent). Server recomputes price via `lib/checkout/compute.ts`, creates/reuses a Stripe **Customer**, creates a **SetupIntent** (`usage:'off_session'`, `payment_method_types:['card']` — a hold needs a card; do not allow SEPA/iDEAL on this path), and captures an `unpaid` booking row exactly like today (`captureUnpaidBooking`, **attemptId made mandatory** here because `payment_intent_id` is NULL and the `(payment_intent_id, leg)` upsert key cannot dedupe NULLs).
-2. Client `stripe.confirmSetup()` with the existing `PaymentElement` (3DS happens here — this is the SCA anchor for later off-session use). Redirect to the existing confirmation page (it is sessionStorage + `ref`-driven, no server dependency on `payment_intent`).
-3. Webhook `setup_intent.succeeded` → `handleSetupSucceeded`: reconcile `unpaid → confirmed` (same status-gated pattern as `reconcileBookingToConfirmed`), store `stripe_customer_id`, `stripe_payment_method_id`, set `payment_mode`, compute `hold_at = pickup_utc - hold_lead`, set `payment_state = hold_scheduled` (or place the hold immediately when `hold_at <= now`), send the confirmation email suite + GA4/CAPI + QStash 2h reminder.
-4. `payment-tick` claims due rows (`payment_state='hold_scheduled' AND hold_at <= now()`), creates an off-session manual-capture PaymentIntent (`off_session:true, confirm:true, capture_method:'manual'`, idempotency key `hold:<bookingId>:<attempt>`), sets `authorized` + stores `hold_payment_intent_id` and `capture_before`.
-5. Driver/admin marks `completed` → `advanceBookingStatus` → `capturePayment()` (best-effort in `after()`; the tick retries any `completed ∧ authorized` row). `payment_intent_id` is set to the hold PI **only at capture**, so every existing consumer that treats `payment_intent_id IS NOT NULL` as "money moved" (cancel→refund, stats, invoices, erasure) stays truthful.
-6. Failure at step 4 (`authentication_required`, decline) → `payment_state='failed'`, create a payment link (existing `createBookingPaymentLink` with new `purpose:'hold_recovery'` metadata), email client, alert operator (`sendManagerAlert`), surface in admin. Payment of the link → webhook marks `captured` (see Pitfall: stale-link CR-02 branch).
-
-**Cash with card guarantee (Feature 2):** same steps 1-3, `payment_mode='cash_guarantee'`, state `card_saved`, no hold ever scheduled. On `completed`: state → `cash_settled` (operator confirms cash received). On `no_show`: alert + **operator-confirmed** one-click 100% off-session charge (`chargeNoShow`, idempotency key `noshow:<bookingId>`); an `auto_charge_noshow` flag in `pricing_globals` (default false) exists for later. Reason: one driver mis-tap must not silently charge a customer 100%.
-
-**Driver status sync (Feature 5):** driver taps the single next step → `POST /api/driver/trip/[token]/progress {step}` → token + `isTripLinkValid` check (kept) → `advanceBookingStatus(bookingId, mapped, {actor:'driver'})` → `UPDATE … WHERE id=$1 AND status=$prev` (compare-and-set; lost race returns 409 + current state) → `booking_status_log` row → side effects in `after()`. `driver_assignments.trip_progress` stays written (admin display back-compat) but is no longer the source of truth.
-
-**Quote (Feature 3):** operator builds quote (items priced server-side, optional override) → `sent` → client opens `/[locale]/quote/[token]` (noindex, private cache) → "Pay deposit" → `POST /api/quote/[token]/checkout` creates a **fresh Checkout Session** (`setup_future_usage:'off_session'`, `customer_creation:'always'`, metadata `quoteId`, `purpose:'deposit'`) → `checkout.session.completed` → `handleQuoteDeposit`: mark deposit paid, store customer/PM, **materialize each `quote_item` into a `bookings` row** (+`booking_stops`), confirm, one client email. Remainder per `remainder_method`: saved card (tick or operator button), payment link (same Checkout mechanism, `purpose:'remainder'`), cash, invoice.
-
-**Day trip (Feature 7):** `/day-trips/[slug]` (static, ISR 120 s, prices live from DB) → `/book?dayTrip=<slug>` → `calculate-price` returns fixed class prices for the slug → `create-payment-intent` / `create-setup-intent` branch `tripType:'day_trip'` (server loads price from `day_trips`; unknown/inactive slug rejected). Custom tour form → `storeInquiry('custom_tour')` → existing inquiries trigger → outbox → EspoCRM Lead (zero new plumbing) → operator opens `/admin/quotes/new?inquiry=<id>`.
+1. **No cabinet route works for a native client as it stands.** `/api/driver/cabinet/*` is in `CSRF_STRICT_ORIGIN_REQUIRED` (`middleware.ts`), so a POST with no `Origin` gets 403. Build `/api/driver/v1/*` as thin bearer-token adapters over the same `lib/` functions. Do not relax the middleware and do not fake `Origin` in the app.
+2. **Reuse `driver_sessions`, not a new token system.** Same 256-bit opaque token, same sha256 hash, sent as `Authorization: Bearer`. No refresh token; sliding expiry for app sessions only.
+3. **The largest server refactor is the trip screen.** Its data assembly lives inside a server component (`app/(internal)/driver/trip/[token]/TripScreenForToken.tsx`). Extract it into a loader used by both the page and the API.
+4. **Native push plugs in under one existing function.** All five senders call `sendDriverPush(supabase, driverId, payload)`. Fan out inside it; each caller only adds a routing field to its payload.
+5. **Phase 106 in the draft mixes both releases.** Push belongs to release 1; position and the offline queue belong to release 2, which comes after Phase 107. Split it.
+6. **A staging API is for test builds, not for store review.** The reviewed binary is the production binary. Give reviewers an `is_test` demo driver on production.
+7. **The repo cannot create a database from zero.** `supabase/migrations/` starts at 038 and never creates `bookings`, `drivers`, `driver_assignments` or `pricing_globals`. Staging needs a schema dump from production.
 
 ---
 
-## Data Model Changes (migrations from 084)
+## Standard Architecture
 
-All new tables follow the repo convention: RLS enabled with deny-all policies, `REVOKE ALL … FROM anon, authenticated`, service-role access only; any `DROP+CREATE` of a SECURITY DEFINER function must re-`REVOKE … FROM PUBLIC, anon, authenticated` (documented gotcha). Migrations are applied live by the operator/orchestrator (executors have no Supabase MCP).
-
-| # | Migration | Contents |
-|---|-----------|----------|
-| 084 | `084_booking_statuses_status_log.sql` | `bookings_status_check` DROP+RECREATE adding `on_board`, `no_show` (pattern of 040/053); `booking_status_log`; `completed_at`; `CREATE OR REPLACE booking_lead_status()` (067) with new statuses; gcal trigger accepted-status list (063); panel (080) and stats (081-083) status lists |
-| 085 | `085_payment_state.sql` | `bookings` payment columns, `booking_payment_events`, `claim_due_payment_work()` (FOR UPDATE SKIP LOCKED + lease, modeled on `outbox_claim` in 064), partial index `bookings_hold_due_idx`, `pricing_globals` payment settings |
-| 086 | `086_stops_airport_wait.sql` | `booking_stops`, bookings `landing_time`/`pickup_offset_min`/`free_wait_min`/`extras_due_eur`, `pricing_globals` waiting + airport settings |
-| 087 | `087_quotes.sql` | `quotes`, `quote_items`, `quote_payments`, `bookings.quote_id/quote_item_id` |
-| 088 | `088_day_trips.sql` | `day_trips`, `bookings.day_trip_id`, `trip_type` CHECK += `day_trip` (verify live constraint first — name unverified) |
-| 089 | `089_inquiries_custom_tour.sql` | `inquiries.kind` CHECK += `custom_tour`; `lead-mapping` kind label |
-
-### bookings payment state machine (new columns, orthogonal to `status`)
+### System Overview
 
 ```
-payment_mode   text  CHECK IN ('pay_now','card_hold','cash_guarantee','link','invoice','cash','partner','quote')
-                     -- backfill: payment_intent_id NOT NULL → 'pay_now'; booking_source='gnet' → 'partner';
-                     -- manual w/o PI → 'cash'/'invoice'/'link' by existing flags. NULL = legacy, treated as pay_now.
-payment_state  text  CHECK IN ('none','setup_pending','card_saved','hold_scheduled','hold_processing',
-                               'authorized','captured','released','failed','cash_settled',
-                               'noshow_pending','noshow_charged','refunded')
-stripe_customer_id text, stripe_payment_method_id text, setup_intent_id text (partial UNIQUE with leg),
-hold_payment_intent_id text, hold_at timestamptz, hold_attempts smallint DEFAULT 0, hold_lease_until timestamptz,
-capture_before timestamptz, captured_amount_eur numeric, captured_at timestamptz, last_payment_error text
+┌──────────────────────────────┐        ┌───────────────────────────────────┐
+│ apps/driver (NEW)            │        │ Web cabinet /driver/* (UNCHANGED) │
+│ screens · secure token       │        │ server pages · cookie session     │
+│ R2: step queue · location    │        │ web push (sw.js)                  │
+└──────┬───────────────▲───────┘        └───────────┬───────────────────────┘
+       │ Bearer, JSON  │ push                       │ cookie
+┌──────▼───────────────┼────────────┐   ┌───────────▼───────────────────────┐
+│ /api/driver/v1/*  (NEW, adapters) │   │ /api/driver/cabinet/*, /trip/*    │
+└──────┬───────────────┼────────────┘   └───────────┬───────────────────────┘
+       └───────────────┼──────────────┬─────────────┘
+┌──────────────────────┼──────────────▼─────────────────────────────────────┐
+│ lib/ (shared rules): driver-cabinet/{auth,offers,rides,ride-detail,       │
+│ profile} · driver-offer · driver-trip-step · no-show · stop-marks ·       │
+│ booking-status-service · gnet-position* · driver-cabinet/push (MODIFIED:  │
+│ fans out to web + device) ────────► Expo push ─► APNs / FCM               │
+└──────────────────────────────────┬────────────────────────────────────────┘
+┌──────────────────────────────────▼────────────────────────────────────────┐
+│ Supabase: driver_sessions (+3 cols) · driver_devices (NEW) ·              │
+│ driver_push_deliveries (NEW) · driver_step_events (NEW, R2)               │
+│ RPCs unchanged: advance_booking_status · driver_mark_stop ·               │
+│ driver_position_report / _result · consume_driver_login_code              │
+└───────────────────────────────────────────────────────────────────────────┘
 ```
 
-Transition table (only `lib/payments/state.ts` may write `payment_state`; UI and routes call engine functions):
+### Component Responsibilities: new vs modified
 
-| From | To | Trigger | Actor |
-|------|----|---------|-------|
-| `none` | `setup_pending` | create-setup-intent captures unpaid row | route |
-| `setup_pending` | `card_saved` / `hold_scheduled` | `setup_intent.succeeded` (hold mode → scheduled; cash mode → card_saved) | webhook |
-| `hold_scheduled` | `hold_processing` | tick claims row (lease) | tick |
-| `hold_processing` | `authorized` | PI `requires_capture` (API response; `amount_capturable_updated` reconciles) | tick/webhook |
-| `hold_processing` | `hold_scheduled` | transient Stripe error, `hold_attempts < 3` | tick |
-| `hold_processing` | `failed` | card error / `authentication_required` | tick → link + alert |
-| `authorized` | `captured` | status → `completed` | status service / tick |
-| `authorized` | `released` | booking cancelled (PI `cancel`, 0 fee) or hold expired (`payment_intent.canceled`) | cancel / webhook |
-| `failed` | `captured` | recovery link paid (`purpose:'hold_recovery'`) | webhook |
-| `card_saved` | `noshow_pending` → `noshow_charged` | status `no_show` → operator confirms | status service / admin |
-| `card_saved` | `cash_settled` | status `completed` + operator "cash received" | admin |
-| `hold_scheduled`/`card_saved` | `released` | booking cancelled before any money moved | cancel |
-| `captured` | `refunded` | existing refund flow (`charge.refunded`) | admin/webhook |
+| Component | New / Modified | Responsibility |
+|---|---|---|
+| `apps/driver/` | NEW | The app |
+| `shared/driver-api/` | NEW | Zod request/response schemas and constants; no `@/` or `node:` imports |
+| `app/api/driver/v1/**/route.ts` | NEW | Bearer auth, rate limit, validate, call lib, JSON |
+| `lib/driver-cabinet/trip-detail.ts` | NEW (extracted) | Assemble the trip view; used by the page and v1 |
+| `lib/driver-trip-action.ts` | NEW (extracted) | The `switch` now in the progress route |
+| `lib/driver-position-handler.ts` | NEW (extracted, R2) | Body of the position route |
+| `lib/driver-push/` (or beside `push.ts`) | NEW | Device transport, delivery rows, receipts |
+| `lib/driver-cabinet/auth.ts` | MODIFIED | Add `getDriverSessionFromBearer(request)` sharing the session lookup |
+| `lib/driver-cabinet/push.ts` | MODIFIED | Fan out to web and device; VAPID absence must not disable device sends |
+| `TripScreenForToken.tsx` | MODIFIED | Becomes a renderer over the new loader |
+| `app/api/driver/trip/[token]/progress`, `position` | MODIFIED | Delegate to the extracted handlers; same behaviour |
+| `lib/rate-limit.ts` | MODIFIED | Keys for v1 routes |
+| `lib/payments/cancel.ts`, `app/api/cron/reminder-24h`, `reminder-2h` | MODIFIED | Add push where only email goes today |
+| `public/.well-known/`, `middleware.ts` matcher | NEW files / MODIFIED | Universal links / App Links |
+| `tsconfig.json`, `vitest.config.ts`, `eslint.config.mjs`, `.vercelignore` | MODIFIED | Keep `apps/` out of the web toolchain |
+| `middleware.ts` CSRF lists, web cabinet pages, `public/driver/sw.js`, SQL status writer | UNCHANGED | |
 
-`booking_payment_events` (append-only): `booking_id, kind, stripe_object_id, amount_minor, status, error_code, actor, created_at`. This is the admin payment timeline and the dispute evidence; it also makes tick runs idempotent to reason about.
+## Recommended Project Structure
 
-### Stops, airport, waiting
+```
+repo root (Next.js app, unchanged location)
+├── apps/driver/            # own package.json, lockfile, eas.json, app config
+│   ├── app/                # screens
+│   ├── src/{api,auth,push,queue,location}/
+│   └── metro.config.js     # watchFolders: ../../shared; resolve zod from the app
+├── shared/driver-api/      # contract, imported by both sides
+├── app/api/driver/v1/      # API
+└── lib/                    # rules (stay here; the app never imports lib/)
+```
 
-- `booking_stops(id, booking_id → bookings ON DELETE CASCADE, position smallint, address, lat, lng, place_id, planned_wait_min, arrived_at, departed_at, actual_wait_min, wait_fee_eur)`, `UNIQUE(booking_id, position)`. Stops are **per leg**. Quote items carry a `stops jsonb` snapshot, materialized into `booking_stops` on acceptance.
-- Today wizard stops only influence `distanceKm` (Step3Vehicle passes `intermediates` to `calculate-price`); **they are not sent to `create-payment-intent`, not persisted, and the server trusts the client `distanceKm`** (`StopItem` has a local-only `waitMinutes` stub). v5 makes `create-*-intent` and admin create re-derive distance server-side through `lib/route-distance.ts` (tolerance check or always-recompute when stops exist). The flat `EXTRA_STOP_PRICE = 20` in `lib/pricing-helpers.ts` conflicts with "price by km through all stops" and must be removed from the wizard path (keep only for the calculator widget if still wanted).
-- Waiting policy lives in `pricing_globals` (follow migration 058 + `PricingGlobals` type + `getPricingConfig` select list + `/api/admin/pricing` + `PricingForm`): `stop_free_wait_min` (15), `stop_wait_fee_eur_per_15min`, `airport_pickup_offset_min` (30), `airport_free_wait_min` (60), `payment_hold_lead_hours` (72), `auto_charge_noshow`, `deposit_default_*`.
-- Airport offset: store `landing_time` + `pickup_offset_min` + snapshot `free_wait_min` on the booking; `pickup_time/pickup_utc` stay the *final* pickup time, so reminders (24h cron, QStash 2h), Google Calendar sync, driver sheet and lead-time (12 h) validation are unchanged. Free waiting is counted from `pickup_utc`; actual wait = `on_board` log timestamp minus `max(arrival, pickup_utc)`.
-- Waiting fee is a **post-trip extra**, computed from `booking_status_log` and `booking_stops` timestamps, stored as `extras_due_eur`, and collected only by operator action (charge saved card / send payment link / add to invoice). Overcapture beyond the authorized amount is not generally available for cards, and pay-now bookings have no saved card unless `setup_future_usage` was set at checkout — so the waiting fee couples Feature 6 to Feature 1 and must not auto-charge.
+### Structure Rationale
 
-### Quotes
-
-`quotes(id, quote_number, public_token UNIQUE (>=128-bit random, base64url), status [draft|sent|viewed|accepted|deposit_paid|paid|declined|expired|cancelled], revision, client_name/email/phone/company, locale, user_id?, inquiry_id?, valid_until, total_eur, deposit_type [none|percent|fixed], deposit_value, deposit_amount_eur (frozen at send), remainder_method [saved_card|payment_link|cash|invoice], remainder_due_at, stripe_customer_id, stripe_payment_method_id, sent_at, accepted_at, created_by)`; `quote_items(id, quote_id, position, kind [transfer|hourly|daily|day_trip|custom], title, trip fields…, vehicle_class, price_eur, price_override bool, stops jsonb, day_trip_id?, booking_id?)`; `quote_payments(id, quote_id, kind [deposit|remainder|adjustment], amount_eur, method, stripe_object_id, status, paid_at)`.
-
-- Bookings are **materialized at deposit payment (or at acceptance when deposit_type=none), not at send**, so unaccepted quotes never pollute dispatch, calendar or stats. Materialized bookings get `payment_mode='quote'`, `payment_state='none'` so the per-booking hold/capture engine ignores them; money is tracked on `quote_payments`.
-- Editing after `sent` bumps `revision` and expires any open Checkout Session (`checkout.sessions.expire`); editing is locked once a deposit is paid.
-- The "deposit link" given to the client is **our own URL** (`/quote/<token>` or `/quote/<token>/pay` → 302 to a freshly minted Checkout Session), not a static Stripe Payment Link — static links go stale when the quote changes (the CR-02 problem already documented for booking links).
-
-### Day trips
-
-`day_trips(id, slug UNIQUE, active, display_order, duration_hours, distance_km, hero_image, place coordinates, e_class_eur, s_class_eur, v_class_eur, created_at, updated_at)` — same three-price-column shape as `route_prices` so the admin table/form, the `Price` MDX component pattern and `lib/live-prices.ts` pattern are cloned, not reinvented. Prose (title, summary, itinerary, FAQ, SEO meta) lives in `content/day-trips/<locale>/<slug>.json` (v3.0 decision: long-form → content files, structure/prices → DB/admin). Prices render via `lib/day-trip-prices.ts` (never typed; CLAUDE.md hard rule and pre-commit). `bookings.trip_type='day_trip'` + `day_trip_id` is recommended over reusing `transfer`, because board filters, stats-by-product, emails and GA need to tell them apart; the cost is a fan-out check of every `trip_type` switch (server-pricing, email labels, lead/panel/stats mappings) — grep before the phase.
+- **Same repo, not a separate one.** An API change, its schema and the app change land in one PR, and the existing tests and GSD phases cover both. A second repo means copied types that drift.
+- **No npm workspaces.** Workspaces would change the root lockfile and hoisting of the production site, and the Expo SDK pins its own React version while the site pins `react 19.2.3`. Keep two independent installs and one source folder of contracts. Pin the same `zod` version (`4.3.6`) on both sides. Metro resolution of `zod` from a file outside the app root is the one thing to prove in Phase 103.
+- **Isolation is mandatory in the first commit.** `tsconfig.json` includes `**/*.ts` and excludes only `node_modules`, so `next build` would type-check `apps/driver` and fail the production deploy. Add `apps` to `tsconfig.json` `exclude`, vitest `exclude`, ESLint `globalIgnores` and `.vercelignore` (never ignore `shared/`). Set a Vercel "Ignored Build Step" so app-only merges do not redeploy the site.
+- `eas.json` lives in `apps/driver/` and `eas build` runs from there (Expo monorepo build docs, LOW). Add a root `.easignore` if the upload is heavy.
 
 ---
 
-## Status Vocabulary Changes
+## 1. Driver API
 
-Current DB values: `unpaid, pending, confirmed, assigned, en_route, on_location, completed, cancelled`. Driver `trip_progress` values: `en_route, arrived, on_board, completed, no_show` (migration 061). `StatusBadge` already declares `arrived | on_board | no_show` variants.
+### Reuse or twin
 
-**Recommendation:** add `on_board` and `no_show` to `bookings.status`; do not add `arrived` (it maps to the existing `on_location`).
+All v1 paths are under `/api/driver/v1/`.
 
-| Driver step (UI label) | `trip_progress` | `bookings.status` | GNet push |
+| Today | App route | Verdict | Reused logic |
 |---|---|---|---|
-| Start driving to pickup | `en_route` | `en_route` | `EN_ROUTE` |
-| I have arrived | `arrived` | `on_location` | `ON_LOCATION` |
-| Passenger on board | `on_board` | `on_board` (NEW) | none (no GNet equivalent in `GnetStatus`) |
-| Stop reached / continue (Feature 6) | stop stamps | `on_board` (no change; stamps in `booking_stops`) | none |
-| Complete trip | `completed` | `completed` | `COMPLETE` |
-| Passenger no-show (only from `on_location`, after grace) | `no_show` | `no_show` (NEW, terminal) | LOW confidence: check GNet API before deciding; default skip |
+| `POST cabinet/request-code` | `POST auth/code` | Twin (strict Origin) | `issueLoginCode`, same two rate-limit keys |
+| `POST cabinet/verify` (sets cookie) | `POST auth/verify` returns `{token, expiresAt}` | Twin; **never sets a cookie** | `verifyLoginCode`, `createDriverSession`, same limit key |
+| `POST cabinet/sign-out` | `POST auth/sign-out` | Twin | delete by token hash |
+| `you/page.tsx` | `GET me` | New | `getDriverProfile`, `getDriverStats` |
+| `(tabs)/offers/page.tsx` | `GET offers` | New | `listLiveOffers` |
+| `POST cabinet/offers/[id]/respond` | `POST offers/[assignmentId]/respond` | Twin, plus replay | `respondToOffer` (session caller), `after(runEffects)` |
+| `(tabs)/rides/page.tsx` | `GET rides?view=&month=` | New | `loadDriverRides`, `upcomingGroups`, `pastMonthView` |
+| `rides/[assignmentId]/page.tsx` | `GET rides/[assignmentId]` | New | `resolveCabinetRide` + extracted trip loader |
+| `POST trip/[token]/progress` | `POST rides/[assignmentId]/actions` | Twin | `driverTripRequestSchema` + extracted dispatcher |
+| `POST trip/[token]/position` | `POST rides/[assignmentId]/position` (R2) | Twin | extracted handler, same RPCs |
+| `POST cabinet/help`, `trip/[token]/help` | `POST help` (optional `assignmentId`) | Twin | `buildDriverWidgetConfig`, `driverHelpWidgetEnv` |
+| `sign/[token]` page | field `nameSign` in trip detail | New field | `lib/name-sign.ts` |
+| `POST cabinet/push` | `PUT/DELETE devices` | New | section 2 |
+| none | `GET config` | New | minimum supported app version, feature flags |
+| `POST /api/driver/respond` | none | Stays email-only | |
 
-Transitions to add to `VALID_TRANSITIONS`: `on_location → on_board | no_show | cancelled`; `on_board → completed | cancelled`; `assigned → en_route | cancelled` unchanged. Admin keeps its override shortcuts (`en_route/on_location → completed`); the **driver route enforces strict order server-side** (`step === nextStepFor(currentStatus)`; replay of the already-applied step returns 200, a stale step returns 409). Add `no_show` to `TERMINAL_STATUSES` in `lib/trip-token.ts` (the trip link must die at no-show/complete).
+The three `trip/[token]` routes would accept a native POST today (protected but not strict). Still use v1: the app then never holds the permanent `trip_token`, disabling a driver cuts access on the next request (token routes do not check `cabinet_enabled`), and the web page stays free to change its contract.
 
-**Fan-out checklist (every place a status list is hard-coded) — update in ONE phase, guard with parity tests:**
-`lib/booking-transitions.ts`, `lib/trip-token.ts` (TERMINAL), DB CHECK (084), SQL `booking_lead_status()` (067) vs `lib/lead-mapping.ts` (`no_show` → `converted`, because a real booking existed; confirm with owner), `lib/customer-mapping.ts`, `lib/chatwoot-mapping.ts` (`VALUE_STATUSES`), `lib/panel-bookings.ts` + migration 080 SQL, `lib/google-calendar.ts` + 063 trigger, stats RPCs 081-083 (`status IN (…)`), `lib/gnet-client.ts` map, `components/admin/StatusBadge.tsx` + `BookingsTable` action maps, admin `KNOWN_STATUSES` + `admin_search_bookings p_status`, `statusToFlagKey` notification flags. `tests/customer-mapping-parity.test.ts` shows the established parity-test pattern; extend it to cover SQL-vs-TS lists from `lib/booking-status.ts`.
+### Trip detail loader
 
-**Revenue semantics caution:** stats and panel treat `confirmed…completed` as value-bearing. After v5 a `confirmed` card-hold or cash-guarantee booking has no money yet, and a `failed` hold has none at risk. Decide explicitly whether `/admin/stats` means "booked" or "collected" revenue, and filter on `payment_state` in the RPCs (081-083) accordingly. No-show counts as revenue only when `noshow_charged`.
+Move everything between the token lookup and the JSX of `TripScreenForToken.tsx` into `loadDriverTripView(token, { showDriverFee })`, returning the view state (`active | completed | ended`) and the `TripScreen` props. It must keep, in one place:
 
-**GNet bookings (`booking_source='gnet'`):** `payment_mode='partner'`, `payment_state='none'`; capture / hold / no-show branches must early-return. Driver-sync makes GNet pushes automatic (today only admin PATCH and first-assign push). Make the push idempotent against `gnet_bookings.last_push_status` (skip repeats) because driver retries on bad mobile networks are expected. The push logic exists twice today (PATCH, assign route) — fold both into the status service.
+- the phone gate (`loadDriverReservationContent`: numbers only from pickup minus 1 h). The app refetches at `phonesUnlockAt`;
+- the start gate (`buildTripView`), no-show availability, cash label, stops and stop marks, partner-change block;
+- `positionSharing` (`booking_source === 'gnet' && isGnetPositionEnabled()`);
+- money rules: only the driver's fee and the cash label, as formatted strings.
 
----
+Existing tests read source files as text (`tests/driver-cabinet-security.test.ts`, `tests/driver-cabinet-isolation.test.ts`). Moving selects will need them updated, and v1 must be added to their scan roots so the same column and write gates apply.
 
-## Webhook Additions (`/api/webhooks/stripe`)
+Return ISO dates, not only server labels: `pragueDayLabel` yields relative words that go stale in a cached screen.
 
-The endpoint currently handles `charge.refunded`, `payment_intent.succeeded`, `checkout.session.completed`, all with the same pattern: duplicate read-check on `stripe_processed_events` → side effect → claim after (SEC-10). Keep that pattern for every new event. Split the 1034-line file: the route keeps signature verification, idempotency and dispatch; handlers move to `lib/stripe-webhook/`.
+### Versioning
 
-| Event | New/Mod | Handler | Notes |
-|-------|---------|---------|-------|
-| `setup_intent.succeeded` | NEW | `handleSetupSucceeded` | confirm booking, store customer/PM, schedule or place hold, confirmations |
-| `setup_intent.setup_failed` | NEW | log event | no booking change; row stays `unpaid` for the abandoned queue |
-| `payment_intent.amount_capturable_updated` | NEW | `handleHoldAuthorized` | reconcile `authorized` + `capture_before` (API response already set it; webhook is the truth on retries) |
-| `payment_intent.payment_failed` | NEW | `handleOffSessionFailed` | only when `metadata.kind ∈ {hold,noshow,remainder,extras}` |
-| `payment_intent.canceled` | NEW | `handleHoldCanceled` | expiry or our own cancel; if booking still live → alert "hold expired" |
-| `payment_intent.succeeded` | MOD | route by `metadata.kind` **first** | see pitfall below |
-| `checkout.session.completed` | MOD | add `mode==='setup'` branch (payment_status is `no_payment_required`, today's guard requires `'paid'`), `purpose` router: `booking` / `hold_recovery` / `deposit` / `remainder` | admin "card guarantee link" for manual bookings uses Checkout `mode:'setup'` |
-| `charge.refunded` | MOD (light) | refund of a captured hold PI must set `payment_state='refunded'` | existing cancel logic stays |
-| `charge.dispute.created` | NEW (recommended) | operator alert | off-session/MIT charges carry higher dispute exposure |
+- `/api/driver/v1/` in the path. Inside v1, changes are additive only; the app ignores unknown fields and treats unknown enum values as "update the app".
+- `GET config` returns `minVersion`; the app sends `X-App-Version`. Ship the forced-update screen in release 1: an installed app cannot be rolled back.
+- A breaking change means `/v2` beside `/v1` until old builds are gone.
+- The contract schemas are shared, but the server still validates every request. Note that `driverTripRequestSchema` is `.strict()`: strip envelope fields (`actionId`, `ageMs`) before passing the body in.
 
-**Owner action required:** every new event type must be subscribed on the live Stripe webhook endpoint. This already bit the project once (`enable-checkout-webhook-event.mjs` exists in the repo root for exactly that). Ship an equivalent owner-run script (never commit keys) and put "subscribe events" in the phase's go-live checklist.
+### Token auth
 
----
+| Question | Recommendation |
+|---|---|
+| Token | Existing: `randomBytes(32).base64url`, only sha256 stored in `driver_sessions` |
+| Transport | `Authorization: Bearer <token>`; validate with `isDriverSessionTokenShape` |
+| Storage | `expo-secure-store` with `keychainAccessible: AFTER_FIRST_UNLOCK`. The default `WHEN_UNLOCKED` would break the locked-screen sender in R2 |
+| Expiry | Web keeps fixed 30 days. For `client='app'`, slide: when under 23 days remain, set `expires_at = now + 30 d` (at most one write a week) |
+| Refresh token | None. The token is opaque and checked in the database on every request, so a second token adds nothing |
+| Revocation | Already works: `cabinet_enabled=false` is checked per request and `app/api/admin/drivers/[id]/cabinet/route.ts` deletes sessions |
+| 401 | App returns to sign-in and keeps the R2 queue for the same driver |
 
-## Scheduler (where it lives)
+Migration (next number is 126): `driver_sessions` + `client text not null default 'web' check in ('web','app')`, `app_version text`, `last_seen_at timestamptz`.
 
-- **Endpoint:** `app/api/cron/payment-tick/route.ts`. Auth accepts EITHER the existing `CRON_SECRET` bearer check (timing-safe, copy from `reminder-24h`) OR a verified QStash signature (`Receiver`, already used in `app/api/integrations/dispatch/route.ts` and `reminder-2h`).
-- **Triggers:** (1) QStash **Schedule** every 15-30 min (primary; free plan documents 7-day max delay and a schedule allowance of 10 on most sources — one conflicting source says otherwise, verify in the Upstash console), (2) `vercel.json` daily entry as backstop (Hobby: once/day, hour-level precision). Schedule creation is an owner-run script like `setup-phase81-qstash.mjs`.
-- **Work per tick** (each step try/catch-isolated, pattern from `outbox-sweep`): (a) claim due holds via `claim_due_payment_work()` (SKIP LOCKED + lease so overlapping ticks never double-hold; Stripe idempotency key as second guard); (b) retry `completed ∧ authorized` captures; (c) watchdog: `authorized` rows with `capture_before` within 24 h → alert, and `pickup passed + 24 h ∧ not completed` → alert (an uncaptured hold silently expires and the revenue is lost); (d) `noshow_pending` reminders; (e) quote reminders / expiry (later phase); (f) `remainder_due_at` saved-card charges (later phase).
-- **Why not per-booking QStash messages:** delay cap 7 days vs bookings made months ahead; messages cannot be edited when the pickup is rescheduled (admin edits are a first-class feature, AEDIT) — a DB column `hold_at` recomputed on edit is trivially correct. **Admin edit hook:** changing pickup date/time must recompute `hold_at` (and release/replace an existing authorization if the new pickup is beyond its window).
-- **Why not the CRM outbox:** it is CRM-sync-only by design (strict key regexes, "imports no CRM code" VPS-isolation guard, PII-free ids). Payments must not depend on it, and its health page/digest would mix concerns.
+### Middleware and CSRF
 
----
+- `checkCsrf` only acts on listed prefixes. `/api/driver/v1` matches none of `/api/driver/respond`, `/api/driver/trip`, `/api/driver/cabinet`, so native POSTs with no `Origin` pass. Leave it unlisted.
+- This is safe only because v1 is **bearer-only**: it must never call `cookies()` and never set one. React Native's HTTP stack keeps cookies, so a stray `Set-Cookie` would be replayed silently. Add a source-gate test for both rules.
+- `/api/*` still passes through `updateSession`; with no Supabase cookies it changes nothing.
+- No CORS headers are needed for a native client.
 
-## Admin Layout Changes
+### Rate limits
 
-- **Shell:** `app/(internal)/admin/(dashboard)/layout.tsx` hard-codes `md:ml-[280px]` and `AdminSidebar` is a fixed 280 px aside with inline hex colors. Change to a CSS variable `--admin-sidebar-w` (280 / 72 px) on the wrapper with a margin transition; collapsed state and theme persisted in **cookies** read by the server layout (`admin_sidebar`, `admin_theme`) so there is no flash or layout shift. Collapsed mode = icon rail (lucide-react is already a dependency) + tooltip labels; mobile keeps the existing hamburger overlay.
-- **Theme:** apply `theme-light` (existing class) or a `data-admin-theme` attribute **on the admin wrapper only** — `app/(internal)/layout.tsx` renders `<html>` via shared `SiteChrome`, so never toggle the root. Add semantic admin tokens (`--status-ok/warn/danger/info` + badge bg/fg) defined for both themes, replace the 234 hex literals (top offenders: `#f87171` x52, `#CFC9C2` x35, `#F5F2EE` x25, `#4E4E56` x21, `#4ade80` x14) with tokens, and add a test that bans new hex literals in `components/admin` and `app/(internal)/admin`. Recheck `StatsChart`, `ZoneMapInner`, Modal overlays and `StatusBadge` (dark-tuned rgba backgrounds) in light.
-- **Nav items to add:** Quotes, Day trips (Bookings gets view tabs List | Board | Calendar via `?view=`, not new top-level items).
-- **Board/Calendar data:** the list endpoint is the `admin_search_bookings` RPC capped at 100/page; do not stretch it. Add `GET /api/admin/bookings/board?from&to` returning slim rows (id, ref, pickup_utc, status, payment_state, vehicle, short route, driver name, amount, flags) for a window (default −1 d … +14 d; calendar month = month range). Calendar is built in-house (CSS grid; month grid, week/day time-grid) — FullCalendar's CSS/theming weight is not worth it for three views. Use `lib/prague-date.ts` for all day boundaries; `app/(internal)/admin/(dashboard)/bookings/page.tsx` currently derives week bounds with local `Date` + `toISOString()` (UTC shift) — do not copy that into the calendar.
-- **Kanban v1:** columns `unpaid/pending | confirmed | assigned | en_route+on_location+on_board | completed (last 48 h) `; `cancelled/no_show` behind a toggle. No drag-and-drop in v1: per-card "next step" button + existing assign-driver modal, all through `advanceBookingStatus`. Dragging into `completed` would trigger a capture and into `cancelled` a release/refund — too destructive for a gesture. Add `@dnd-kit` later only for safe forward moves (new dependency, verify React 19 support first).
-- **Prerequisite refactor:** extract `BookingDetailPanel` (TripEditPanel, PaymentLinkSection, DriverAssignmentSection wiring, audit log) from `components/admin/BookingsTable.tsx` (2886 lines) so list, board and calendar share one drawer. This is the single riskiest UI refactor of the milestone; do it with its own tests before building the views.
+`checkRateLimit` **allows everything for a path that has no entry in `LIMITS`**. Every v1 route needs a key. Key signed-in routes by `sessionId`, not IP (mobile carriers put many phones behind one address). Sign-in routes keep IP + hashed email, fail-closed, sharing the cabinet's keys so the guessing budget does not double.
 
----
+### Replay safety (needed already in release 1)
 
-## i18n Impact
-
-| Surface | Locales | Work |
-|---------|---------|------|
-| Wizard Step 6 payment-mode chooser, consent copy ("a hold of €X will be placed on …", "no-show is charged in full"), error codes | 7 | new `booking.payment.*` keys in `messages/en.json` + real translations in all 6 others (CLAUDE.md rule) |
-| Terms / privacy / cancellation policy / FAQ | 7 | legal copy for off-session consent, hold, no-show charge, saved card, quote deposit — `content/pages/<locale>/…`; privacy policy must name Stripe card-on-file |
-| `/[locale]/quote/[token]` | 7 | `quote.*` namespace; locale chosen by operator and stored on the quote; `robots noindex`, no alternates, excluded from sitemap |
-| `/[locale]/day-trips`, `[slug]`, custom-tour form | 7 | `dayTrips.*` + `customTour.*` catalogs; `content/day-trips/<locale>/<slug>.json` per trip (N trips x 7 locales is the largest translation volume of the milestone); `getAlternates()` for hreflang, sitemap cluster, JSON-LD with `priceValidUntil` normalized in snapshot tests, `llms-data` entries |
-| Emails | EN today | all client emails are English-only (v3.0 debt, Backlog 999.x). Recommend localizing only the three payment-critical ones from day one (hold-failed + pay link, quote link, no-show charge notice) via an `emails.*` catalog namespace keyed on `bookings.locale`/`quotes.locale`; the rest stays EN |
-| Admin (board, calendar, quotes, day-trips admin) | EN only | `app/(internal)` is hard-coded `lang="en"`; no i18n work |
-| Driver page (single-step flow) | EN only | same; if drivers are non-English speakers this is an owner question |
-
-Translation pipeline note: the GH translate workflow is disabled while API credit is empty — batch new strings and translate in-session at the end of each phase; never run `scripts/i18n-translate.mjs --dry-run` on the repo tree. Price tokens on new public pages come from the DB helpers (no typed `€`), and `middleware.ts` matcher needs **no change** (no new static extensions) but `CSRF_PROTECTED_PREFIXES` must gain `/api/create-setup-intent` (also in `CSRF_STRICT_ORIGIN_REQUIRED`), `/api/submit-custom-tour`, `/api/quote`.
+`respondToOffer` answers `not_available` when the assignment is no longer `pending`. A lost response on "Accept" followed by a retry would tell the driver the offer is gone. In the v1 adapter: if the driver's own newest assignment already has the requested status, answer `200 {replay: true}` without re-running effects.
 
 ---
 
-## New vs Modified (explicit)
+## 2. Native push
 
-**NEW:** `lib/stripe.ts`, `lib/booking-status.ts`, `lib/booking-status-service.ts`, `lib/payments/*`, `lib/stripe-webhook/*`, `lib/checkout/compute.ts`, `lib/route-distance.ts`, `lib/stops.ts`, `lib/quotes/*`, `lib/day-trips.ts`, `lib/day-trip-prices.ts`; API: `create-setup-intent`, `cron/payment-tick`, `admin/bookings/[id]/payment/{retry-hold,send-link,charge-noshow,capture,charge-extras}`, `admin/bookings/board`, `admin/quotes` (+`[id]`, `send`), `quote/[token]/checkout`, `admin/day-trips`, `submit-custom-tour`, `driver/trip/[token]/stop`; pages: `/admin/quotes*`, `/admin/day-trips`, `/[locale]/quote/[token]`, `/[locale]/day-trips*`; components: `BookingDetailPanel`, `BookingsBoard`, `BookingsCalendar`, `PaymentPanel`, `QuoteBuilder`, `DayTripForm`, wizard `PaymentModeChooser`; tables listed above; owner scripts (webhook events, QStash schedule).
+### Tables
 
-**MODIFIED:** `app/api/create-payment-intent/route.ts` (delegates to compute module, `payment_mode`, mandatory-attempt semantics, `day_trip`, `setup_future_usage` when waiting-fee exposure), `app/api/webhooks/stripe/route.ts` (dispatcher + routing by `metadata.kind` BEFORE the `groupBookingIds`/`bookingId` branches), `app/api/admin/bookings/route.ts` (PATCH → service; GET status whitelist; POST accepts payment mode / card-guarantee link), `app/api/admin/bookings/cancel/route.ts` (**branch by `payment_state`**: no-money states → release only; `authorized` → `paymentIntents.cancel`; `captured` → existing refund. Today it refunds whenever `payment_intent_id` exists), `[id]/assign/route.ts` (shared GNet push), `[id]/payment-link/route.ts` (`purpose` metadata), `lib/stripe-payment-links.ts` (purpose, setup mode), `app/api/driver/trip/[token]/progress/route.ts` + `TripProgressClient.tsx` + trip page (single next step, stops, strict order), `lib/trip-token.ts`, `lib/booking-transitions.ts`, `components/admin/BookingsTable.tsx` (extraction, payment badges), `ManualBookingForm.tsx` / `AdminBookingWizard.tsx` (payment mode, stops), `Step6Payment.tsx` (+ `confirmSetup` path), `Step2DateTime`/`Step5Passenger` (landing time/offset), `lib/booking-store.ts` (zustand: `paymentMode`, `dayTripSlug`; stops persisted with coordinates and `waitMinutes` wired for real), `app/api/calculate-price/route.ts` (day trips, shared distance module), `lib/pricing-config.ts` + `PricingForm` + `/api/admin/pricing` (new globals), `AdminSidebar`, admin layout, `app/globals.css`, `StatusBadge`, SQL/TS status mappings (fan-out list), `lib/inquiries.ts` / `lead-mapping.ts`, `middleware.ts` (CSRF prefixes), `vercel.json`, `app/sitemap.ts`, `lib/llms-data.ts`, email templates.
+```sql
+driver_devices (
+  id uuid pk, driver_id uuid not null → drivers on delete cascade,
+  session_id uuid not null unique → driver_sessions on delete cascade,
+  platform text check in ('ios','android'), push_token text not null unique,
+  app_version text, permission text check in ('granted','denied','undetermined'),
+  last_seen_at, created_at, updated_at )          -- RLS on, no policies
 
----
-
-## Patterns to Follow
-
-### Pattern 1: Status-gated compare-and-set for every money-moving transition
-**What:** `UPDATE … SET payment_state=$to WHERE id=$id AND payment_state=$from RETURNING *`; zero rows = another actor already moved it. Same idea the repo already uses in `reconcileBookingByIdToConfirmed` (`WHERE status='unpaid'`).
-**When:** hold claim, capture, release, no-show charge, recovery.
-**Example:**
-```typescript
-// lib/payments/state.ts
-export async function transition(id: string, from: PaymentState[], to: PaymentState, patch: Partial<Row> = {}) {
-  const { data } = await supabase.from('bookings')
-    .update({ payment_state: to, ...patch })
-    .eq('id', id).in('payment_state', from).select('id').maybeSingle()
-  return Boolean(data) // false → someone else won; caller must NOT call Stripe
-}
-// Stripe call only after winning the claim, always with an idempotency key:
-// stripe.paymentIntents.create({...}, { idempotencyKey: `hold:${id}:${attempt}` })
+driver_push_deliveries (
+  id uuid pk, driver_id, device_id → driver_devices on delete set null,
+  kind text, booking_id uuid, assignment_id uuid,  -- no FK, see below
+  provider_ticket_id text, status text check in
+    ('queued','accepted','failed','provider_ok','opened'),
+  error_code text, sent_at, receipt_checked_at, opened_at )
 ```
 
-### Pattern 2: Side effect first, claim after (existing SEC-10 ordering)
-Keep it for every new webhook branch; handlers must be idempotent because a crash between effect and claim causes a Stripe retry.
+The `session_id` cascade removes the token on sign-out and on driver disable with no extra code. Sessions that merely expired are not deleted; the sender still sends (payloads carry no personal data) and the tap leads to sign-in.
 
-### Pattern 3: Metadata `kind` routing
-Every PaymentIntent/Session we create carries `kind` (`booking|hold|hold_recovery|noshow|deposit|remainder|extras`) and a *distinct* id key per kind (`holdBookingId`, `quoteId`, …). The webhook routes on `kind` before any legacy key.
+**Purge and erasure:** `gnet_test_purge_scan` (migration 122) stops on an `unknown_dependent` foreign key to `bookings` or `driver_assignments` from a table outside its list. So either keep `booking_id` / `assignment_id` without foreign keys and add the table to the purge lists by name, or add the FK and update the purge functions in the same migration. Also add both new tables to the driver-data retention note.
 
-### Pattern 4: Server-authoritative money
-Prices, deposits, hold amounts, no-show amounts, waiting fees are computed on the server from DB values at the moment of use (like `computeCombinedTotalMinor` today). Quote deposit is frozen at `sent`; client-supplied amounts are never read.
+### One sender
 
-### Pattern 5: One extracted service for status mutation
-`advanceBookingStatus()` owns validation, CAS, log, notification flags (`pricing_globals.notification_flags`), email dedupe (`logEmail`), GNet push with `last_push_status` guard, QStash reminder, payment hooks. Routes are thin adapters (auth/CSRF/zod → service).
+Keep the signature `sendDriverPush(supabase, driverId, payload) → {sent, pruned}` and its never-throws contract. Inside: `Promise.allSettled([sendWeb(...), sendDevices(...)])`. Callers keep the same call: `lib/driver-cabinet/offer-notify.ts`, `lib/gnet-partner-notify.ts` (2), `lib/fleet-release-notify.ts`, `app/api/admin/bookings/[id]/vehicle/route.ts`.
 
-### Pattern 6: Config in `pricing_globals`, content in files, structure in DB
-Hold lead, waiting fee, offsets, deposit defaults → `pricing_globals` (migration 058 pattern + `PricingGlobals` type). Day-trip prose → `content/day-trips/<locale>/`. Day-trip price/active/order → admin DB. Matches the v3.0 content/UI/data split.
+- Extend `DriverPushPayload` with `kind` and optional `assignmentId` / `bookingId` (one added line in each caller above; web push behaviour unchanged). The app routes on those, never on the web `url`.
+- Keep the D-12 rule: no passenger name, fee, reference or token on a lock screen. (The partner-cancel push body includes the booking reference today; keep it or align it deliberately.)
+- Transport: Expo Push Service with its access-token security switched on. `DeviceNotRegistered` deletes the device row, the twin of today's 404/410 prune.
+- A driver with both web push and the app gets two alerts. Accept that during beta; the driver turns the web toggle off. Do not add suppression logic that could silence the fallback.
 
----
+**Gaps in "alerts":** an office cancel (`lib/payments/cancel.ts`) and the 2 h / 24 h driver reminders (`app/api/cron/reminder-*`) send email only. Add push there.
 
-## Anti-Patterns to Avoid
+### Delivery tracking
 
-### Anti-Pattern 1: Payment meaning inside `bookings.status`
-**Why bad:** status is mirrored in 7+ SQL/TS lists, GNet, CRM leads, Google Calendar and stats; each new value requires a coordinated edit and silent `ELSE NULL` in `booking_lead_status()` stops lead sync for that status.
-**Instead:** orthogonal `payment_state`; `status` gains only the two driver-facing values that are genuinely operational.
+State honestly what each step proves (Expo docs, LOW):
 
-### Anti-Pattern 2: Hold PaymentIntent metadata containing `bookingId`
-**Why bad:** the webhook routes any PI with `meta.bookingId` to `handlePaymentLinkSucceeded`, which reconciles `unpaid → confirmed` and, finding a `confirmed` row, fires the CR-02 "untracked capture" alert on every capture.
-**Instead:** `kind` + `holdBookingId`, routed first; recovery links carry `purpose:'hold_recovery'` and flip `failed → captured`.
+| Status | Proves |
+|---|---|
+| `accepted` (ticket) | Expo took the message |
+| `provider_ok` (receipt, about 15 min later, gone after 24 h) | APNs or FCM took it, **not** that the phone got it |
+| `opened` (app calls `POST v1/notifications/[id]/ack`) | The driver reacted |
 
-### Anti-Pattern 3: Setting `payment_intent_id` at hold time
-**Why bad:** cancel route would try `refunds.create` on an uncaptured PI (Stripe error → 502); stats/panel/erasure treat it as paid.
-**Instead:** `hold_payment_intent_id` until capture; cancel branches on `payment_state`.
+For the office, the useful signal is "has the driver seen this offer": record when `GET offers` first returns an assignment, or on `opened`. Email remains the guaranteed channel.
 
-### Anti-Pattern 4: Driver route touching `bookings` directly
-**Why bad:** skips emails, GNet, capture, audit; races with admin edits.
-**Instead:** only through `advanceBookingStatus`; rewrite the DTRIP-04 structural grep gates in `tests/driver-trip-progress.test.ts` / `tests/driver-trip.test.ts` to assert the *new* invariant (driver route imports the service, never `supabase.from('bookings').update`).
-
-### Anti-Pattern 5: Auto-charging the customer on a driver signal
-**Why bad:** a mis-tapped `no_show` or `completed` becomes an irreversible 100% charge or capture.
-**Instead:** confirmation dialog on the final driver step, server-side grace time for `no_show` (config, default 30 min after pickup), operator-confirmed no-show charge, capture retried by tick not by hand.
-
-### Anti-Pattern 6: Payments or quotes in the CRM outbox
-See Scheduler. Also: EspoCRM/Chatwoot never write bookings (v4.0 import-closure guard tests); quote status may later be mirrored *to* CRM through a new `sync.quote` outbox key, but v5 should not depend on it.
-
-### Anti-Pattern 7: Trusting client `distanceKm` once stops exist
-Re-derive server-side; otherwise stops become a free price-tamper vector.
+Receipts: schedule a delayed QStash call (the pattern in `lib/qstash.ts`) to a new secret-protected `/api/cron/push-receipts`, with a daily sweep as backstop (Vercel crons here are daily).
 
 ---
 
-## Scalability Considerations
+## 3. Position (release 2)
 
-| Concern | Today (~dozens bookings/day) | 10x | Note |
-|---------|------------------------------|-----|------|
-| Hold tick | one indexed scan, handful of rows | still one scan; `claim … LIMIT 50` per tick | partial index on `hold_at` where state='hold_scheduled' |
-| Stripe API rate | negligible | negligible | sequential per tick; idempotency keys make retries safe |
-| Webhook volume | ~3 events/booking | ~6-8 events/booking | already idempotent via `stripe_processed_events` |
-| Board/calendar | window-bounded slim query | same | never load unbounded; index on `pickup_utc` exists via RPC usage — confirm for the new query |
-| Vercel Hobby CPU | daily crons only | tick endpoint must be cheap (no-op when nothing is due) | 15-30 min tick = 48-96 invocations/day; keep the no-work path to one query |
-| QStash free budget | 1,000 msg/day | schedule uses ~96/day | shared with outbox + reminders; watch combined use |
+**Reuse the rules completely; add only an entry point.** `driver_position_report` still decides identity, window and pacing, and `relayPosition` still runs in `after()`. The v1 route reads the assignment by `(id, session driver_id)`, takes its `trip_token` server-side and calls the extracted handler. Constants and `positionBodySchema` move to (or are re-exported from) `shared/driver-api/`. No migration.
 
----
+Rules the background sender must honour (`lib/gnet-position-rules.ts`):
 
-## Suggested Build Order (with dependencies)
+- only when `positionSharing` is true: partner (GNet) trips, `en_route` or `on_location`. Site bookings are never tracked;
+- send the newest fix only, at most every 30 s plus jitter; `ageMs` at most 60 000; accuracy at most 1000 m. **Never queue or batch positions**;
+- iOS has no time interval in `expo-location`, so throttle in the task; a standing car may produce no events;
+- `closed` / `unavailable` stop the watch; report `denied` / `unavailable` state as the web hook does.
 
-| # | Phase (proposed number) | Features | Depends on | Why here |
-|---|-------------------------|----------|------------|----------|
-| 1 | **86 Admin shell** — collapsible sidebar, light theme, hex→token codemod + lint ban | 4 (part) | none | Touches 33 admin files mechanically; doing it first avoids merge conflicts with every later admin change and stops new screens (quotes, day-trips, board, calendar) from adding hex debt. Small, shippable, low risk. |
-| 2 | **87 Status vocabulary + status service + driver sync** | 5 | 1 not required, but BookingsTable edits are cleaner after 1 | Foundation for capture/no-show triggers. Do the fan-out edits (SQL fns, mappings, parity tests) once. Behavior-preserving extraction of PATCH first (tests), then statuses, then driver single-step flow, GNet idempotent push, rewrite DTRIP-04 gates, update PROJECT.md Key Decisions. Migration 084. |
-| 3 | **88 Payments: card-on-file, hold, capture, cash guarantee** | 1, 2 | 2 (completed/no_show hooks, status log) | Highest value and highest risk; everything after reuses its customer/PM/off-session machinery. Includes `lib/stripe.ts` consolidation, compute-module extraction, setup-intent route, webhook split + new events, tick endpoint + QStash schedule, cancel route branching, admin payment panel + actions, alerts, localized payment emails + legal copy (7 locales). Migration 085. Owner scripts: webhook events, QStash schedule. **Test-mode verification caveat:** `.env.local` Stripe key is a dead placeholder — verification of live Stripe flows must be done through owner-run scripts / a real test key, plan for it. |
-| 4 | **89 Dispatch views** — extract `BookingDetailPanel`, board, calendar, payment badges | 4 (rest) | 2, 3 (new statuses, payment_state to display), 1 (tokens) | Cards need the final vocabulary and payment badges; extraction refactor is isolated here. |
-| 5 | **90 Multi-stop + airport offset + waiting fees** | 6 | 2 (status log timestamps), 3 (saved card for extras charge), 4 optional | Needs `booking_status_log`, driver stop steps, server distance verification; migration 086. Also fixes the pre-existing "client-trusted distanceKm" gap. |
-| 6 | **91 Quotes** | 3 | 3 (customer/PM, off-session, purposes), 5 (stops semantics in items), 1 (admin tokens) | Bundles trips; deposit + remainder reuse the payment engine; `quote_items.kind='day_trip'` is added once day trips exist (nullable FK later). Migration 087. |
-| 7 | **92 Day trips + custom tour** | 7 | 3 (payment modes), 6 (quote link reply), i18n | Last because it carries the biggest 7-locale translation batch, benefits from every payment mode, and the custom-tour → quote loop needs quotes. Public catalogue/pages/booking can ship before the quote loop if schedule slips (catalogue+booking have no quote dependency). Migrations 088-089. |
-
-Parallelism: phases 4 and 5 can swap or overlap (different files) once 3 is done. Phase 1 can overlap phase 2's *design/research* but not its code (BookingsTable conflicts).
-
-**Research flags for phases:**
-- Phase 3 (payments): needs deeper research and Stripe test-mode access — hold window per card brand, 3DS/off-session decline recovery UX, Customer dedupe for guests, consent wording (legal), SetupIntent + Elements `confirmSetup` behavior in the existing PaymentElement, Link/wallet payment methods interaction with `payment_method_types:['card']`.
-- Phase 2: GNet no-show/on-board mapping (LOW) — read the GNet provider API doc/ask partner before deciding.
-- Phase 5: Google Routes behavior with many intermediates + airport detection (`isNearAirport` uses a 0.027° box) for the offset rule; waiting-fee collection policy (owner).
-- Phase 6: invoice remainder method flow (today invoices are manual HTML→Chrome→PDF scripts) — decide minimal viable "invoice" (record + email) vs automation.
-- Phase 7: JSON-LD type for day trips (TouristTrip vs Product+Offer), sitemap/llms integration, image assets (modern Mercedes-only rule for any generated visuals).
-- Phases 1, 4: standard patterns, unlikely to need research (theme remap, in-house calendar grid).
+**Likely no "Always" permission needed.** `expo-location` `startLocationUpdatesAsync` checks only foreground permission on iOS, and skips the background check on Android when a `foregroundService` option is given (module sources, LOW). Start it from the "On my way" tap while the app is visible, stop it when the window closes, show the iOS indicator and the Android notification, and keep `ACCESS_BACKGROUND_LOCATION` out of the manifest. Google then asks for a foreground-service-type declaration with a demo video instead of the background-location review (Play help, LOW). This would remove most of the reason for the schedule risk; prove it on real phones in the first release 2 spike before relying on it. Limits: iOS updates stop if the user swipes the app away; Android vendors differ.
 
 ---
 
-## Open Decisions for the Owner (surface in requirements)
+## 4. Offline step queue (release 2)
 
-1. Hold lead default 72 h instead of "~5 days" (Visa MIT window) — confirm.
-2. No-show charge: operator-confirmed (recommended) vs automatic.
-3. `no_show` lead status (`converted` vs `dead`) and whether stats count it as revenue only when charged.
-4. Stats meaning: booked vs collected revenue once unpaid-but-confirmed holds exist.
-5. Whether to localize payment-critical client emails now.
-6. Driver UI language (EN only today).
-7. Kanban drag-and-drop: defer (recommended).
-8. Waiting fee collection: operator-approved charge (recommended) vs automatic.
+### What the server already guarantees
+
+`driverTripStep` is idempotent by state: if `booking.status` already equals the step's target it answers `200 {replay: true}`. Otherwise only the one next step is accepted, then written by compare-and-set through `advance_booking_status`. Stop marks, cash confirm, no-show request and partner "Seen" are replay-safe too. **Do not add a second idempotency mechanism into the status writer.**
+
+### Queue rules
+
+- One persistent FIFO per assignment, one request in flight, next only after a definite answer.
+- `200` (including replay): drop. Network, `408`, `429`, `5xx`: keep, back off. `401`: hold, sign in, resume only for the same driver.
+- `409 step_conflict`: take the server's `status`; drop queued steps already at or behind it, show "the office updated this trip", continue with the rest only if the next one is now valid.
+- `400 invalid_token` / not available (reassigned, cancelled, declined): drop the whole queue for that assignment and say so.
+- `409 too_early`: drop and show the unlock time.
+- Each entry carries `actionId` (UUID) and `ageMs` (elapsed since the tap, computed by the app; never send the phone's clock, the same rule as positions).
+
+### The timestamp problem (owner decision)
+
+Times are stamped by the server at **sync**: `completed_at`, the status log, stop marks (`driver_mark_stop` has no time parameter on purpose), no-show countdown from arrival, GNet status times. Recommendation: keep authoritative times as they are and record `received_at - ageMs` as evidence in a new `driver_step_events(action_id pk, assignment_id, action, age_ms, received_at, outcome)` table shown to the office. Do not let a phone-supplied time drive fees. Same purge-list note as section 2.
+
+### Interactions
+
+- While a step is queued, the server still shows the old status, so a position request answers `closed`. The app must **not** stop location on `closed` while that assignment has queued steps; pause sending, flush, then resume.
+- Flush from: connectivity restored, app foreground, and the location task while a trip is running.
+- A burst of four steps at reconnect is within the 20/min limit; key that limit by session.
+- An office rollback of a status can let an older queued step apply again. Cap queue age (for example 12 h) and show the office the `ageMs` evidence.
+- Offline reading needs a cached trip view (including the name sign text). Wipe it on sign-out and reassignment. Phones are absent until the server releases them.
 
 ---
+
+## 5. Where the code lives
+
+`apps/driver` in this repo, contracts in `shared/driver-api/` (see Project Structure). The app imports only from `shared/`, never from `lib/` (which pulls in `server-only` code, `next/headers` and the service client). The server imports `@/shared/driver-api`.
+
+---
+
+## 6. Environments
+
+| Environment | API | Database | Used by |
+|---|---|---|---|
+| dev | local `preview_start` or staging | staging | simulator, dev builds |
+| staging | second Vercel project on a stable domain | second Supabase project | internal test builds, destructive tests |
+| production | rideprestigo.com | production | beta with real drivers, **store review**, release |
+
+**Staging build-up**
+- Schema: `supabase db dump` (schema only) from production as the baseline, then seed `pricing_globals` and fixtures. Include storage buckets and check triggers. The calendar trigger returns early when its Vault secrets are absent (migration 063); leave them and the outbox-kick secrets unset, and confirm the outbox kick behaves the same.
+- Vercel: custom environments need Pro; a second project tracking a `staging` branch works on any plan. Preview deployments are unsuitable (they fail here for missing Supabase env, and deployment protection would block the app).
+- Env: separate Upstash, QStash and VAPID; Resend restricted to team addresses; no GNet, live Stripe or EspoCRM/Chatwoot credentials.
+- Supabase Free allows two active projects and pauses an idle one after about a week (LOW). Confirm which plan production is on.
+
+**Demo driver for reviewers (on production)**
+- `drivers.is_test = true`, `cabinet_enabled = true`. Phase 100 already guarantees a test driver takes only test bookings and test trips stay out of statistics and the office calendar.
+- The reviewer cannot read the mailbox that gets the code. Add a fixed code from env (`DRIVER_DEMO_EMAIL`, `DRIVER_DEMO_CODE`), accepted only when the driver row is `is_test`, constant-time compare, existing fail-closed limits, off when unset. Ship it as a `security:` change.
+- Test bookings today come from GNet test senders. Add a small seeder (cron or script) that keeps a live offer, an accepted ride with pickup about an hour ahead (the start gate locks "On my way" earlier) and a past ride, and recreates them after a reviewer finishes.
+- Verify which side effects a test booking still triggers (client email, CRM sync, payment engine) before review, and use internal addresses with no payment data.
+- Apple asks for working demo access and a live backend (guideline 2.1, LOW).
+
+**Distribution flag for the roadmap:** a public App Store app meant only for one company's drivers risks rejection under guideline 3.2. Plan **unlisted distribution** (submit for review with a note, then file Apple's request form). Beta or prerelease builds are refused, and anyone with the link can install, which the invite-only sign-in already covers (LOW).
+
+---
+
+## Data Flow
+
+### Key Data Flows
+
+1. **Sign-in:** `auth/code` → email → `auth/verify` → token in secure store → `PUT devices` with push token.
+2. **Offer:** admin assign → `notifyCabinetDriverOfOffer` → email + `sendDriverPush` → web and device → tap → app routes by `kind` → `GET offers` → respond → `runEffects` (unchanged emails).
+3. **Step:** tap → `POST rides/[id]/actions` → `driverTripStep` → `advance_booking_status` → `trip_progress` mirror, GNet push, emails as today.
+4. **Step offline (R2):** tap → local queue → later the same route with `ageMs` → same writer, plus a `driver_step_events` row.
+5. **Position (R2):** location task → `rides/[id]/position` → `driver_position_report` → `after(relayPosition)`.
+
+The one new behaviour in the data model is that a driver's identity now arrives two ways (cookie, bearer) into one session table. No booking-status flow changes.
+
+---
+
+## Architectural Patterns
+
+### Pattern 1: Two thin adapters, one rule set
+
+**What:** web route and v1 route differ only in authentication, addressing and envelope; both call one `lib/` function. `respondToOffer` already does this with `caller.kind`.
+**Trade-offs:** a few extracted files now; no drift later.
+
+```typescript
+export async function POST(request: Request, ctx: { params: Promise<{ assignmentId: string }> }) {
+  const session = await getDriverSessionFromBearer(request)   // never cookies()
+  if (!session) return json({ error: 'unauthorized' }, 401)
+  // rate limit by session.sessionId (key must exist in LIMITS)
+  // load assignment by (assignmentId, session.driverId), then the SAME driverTripStep / markStop / ...
+}
+```
+
+### Pattern 2: Server decides, app renders
+
+**What:** gates (start time, phone visibility, no-show, position window, money) are evaluated on the server and sent as facts (`unlocksAt`, `phonesUnlockAt`, `positionSharing`, formatted labels).
+**Why:** a store app updates slowly; a rule changed on the server takes effect at once.
+
+### Pattern 3: Retry-safe by state, not by key
+
+**What:** every write answers success when the desired state already holds. `actionId` is for evidence and logs only.
+
+## Scaling Considerations
+
+A few dozen drivers; load is not the constraint. What breaks first:
+
+1. **Database headroom** (production has hung on memory before): keep list endpoints to the existing queries, poll no faster than the web cabinet's 30 s, refetch on push and foreground.
+2. **Position writes** in R2: one gate call per driver per 30 s plus two reads in v1. Fine at this size.
+3. **Shared IP limits:** solved by session-keyed limits.
+
+## Anti-Patterns
+
+| Anti-pattern | Why wrong | Instead |
+|---|---|---|
+| Wrapping `/driver` in a WebView | Apple 4.2 minimum functionality; no native token or queue | Native screens over v1 (WebView for help chat only) |
+| Adding v1 to the CSRF lists, or letting v1 accept the cookie | Breaks native, or opens CSRF | Bearer only, unlisted |
+| App talking to Supabase directly | All rules and RLS posture assume the service-role server | v1 only |
+| Trip token as the app's key | Permanent link, no revocation by session | `assignmentId` + bearer |
+| Syncing statuses by writing the latest status | Skips steps, emails, GNet order | Replay each step in order |
+| A second status writer for offline sync | Breaks the single-writer invariant | `advance_booking_status` via `driverTripStep` |
+| npm workspaces "for type sharing" | Changes the production install | Plain `shared/` folder |
+
+## Integration Points
+
+### External Services
+
+| Service | Pattern | Notes |
+|---|---|---|
+| Expo Push → APNs/FCM | Server-side send + receipts | Access token in env; new credentials for both stores |
+| QStash | Delayed receipts check | Existing pattern |
+| Chatwoot | WebView of the chat with the HMAC identity from `POST help` | `/driver/trip/help` reads config from `sessionStorage`, so a WebView must inject it, or use Chatwoot's React Native widget. Spike in Phase 103 (LOW) |
+| Google / Waze navigation | Reuse `lib/driver-nav-url.ts` URLs (move to `shared/`) | |
+| Maps in the app | Separate keys restricted to bundle id / package | Do not reuse the web key |
+
+### Universal links (recommended for release 1)
+
+Offer emails link to `/driver/offers`; with links set up they open the app, and the web cabinet still serves anyone without it. Files go in `public/.well-known/`. **The current matcher excludes `.txt` but not `.json`, and `apple-app-site-association` has no extension**, so both files would fall into locale routing and 404. Exclude `.well-known/` in `middleware.ts` and extend `tests/middleware-matcher.test.ts`. Claim only `/driver/offers` and `/driver/rides*`, not the police-presentable `/driver/trip/[token]` or `/driver/sign/[token]`.
+
+---
+
+## 7. Suggested build order
+
+| Order | Phase | Contents | Depends on |
+|---|---|---|---|
+| 1 | **103** Accounts and foundation | Store account checks, distribution decision (unlisted); `apps/driver` **with repo isolation in the same commit**; `shared/driver-api` + Metro proof; staging (schema dump); signed builds, crash reporting; spikes: push token on a real phone, help chat in WebView | none |
+| 2 | **104** Driver API | Migration 126 (session columns, `driver_devices`); bearer auth; reads (trip-loader extraction first, under existing tests); writes with replay; `config` + minimum version; rate-limit keys; demo-code sign-in; source-gate tests; web cabinet regression check | 103 (contract folder, staging) |
+| 3 | **105** App core | Sign-in, offers, rides, trip screen and actions, navigation, name sign, help chat, forced update, universal links | 104; can start on auth + contract while reads finish |
+| 4 | **106** Alerts (release 1 only) | Device registration, fan-out in `sendDriverPush`, deliveries + receipts, tap routing, ack, missing pushes (office cancel, reminders) | 104 (devices), 105 (routing). Server half can run beside 105 |
+| 5 | **107** Beta, review, release 1 | Demo seeder, real-driver test builds 1 to 2 weeks before submission, privacy forms, unlisted request, submission (target early March 2027), release | 105, 106 |
+| 6 | **Release 2** (split out of the draft's 106; roadmapper numbers it) | Spike: foreground-only location with locked screen; v1 position; step queue, `driver_step_events`, cached trip view; store declarations; update | 107 approved; owner decision on offline timestamps |
+
+**Ordering rationale**
+- The isolation edits come first because without them the next merge to `main` can fail the production build.
+- The API precedes screens: it is the only hard dependency of everything else, and the trip-loader extraction carries the most regression risk for the web cabinet.
+- Push follows core because tap routing needs screens, but push credentials are proved in 103 so they do not surprise the schedule.
+- v8.0 starts at the first submission, so release 2 will compete with it. Plan it as a small, separate phase.
+
+**Needs deeper research at planning time:** 103 (distribution, staging, Metro), 104 (side effects of test bookings), 106 (Expo receipts and Android channels), release 2 (location permissions and Play declaration on real devices).
+
+## Open questions
+
+- Which Supabase and Vercel plans are active? It decides how staging is built.
+- Does a test booking's status change still send client email or CRM sync? Not traced here.
+- Offline step times: evidence only (recommended), or should any of them count for waiting and no-show?
 
 ## Sources
 
-- Repo source read for this document (HIGH): `app/api/create-payment-intent/route.ts`, `app/api/webhooks/stripe/route.ts`, `lib/stripe-payment-links.ts`, `app/api/admin/bookings/route.ts` (PATCH/GET), `app/api/admin/bookings/cancel/route.ts`, `app/api/admin/bookings/[id]/assign/route.ts`, `app/api/driver/trip/[token]/progress/route.ts`, `lib/trip-token.ts`, `lib/booking-transitions.ts`, `lib/gnet-client.ts`, `lib/outbox.ts`, `app/api/cron/*`, `lib/qstash.ts`, `lib/supabase.ts`, `lib/pricing-config.ts`, `lib/server-pricing.ts`, `app/api/calculate-price/route.ts`, `lib/booking-store.ts`, `components/admin/{AdminSidebar,BookingsTable,StatusBadge}.tsx`, admin layout, `app/globals.css` (`.theme-light`), `middleware.ts`, migrations 039/040/053/056/058/061/063/064/065/067/069/080/081, `vercel.json`, `.planning/PROJECT.md`, `CLAUDE.md`.
-- Stripe: "Place a hold on a payment method" — https://docs.stripe.com/payments/place-a-hold-on-a-payment-method (HIGH; authorization windows table: Visa MIT 5 days / exact 4 d 18 h, others 7 days; capture-before-expiry; partial capture; cancel to release; `amount_capturable_updated`).
-- Stripe: "Save a customer's payment method without making a payment" (Setup Intents API) — https://docs.stripe.com/payments/save-and-reuse?payment-ui=elements (HIGH; SCA up-front authentication, `off_session:true`, `authentication_required` recovery by bringing the customer back on-session).
-- Vercel cron limits — https://vercel.com/docs/cron-jobs/usage-and-pricing (MEDIUM; Hobby once per day, hourly precision; third-party pages conflict on job-count limit).
-- Upstash QStash pricing/delay — https://upstash.com/qstash/pricing and https://upstash.com/docs/qstash/features/delay (MEDIUM; free plan 7-day max delay corroborated by in-repo `MAX_DELAY_SECONDS`; active-schedule count conflicting across sources — verify in console).
+**Codebase (HIGH):** `middleware.ts`; `lib/driver-cabinet/{auth,offers,rides,ride-detail,profile,push,offer-notify}.ts`; `lib/{driver-offer,driver-trip-step,booking-status-service,trip-token,name-sign,rate-limit,gnet-position,gnet-position-rules,gnet-test-flag,stop-marks,no-show}.ts`; `app/api/driver/**`; `app/(internal)/driver/**`; `public/driver/sw.js`; migrations 063, 084, 100, 115, 121, 122, 123; `tsconfig.json`, `vitest.config.ts`, `.vercelignore`; driver-cabinet tests.
+
+**External (LOW per the confidence seam):**
+- https://docs.expo.dev/push-notifications/sending-notifications/
+- https://docs.expo.dev/versions/latest/sdk/securestore/
+- https://docs.expo.dev/versions/latest/sdk/location/
+- https://docs.expo.dev/build-reference/build-with-monorepos/
+- https://github.com/expo/expo (expo-location `LocationModule.kt`, `LocationModule.swift`)
+- https://developer.apple.com/app-store/review/guidelines/
+- https://developer.apple.com/support/unlisted-app-distribution
+- https://support.google.com/googleplay/android-developer/answer/13392821
+- https://supabase.com/docs/guides/platform/billing-faq
+- https://supabase.com/docs/guides/platform/free-project-pausing
+- https://vercel.com/docs/deployments/environments
+
+---
+*Architecture research for: Prestigo v7.0 driver app*
+*Researched: 2026-12-25*

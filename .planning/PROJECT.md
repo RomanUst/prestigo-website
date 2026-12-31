@@ -27,9 +27,21 @@ v2.2 (2026-09-02) delivered dispatcher and driver tooling (future-first admin li
 
 </details>
 
-## Next Milestone
+## Current Milestone: v7.0 Mobile App (App Store + Google Play)
 
-Not defined yet. To be set with the owner through `/gsd-new-milestone`.
+**Goal:** Drivers install Prestigo from the App Store and Google Play and run every trip in it, with alerts and position that keep working when the phone is locked.
+
+**Target features:**
+- A driver app for iOS and Android, built on the Phase 94 driver cabinet (the web cabinet stays as the fallback)
+- A versioned, token-authenticated driver API (the cabinet's lists are server-rendered pages today)
+- Parity with the cabinet: sign-in, offers, rides, trip steps, navigation, name sign, help chat
+- Native push alerts with delivery tracking
+- Two releases (owner, 2026-12-21): release 1 without background position, so Google's separate background-location review cannot delay the first approval; release 2 adds position with the screen locked and steps queued offline, as an update
+- Store listing, privacy forms, beta with real drivers, approval and release on both stores
+
+**Owner facts and decisions (2026-12-21 conversation, confirmed 2026-12-25):** the first app is the driver app, a client booking app is a later, separate decision; developer accounts exist at both Apple and Google and both are organisation accounts of the company; target for the first submission is early March 2027; v8.0 Events starts as soon as the first version is submitted and does not wait for approval.
+
+**Next after this:** v8.0 Events: Fleet Coordination for Conferences (draft scope in `milestones/v8.0-DRAFT-CONTEXT.md`; a request for an event with 140 guests at the end of May 2027).
 
 ## Requirements
 
@@ -239,4 +251,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-25 after v6.0 milestone (override close)*
+*Last updated: 2026-12-25 at the start of the v7.0 milestone*

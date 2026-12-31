@@ -1,222 +1,323 @@
-# Technology Stack — v5.0 Payments, Quotes & Day Trips
+# Stack Research
 
-**Project:** Prestigo (rideprestigo.com)
-**Milestone:** v5.0 (subsequent milestone; additions/changes only)
-**Researched:** 2026-11-02
-**Overall confidence:** HIGH for Stripe / Vercel / QStash / Google Routes (read from official docs on 2026-11-02); MEDIUM for build-vs-buy UI judgements (opinion, backed by the repo's actual styling code).
+**Domain:** Store-published driver app (iOS + Android) on top of the existing Next.js / Supabase product
+**Milestone:** v7.0 Mobile App (additions only)
+**Researched:** 2026-12-25 (all versions and store pages below were checked on this date)
+**Confidence:** HIGH for versions (npm registry) and store rules (Apple/Google pages); MEDIUM for locked-screen position and shared-folder setup until proven on real devices
 
-## Headline
+How to read the confidence marks: HIGH = official page or package source read today; MEDIUM = official but incomplete, or my design judgement; LOW = community report or memory. Web pages were read through a fetch tool that extracts text, so re-check any quote at the source before pasting it into a store form. (The GSD `classify-confidence` seam returns LOW for every web provider, so these marks are by source type. Context7 was not available to this agent.)
 
-v5.0 needs **zero new runtime npm dependencies**. Everything required is already installed (`stripe` 21.0.1, `@stripe/stripe-js` 9, `@stripe/react-stripe-js` 6, `@upstash/qstash` 2.10, Routes API via plain `fetch`, `.theme-light` CSS in `app/globals.css`). The work is new Stripe *flows*, one new cron route, a theme toggle, and hand-built kanban/calendar views. Every "add a library" instinct below is rejected with a reason.
+## Recommendation
 
-## Critical Findings (read before roadmapping)
+**Build a new Expo (React Native) app in a standalone `mobile/` folder of this repo. Do not wrap the web cabinet with Capacitor.**
 
-### CF-1 — The "hold ~5 days before the trip" plan breaks on Visa (HIGH, Stripe docs)
+Why (HIGH unless marked):
 
-Authorization validity for **online card payments** (source: docs.stripe.com/payments/place-a-hold-on-a-payment-method):
+1. **The cabinet cannot be bundled.** Its lists are server-rendered pages reading a cookie. Capacitor ships a static `webDir`; loading the live site via `server.url` is documented as "not intended for use in production". So Capacitor also needs a JSON API and a rewritten client UI, which removes its only advantage.
+2. **Review risk.** Apple 4.2: "Your app should include features, content, and UI that elevate it beyond a repackaged website." A remote-URL wrapper of the cabinet is the textbook case. A native UI with native push, secure sign-in, offline name sign and trip tracking is not (MEDIUM: review is a human judgement).
+3. **Offline and locked screen.** Release 2 needs a local queue and position with the screen off. In a WebView, Android throttles HTTP from the background after about 5 minutes (documented by the Capacitor background-geolocation plugin), so both would have to be written natively anyway.
+4. **Team fit.** TypeScript and React, cloud builds, no Xcode or Android Studio project to maintain by hand.
 
-| Brand | Merchant-initiated (off_session, our scheduled hold) | Customer-initiated (customer present, 3DS) |
-|-------|------|------|
-| Visa | **5 days (really 4 d 18 h)** | 7 days |
-| Mastercard / Amex / Discover | 7 days | 7 days |
+## Three findings that affect the roadmap
 
-A hold placed off-session at T-5d on a Visa card **expires before pickup**; capture-on-completion then fails (PaymentIntent goes `canceled`, funds released). Stripe also states MIT/CIT classification is by network signals, not just `off_session`, so you cannot rely on getting the 7-day CIT window.
+### F-1. Release 2 probably does not need "background location" permission at all (MEDIUM-HIGH)
 
-**Do instead (roadmap-level decisions):**
-1. Make the hold lead time a **config value (`hold_lead_hours`), default 72 h** (T-3d). 72 h + trip day stays inside 4 d 18 h for same-day trips. Never default to 120 h.
-2. **Capture must never assume the hold survived.** Capture job: `retrieve PI` → if `requires_capture` → `capture`; else (canceled/expired) → create a **new off_session, `confirm: true`, automatic-capture PaymentIntent** with the saved card for the same amount (the SetupIntent mandate covers this); if that fails → payment link + operator alert. Listen for `charge.expired` / `payment_intent.canceled` and flag the booking.
-3. **Hybrid shortcut (recommended):** if pickup is ≤ ~6 days away at checkout, skip the SetupIntent-then-hold dance and place a **customer-present manual-capture PaymentIntent immediately** (`capture_method: 'manual'`, 3DS now, 7-day CIT window, liability shift). Use SetupIntent + scheduled hold only for far-out bookings. Same DB state machine, fewer failed off-session holds.
-4. **Multi-day quotes must not hold the full amount for the whole stay.** A hold cannot outlive 4d18h/7d. Quotes use deposit (charged) + per-day or remainder charge, not one long hold.
+Start position tracking from the driver's "On the way" tap, as a trip-scoped foreground service, and stop it at trip end. Then:
 
-### CF-2 — Extended and incremental authorization: do NOT plan around them (HIGH, Stripe docs)
+- **Android:** a location foreground service started while the app is visible keeps access with only "while in use" permission. Do **not** declare `ACCESS_BACKGROUND_LOCATION`. `expo-location` source (58.0.24, `LocationModule.kt`) says so explicitly: a user-initiated foreground service "does NOT require the background location permission".
+- **iOS:** "When In Use" plus the `location` background mode is enough; the blue indicator shows. Same source on iOS only checks foreground permission.
+- **Still required:** Google Play's foreground-service declaration (App content) with a description, user impact, a demo video and use case "Navigation" (its own example: ride tracking for a rideshare app). Apple review notes explaining the background mode (2.5.4).
+- **Conflict to resolve on devices:** Expo's documentation page says iOS background location needs "Always"; the package source and Apple's Core Location material indicate When In Use suffices for a session started in the foreground. Prove it in the first phase on one real iPhone and two Android phones.
+- **Limits:** tracking cannot be started from a push while the app is closed, and it stops if the driver swipes the app away (iOS) or a vendor battery killer ends it (some Android). Keep the dispatcher's "no position" signal.
 
-- **Extended authorization (up to 30 days):** `payment_method_options[card][request_extended_authorization]=if_available` + `capture_method: manual`. No regional restriction, so it is "available in CZ/EU", **but**: Visa/MC/Amex/Discover only; **IC+ pricing only** (blended pricing must contact Stripe support); for Visa in non-lodging/rental categories (taxi/limo is "all other") it carries **+0.08 % fee** and applies **only to customer-initiated transactions, not MIT**; Discover removed taxicabs/limousines in Sept 2023; Stripe notes many networks intend extended windows for *unknown final amounts* (our amount is known, compliance grey zone). Verdict: it cannot fix CF-1 for the off-session hold. Optionally pass `if_available` on the CIT path and read `charge.payment_method_details.card.capture_before` — never assume.
-- **Incremental authorization:** also **IC+ only**; Discover limited; irrelevant because amounts are fixed at booking time (extras/waiting fees are charged at capture via `amount_to_capture` ≤ authorized, or by a second off-session charge). Do not integrate.
-- **Overcapture** (capturing more than authorized) is a separate Stripe feature with its own eligibility; waiting-time fees above the hold should be a **second off-session charge**, not overcapture.
-- Always read `latest_charge.payment_method_details.card.capture_before` after placing a hold and store it (`hold_capture_before` column) — Stripe says rules "can change without prior notice".
+Google still says that foreground-service use "equivalent to background access" falls under the background rules, so the tracking must be visibly user-started and end with the trip. This does not change the owner's two-release split, but the reason for it (Google's separate background-location review) likely disappears.
 
-### CF-3 — Existing webhook creates the booking from `payment_intent.succeeded` (HIGH, repo read)
+### F-2. Release 1 has a parity hole: partner-trip position
 
-`app/api/webhooks/stripe/route.ts` saves the booking from PaymentIntent metadata on `payment_intent.succeeded`. With card-on-file there is no PI at checkout, and later hold/capture/no-show PIs also emit `payment_intent.succeeded`. Required changes:
-- New booking-creation trigger: **`setup_intent.succeeded`** (SetupIntent carries the same metadata the PI carries today).
-- The existing `payment_intent.succeeded` branch must **route by `metadata.kind`** (`booking_hold`, `booking_noshow`, `quote_deposit`, `quote_remainder`) and update the *existing* booking instead of creating one (the file already does this for payment-link PIs via `bookingId` metadata — extend that pattern). Otherwise capture-on-completion creates a duplicate booking.
-- New events to enable on the Stripe webhook endpoint (owner-run script, same pattern as `enable-checkout-webhook-event.mjs`): `setup_intent.succeeded`, `setup_intent.setup_failed`, `payment_intent.amount_capturable_updated`, `payment_intent.payment_failed`, `payment_intent.canceled`, `charge.expired`, `payment_method.detached`. Keep `stripe_processed_events` claim-after-side-effect ordering.
+The web trip screen has sent the driver's position to GNet since 2026-12-25 (screen open), and stop marks record a one-shot position. A release 1 app with no location at all would make GNet trips worse than the web cabinet.
+
+**Recommendation (owner decision):** release 1 includes **foreground-only** location (app open, screen kept awake), reusing `POST /api/driver/trip/[token]/position` and the stop-mark `geo` field. No background mode, no foreground service, no extra Google declaration for background access.
+
+### F-3. Store deadlines that land inside this milestone (HIGH)
+
+| Date | Rule | Effect |
+|------|------|--------|
+| 2027-01-27 | Google: every app requesting `ACCESS_FINE_LOCATION` must file a precise-location declaration; Android 17 targets must use the location button for one-time or infrequent requests | Applies to release 1 if it has any location. Declare "Live tracking" |
+| April 2027 | Apple: uploads must be built with the iOS 27 SDK or later and target iOS 15+ | Release 2 and every update. Build on iOS 27 from day one |
+| 2026-08-31 (in force) | Google: new apps and updates target API 36+ | Met by SDK 58 and 59 |
+| August 2027 | Google: target API 37 (announced; search result, MEDIUM) | SDK 59 already targets 37 |
 
 ## Recommended Stack
 
-### Core Framework (unchanged)
-
-| Technology | Version (installed → latest) | Purpose | Why |
-|------------|---------|---------|-----|
-| Next.js | ^16.2 | App Router, route handlers for cron/quote/day-trip pages | Already in use; no change |
-| React | 19.2.3 | UI | Already in use |
-| TypeScript / Zod 4 | ^5 / ^4.3 | Validation of every new route body | Existing two-step 400/422 parse rule applies to quote, hold, day-trip request routes |
-
-### Payments (Stripe) — no new packages, new flows
+### Core Technologies
 
 | Technology | Version | Purpose | Why |
 |------------|---------|---------|-----|
-| `stripe` (node) | **keep 21.0.1** (pins API `2026-03-25.dahlia`; latest on npm is 23.1.0) | SetupIntent, off-session PaymentIntent, capture, cancel, Customers | Do **not** bump majors mid-milestone: each Stripe SDK major moves the pinned API version and the webhook payload shape that `app/api/webhooks/stripe/route.ts` parses. Schedule the bump as its own chore after v5.0 ships. Do not pass `apiVersion` explicitly (SDK default is the tested pairing). |
-| `@stripe/stripe-js` | keep ^9.0.0 (latest 10.2.0) | Client | Deferred-intent `Elements` (`mode: 'setup'`) and `confirmSetup` exist in v9; no reason to bump |
-| `@stripe/react-stripe-js` | keep ^6.0.0 (latest 7.0.1) | `<Elements>`, `<PaymentElement>` | Same |
-| Stripe Customers | n/a | Required to reuse a PaymentMethod | **New:** create one Customer per payer (dedupe by email, same identity key as customer-mapping) and persist `stripe_customer_id`. A SetupIntent without a Customer cannot be charged later. |
+| Expo SDK (`expo`) | **59.x** once stable (today `59.0.7` on `next`, beta since 2026-12-16, stable planned early January 2027). Fallback: `58.1.5` (stable) | App framework, native modules, config plugins | Starting a new app in January on 59 avoids an upgrade in the middle of review. It targets Android API 37 |
+| React Native | `0.89.1` (SDK 59) / `0.88.2` (SDK 58) | Runtime | Fixed by the SDK; never choose it separately |
+| React | `19.3.0` | UI | Fixed by the SDK. The web app pins `19.2.3`, which is why the app must not share `node_modules` |
+| `expo-router` | `~59.0.7` / `~58.1.2` | Screens, deep links from push | File-based routes, same mental model as App Router |
+| EAS Build + EAS Submit (`eas-cli`) | `28.5.0` | Cloud build, signing, upload to both stores | No local Xcode needed (see Build pipeline) |
+| Node | 24 (already required by the repo) | Tooling | SDK 58 needs 22.13+ / 24.3+; same is true of 59 |
 
-**SetupIntent at checkout (card-on-file and cash guarantee):**
-- Client: `<Elements options={{ mode: 'setup', currency: 'eur', setupFutureUsage: 'off_session', paymentMethodTypes: ['card'] }}>` + `<PaymentElement options={{ terms: { card: 'always' } }}>`; on submit `elements.submit()` → `POST /api/create-setup-intent` → `stripe.confirmSetup({ elements, clientSecret, confirmParams: { return_url }, redirect: 'if_required' })`. (Deferred creation keeps the server-authoritative price recompute pattern from `create-payment-intent`.)
-- Server: `stripe.setupIntents.create({ customer, usage: 'off_session', payment_method_types: ['card'], metadata: {...same booking metadata as today, kind:'card_hold'|'cash_guarantee'} }, { idempotencyKey })`. Leave `request_three_d_secure` at `automatic`; Stripe runs 3DS where SCA applies and stores the mandate so later MITs can be exempt.
-- **Payment method types: restrict to `card`** (this includes Apple Pay and Google Pay, which are card-backed and support SetupIntent + manual capture). Stripe's matrix: SEPA Direct Debit supports setup but **not** manual capture; iDEAL/Bancontact/ACH do not give a reusable, holdable instrument for a hold; Link and PayPal support manual capture but not the extended-auth path and add reconciliation surface. Do not enable `automatic_payment_methods` on SetupIntents or holds (the current PI checkout uses it — keep that for pay-now only).
-- Consent record: store terms-text version + timestamp + IP on the booking when the SetupIntent succeeds. Terms shown must state: agreement to off-session charges, when (≈72 h before trip / on no-show), how the amount is determined, cancellation policy. Required by Stripe for off-session use and is your chargeback evidence.
+(Expo now markets these as "Expo Build/Submit/Update"; the CLI is still `eas`.)
 
-**Scheduled hold (off-session, manual capture):**
-```ts
-stripe.paymentIntents.create({
-  amount, currency: 'eur', customer, payment_method,
-  capture_method: 'manual', confirm: true, off_session: true,
-  metadata: { kind: 'booking_hold', bookingId },
-  expand: ['latest_charge'],
-}, { idempotencyKey: `hold:${bookingId}:${attempt}` })
+### Supporting Libraries (mobile)
+
+Install all `expo-*` and React Native packages with `npx expo install`, which picks the SDK-matched version. Versions shown as SDK 59 / SDK 58.
+
+| Library | Version | Purpose | Release |
+|---------|---------|---------|---------|
+| `expo-notifications` | `~59.0.3` / `~58.1.12` | APNs + FCM permission, token, channels, tap handling | 1 |
+| `expo-secure-store` | `~59.0.1` / `~58.0.4` | Session token in Keychain / Keystore | 1 |
+| `expo-location` | `~59.0.4` / `~58.0.24` | Position (foreground in 1, foreground service in 2) | 1 (see F-2), 2 |
+| `expo-task-manager` | `~59.0.2` / `~58.0.17` | Task that receives locked-screen positions | 2 |
+| `expo-sqlite` | `~59.0.3` / `~58.0.20` | Cached rides and name sign (1); step queue (2) | 1, 2 |
+| `@react-native-community/netinfo` | `12.1.2` / `12.0.1` | Reconnect trigger, offline banner | 1 or 2 |
+| `expo-keep-awake`, `expo-brightness`, `expo-screen-orientation` | `~59.0.0` each / `~58.0.x` | Name sign: landscape, bright, never sleeps | 1 |
+| `react-native-webview` | `17.1.0` / `14.0.1` | Help chat only | 1 |
+| `@sentry/react-native` | `~8.28.1` (SDK-pinned; npm latest is 8.41.0, do not force it) | Crash and error reporting with source maps | 1 |
+| `expo-updates` | `~59.0.3` / `~58.0.25` | Over-the-air JS fixes | 1 |
+| `expo-font`, `expo-splash-screen`, `expo-haptics`, `expo-constants`, `expo-dev-client` | SDK-matched | Brand fonts, launch, tap feedback, EAS project id, dev builds | 1 |
+| `lucide-react-native` + `react-native-svg` | `1.96.0` + SDK-matched | Same icon set as the web (`lucide-react`) | 1 |
+| `@tanstack/react-query` | `5.108.10` | Reads only: refetch on foreground and push tap, retry, loading states | 1 |
+| `zod` | `4.3.6` (same pin as web) | Validate API answers with the shared schemas | 1 |
+
+Navigation needs no library: `Linking.openURL` with the existing builders in `lib/driver-nav-url.ts` (Google Maps, Waze), plus an Apple Maps link on iOS. Phone calls: `tel:`.
+
+### Server additions (web app)
+
+| Addition | Version | Purpose |
+|----------|---------|---------|
+| `expo-server-sdk` | `8.1.0` (ESM, Node >= 22.12; repo is on 24) | Send pushes, read receipts. **The only new web dependency** |
+| `/api/driver/v1/*` | new routes | Bearer-token JSON API over the existing `lib/driver-cabinet/*` |
+| 2-3 migrations (next is 126) | SQL | Device tokens, push delivery ledger, step idempotency keys |
+
+### Development Tools
+
+| Tool | Notes |
+|------|-------|
+| `jest-expo` (`~59.0.3` / `~58.0.18`) + `@testing-library/react-native` `14.1.1` | App tests. Keep pure logic in `shared/` so the root vitest covers it |
+| `npx expo-doctor` | Run in the verify step before each build |
+| Two or three real phones | Push, locked-screen position and OEM battery behaviour cannot be proven in a simulator |
+
+## Integration with the existing repo
+
+### Folder layout: standalone folder, no npm workspaces
+
 ```
-- Catch `StripeCardError` with `code === 'authentication_required'` or `payment_intent.status === 'requires_action'` → mark `hold_status='failed'`, create payment link (existing `lib/stripe-payment-links.ts`), email client, alert operator. Never retry blindly: one retry only on `processing_error`/network.
-- **Cancel = free:** `stripe.paymentIntents.cancel(id)` on an uncaptured PI releases the hold with no fee (this is the point of the milestone). A *captured* payment refunded still loses the Stripe fee — so never capture before completion.
-- **Capture:** `stripe.paymentIntents.capture(id, { amount_to_capture })` — one capture only; partial capture releases the rest.
-- **No-show (cash or card):** new off-session PI, `confirm: true`, automatic capture, `metadata.kind='booking_noshow'`, 100 % amount.
-- Set `maxNetworkRetries: 2` for these server paths (existing helpers use 0) — safe **only because** every call carries an idempotency key. Persist state in Supabase with an atomic claim (`UPDATE … SET hold_status='placing' WHERE hold_status='pending' RETURNING`) before calling Stripe.
+/              Next.js app (unchanged, Vercel root)
+/mobile/       Expo app: own package.json, own package-lock.json, eas.json
+/shared/       pure TypeScript: API schemas and types, trip step order, nav URL builders, formatting
+```
 
-**Quote deposit + remainder:**
-- Do **not** use Stripe's Quotes or Invoicing APIs (extra objects, Stripe-hosted UI, no multi-day bundle semantics) — quote data lives in Supabase.
-- Public quote link = **our own page** `/quote/[unguessable-token]` (same pattern as the driver `trip_token`; noindex; token invalid on expiry/accept/cancel). Deposit uses an on-page `<PaymentElement>` with a PaymentIntent `{ amount: deposit, customer, setup_future_usage: 'off_session', metadata.kind='quote_deposit' }` — this pays the deposit **and** saves the card for the remainder in one 3DS step, with no Stripe-hosted 24 h session expiry. Reuse the existing checkout Elements component.
-- Remainder methods: saved card → off-session PI (`quote_remainder`); link → existing payment link (single-booking or `groupBookingIds` for several days); cash / invoice → recorded in DB only, with admin "mark paid".
-- Quote with several trips: reuse the group-link machinery (`metadata.groupBookingIds`) for reconcile; Stripe metadata is limited to 50 keys / 500 chars per value, so store the trip list in the DB and put only `quoteId` in metadata.
+- **Why not workspaces:** RN 0.88/0.89 needs React `^19.3.0`, the web pins `19.2.3`; hoisting risks duplicate React (Expo: "will cause runtime errors") and would change the Vercel install, where merge to `main` is a production deploy.
+- **Metro:** add `../shared` to `watchFolders` and point `resolver.nodeModulesPaths` at `mobile/node_modules`. Expo's "remove watchFolders" advice applies to workspace setups, which this is not. MEDIUM: prove with one EAS build in the first phase.
+- **`shared/` rules:** no `next/*`, no `node:*`, no Supabase client, no `process.env`, relative imports only, `zod` the only dependency. Test date formatting under Hermes (`Intl` time zone `Europe/Prague`).
 
-### Scheduler (hold-placing, capture fallback, no-show sweep)
+**Required root changes in the same commit that creates `mobile/`** (HIGH, read from repo config):
 
-**Decision: a `/api/cron/place-holds` route, invoked by a Vercel Cron entry (guaranteed baseline) and optionally a QStash hourly schedule (accelerator). Do NOT use Supabase pg_cron. Do NOT use per-booking delayed QStash messages.**
+| File | Change | Otherwise |
+|------|--------|-----------|
+| `tsconfig.json` | add `"mobile"` to `exclude` | `include: **/*.ts` pulls the app into `next build` and the production build fails |
+| `eslint.config.mjs` | add `mobile/**` to `globalIgnores` | Web lint runs on RN code |
+| `vitest.config.ts` | exclude `mobile/**` | Jest tests run under vitest and fail |
+| `.vercelignore` | add `mobile` | App sources uploaded with every deploy |
 
-| Mechanism | Verdict | Facts (official docs, 2026-11-02) |
-|-----------|---------|------|
-| **Vercel Cron (Hobby)** | **Use — baseline.** | 100 cron jobs/project on every plan (repo already runs 4); Hobby = **once per day**, timing ±59 min (cron expressions more frequent than daily **fail the deploy**); max function duration **300 s** on Hobby (fluid compute). Declared in `vercel.json` ⇒ versioned and deploys with the code, so it cannot be "forgotten at go-live" the way QStash was in Phase 81. |
-| **QStash schedule** | **Use — optional hourly accelerator.** | Free plan: 1,000 msgs/day, **10 active schedules**, cron supports `CRON_TZ=`, `scheduleId` overwrite. Already wired (`lib/qstash.ts`, `Receiver` signature check in `app/api/cron/reminder-2h`). Needs an owner-run setup script (pattern: `setup-phase81-qstash.mjs`). Gives sub-daily retry for failed holds. |
-| **QStash per-booking delayed message** | **Reject for holds.** | Free-plan **max delay = 7 days**; a booking made 30 days ahead needs a ~27-day delay → rejected. (Note: the existing `scheduleQStashReminder` 2 h reminder has the same ceiling — bookings >7 d out silently skip the delayed reminder; worth a backlog item, not a v5.0 blocker.) Also cancellations/edits would require message deletion bookkeeping. |
-| **Supabase pg_cron + pg_net** | **Reject.** | Works technically (pg_net already in use for gcal/outbox kicks), but puts payment logic scheduling inside the DB where it is invisible to Vercel logs/alerts, needs the endpoint secret stored in the DB (Vault or plaintext in `cron.job`), and adds a third scheduling system. No capability gain over the two above. |
+### Auth and API
 
-**Design rules for the cron route:**
-- **Catch-up semantics, not exact timing:** select `payment_mode='card_hold' AND hold_status='pending' AND status IN (confirmed, assigned) AND pickup_at <= now() + hold_lead AND pickup_at > now()`. A ±59 min Hobby jitter and a missed day are then harmless. With default 72 h lead and daily runs, worst-case hold lands ≈ T-48 h, still ≥ the Visa MIT window headroom for same-day trips.
-- Process in batches (e.g. 20/run, sequential), `export const maxDuration = 300`, one atomic claim per row, idempotency key per attempt.
-- Auth: accept **either** Vercel's `Authorization: Bearer ${CRON_SECRET}` (constant-time compare, as `outbox-sweep` does) **or** a valid QStash signature. Vercel cron sends GET; QStash sends POST — export both handlers calling one function.
-- Same route (or sibling) also runs: (a) capture-fallback sweep for `completed` bookings whose hold is not captured, (b) hold-expiry watchdog using `hold_capture_before < now() + 12h`, (c) operator digest email of failed holds (reuse `outbox-digest` style), (d) no-show sweep is **operator-triggered**, not automatic.
-- Capture itself is **event-driven, not scheduled**: driver "completed" → server route → capture. The cron only mops up.
+- Reuse `driver_sessions` (hashed opaque token) and the email code. Return the token in the JSON body; the app stores it with `expo-secure-store` using `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, so the location task can read it with the screen locked (the default "when unlocked" cannot).
+- **Do not call `/api/driver/cabinet/*` from the app.** It is in `CSRF_STRICT_ORIGIN_REQUIRED`; native requests send no `Origin` and get 403. A new `/api/driver/v1/*` prefix is outside both CSRF lists. It must accept **only** the `Authorization` header, never cookies.
+- Rate-limit by session, not only by IP (mobile carriers share addresses).
+- Send app version and platform on each request and support a server-side "please update" answer. Old installs live for months.
+- Longer or sliding session expiry: a fixed 30-day logout before a 05:00 pickup is a real failure.
+- **Store review login (blocker if forgotten):** Google requires reusable credentials that bypass one-time codes; Apple 2.1 requires a demo account. Add an env-gated fixed code for exactly one `is_test` driver with seeded rides that never reach GNet, the calendar or real clients.
+- Universal links (email button opens the app) are optional. If added, exclude `/.well-known/` in the `middleware.ts` matcher: `assetlinks.json` and `apple-app-site-association` are not in the excluded extensions and next-intl would 404 them.
 
-### Admin UX (kanban, calendar, sidebar, light theme) — build, don't buy
+### Push with delivery tracking
 
-| Need | Recommendation | Why |
-|------|----------------|-----|
-| **Light/dark theme** | **Reuse existing `.theme-light` class** (`app/globals.css` ~L198-226) which already remaps both the Tailwind `--color-*` tokens and the bare `--anthracite/--offwhite/--copper/--warmgrey` vars to an AA-checked cream/navy-ink palette. Apply it to the admin `<div>` in `app/(internal)/admin/(dashboard)/layout.tsx`, driven by a **cookie** (`admin_theme=light|dark`) read via `cookies()` in that already-dynamic server layout; a tiny client toggle writes `document.cookie` and flips the class. | ~920 `var(--…)` references in admin already flip for free. No FOUC, no script injection ⇒ **no CSP nonce problem**. The remaining work is the **~234 hard-coded hex values** in `app/(internal)/admin` + `components/admin` (status reds/greens `#f87171`/`#4ade80`, `#CFC9C2`, `#F5F2EE`, `#4E4E56`, `#B87333`, `#2a1a1a`, `#1a3a2a`, rgba tints): introduce `--admin-danger/-success/-info/-surface-*` vars (defined in dark and `.theme-light`) and codemod them. Budget this as the real cost of the feature. |
-| `next-themes` | **Do NOT add.** | Injects an inline script (needs CSP nonce plumbing, project has nonce CSP), solves a problem a 10-line cookie toggle solves, and is whole-app-scoped while only admin needs it. |
-| shadcn / Tailwind admin kits | **Do NOT add.** | PROJECT.md: admin is custom inline-styled; mixing systems doubles theming work. |
-| **Collapsible sidebar** | Plain state in `AdminSidebar.tsx` (expanded 280 px ↔ 64 px rail), persisted in a cookie like the theme; change `md:ml-[280px]` in the layout to a CSS var `--admin-sidebar-w`. | No dependency; one layout constant. |
-| **Kanban by status** | Hand-built: server component loads bookings, groups by the 8 statuses already in `lib/booking-transitions.ts`, client island renders columns. **No drag-and-drop in v5.0**: status moves have side effects (cancel ⇒ release hold, completed ⇒ capture) and the transition map is strict (`UI_TRANSITIONS`), so arbitrary column-to-column drops are mostly invalid. Each card gets a "Move to ▾" menu limited to `UI_TRANSITIONS[status]`, confirm dialog for cancel/complete. | Safer and 1/5 the work. If DnD is later demanded: `@dnd-kit/core` **6.3.1** (headless, React ≥16.8 peer, works with inline styles). Avoid `@dnd-kit/react` (0.5.3, pre-1.0 rewrite) and `@hello-pangea/dnd` (no release since Feb 2025). |
-| **Day/week/month calendar** | Hand-built grid (CSS grid + `Intl.DateTimeFormat` with `timeZone:'Europe/Prague'`), using `lib/prague-date.ts` (`getPragueTodayISO`, `shiftIsoDate`). One Supabase range query per visible window (needs an index on pickup timestamp — check migrations). Month = counts + chips, week/day = hour rows; click ⇒ existing booking detail. | Needs are read-only display + click-through. FullCalendar 7.1.3 / react-big-calendar 1.20.0 / Schedule-X 4.1.0 each ship their own CSS and DOM that fight inline styles and the `.theme-light` var system, add 80-300 KB, and still need custom event rendering for booking cards. `react-day-picker` 9 is already installed for the date jump control. Do **not** add `date-fns`/`dayjs`/Temporal polyfill. |
-| **Live updates** | `router.refresh()` on a 30-60 s interval while `document.visibilityState==='visible'` (kanban + driver-status column). | Closes DTRIP-05 tech debt with no new infra. Supabase Realtime would need admin-session RLS policies on `bookings` — defer. |
-| Charts | Existing `recharts` 3.8 only if needed | — |
+Use **Expo Push Service** from Vercel (free; 600/s; 100 per request). Direct APNs/FCM gives the same level of proof for far more code.
 
-### Driver status → booking status
+What can be proven (HIGH, Expo docs):
 
-No library. Constraints from the stack:
-- Reverses the v2.2 isolation: the trip-progress write route (`/api/driver/trip/[token]/progress`) must now call the **same transition function** the admin API uses (`VALID_TRANSITIONS` in `lib/booking-transitions.ts`) — one code path, not a second status writer. The existing grep-gate tests ("import no GNet/status module") must be consciously rewritten, not deleted.
-- Strict next-step-only: derive the single allowed next step server-side from current state; reject out-of-order posts (409), keep CSRF + rate limit + `isTripLinkValid()`.
-- `completed` ⇒ enqueue capture (inline `await` with idempotency key, fall back to cron sweep). Capture failure must not block the driver's UI.
+| State | Source | Meaning |
+|-------|--------|---------|
+| `sent` | push ticket | Expo accepted. "not that it was received by the user" |
+| `handed_over` | push receipt, check after ~15 min, gone after 24 h | APNs/FCM accepted. Still not device delivery |
+| `shown_in_app` / `opened` | app foreground listener, notification response listener | Device had it |
+| `seen` | the offers endpoint returned this offer to the driver's device | The fact the business cares about |
 
-### Multi-stop transfers & airport offset
+- Design escalation on `seen`, not on "delivered": offer not seen in N minutes, alert the operator. Keep the offer email.
+- Schedule receipt checks with the **existing QStash** (`@upstash/qstash`); the Vercel crons here are daily.
+- `DeviceNotRegistered`: delete the token. Turn on Expo's enhanced push security and keep the access token in Vercel env.
+- Android: create an "offers" channel with high importance before asking for permission; send `priority: high`. iOS: `interruptionLevel: time-sensitive` for offers and pickup reminders (add the time-sensitive entitlement in app config; MEDIUM, not covered by Expo's page). Do not request Critical Alerts.
+- Do not rely on silent/data-only pushes for state: the OS may drop them, and Apple advises no more than two or three per hour.
+- Apple 4.5.4: the app must work with push denied, and pushes should carry no sensitive data. Keep the existing lock-screen rule (no passenger name, fee, reference or token).
+- True on-device delivery receipts need an iOS Notification Service Extension and custom Android code. Not in scope.
+- Credentials: APNs key (`eas credentials`), Firebase project with FCM V1 service-account key uploaded to EAS, `google-services.json` in the app. The key file never goes into git.
 
-**Google Routes API v2 `computeRoutes` already supports this and is already called with waypoints.** `app/api/calculate-price/route.ts` builds `intermediates` (STOP-01) and never sets `optimizeWaypointOrder` (correct — chauffeur order is client-specified). Changes needed:
-- Add `routes.legs.distanceMeters,routes.legs.duration` to the `X-Goog-FieldMask` if per-leg breakdown is shown; total `routes.distanceMeters` already prices the whole path.
-- Keep **≤ 10 intermediates** (hard cap in Zod) — up to 10 stays on the cheaper Essentials SKU; max allowed by Google is 25 and >10 is billed higher. Business cap of ~5 stops is saner anyway.
-- **Do not set `routingPreference` / `departureTime`**: the request currently has no traffic model ⇒ Essentials pricing. Adding `TRAFFIC_AWARE` moves every call to the Pro SKU for no pricing benefit (price is per km). (`duration` returned is then static duration; acceptable.)
-- Requests with intermediates return no alternative routes — fine.
-- Client map (`components/booking/RouteMap.tsx`) still uses the legacy `google.maps.DirectionsService` JS class; for stops pass `waypoints` there with `stopover: true`, `optimizeWaypoints: false`. No new package; `@vis.gl/react-google-maps` and `@googlemaps/js-api-loader` stay as-is.
-- Waiting fee (15 min free, then fee per started 15 min) and airport offset (landing 14:00 → pickup 14:30, 60 min free from pickup time) are **pure pricing logic**: put fee constants in `pricing_globals` / `lib/pricing-config.ts` (admin-editable, per project rule: no hard-coded `€` in `app/`/`components/`). Waiting time accrues at runtime (driver "on location" timestamp → "passenger on board" timestamp) and is billed at capture (`amount_to_capture` cannot exceed the hold — surplus goes in a second off-session charge, see CF-2). Flight data for the offset: existing `lib/flight-status.ts` / `check-flight`, no new provider.
-- Server must recompute km and waiting rules (never trust client amounts), same as today.
+### Offline queue (release 2)
 
-### Day trips catalogue & custom-tour request
+Own small outbox table in `expo-sqlite`: client UUID, trip, step, `occurred_at`, attempts, state. One sequential flusher, triggered by app foreground, NetInfo reconnect, each new tap and each location-task tick. Server side: idempotency key plus `advance_booking_status` compare-and-set; `occurred_at` accepted within bounds; on conflict stop the queue and show the driver. No sync framework, and no `expo-background-task` in the first version (OS decides when it runs).
 
-No new packages. Reuse patterns:
-- Catalogue data in Supabase tables (trips + per-vehicle-class prices, **admin-editable, modelled on `route_prices` / `lib/live-prices.ts`** — CLAUDE.md forbids typed prices in `app/`/`components/`/marketing). Pages as `app/[locale]/day-trips/[slug]` with `setRequestLocale` + `generateStaticParams` (never bare `getLocale()` — see getlocale-dynamic-rendering note). Images AVIF in `/public`, matcher already excludes `.avif`.
-- JSON-LD from `lib/jsonld.ts` (`TouristTrip` + `Offer`; **normalize `priceValidUntil` in snapshot tests**). Sitemap/hreflang through `getAlternates()`.
-- Booking: a day trip is `trip_type='daily'`-like with fixed price from the catalogue; payment-mode choice (pay now / card hold / cash) reuses the new flows. Custom-tour request: same lead pipeline as `submit-multiday-quote` (Supabase → outbox → EspoCRM/Chatwoot), operator turns the lead into a quote (`/quote/[token]`).
-- i18n: all new EN strings need real translations in 6 other locales (translate in-session; AI pipeline credits are empty).
+### Position (release 2)
 
-## Supporting Libraries
+```jsonc
+// app config: release 2
+["expo-location", {
+  "isIosBackgroundLocationEnabled": true,        // UIBackgroundModes: location
+  "isAndroidForegroundServiceEnabled": true,     // FOREGROUND_SERVICE_LOCATION
+  "isAndroidBackgroundLocationEnabled": false    // keep false, see F-1
+}]
+// release 1: all three false
+```
 
-| Library | Version | Purpose | When to Use |
-|---------|---------|---------|-------------|
-| `@dnd-kit/core` | 6.3.1 | Drag-and-drop | **Only** if the owner insists on drag between kanban columns after v5.0; restrict to valid transitions |
-| (none) | — | Calendar | Hand-built |
-| (none) | — | Theme | `.theme-light` + cookie |
-| (none) | — | Scheduler | Vercel Cron (+ existing `@upstash/qstash` ^2.10.1; latest 2.12.1, bump optional) |
+Pass `foregroundService` to `startLocationUpdatesAsync`; `timeInterval` is Android-only, so set iOS `distanceInterval` and auto-pause so a standing car still reports. Keep the server's existing pacing. Adding this is a native change: it needs a new store build, not an OTA update.
 
-## Alternatives Considered
+### Help chat
 
-| Category | Recommended | Alternative | Why Not |
-|----------|-------------|-------------|---------|
-| Card on file | SetupIntent + Customer, `usage: off_session` | Stripe Checkout `mode: 'setup'` | Hosted UI, harder to keep server-authoritative recompute and booking metadata; fine as the *admin-sent "please add your card"* link only |
-| Hold validity | 72 h lead + capture fallback + CIT shortcut for near-term trips | Extended authorization | IC+ only, +0.08 % Visa fee outside lodging/rental, CIT-only for Visa, not available for the off-session hold |
-| Order changes after auth | Second off-session charge | Incremental authorization / overcapture | IC+ only / eligibility-limited; amounts known up front |
-| Scheduler | Vercel daily cron + optional QStash hourly | pg_cron | Hidden from app logs, secret-in-DB, third scheduler |
-| Scheduler | Catch-up sweep | QStash delayed message per booking | Free plan max delay 7 days |
-| Quotes | Own `/quote/[token]` + Supabase tables | Stripe Quotes / Invoicing | No multi-day bundle semantics, hosted UI off-brand, still needs our DB |
-| Quote deposit UI | On-page PaymentElement + PI with `setup_future_usage` | Payment Link / hosted Checkout Session | Payment Links can't attach an existing Customer; hosted sessions expire ≤ 24 h; on-page reuses existing component |
-| Calendar | Hand-built | FullCalendar 7 / react-big-calendar / Schedule-X | CSS/theming conflict with inline styles + `.theme-light`; bundle weight; needs custom rendering anyway |
-| Kanban DnD | None (menu moves) | @dnd-kit/react 0.5.3, @hello-pangea/dnd | Pre-1.0 / stale; transitions are strict and have payment side effects |
-| Theme | CSS vars + cookie | next-themes, Tailwind `dark:` | CSP-nonce inline script; admin isn't Tailwind-class-styled |
-| Live refresh | Polling `router.refresh()` | Supabase Realtime | Needs RLS design for admin; defer |
-| Payment methods for hold | `card` (+ Apple/Google Pay via card) | SEPA DD, iDEAL, PayPal, Klarna, Link | SEPA no manual capture; others unsuitable for reusable hold/no-show charge or add reconciliation surface |
+A `react-native-webview` screen loading a small server page authorised by a short-lived one-time ticket that mounts the existing Chatwoot widget. Do not use `@chatwoot/react-native-widget` (latest `0.0.21`, last published 2024-10-14). Chatwoot replies will not push to the app by themselves; forwarding them through the Chatwoot webhook is a separate, optional task.
+
+### Map on the trip screen
+
+The web screen draws a route map. Recommendation: **no interactive map in release 1** (the driver navigates in Google Maps or Waze); if the owner wants parity, serve a static route image from the API. `react-native-maps` adds a second Google key and SDK for little value. Owner decision.
+
+### Crash reporting
+
+Sentry with its Expo config plugin; `SENTRY_AUTH_TOKEN` as a sensitive EAS variable; run the source-map upload after each OTA update. Free plan: 5,000 errors/month, 1 user, 30 days. `sendDefaultPii: false`, and scrub trip tokens from URLs and breadcrumbs (the position and progress routes carry the token in the path).
+
+### OTA updates
+
+EAS Update with `runtimeVersion: { policy: "fingerprint" }`, so a JS update never lands on an incompatible binary. Use for bug fixes only.
+
+- Apple program licence 3.3.1 B: interpreted code may be downloaded if it "does not change the primary purpose of the Application" and does not bypass OS security.
+- Google Device and Network Abuse: no self-update outside Play and no downloaded dex/JAR/.so; code run by an interpreter such as JavaScript is excepted.
+- Never use OTA to switch on something reviewers did not see (for example position tracking).
+
+### Build, signing, submission
+
+- Profiles in `eas.json`: `development` (dev client), `preview` (TestFlight and Play internal testing for own drivers), `production` with auto-submit.
+- Signing is managed by EAS (iOS certificate and profile, APNs key, Android upload key; Play App Signing). Use an App Store Connect API key and a Google service-account key for submit. The first Android submission lands on internal testing as a draft until the listing is complete.
+- Organisation accounts: the 12-tester/14-day closed test applies to **personal** accounts created after 2023-11-13 (official page names personal only; the explicit organisation exemption is from a community guide). Confirm in Play Console.
+- Free plan: 15 Android + 15 iOS builds a month, low priority, 90+ minute waits at peaks. Budget Starter ($19/month) for the submission month. OTA on Free covers 1,000 monthly users.
+- **This Mac cannot build iOS 27 locally:** it is Intel on macOS 15.7.4 with no Xcode; Xcode 27 needs macOS 26.6+. Plan on cloud builds and physical devices. EAS lists an Xcode 27.1 image for SDK 58; no SDK 59 image was listed yet, check before committing to 59.
+- **Upload safety:** EAS uploads the repository, and this checkout style carries untracked local scripts. Build from a clean checkout. If you add `.easignore`, it **replaces** `.gitignore` entirely, so copy every ignore rule (especially `.env*`) into it.
+
+### Distribution choice (decide before submission)
+
+- **Apple: request unlisted distribution.** Apple describes it for limited audiences such as partners and employees, installable from the App Store by direct link, hidden from search. Fits own drivers and subcontractors on personal phones. Submit to App Review first, note it in Review Notes, then file the request; approval time is unknown (forum reports range from days to weeks, LOW), and some developers report public business-only apps being refused under 3.2 (LOW).
+- **Google: public listing with login.** Private managed-Play apps need organisation device management, which subcontractors do not have.
+- Sign in with Apple is **not** required (4.8 exempts apps using only the company's own sign-in). In-app account deletion is **not** required because the app creates no accounts (Apple 5.1.1(v), Google account-deletion policy). A privacy policy covering driver location and the store privacy forms are required.
 
 ## Installation
 
 ```bash
-# Nothing required for v5.0.
-# Optional, only if drag-and-drop between kanban columns is later required:
-# npm install @dnd-kit/core@6.3.1
+# App (run at repo root; use default@sdk-58 if 59 is not stable yet)
+npx create-expo-app@latest mobile --template default@sdk-59
+cd mobile
+npx expo install expo-notifications expo-secure-store expo-location expo-task-manager \
+  expo-sqlite expo-keep-awake expo-brightness expo-screen-orientation expo-updates \
+  expo-font expo-splash-screen expo-haptics expo-constants expo-dev-client \
+  react-native-webview react-native-svg @react-native-community/netinfo @sentry/react-native
+npm install @tanstack/react-query zod@4.3.6 lucide-react-native
+npx expo install jest-expo jest @testing-library/react-native -- --save-dev
+
+# Web app (repo root): the only new dependency
+npm install expo-server-sdk@8.1.0
 ```
 
-Config changes instead of installs:
-```jsonc
-// vercel.json — add (Hobby: once/day, ±59 min)
-{ "path": "/api/cron/place-holds", "schedule": "0 5 * * *" }
-```
-Env: reuse `CRON_SECRET` (Vercel-generated), `QSTASH_*` already set. Stripe Dashboard: enable the webhook events listed in CF-3; confirm account pricing plan (blended vs IC+) before promising any extended-auth behaviour; enable Apple Pay domain verification if not already done.
+`eas-cli` is run with `npx eas-cli@28.5.0` (or installed globally), not added to the web `package.json`.
 
-## Test Matrix (Stripe test mode)
+## Alternatives Considered
 
-| Scenario | Card |
-|----------|------|
-| 3DS on setup, off-session OK after | `4000002500003155` |
-| Always requires authentication (hold must fall back to payment link) | `4000002760003184` |
-| Setup OK, every charge declined `insufficient_funds` (failed-hold path) | `4000008260003178` |
-| Already set up for off-session (happy path) | `pm_card_authenticationRequiredSetupForOffSession` (`4000003800000446`) |
-| Hold expiry | Cannot be simulated reliably with test cards; unit-test the capture-fallback branch by mocking `status:'canceled'` and verify `capture_before` is persisted. |
+| Recommended | Alternative | Why not / when it would win |
+|-------------|-------------|-----------------------------|
+| Expo / React Native | **Capacitor 9** (`@capacitor/core` 9.2.1, push 9.0.3, community background geolocation 2.0.1) | Would win if the cabinet were already a static single-page app. It is server-rendered, so see Recommendation points 1-3. Its push plugin gives no better delivery proof |
+| Expo | Bare React Native without Expo | Own signing, native projects and upgrades for no gain |
+| Expo | Native Swift + Kotlin | Best background reliability, two codebases, no sharing. Not for this team or date |
+| Expo | Flutter | New language, nothing shared with the repo |
+| Expo | PWA in a store shell (Android TWA) | No iOS path, no locked-screen position |
+| `expo-location` | `react-native-background-geolocation` (Transistorsoft, 5.10.0) | Fallback only if road tests show OEM phones dropping positions. Needs a paid licence for Android release builds (LOW: price and terms not verified) |
+| Expo Push Service | Direct APNs + FCM, or OneSignal | Direct: if Expo's relay becomes a problem (tokens can be re-collected with `getDevicePushTokenAsync`). OneSignal: another vendor holding driver data |
+| Sentry | Store consoles only (Play Vitals, Xcode Organizer) | No JS stack traces or breadcrumbs |
 
-## Confidence & Sources
+## What NOT to Use
 
-| Claim | Confidence | Source |
-|-------|-----------|--------|
-| Visa MIT hold 4d18h vs 7d CIT; MC/Amex/Discover 7d | HIGH | docs.stripe.com/payments/place-a-hold-on-a-payment-method |
-| Extended auth: IC+ only, Visa CIT-only, +0.08 % outside lodging/rental, 30 d, no regional limit, `request_extended_authorization` | HIGH | docs.stripe.com/payments/extended-authorization (advanced integration variant) |
-| Incremental auth: IC+ only, 10 attempts, Visa/MC/Amex global | HIGH | docs.stripe.com/payments/incremental-authorization |
-| Cards support SetupIntent + manual capture; SEPA DD no manual capture | HIGH | docs.stripe.com/payments/payment-methods/payment-method-support |
-| SetupIntent + Payment Element flow, `off_session: true` charge, `authentication_required` handling, terms requirements | HIGH | docs.stripe.com/payments/save-and-reuse (Setup Intents API) |
-| Test card behaviours | HIGH | docs.stripe.com/testing |
-| Vercel Cron: 100/project, Hobby daily, ±59 min, deploy fails if more frequent | HIGH | vercel.com/docs/cron-jobs/usage-and-pricing (updated 2026-07-15) |
-| Hobby function max 300 s | HIGH | vercel.com/docs/functions/configuring-functions/duration (updated 2026-08-24) |
-| QStash free: 1,000 msgs/day, 7-day max delay, 10 schedules, `CRON_TZ`, `scheduleId` | HIGH | upstash.com/docs/qstash/overall/pricing, /features/schedules |
-| Routes API: ≤10 intermediates Essentials, ≤25 max, TRAFFIC_AWARE ⇒ Pro, no alternatives with intermediates | HIGH | developers.google.com/maps/documentation/routes (usage-and-billing, computeRoutes reference) |
-| Repo facts (webhook creates booking on `payment_intent.succeeded`, waypoints already implemented, `.theme-light` exists, 4 crons in vercel.json, ~920 var refs / ~234 hex in admin) | HIGH | direct file reads/greps 2026-11-02 |
-| Library versions (stripe 23.1.0, stripe-js 10.2.0, react-stripe-js 7.0.1, qstash 2.12.1, dnd-kit core 6.3.1 / react 0.5.3, hello-pangea 18.0.1, FullCalendar 7.1.3, react-big-calendar 1.20.0, schedule-x 4.1.0) | HIGH | `npm view` 2026-11-02 |
-| Build-vs-buy for calendar/kanban/theme | MEDIUM | Judgement from repo styling approach, not a benchmark |
+| Avoid | Why | Use instead |
+|-------|-----|-------------|
+| WebView wrapper of `/driver` (any tool) | Apple 4.2 risk, no offline, `server.url` not for production | Native screens over the v1 API |
+| `ACCESS_BACKGROUND_LOCATION`, iOS "Always" | Extra Google approval, prominent disclosure and video; scares drivers | Trip-scoped foreground service (F-1) |
+| npm workspaces / Turborepo conversion | Changes the production Vercel install, React version clash | `mobile/` + `shared/` |
+| Supabase client or keys in the app | Drivers are not Supabase Auth users; all rules live server-side | Bearer v1 API only |
+| `@react-native-firebase/*` | Second push path next to `expo-notifications` | `expo-notifications` |
+| Zustand persist, AsyncStorage for tokens or queue | Plain-text token, no transactions | `expo-secure-store`, `expo-sqlite` |
+| Redux, WatermelonDB, PowerSync | Sync machinery for a queue of a few rows | Own outbox table |
+| NativeWind, UI kits, Reanimated-heavy design | Extra build layer for about eight screens (keep what the router template needs) | `StyleSheet` + a small token file copied from the cabinet theme |
+| `react-native-maps`, turn-by-turn SDKs | Keys, size, review surface | External navigation apps |
+| Analytics / ads / tracking SDKs | Adds privacy-form declarations and an ATT prompt | None |
+| Sign in with Apple / Google, Stripe, in-app purchase | No need; widens review | Email code |
+| Expo Go for testing | Remote push unavailable on Android, no iOS background location | Development build |
 
-## Open Items for Phase-Level Research
+## Stack Patterns by Variant
 
-- Confirm Stripe account pricing plan (blended vs IC+) and merchant category code (taxi/limousine 4121) in the Dashboard; affects only the optional CIT extended-auth path.
-- Legal/consumer-terms wording for a 100 % no-show charge and off-session mandate (CZ/EU consumer law, chelautotrans s.r.o. terms, 7 locales) — needs owner/legal sign-off before launch, not a stack matter.
-- Decide whether to adopt the hybrid CIT shortcut (CF-1 #3); it changes the checkout branching and test matrix but materially reduces failed holds.
-- Index on `bookings` pickup timestamp for calendar range queries (verify existing migrations; next migration number is 084).
+**If SDK 59 is not stable, or EAS has no SDK 59 image, when the first phase starts:** use SDK 58 and upgrade once after release 1 is approved, before August 2027 (API 37).
+
+**If the device spike shows When In Use is not enough on iOS:** add "Always" for iOS only, with the purpose string and review notes. Android stays without background permission.
+
+**If the owner rejects location in release 1:** keep partner (GNet) trips on the web cabinet and say so in the driver instructions.
+
+## Version Compatibility
+
+| Package | Compatible with | Notes |
+|---------|-----------------|-------|
+| `expo@59` | RN 0.89.1, React 19.3.0, targetSdk 37, compileSdk 37 | Beta today. Drops Android badge counts in `expo-notifications`; OkHttp 5 |
+| `expo@58.1.5` | RN 0.88.2, React 19.3.0, targetSdk 36 | Built for iOS 27; iOS scene life cycle required; EAS image with Xcode 27.1 |
+| `expo-server-sdk@8.1.0` | Node >= 22.12, ESM | Works in the existing Next.js server |
+| Web `react@19.2.3` | must stay separate from `mobile/` | No shared `node_modules` |
+
+## Open questions for planning
+
+- Do drivers mostly use iPhone or Android, and which Android vendors? (decides test devices)
+- F-2: foreground position in release 1, yes or no?
+- Map on the trip screen: none, static image, or interactive?
+- Unlisted on the App Store: owner agreement?
+
+## Sources
+
+All checked 2026-12-25.
+
+**Versions (HIGH):** npm registry (`npm view`); `bundledNativeModules.json` of `expo@58.1.5` and `expo@59.0.7`; `libs.versions.toml` of `react-native@0.88.2` and `0.89.1`; `expo-location@58.0.24` source.
+
+**Expo (HIGH):**
+- https://expo.dev/changelog/sdk-58 , https://expo.dev/changelog/sdk-59-beta
+- https://docs.expo.dev/versions/latest/sdk/location/ , /sdk/notifications/
+- https://docs.expo.dev/push-notifications/sending-notifications/ , /faq/ , /push-notifications-setup/
+- https://docs.expo.dev/guides/monorepos/ , /guides/using-sentry/ , /eas-update/runtime-versions/ , /submit/android/ , /build-reference/infrastructure/ , /build-reference/easignore/
+- https://expo.dev/pricing
+
+**Apple:**
+- https://developer.apple.com/app-store/review/guidelines/ (dated 2026-10-16): 2.1, 2.5.2, 2.5.4, 4.2, 4.5.4, 4.8, 5.1.1, 5.1.5
+- https://developer.apple.com/support/terms/apple-developer-program-license-agreement/ (3.3.1 B)
+- https://developer.apple.com/support/unlisted-app-distribution/
+- https://developer.apple.com/app-store/submitting/ (April 2027 SDK minimum)
+- https://developer.apple.com/xcode/system-requirements/
+- https://developer.apple.com/documentation/corelocation/handling-location-updates-in-the-background
+
+**Google and Android:**
+- https://support.google.com/googleplay/android-developer/answer/9799150 (background location)
+- https://support.google.com/googleplay/android-developer/answer/13392821 (foreground service declaration)
+- https://support.google.com/googleplay/android-developer/answer/16558241 and /17033915 (location permissions, 2027-01-27)
+- https://support.google.com/googleplay/android-developer/answer/16559646 (self-update, interpreters)
+- https://support.google.com/googleplay/android-developer/answer/15748846 (review sign-in details)
+- https://support.google.com/googleplay/android-developer/answer/13327111 (account deletion)
+- https://support.google.com/googleplay/android-developer/answer/14151465 (testing requirement)
+- https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start
+- https://developer.android.com/google/play/requirements/target-sdk
+
+**Other:** https://capacitorjs.com/docs/config , https://github.com/capacitor-community/background-geolocation , https://sentry.io/pricing/
+
+**Repo:** `middleware.ts`, `lib/driver-cabinet/{auth,push,offer-notify}.ts`, `app/api/driver/**`, `useDriverPosition.ts`, `StopMarks.tsx`, `TripMap.tsx`, `package.json`, `tsconfig.json`, `eslint.config.mjs`, `vitest.config.ts`.
+
+---
+*Stack research for: Prestigo driver app (v7.0)*
+*Researched: 2026-12-25*

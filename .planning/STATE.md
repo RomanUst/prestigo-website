@@ -1,21 +1,21 @@
 ---
 gsd_state_version: "1.0"
-milestone: v6.0
-milestone_name: GNet Farm In Certification
-status: Awaiting next milestone
-stopped_at: Completed 102-07-PLAN.md
-last_updated: "2026-12-25T21:08:43.218Z"
-last_activity: 2026-12-25
-last_activity_desc: Milestone v6.0 completed and archived
-state_head: 4743371cd07fe6402952342eac3e1edd9449472a
+milestone: v7.0
+milestone_name: Mobile App (App Store + Google Play)
+current_phase: 103
+current_phase_name: READY TO EXECUTE
+status: planning
+stopped_at: v7.0 roadmap created, awaiting owner approval
+last_updated: "2026-12-28T12:34:13.688Z"
+last_activity: 2026-12-28
+last_activity_desc: v7.0 roadmap approved by the owner (47/47 requirements mapped; no trip-screen map in release 1)
+state_head: 647e4c2357af8b81da9c85f51b45046a21d4b52e
 progress:
-  total_phases: 8
-  completed_phases: 1
-  total_plans: 176
-  completed_plans: 167
-  percent: 13
-current_phase: 101
-current_phase_name: Driver GPS to GNet
+  total_phases: 6
+  completed_phases: 0
+  total_plans: 13
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -25,14 +25,16 @@ current_phase_name: Driver GPS to GNet
 See: .planning/PROJECT.md (updated 2026-12-25)
 
 **Core value:** Every page must convert a visitor into a confirmed booking or qualified lead without friction
-**Current focus:** Planning the next milestone (v6.0 closed 2026-12-25 by owner override; Phase 102 parked in Backlog 999.16)
+**Current focus:** v7.0 Mobile App, Phase 103 (roadmap created 2026-12-26, awaiting owner approval; v6.0 closed 2026-12-25 by owner override, Phase 102 parked in Backlog 999.16)
 
 ## Current Position
 
-Phase: Milestone v6.0 complete
+Phase: 103 — READY TO EXECUTE
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-25 — Milestone v6.0 completed and archived
+Status: Ready to plan (roadmap awaits owner approval)
+Last activity: 2026-12-28 — v7.0 roadmap approved by the owner (47/47 requirements mapped; no trip-screen map in release 1)
+
+Progress: [░░░░░░░░░░] 0%
 
 ## Accumulated Context
 
@@ -41,6 +43,8 @@ Last activity: 2026-12-25 — Milestone v6.0 completed and archived
 Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
+- v7.0 roadmap: 6 phases from 47 v1 requirements (FND/API/APP/PUSH/REL/BG), continuing from 102: 103 accounts and app foundation -> 104 driver API -> 105 app core -> 106 alerts -> 107 beta, review and release 1 -> 107.1 release 2 (position with the phone locked, offline step queue). The draft's Phase 106 was split so release 2 work cannot delay the first approval; 107.1 is a decimal number so that 108 stays the first v8.0 phase. Phases 104 and 106 are security-relevant (`security:` prefix). Next migration 126.
+- v7.0 owner decisions: driver app only; position while the trip screen is open is in release 1; iPhone install from a link (unlisted); the time a step reaches the server counts, the tap time is evidence; the web cabinet stays as the fallback and the May 2027 event never depends on store approval.
 - v6.0 roadmap: 8 phases (95-102) derived from 27 v1 requirements across 6 categories (RECV/NOTE/MAP/STAT/CHG/CERT), continuing numbering from 94. "Done" is the GNet Integration Robot report, so every phase names the robot checks it closes and the last phase (102) is the robot re-run, the second test sender (FI-8), the pilot trip (LV-1) and GNet's sign-off (CERT-03). Order: 95 intake plus the whole database change set (migrations 104+: passengers, structured addresses and stops, per-field notes, vehicles directory, partner accounts, vehicle-type mapping, test flag, exchange log, pickup timezone) -> 96 reservation content -> 97 status delivery -> 98 chauffeur, vehicle and closing charges -> 99 partner UPDATE/CANCEL -> 100 certification tooling and evidence (needs the fields from 96-99) -> 101 GPS (STAT-08, the only warning-graded item, cuttable) -> 102 run and sign-off. Judgement calls: MAP-01/02 sit in Phase 95 because they decide how a NEW is interpreted, and MAP-02 is built there while FI-8 is graded only in Phase 102 once GNet opens the second test sender; STAT-03 sits in 97 (the price already travels with CONFIRMED since migration 103); CERT-01/02 wait for 99 because the evidence view shows the UPDATE and cancel results (FI-20, FI-23); RECV-07 and NOTE-01/02 ride with 96. Phases 95, 99, 100 and 101 are security-relevant (`security:` prefix). Next migration 104.
 - v5.0 roadmap: 8 phases (86-93) derived from 52 v1 requirements across 12 categories (PAYF/HOLD/CASH/CANC/EXTRA/MAIL/DRV/ADM/DISP/STOP/QUOTE/TRIP), continuing numbering from 85. The payment scope is split in two on the lifecycle boundary: Phase 88 = card-on-file engine (save card, scheduled hold, capture + fallback, failure recovery, admin panel, webhook routing, owner canary behind the PAYF-05 flag); Phase 89 = policy-driven cancellation, cash guarantee, operator-confirmed no-show, counsel-reviewed wording and the public go-live. Order 86 -> 87 -> 88 -> 89 -> 90 -> 91 -> 92 -> 93: admin shell first (stops hex-colour debt and merge conflicts), status service + driver sync before any money moves (capture needs one trusted status writer), dispatch views after payment badges exist and BookingDetailPanel is extracted, stops before quotes (stop semantics), quotes before day trips (custom tour -> quote). Judgement calls: DRV-03 stays in 87 (capture itself verified in 88 under HOLD-04); MAIL-01 owned by 88 (later phases add templates through the same mechanism); EXTRA-01 sits with 91 (waiting rates and free-wait rules are defined there). Hold lead time is configurable (default 72 h), never ~5 days (Visa 4 d 18 h merchant-initiated limit). Phases 87, 88, 89, 91, 92 are security-relevant (`security:` prefix). Next migration 084.
 - v4.0 roadmap: 10 phases derived from 45 v1 requirements across 12 categories (INFRA/INBOX/WA/SOC/CRM/LEAD/SYNC/HOOK/PANEL/OPS/STAT/GDPR), continuing phase numbering from 75 -> starting at 76. OPS-01/02 folded into Phase 77 (Chatwoot core channels - canned responses/automation are native Chatwoot features, not WhatsApp-specific). GDPR-01/02 folded into Phase 82 (Sync Foundation - erasure needs the outbox, and the privacy-policy update documents the same systems). Execution order: 76 -> (77 || 80) -> 78 -> 79; 80 -> 81 -> 82 (needs 77+80+81) -> 83 -> 84; 85 (Statistics) depends on 80/81/82's data existing. WhatsApp (78) and IG/FB (79) isolated as their own phases per research risk-sequencing (Meta verification lead time, blast-radius reduction); Dashboard App (84) sequenced last among integration phases pending CVE-2025-12245 confirmation. Outbox core built in Phase 81 (leads + site bookings as leads, LEAD-06), extended by Phase 82. Phases 82/83/84 flagged security-relevant for `security:` commit prefix per CLAUDE.md.
@@ -515,6 +519,17 @@ Recent decisions affecting current work:
 - Phase 102: Certification Run & Pilot — CERT-03 (robot re-run, FI-8 second sender, LV-1 pilot, GNet sign-off; external dependency on GNet)
 - Execution: 95 -> 96 -> 97 -> 98 -> 99 -> 100 -> 101 -> 102 (96 and 97 may overlap after 95). Zero new runtime dependencies expected.
 
+### v7.0 roadmap (Phases 103-107.1, planning)
+
+- Milestone: Mobile App (App Store + Google Play) — driver app for iOS and Android over a new bearer-only `/api/driver/v1/*`; the web cabinet keeps working unchanged.
+- Phase 103: Store Accounts & App Foundation — FND-01..06 (repo isolation in the same commit as the app folder; signed builds on real phones)
+- Phase 104: Driver API — API-01..09 (security; reviewer demo login; migration 126; also the position route APP-12 needs)
+- Phase 105: Driver App Core — APP-01..12
+- Phase 106: Alerts (release 1) — PUSH-01..07 (security)
+- Phase 107: Beta, Review & Release 1 — REL-01..06 (submit about 1 March 2027; no background location)
+- Phase 107.1: Position with the Phone Locked & Work Without Signal (release 2) — BG-01..05
+- Execution: 103 -> 104 -> 105 -> 106 -> 107 -> 107.1 (server half of 106 may run beside 105; v8.0 starts at the first submission and may overlap 107.1).
+
 ### Key i18n grounding (verify during /gsd-plan-phase 68)
 
 - `middleware.ts` is a single default export doing CSP nonce (`buildCsp`) + Supabase `updateSession` + CSRF Origin-guard; broad matcher. next-intl locale-middleware must be COMPOSED into this chain, not replace it — highest-risk item.
@@ -530,6 +545,8 @@ Recent decisions affecting current work:
 
 - Phase 94 added (2026-11-03): Driver Cabinet — driver login, ride list, offers, profile; after Phase 93 (deferred from Phase 87 discussion)
 - Milestone v6.0 roadmap created (2026-12-14): Phases 95-102 (GNet Farm In Certification); Phases 78 and 79 stay parked in the Backlog
+
+- 2026-12-26: Milestone v7.0 roadmap created: Phases 103-107 and 107.1; Phase 108 onwards stays reserved for v8.0 Events
 
 ### Pending Todos
 
@@ -560,6 +577,9 @@ None yet.
 - [v6.0] The `gnettest` robot bookings stay in production data until certification passes (owner decision 2026-12-14); until the Phase 100 test flag lands nothing separates them from real bookings.
 - [v6.0] The GNet status push signs in with the Core login `legacy` token because getToken2 answers "Unauthorized" for the production GNET_UID/GNET_PW; an email 2FA on that login would break it, which is why STAT-10 (Phase 97) raises an operator alert on a sign-in failure.
 - Phase 99: plan 99-11 is open (decision=hold); migrations 116 and 117 are not applied, so the code is not deployed and every robot step and device check in 99-OWNER-ACTIONS.md waits
+- [v7.0] Before Phase 103: owner checks both store accounts (agreements, organisation and trader status, Apple membership expiry, seller and app name).
+- [v7.0] Before Phase 106: who gets the "alert not seen" warning, how and after how many minutes; reminder times. Before Phase 107: the go / no-go date for the May event; whether subcontractor drivers install the app.
+- [v7.0] Not proven yet: locked-screen position without "Always" permission (spike in Phase 103, decides Phase 107.1); how a store reviewer reaches the position prompt on a demo ride (Phase 104); Czech rules on monitoring drivers' location (ask a lawyer or DPO).
 
 ## Deferred Items
 
@@ -634,8 +654,8 @@ Items acknowledged and deferred at milestone v5.0 close on 2026-12-03 (2 newly a
 
 ## Session Continuity
 
-Last session: 2026-12-23T18:41:11.881Z
-Stopped at: Completed 102-07-PLAN.md
+Last session: 2026-12-26T03:28:47.000Z
+Stopped at: v7.0 roadmap created, awaiting owner approval
 Resume file: None
 
 ## Performance Metrics
@@ -878,4 +898,4 @@ Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Approve the v7.0 roadmap, then /gsd-discuss-phase 103 (or /gsd-plan-phase 103)
