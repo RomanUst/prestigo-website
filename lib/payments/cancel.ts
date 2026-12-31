@@ -254,13 +254,6 @@ function scheduleCancelNotices(input: CancelBookingInput, applied: AppliedCancel
 
   try {
     after(async () => {
-      const driverPart = async () => {
-        try {
-          await notifyAssignedDriver(bookingId, booking, input.initiator === 'admin_prestigo' ? 'prestigo' : 'client')
-        } catch (err) {
-          console.error('[cancel] driver notice failed', { bookingId, reason: err instanceof Error ? err.message : 'unknown' })
-        }
-      }
       const alertPart = async (send: () => Promise<unknown>) => {
         try {
           await send()
@@ -269,15 +262,36 @@ function scheduleCancelNotices(input: CancelBookingInput, applied: AppliedCancel
         }
       }
       await Promise.all([
-        // Phase 106: beside the mail, not after it. A suppressed or failed mail does not stop the alert.
-        alertDriverOfCancel(createSupabaseServiceClient(), bookingId),
-        driverPart(),
+        tellDriverOfCancel(bookingId, booking, input.initiator === 'admin_prestigo' ? 'prestigo' : 'client'),
         ...alerts.map(alertPart),
       ])
     })
   } catch (err) {
     console.error('[cancel] notices not scheduled', { bookingId, reason: err instanceof Error ? err.message : 'unknown' })
   }
+}
+
+/**
+ * Everything the accepted driver hears about a cancelled booking: the alert on the phone and the email. Made for after():
+ * it never throws. `booking` needs booking_reference, pickup_date and pickup_time. The refund webhook uses it as well.
+ */
+export async function tellDriverOfCancel(
+  bookingId: string,
+  booking: BookingRow,
+  cancelledBy: 'client' | 'prestigo',
+): Promise<void> {
+  const attempt = async (send: () => Promise<void>) => {
+    try {
+      await send()
+    } catch (err) {
+      console.error('[cancel] driver notice failed', { bookingId, reason: err instanceof Error ? err.message : 'unknown' })
+    }
+  }
+  // Phase 106: the alert goes beside the mail, not after it. A suppressed or failed mail does not stop the alert.
+  await Promise.all([
+    attempt(() => alertDriverOfCancel(createSupabaseServiceClient(), bookingId)),
+    attempt(() => notifyAssignedDriver(bookingId, booking, cancelledBy)),
+  ])
 }
 
 /**

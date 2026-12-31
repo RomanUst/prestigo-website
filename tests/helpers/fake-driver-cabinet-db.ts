@@ -2,7 +2,7 @@
 // Tables: drivers, driver_login_codes, driver_sessions, driver_push_subscriptions, driver_assignments, bookings,
 // fleet_vehicles (Phase 98), driver_app_actions (Phase 104), driver_devices, driver_alerts and
 // driver_alert_deliveries (Phase 106).
-// Supports from().select / insert / update / upsert / delete with eq, neq, in, is, gt, gte, lt, lte, order, limit,
+// Supports from().select / insert / update / upsert / delete with eq, neq, in, not (in), is, gt, gte, lt, lte, order, limit,
 // single, maybeSingle, a chained select() after writes, and thenable awaits. Embedded selects resolve by naming
 // convention (an embed of 'drivers' joins on driver_id, 'bookings' on booking_id, 'fleet_vehicles' on vehicle_id of an
 // assignment and on default_vehicle_id of a driver; '!inner' drops parent rows with no match) and return the FULL related row (column gates are asserted on the recorded select strings in `calls`).
@@ -284,6 +284,12 @@ export function createFakeDriverCabinetDb(seed: Partial<Record<string, Row[]>> =
     }
     in(col: string, vals: unknown[]) {
       return this.add(`in ${col}`, (r) => vals.includes(r[col]))
+    }
+    // Only .not(column, 'in', '(a,b)'). As in Postgres: NULL is in no list and not outside one either.
+    not(col: string, op: string, list: string) {
+      if (op !== 'in') throw new Error(`fake-driver-cabinet-db: not(${op}) is not supported`)
+      const vals = list.slice(1, -1).split(',')
+      return this.add(`not in ${col}`, (r) => known(r[col]) && !vals.includes(String(r[col])))
     }
     is(col: string, val: unknown) {
       return this.add(`is ${col}`, (r) => (val === null ? r[col] === null || r[col] === undefined : r[col] === val))
