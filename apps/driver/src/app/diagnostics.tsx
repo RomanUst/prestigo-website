@@ -7,12 +7,7 @@ import { DRIVER_API_VERSION } from '@shared/driver-api'
 import { getClientInfo } from '@/build-info'
 import { crashReportingState } from '@/crash/config'
 import { causeCrash, testCrashEnabled, type CrashKind } from '@/crash/test-crash'
-
-const NAVY = '#0F1D2C'
-const GOLD = '#BFA06A'
-const TEXT = '#F4F1EA'
-const MUTED = '#9AA6B2'
-const LINE = '#24364A'
+import { colors } from '@/theme'
 
 // What a crash report is compared with: version, build and phone model.
 // Nothing is sent from this screen except by the two test crash buttons.
@@ -59,7 +54,7 @@ export default function DiagnosticsScreen() {
       {reporting === 'off' ? (
         <Text style={styles.note}>Crash reporting: off. No address for reports is set in this build.</Text>
       ) : (
-        <Text style={styles.note}>Crash reporting: on. Reports carry the app version and the phone model only.</Text>
+        <Text style={styles.note}>Crash reporting: on. Reports carry technical details of the app and the phone, no name or trip.</Text>
       )}
 
       {testCrashEnabled() ? (
@@ -83,7 +78,7 @@ export default function DiagnosticsScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: NAVY,
+    backgroundColor: colors.background,
   },
   content: {
     paddingHorizontal: 24,
@@ -91,7 +86,7 @@ const styles = StyleSheet.create({
     paddingBottom: 48,
   },
   title: {
-    color: GOLD,
+    color: colors.gold,
     fontSize: 26,
     fontWeight: '600',
     marginBottom: 20,
@@ -101,21 +96,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: LINE,
+    borderBottomColor: colors.line,
   },
   label: {
-    color: MUTED,
+    color: colors.muted,
     fontSize: 16,
   },
   value: {
-    color: TEXT,
+    color: colors.text,
     fontSize: 16,
     flexShrink: 1,
     marginLeft: 16,
     textAlign: 'right',
   },
   note: {
-    color: MUTED,
+    color: colors.muted,
     fontSize: 14,
     marginTop: 20,
   },
@@ -124,14 +119,14 @@ const styles = StyleSheet.create({
   },
   button: {
     borderWidth: 1,
-    borderColor: GOLD,
+    borderColor: colors.gold,
     borderRadius: 8,
     paddingVertical: 14,
     marginBottom: 12,
     alignItems: 'center',
   },
   buttonText: {
-    color: GOLD,
+    color: colors.gold,
     fontSize: 16,
     fontWeight: '600',
   },
@@ -141,7 +136,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   backText: {
-    color: TEXT,
+    color: colors.text,
     fontSize: 16,
   },
 })

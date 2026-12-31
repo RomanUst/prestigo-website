@@ -169,3 +169,30 @@ describe.each(LOCALES)("privacy.json parity (%s)", (locale) => {
     });
   }
 });
+
+// Phase 103: Google Play wants the policy to cover the driver app by name and
+// at a stable address; the app and the store page link to /privacy#app.
+describe.each([...LOCALES, "zh-hant"])("driver app section (%s)", (locale) => {
+  const app = (load(locale) as unknown as { appSection: Record<string, string | { heading: string; text: string }> })
+    .appSection;
+
+  it("names the app, the processor, the retention and the contact", () => {
+    const all = JSON.stringify(app);
+    for (const fact of ["Prestigo Chauffeur", "chelautotrans s.r.o.", "Sentry", "90", "IP", "info@rideprestigo.com"]) {
+      expect(all).toContain(fact);
+    }
+  });
+
+  it("is rendered under the anchor #app, before the changes section", async () => {
+    const { default: PrivacyPage } = await import("@/app/[locale]/privacy/page");
+    const html = renderToStaticMarkup(await PrivacyPage({ params: Promise.resolve({ locale }) }));
+    const at = html.indexOf('id="app"');
+    expect(at).toBeGreaterThan(-1);
+    expect(html.indexOf(`10. ${app.title}`)).toBeGreaterThan(at);
+    expect(html.indexOf("11. ")).toBeGreaterThan(at);
+    if (locale !== "en") {
+      const en = (load("en") as unknown as { appSection: typeof app }).appSection;
+      for (const key of Object.keys(en)) expect(app[key]).not.toEqual(en[key]);
+    }
+  });
+});

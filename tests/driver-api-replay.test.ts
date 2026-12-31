@@ -383,7 +383,7 @@ describe('a claim that is still open', () => {
     expect(logged).toContain(`[driver-api/replay] takeover kind=step assignment=${ASSIGNMENT}`)
   })
 
-  it.each(['request_no_show', 'confirm_cash'] as const)('of %s is not taken over while the first run can still be alive', async (kind) => {
+  it.each(['note', 'request_no_show', 'confirm_cash'] as const)('of %s is not taken over while the first run can still be alive', async (kind) => {
     const k = (at: number) => key({ kind, detail: null, hash: payloadHash(kind, ASSIGNMENT, {}), at })
     await openClaim(k(T0))
     const execute = gives(OK)
@@ -393,7 +393,7 @@ describe('a claim that is still open', () => {
     expect(execute).toHaveBeenCalledWith({ takeover: true })
   })
 
-  it.each(['request_no_show', 'confirm_cash'] as const)('of %s that was released runs again at once', async (kind) => {
+  it.each(['note', 'request_no_show', 'confirm_cash'] as const)('of %s that was released runs again at once', async (kind) => {
     const k = (at: number) => key({ kind, detail: null, hash: payloadHash(kind, ASSIGNMENT, {}), at })
     await run(k(T0), throws())
     expect((await run(k(T0 + 1), gives(OK))).status).toBe(200)
@@ -401,7 +401,7 @@ describe('a claim that is still open', () => {
 
   it('every other kind is taken over after 30 seconds: the database lets only one of two runs have an effect', () => {
     const quick = ACTION_KINDS.filter((kind) => takeoverAfterMs(kind) === 30_000)
-    expect(quick).toEqual(['offer_accepted', 'offer_declined', 'step', 'note', 'ack_trip_change', 'stop_mark'])
+    expect(quick).toEqual(['offer_accepted', 'offer_declined', 'step', 'ack_trip_change', 'stop_mark'])
   })
 
   it('a run that hangs and answers after it was taken over writes nothing', async () => {

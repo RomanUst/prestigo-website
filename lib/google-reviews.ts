@@ -121,7 +121,8 @@ function relativeTimeFromDate(date: Date): string {
 // ─── Places API (New) ─────────────────────────────────────────────────────────
 // Second source, used while Business Profile API access is not approved (its
 // quota is 0). One Place Details call returns the rating, the review count and
-// up to 5 reviews; the result is cached for 24 h, so ~30 calls a month.
+// up to 5 reviews; the result is cached for 24 h and shared inside a process
+// (see fetchPlacesDetailsOnce), so builds and page refreshes do not multiply it.
 
 interface PlacesReview {
   rating?: number
@@ -162,7 +163,34 @@ async function fetchPlacesDetails(): Promise<PlacesDetails | null> {
   }
 }
 
-const getCachedPlacesDetails = unstable_cache(fetchPlacesDetails, ['google-places-details'], {
+// One Places call per process. unstable_cache does not join calls that start
+// at the same time: at build every page rendered in parallel missed the empty
+// cache and paid for its own Place Details call (~30 per deploy, 1,805 billed
+// calls in December 2026). The first caller's promise is shared for an hour;
+// a failed call is retried after a minute.
+const PLACES_MEMO_TTL_MS = 60 * 60 * 1000
+const PLACES_MEMO_FAILURE_TTL_MS = 60 * 1000
+
+let placesMemo: { expiresAt: number; promise: Promise<PlacesDetails | null> } | null = null
+
+function fetchPlacesDetailsOnce(): Promise<PlacesDetails | null> {
+  const now = Date.now()
+  if (placesMemo && now < placesMemo.expiresAt) return placesMemo.promise
+
+  const entry = { expiresAt: now + PLACES_MEMO_TTL_MS, promise: fetchPlacesDetails() }
+  placesMemo = entry
+  void entry.promise.then((details) => {
+    if (details === null) entry.expiresAt = Date.now() + PLACES_MEMO_FAILURE_TTL_MS
+  })
+  return entry.promise
+}
+
+/** Test hook: forget the shared Places result. */
+export function resetPlacesMemoForTests(): void {
+  placesMemo = null
+}
+
+const getCachedPlacesDetails = unstable_cache(fetchPlacesDetailsOnce, ['google-places-details'], {
   tags: ['google-reviews'],
   revalidate: CACHE_TTL_SECONDS,
 })

@@ -8,7 +8,7 @@
     "label": "Privacy Policy",
     "headlineLine1": "Your data, protected.",
     "headlineItalic": "By design.",
-    "lastUpdated": "Last updated: 19 October 2026"
+    "lastUpdated": "Last updated: 30 December 2026"
   },
   "section1": {
     "title": "Data Controller",
@@ -239,6 +239,30 @@
     "authorityName": "Úřad pro ochranu osobních údajű",
     "authorityAddress": "Pplk. Sochora 27, 170 00 Prague 7, Czech Republic",
     "authorityUrlLabel": "www.uoou.cz"
+  },
+  "appSection": {
+    "title": "Prestigo Chauffeur app",
+    "intro": "Prestigo Chauffeur is the app for chauffeurs who work with Prestigo. It is provided by chelautotrans s.r.o. This section describes what the app does with data.",
+    "collected": {
+      "heading": "What the app collects",
+      "text": "The current test version has no sign-in and does not ask for your name, email, phone number, contacts, photos or GPS location. If the app crashes, it sends us a crash report. The report contains the type of error and the place in the code where it happened, the app version, the phone model and system version, technical details about the state of the phone (such as free memory, storage and battery level), and a random number that identifies the installation. The approximate city and country are worked out from the IP address the report was sent from. The IP address itself is not stored in the report."
+    },
+    "purpose": {
+      "heading": "Why we collect it",
+      "text": "We use crash reports only to find and fix faults in the app. The legal basis is our legitimate interest in a working and secure app — Art. 6(1)(f) GDPR."
+    },
+    "recipients": {
+      "heading": "Who receives it",
+      "text": "Crash reports are processed on our behalf by Sentry (Functional Software, Inc.) on servers in Germany and are sent over an encrypted connection. We do not sell this data or use it for advertising. Google Play and the App Store also collect their own technical data when you install an app from them."
+    },
+    "retention": {
+      "heading": "How long we keep it",
+      "text": "Crash reports are deleted automatically after no more than 90 days."
+    },
+    "rights": {
+      "heading": "Your rights in the app",
+      "text": "The rights in section 8 also apply to the app. For any question or request, write to info@rideprestigo.com."
+    }
   },
   "section10": {
     "title": "Changes to This Policy",
