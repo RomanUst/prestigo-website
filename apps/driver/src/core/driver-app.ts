@@ -14,6 +14,7 @@ import { createApi } from './api'
 import { createFeed, type Feed } from './feed'
 import { createOfferAnswers } from './offer-answer'
 import { createOutbox, type Entry } from './outbox'
+import { pragueDay } from './prague'
 import type { FetchPort, ListedTextStore, TextStore } from './ports'
 import type { ApiResult } from './result'
 import { createRidesStore } from './rides-store'
@@ -239,6 +240,14 @@ export function createDriverApp(ports: DriverAppPorts) {
         onSignedIn: session.signIn,
         now,
       }),
+    /**
+     * Asks the office to delete the account. The day on which the office got the request, or null when it did not go
+     * through: it is not kept and sent later, so the driver has to know.
+     */
+    async askDeletion(): Promise<string | null> {
+      const answer = await api.askDeletion()
+      return answer.kind === 'ok' && answer.data.ok ? pragueDay(answer.data.requestedAt) : null
+    },
     sendPosition: (assignmentId: string, body: PositionRequest): Promise<ApiResult<{ status: string }>> =>
       api.position(assignmentId, body),
     /** Once, when the app starts. Rides that are too old go before anything can be read. */

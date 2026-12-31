@@ -11,6 +11,7 @@ import {
   APP_VERSION_HEADER,
   MIN_APP_ANDROID_HEADER,
   MIN_APP_IOS_HEADER,
+  accountDeletionResponseSchema,
   actionResponseSchema,
   apiErrorSchema,
   meResponseSchema,
@@ -150,6 +151,7 @@ export function createApi(ports: ApiPorts) {
       call({ method: 'POST', path: '/auth/sign-out', schema: okResponseSchema, token }),
     meta: () => call({ method: 'GET', path: '/meta', schema: metaResponseSchema, token: null }),
     me: () => call({ method: 'GET', path: '/me', schema: meResponseSchema }),
+    askDeletion: () => call({ method: 'POST', path: '/account-deletion', schema: accountDeletionResponseSchema }),
     offers: () => call({ method: 'GET', path: '/offers', schema: offersResponseSchema }),
     ridesUpcoming: () => call({ method: 'GET', path: '/rides', schema: ridesUpcomingResponseSchema }),
     ridesPast: (month: string | null) =>

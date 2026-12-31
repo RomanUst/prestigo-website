@@ -10,6 +10,8 @@ import { Button, Card, LoadFailed, Notice, Row, Screen, Sheet, Spinner, Words } 
 import { color } from '@/ui/theme'
 import { VersionLine } from '@/ui/version-line'
 
+type Removal = { at: 'rest' | 'asking' | 'sending' | 'failed' } | { at: 'sent'; day: string }
+
 const refresh = () => driver.me.refresh()
 
 export default function YouScreen() {
@@ -18,12 +20,19 @@ export default function YouScreen() {
   const now = useNow()
   const [asking, setAsking] = useState(false)
   const [leaving, setLeaving] = useState(false)
+  const [removal, setRemoval] = useState<Removal>({ at: 'rest' })
   useRefresh(refresh)
 
   function signOut() {
     setAsking(false)
     setLeaving(true)
     void driver.session.signOut().finally(() => setLeaving(false))
+  }
+
+  async function askDeletion() {
+    setRemoval({ at: 'sending' })
+    const day = await driver.askDeletion()
+    setRemoval(day === null ? { at: 'failed' } : { at: 'sent', day })
   }
 
   return (
@@ -65,6 +74,19 @@ export default function YouScreen() {
         {S.you.signOutHint}
       </Words>
       <Button kind="text" label={S.common.privacy} onPress={() => void openLink(PRIVACY_URL)} />
+      {removal.at === 'sent' ? (
+        <Notice kind="ok">{S.you.removeSent(removal.day)}</Notice>
+      ) : (
+        <>
+          {removal.at === 'failed' ? (
+            <>
+              <Notice kind="danger">{S.you.removeFailed}</Notice>
+              <Button kind="plain" label={S.common.callOffice} onPress={callOffice} />
+            </>
+          ) : null}
+          <Button kind="text" label={S.you.remove} onPress={() => setRemoval({ at: 'asking' })} />
+        </>
+      )}
       <VersionLine />
       {asking ? (
         <Sheet
@@ -75,6 +97,18 @@ export default function YouScreen() {
           onClose={() => setAsking(false)}
         >
           <Words>{S.you.unsentBody(entries.length)}</Words>
+        </Sheet>
+      ) : null}
+      {removal.at === 'asking' || removal.at === 'sending' ? (
+        <Sheet
+          title={S.you.removeTitle}
+          yes={S.you.removeYes}
+          no={S.you.removeNo}
+          sending={removal.at === 'sending'}
+          onYes={() => void askDeletion()}
+          onClose={() => setRemoval({ at: 'rest' })}
+        >
+          <Words>{S.you.removeBody}</Words>
         </Sheet>
       ) : null}
     </Screen>

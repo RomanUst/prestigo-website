@@ -111,6 +111,7 @@ function setup() {
     if (path === '/auth/verify') return reply(200, { token: 'example-token', expiresAt: '2027-06-01T00:00:00Z' })
     if (server.signedOut || init.headers.Authorization !== 'Bearer example-token') return reply(401, { error: 'unauthorized' })
     const { trip } = server
+    if (path === '/account-deletion') return reply(200, { ok: true, requestedAt: '2027-01-09T23:30:00.000Z' })
     if (path === '/offers') return reply(200, { offers: [] })
     if (path === '/rides') {
       return reply(200, { groups: [{ dateIso: '2027-01-10', label: 'Sun 10 Jan', rows: [row({ badge: trip.status })] }] })
@@ -165,6 +166,27 @@ describe('the app', () => {
     const again = open()
     await again.start()
     expect(again.session.get().phase).toBe('signed_in')
+  })
+
+  it('asks the office to delete the account, says from which day, and stays signed in', async () => {
+    const { open, server } = setup()
+    const app = open()
+    await signIn(app)
+    expect(await app.askDeletion()).toBe('Sun 10 Jan')
+    expect(server.log.filter(line => line.includes('deletion'))).toEqual(['POST /account-deletion'])
+    expect(app.session.get().phase).toBe('signed_in')
+  })
+
+  it('never says that the office has the request when it was not sent, and does not send it later', async () => {
+    const { open, server } = setup()
+    const app = open()
+    await signIn(app)
+    server.online = false
+    expect(await app.askDeletion()).toBeNull()
+    server.online = true
+    await app.returned()
+    await settle()
+    expect(server.log.some(line => line.includes('deletion'))).toBe(false)
   })
 
   it('keeps the token in the protected store only', async () => {

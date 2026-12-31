@@ -128,6 +128,13 @@ export const S = {
         : `${count} actions were not sent to the office yet. If you sign out, they are deleted.`,
     signOutYes: 'Yes, sign out',
     stay: 'Stay signed in',
+    remove: 'Delete my account',
+    removeTitle: 'Ask to delete your account?',
+    removeBody: 'We will tell the office. Your account stays open until the office deletes it.',
+    removeYes: 'Yes, ask the office',
+    removeNo: 'Keep my account',
+    removeSent: (day: string) => `The office has your request from ${day}. Your account stays open until the office deletes it.`,
+    removeFailed: 'Your request was not sent. Check your connection and try again, or call the office.',
     version: (version: string, build: string) => `Version ${version} (${build})`,
   },
 
